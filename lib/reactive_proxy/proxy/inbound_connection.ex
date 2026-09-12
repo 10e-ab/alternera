@@ -30,6 +30,14 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       index [:instance_id, :disconnected_at],
         where: "disconnected_at IS NULL",
         name: "inbound_connections_open_by_instance_idx"
+
+      # The monitor's time window selects connections that were ALIVE during it,
+      # not ones opened in it (ConnectionsTab.base_connection_query/4). The id
+      # floor prunes weekly partitions for connections opened inside the window;
+      # this index serves the other two branches — still open, or closed inside
+      # the window — which otherwise seq scan every retained partition
+      # (measured on 96k rows: 682ms, against 1.1ms with this index).
+      index [:disconnected_at], name: "inbound_connections_disconnected_at_idx"
     end
   end
 

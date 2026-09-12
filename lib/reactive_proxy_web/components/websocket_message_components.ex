@@ -256,7 +256,17 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp short_session_id(nil), do: "-"
-  defp short_session_id(session_id) when is_binary(session_id), do: String.slice(session_id, 0, 8)
+
+  # Show the TAIL of the id. Session ids are UUIDv7, whose leading characters are
+  # the connect timestamp: the sockets a browser opens together (an app socket
+  # and a live-reload socket, say) are byte-identical for the first 8 characters,
+  # so a leading slice renders two distinct sessions as one.
+  defp short_session_id(session_id) when is_binary(session_id) do
+    case String.length(session_id) do
+      len when len > 8 -> String.slice(session_id, len - 8, 8)
+      _ -> session_id
+    end
+  end
 
   defp strip_query_params(url) when is_binary(url) do
     case String.split(url, "?", parts: 2) do

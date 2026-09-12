@@ -1203,6 +1203,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # While paused both ends of the window are pinned to the anchor: the lower
   # bound stops sliding and the upper bound keeps connections opened after the
   # pause out of a reloaded view.
+  #
+  # The lower bound selects connections that were ALIVE during the window, not
+  # ones that were opened in it. A connection's id (UUIDv7) encodes only the
+  # moment it was accepted, and a pooled or tunnelled connection routinely
+  # outlives the selected range, so an id floor on its own drops exactly the
+  # long-lived connections this tab exists to show.
   defp base_connection_query(table, tenant_id, time_range, paused_at) do
     query = from(c in table, where: c.tenant_id == type(^tenant_id, :binary_id))
 
@@ -1210,7 +1216,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       if is_integer(time_range) and time_range > 0 do
         cutoff = DateTime.add(FrozenWindow.now(paused_at), -time_range, :minute)
         cutoff_id = UUIDv7.from_datetime(cutoff)
-        where(query, [c], c.id >= type(^cutoff_id, :binary_id))
+        cutoff_naive = DateTime.to_naive(cutoff)
+
+        where(
+          query,
+          [c],
+          c.id >= type(^cutoff_id, :binary_id) or is_nil(c.disconnected_at) or
+            c.disconnected_at >= type(^cutoff_naive, :naive_datetime_usec)
+        )
       else
         query
       end

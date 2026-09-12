@@ -28,6 +28,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       index [:instance_id, :disconnected_at],
         where: "disconnected_at IS NULL",
         name: "websocket_sessions_open_by_instance_idx"
+
+      # The monitor's window matches sessions that were ALIVE during it rather
+      # than sessions that connected in it (WebSocketTab.build_session_query/5) —
+      # a WebSocket routinely outlives the selected range. This index serves the
+      # still-open and closed-in-window branches; without it they seq scan every
+      # retained weekly partition instead of pruning on the id floor.
+      index [:disconnected_at], name: "websocket_sessions_disconnected_at_idx"
     end
   end
 

@@ -99,6 +99,18 @@ database. Search runs on `SearchRepo`, a separate three-connection pool
 with a 30-second statement timeout, set on the query as a data-layer
 context so a slow search cannot starve the main pool.
 
+Rows that describe a span of time rather than an instant are windowed on
+that span. A WebSocket session or a proxied connection routinely outlives
+the range the user selected, and its UUIDv7 id records only the moment it
+opened, so `WebSocketTab.build_session_query/5` and
+`ConnectionsTab.base_connection_query/4` keep a row when its id is inside
+the window, when it is still open, or when it closed inside the window.
+The id floor still prunes weekly partitions for the common case; the
+`disconnected_at` indexes on `websocket_sessions`, `inbound_connections`
+and `outbound_connections` serve the other two branches, which would
+otherwise scan every retained partition. Message and exchange rows need
+none of this — each describes one instant and carries a fresh id.
+
 `RecordCache` is a shared TTL-bounded ETS cache for the short-lived
 memoisation that render paths need, such as resolving a proxy user's or
 rule's name for an expanded row. It replaced per-process dictionary caches

@@ -844,14 +844,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     end
   end
 
+  # The window selects sessions that were ALIVE during it, not sessions that
+  # started in it. A WebSocket routinely outlives the selected range, and its id
+  # (UUIDv7) encodes only the connect time, so an id floor on its own hides every
+  # long-running session from the list while its messages keep streaming into the
+  # messages tab. A session qualifies when it connected inside the window, is
+  # still open, or closed inside it. The id ceiling stays: a session that
+  # connected after the window ended never overlaps it.
   defp build_session_query(start_time, to_date, filters, page, per_page) do
     offset = (page - 1) * per_page
 
     start_id = UUIDv7.from_datetime(start_time)
+    start_naive = DateTime.to_naive(start_time)
 
     WebSocketSession
     |> Ash.Query.new()
-    |> Ash.Query.filter(id >= ^start_id)
+    |> Ash.Query.filter(
+      id >= ^start_id or is_nil(disconnected_at) or disconnected_at >= ^start_naive
+    )
     |> then(fn query ->
       if to_date do
         to_id = UUIDv7.upper_bound(to_date)
@@ -972,11 +982,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       from ws in "websocket_sessions",
         where: ws.tenant_id == ^tenant_id_binary
 
-    # Apply date range filters using UUIDv7 bounds for partition pruning
+    # Same overlap window as the list query in build_session_query/5: a session
+    # counts when it connected inside the window, is still open, or closed inside
+    # it. Bounding on the id alone would report 0 active sessions whenever every
+    # open socket happened to connect before the window started.
     base_query =
       if from_date do
         from_id = UUIDv7.from_datetime(from_date)
-        from ws in base_query, where: ws.id >= type(^from_id, :binary_id)
+        from_naive = DateTime.to_naive(from_date)
+
+        from ws in base_query,
+          where:
+            ws.id >= type(^from_id, :binary_id) or is_nil(ws.disconnected_at) or
+              ws.disconnected_at >= type(^from_naive, :naive_datetime_usec)
       else
         base_query
       end

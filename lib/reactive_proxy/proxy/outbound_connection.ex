@@ -29,6 +29,11 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       index [:instance_id, :disconnected_at],
         where: "disconnected_at IS NULL",
         name: "outbound_connections_open_by_instance_idx"
+
+      # See InboundConnection: the monitor's window matches connections alive
+      # during it, and this index keeps the still-open / closed-in-window
+      # branches off a full partition scan.
+      index [:disconnected_at], name: "outbound_connections_disconnected_at_idx"
     end
   end
 
