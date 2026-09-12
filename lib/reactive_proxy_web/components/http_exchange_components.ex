@@ -60,15 +60,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def actions_dropdown(assigns) do
     ~H"""
     <div
+      id={"actions_dropdown_#{@id_prefix}_#{@exchange.id}"}
+      phx-hook="ActionsDropdown"
+      phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
       class="relative actions-dropdown"
-      phx-click-away={JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
       data-no-expand="true"
     >
       <button
         type="button"
-        phx-click={JS.toggle(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+        data-actions-trigger
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-        id={"actions_button_#{@id_prefix}_#{@exchange.id}"}
         data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
@@ -76,17 +77,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </button>
 
       <div
-        id={"actions_menu_#{@id_prefix}_#{@exchange.id}"}
+        data-actions-menu
         class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
       >
         <div class="py-1">
           <button
             :if={replayable_exchange?(@exchange)}
             type="button"
-            phx-click={
-              push_event_with_target("replay_exchange", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="replay_exchange"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
             class="rp-menu-item"
           >
             <.icon
@@ -99,10 +99,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
-            phx-click={
-              push_event_with_target("create_mock", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="create_mock"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
             class="rp-menu-item"
           >
             <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
@@ -112,10 +111,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
-            phx-click={
-              push_event_with_target("create_assertion", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="create_assertion"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
             class="rp-menu-item"
           >
             <.icon
@@ -128,10 +126,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             :if={@probes_enabled && Map.get(@exchange, :status_code)}
             type="button"
-            phx-click={
-              push_event_with_target("create_probe", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="create_probe"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
             class="rp-menu-item"
           >
             <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
@@ -142,10 +139,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_ignore_buttons && @recording_mode == :record_all} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target("add_host_to_ignore", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="add_host_to_ignore"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
           >
@@ -155,10 +151,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("ignore_domain", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="ignore_domain"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
           >
@@ -170,10 +165,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_ignore_buttons && @recording_mode == :record_selected} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target("stop_recording_host", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="stop_recording_host"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this host? Future requests will be passed through without recording."
           >
@@ -183,10 +177,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("stop_recording_domain", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="stop_recording_domain"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this domain? All subdomains will be passed through without recording."
           >
@@ -198,10 +191,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_file_storage_buttons} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target("add_host_to_file_storage", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="add_host_to_file_storage"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add this host to file storage domains? Large payloads will be saved to files instead of being truncated."
           >
@@ -214,14 +206,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target(
-                "add_domain_to_file_storage",
-                %{url: @exchange.url},
-                @target
-              )
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="add_domain_to_file_storage"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add this domain to file storage domains? Large payloads for all subdomains will be saved to files instead of being truncated."
           >
@@ -236,14 +223,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_ssl_skip_buttons} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target(
-                "extract_cert_from_exchange",
-                %{exchange_id: @exchange.id},
-                @target
-              )
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="extract_cert_from_exchange"
+            phx-value-exchange_id={@exchange.id}
+            phx-target={@target}
             class="rp-menu-item"
           >
             <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
@@ -252,10 +234,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("skip_ssl_verification_host", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="skip_ssl_verification_host"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to skip SSL verification for this host? SSL certificates will no longer be validated."
           >
@@ -268,10 +249,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("skip_ssl_verification_domain", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
+            phx-click="skip_ssl_verification_domain"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to skip SSL verification for the entire domain? All subdomains will skip SSL verification."
           >
@@ -292,15 +272,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     status = Map.get(exchange, :status_code)
 
     method != "CONNECT" and status != 101
-  end
-
-  # Helper to build JS.push with optional target
-  defp push_event_with_target(event, value, nil) do
-    JS.push(event, value: value)
-  end
-
-  defp push_event_with_target(event, value, target) do
-    JS.push(event, value: value, target: target)
   end
 
   @doc """
@@ -2605,13 +2576,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           type="button"
           data-no-expand
           aria-label="Show inbound connection"
-          phx-click={
-            push_event_with_target(
-              "show_connection",
-              %{"connection-id": @inbound_connection_id, type: "inbound"},
-              @target
-            )
-          }
+          phx-click="show_connection"
+          phx-value-connection-id={@inbound_connection_id}
+          phx-value-type="inbound"
+          phx-target={@target}
           class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
@@ -2626,13 +2594,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           type="button"
           data-no-expand
           aria-label="Show outbound connection"
-          phx-click={
-            push_event_with_target(
-              "show_connection",
-              %{"connection-id": @outbound_connection_id, type: "outbound"},
-              @target
-            )
-          }
+          phx-click="show_connection"
+          phx-value-connection-id={@outbound_connection_id}
+          phx-value-type="outbound"
+          phx-target={@target}
           class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />

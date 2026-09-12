@@ -31,6 +31,7 @@ import { tenantSwitcherData } from "./hooks/tenant_switcher";
 import AdvancedSearchTab from "./hooks/advanced_search_tab";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
 import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
+import ActionsDropdown from "./hooks/actions_dropdown";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 
@@ -2347,6 +2348,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     TreeRecursiveToggle: TreeRecursiveToggle,
     CollapseLabel: CollapseLabel,
     CollapseLabelContainer: CollapseLabelContainer,
+    ActionsDropdown: ActionsDropdown,
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,
