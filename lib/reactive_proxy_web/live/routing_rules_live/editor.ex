@@ -154,10 +154,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           %{"type" => "protocol", "value" => "https"}
 
         "headers" ->
-          %{"type" => "headers", "name" => "", "value" => ""}
+          # Presence checks: the single text input writes the name into
+          # "pattern"; a value can only be set through the API or import.
+          %{"type" => "headers", "pattern" => "", "operator" => "exists"}
 
         "query" ->
-          %{"type" => "query", "name" => "", "value" => ""}
+          %{"type" => "query", "pattern" => "", "operator" => "exists"}
 
         "port" ->
           %{"type" => "port", "value" => ""}
@@ -1238,7 +1240,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         placeholder={
                           case Map.get(condition, "type") do
                             "headers" -> "e.g., Authorization"
-                            "query" -> "e.g., api_key=*"
+                            "query" -> "e.g., api_key"
                             _ -> "Pattern"
                           end
                         }

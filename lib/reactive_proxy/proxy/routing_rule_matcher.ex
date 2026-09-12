@@ -235,7 +235,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
         # For contains_key, the header name is in "value", not in pattern/name/key
         {Map.get(condition, "value"), nil}
       else
-        {pattern, Map.get(condition, "value")}
+        # An empty value is no value: the condition then asks whether the
+        # header is present, which is what the rule editor's Headers
+        # condition (a name only) means.
+        {pattern, blank_to_nil(Map.get(condition, "value"))}
       end
 
     evaluate_header_comparison(comparison, header_name, expected_value, request_headers)
@@ -254,7 +257,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          request
        ) do
     pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
-    expected_value = Map.get(condition, "value")
+    # An empty value is no value; see the headers clause above.
+    expected_value = blank_to_nil(Map.get(condition, "value"))
     comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
 
     query_params = parse_query_string(request[:query_string] || "")
@@ -262,6 +266,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     case comparison do
       "exists" ->
         # Check if parameter exists
+        Map.has_key?(query_params, pattern)
+
+      "equals" when is_nil(expected_value) ->
+        # A name without a value asks whether the parameter is present
         Map.has_key?(query_params, pattern)
 
       "equals" ->
@@ -513,6 +521,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     header_exists?(pattern, headers)
   end
 
+  # A name without a value asks whether the header is present.
+  defp evaluate_header_comparison("equals", pattern, nil, headers) do
+    header_exists?(pattern, headers)
+  end
+
   defp evaluate_header_comparison("equals", pattern, expected_value, headers) do
     header_matches_value?(pattern, expected_value, headers)
   end
@@ -524,6 +537,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   defp evaluate_header_comparison(_other, pattern, expected_value, headers) do
     header_matches_value?(pattern, expected_value, headers)
   end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
 
   defp header_exists?(nil, _headers), do: false
   defp header_exists?("", _headers), do: false

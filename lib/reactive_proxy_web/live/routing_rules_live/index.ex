@@ -2288,8 +2288,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_condition(%{"type" => "headers", "operator" => "contains_key"} = c),
     do: {"Header", "exists #{c["value"]}"}
 
+  defp format_condition(%{"type" => type, "operator" => "exists"} = c)
+       when type in ["headers", "header"],
+       do: {"Header", "exists #{c["pattern"] || c["name"] || c["field"]}"}
+
   defp format_condition(%{"type" => "headers"} = c) do
-    name = c["name"] || c["field"]
+    name = c["name"] || c["field"] || c["pattern"]
     {"Header", "#{name} = #{mask_sensitive(name, to_string(c["value"]))}"}
   end
 
@@ -2303,8 +2307,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_condition(%{"type" => "header_equals"} = c),
     do: {"Header", "#{c["name"]} = #{mask_sensitive(c["name"], to_string(c["value"]))}"}
 
+  defp format_condition(%{"type" => "query", "operator" => "exists"} = c),
+    do: {"Query", "exists #{c["pattern"] || c["name"]}"}
+
   defp format_condition(%{"type" => type} = c) when type in ["query", "query_param"] do
-    name = c["name"] || c["field"]
+    name = c["name"] || c["field"] || c["pattern"]
     {"Query", "#{name} #{c["operator"] || "="} #{mask_sensitive(name, to_string(c["value"]))}"}
   end
 

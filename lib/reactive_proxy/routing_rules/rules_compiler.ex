@@ -429,9 +429,10 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   end
 
   # headers/query equals conditions with a concrete value are proven by a map
-  # pattern on the normalized headers / parsed query params. A nil expected
-  # value means "absent matches too" in the interpreted matcher, and a
-  # wildcard name needs prefix scanning — neither can be baked.
+  # pattern on the normalized headers / parsed query params. A nil or empty
+  # expected value means "present" in the interpreted matcher (the editor's
+  # name-only condition), and a wildcard name needs prefix scanning — neither
+  # can be baked.
   defp map_equals_head(indexed, kind) do
     {pairs, covered} =
       indexed
@@ -456,7 +457,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     condition["type"] in types and
       (condition["operator"] || condition["comparison"] || "equals") == "equals" and
       is_binary(name) and name != "" and not String.contains?(name, "*") and
-      is_binary(condition["value"])
+      is_binary(condition["value"]) and condition["value"] != ""
   end
 
   defp map_condition_name(condition, :headers) do

@@ -37,6 +37,11 @@ case-insensitively against the request host without its port:
 | Port             | The request port                                                     |
 | Client IP        | The client address with Equals, Starts with, Contains, Regex or In List (comma-separated) |
 
+Headers and Query Parameters conditions test presence only: the header
+or parameter has to be there, whatever its value. A condition on the
+value itself (`equals` with a `value`) can be written through the API or
+an import, and the editor keeps it when you save the rule again.
+
 Conditions see the request as earlier rules left it, so a rule with
 **Continue Processing** can feed a later one.
 

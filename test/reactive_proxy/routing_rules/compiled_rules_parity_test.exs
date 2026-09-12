@@ -269,6 +269,33 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
       )
     end
 
+    test "editor-shaped presence check: pattern key, exists operator" do
+      condition_parity(
+        %{"type" => "headers", "pattern" => "X-Token", "operator" => "exists"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
+    end
+
+    test "a name with an empty value checks presence" do
+      # The shape the rule editor saved before it wrote an explicit operator:
+      # an empty value is no value, so a header with an empty value still
+      # counts as present and only an absent header fails the condition.
+      rules = [
+        rule(%{
+          "conditions" => [
+            %{"type" => "headers", "name" => "", "pattern" => "x-token", "value" => ""}
+          ]
+        })
+      ]
+
+      assert_parity(rules, [
+        {base_request(), :match},
+        {base_request(%{headers: %{"host" => "example.com", "x-token" => ""}}), :match},
+        {base_request(%{headers: %{"host" => "example.com"}}), :no_match}
+      ])
+    end
+
     test "contains_key puts the header name in value" do
       condition_parity(
         %{"type" => "headers", "operator" => "contains_key", "value" => "x-token"},
@@ -350,6 +377,20 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
         base_request(),
         base_request(%{query_string: "a=1"})
       )
+    end
+
+    test "a name with an empty value checks presence" do
+      rules = [
+        rule(%{
+          "conditions" => [%{"type" => "query", "name" => "", "pattern" => "b", "value" => ""}]
+        })
+      ]
+
+      assert_parity(rules, [
+        {base_request(), :match},
+        {base_request(%{query_string: "a=1&b="}), :match},
+        {base_request(%{query_string: "a=1"}), :no_match}
+      ])
     end
 
     test "default comparison with nil value checks existence" do
