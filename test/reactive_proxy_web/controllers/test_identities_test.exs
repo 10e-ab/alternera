@@ -42,6 +42,26 @@ defmodule ReactiveProxyWeb.TestIdentitiesTest do
     |> post("/api/test/tenants/#{tenant.id}/test-identities", body)
   end
 
+  defp record_exchange!(tenant, proxy_user) do
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      proxy_user_id: proxy_user.id,
+      method: "GET",
+      url: "https://example.com/minted",
+      status_code: 200,
+      client_ip: "203.0.113.9",
+      requested_at: DateTime.utc_now()
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp reload_by_username(tenant, username) do
+    ProxyUser
+    |> Ash.Query.filter(username == ^username)
+    |> Ash.read!(authorize?: false, tenant: tenant.id)
+  end
+
   defp minted_users(tenant) do
     ProxyUser
     |> Ash.Query.filter(contains(display_name, "Minted Test Identity"))
@@ -111,26 +131,48 @@ defmodule ReactiveProxyWeb.TestIdentitiesTest do
 
       # Simulate recorded traffic — ProxyUser destroy refuses once exchanges
       # reference the user ("preserve audit trail")
-      ReactiveProxy.Proxy.HttpExchange
-      |> Ash.Changeset.for_create(:create, %{
-        tenant_id: tenant.id,
-        proxy_user_id: used.id,
-        method: "GET",
-        url: "https://example.com/minted",
-        status_code: 200,
-        client_ip: "203.0.113.9",
-        requested_at: DateTime.utc_now()
-      })
-      |> Ash.create!(authorize?: false, tenant: tenant.id)
+      record_exchange!(tenant, used)
 
       assert %{"identities" => [_new]} = mint(conn, tenant, raw_key) |> json_response(200)
 
-      [reloaded] =
+      [reloaded] = reload_by_username(tenant, used_username)
+
+      assert reloaded.active == false
+    end
+
+    test "an already-deactivated identity is left alone by later mints", %{
+      conn: conn,
+      tenant: tenant,
+      raw_key: raw_key
+    } do
+      # Rotation only considers ACTIVE identities. A deactivated one has been
+      # revoked already and its destroy is refused forever, so re-examining it
+      # every mint buys nothing and costs an existence probe against the
+      # partitioned traffic table each time — that is what grew this endpoint
+      # to 30s on the load-test tenant and timed out the download runner.
+      %{"identities" => [%{"username" => used_username}]} =
+        mint(conn, tenant, raw_key) |> json_response(200)
+
+      [used] =
         ProxyUser
         |> Ash.Query.filter(username == ^used_username)
         |> Ash.read!(authorize?: false, tenant: tenant.id)
 
-      assert reloaded.active == false
+      record_exchange!(tenant, used)
+
+      # Deactivates `used` (destroy refused: it served traffic)
+      mint(conn, tenant, raw_key) |> json_response(200)
+      [deactivated] = reload_by_username(tenant, used_username)
+      assert deactivated.active == false
+
+      # A third mint must not touch it again — same row, still there, still
+      # revoked, and NOT resurrected by the rotation.
+      mint(conn, tenant, raw_key) |> json_response(200)
+
+      [untouched] = reload_by_username(tenant, used_username)
+      assert untouched.id == deactivated.id
+      assert untouched.active == false
+      assert untouched.updated_at == deactivated.updated_at
     end
 
     test "count is bounded", %{conn: conn, tenant: tenant, raw_key: raw_key} do

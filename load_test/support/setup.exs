@@ -183,12 +183,21 @@ defmodule LoadTest.Setup do
   @doc """
   Options for the Mint `:proxy` tuple's 4th element.
 
-  Mint merges these OVER the connection opts and hands them to the transport
-  that dials the proxy (`Mint.HTTP.connect/4`), so the bind address and the
-  TLS material have to travel together in one `:transport_opts` list — a
-  second `:transport_opts` elsewhere would be replaced wholesale, not merged.
+  These are handed to the transport that dials the proxy
+  (`Mint.HTTP.connect/4`), so the bind address and the TLS material have to
+  travel together in one `:transport_opts` list — a second `:transport_opts`
+  elsewhere would be replaced wholesale, not merged.
+
+  `mode: :passive` belongs HERE, not only on the connection: for a plaintext
+  (`:http`) target through a proxy, `Mint.UnsafeProxy.connect/2` dials the
+  proxy with THESE opts alone and the connection's own opts never reach it.
+  mint 1.9.3 merged the two and the caller's `mode:` carried; 1.10.0 does not,
+  so the connection came back in `:active` mode and every `recv/3` raised
+  "can't use recv/3 ... when the mode is :active" — which killed the whole
+  http_passthrough tier at warmup. Setting it in both places is correct under
+  either version.
   """
-  def proxy_conn_opts, do: [transport_opts: proxy_transport_opts()]
+  def proxy_conn_opts, do: [mode: :passive, transport_opts: proxy_transport_opts()]
 
   @doc """
   Transport options for the client→proxy leg: the source bind plus, under TLS

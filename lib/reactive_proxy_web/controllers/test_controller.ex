@@ -534,8 +534,19 @@ defmodule ReactiveProxyWeb.TestController do
   defp destroy_previous_minted(tenant_id, actor) do
     require Ash.Query
 
+    # Only ACTIVE identities are worth rotating. An inactive minted user is one
+    # this endpoint already revoked: `remove_or_deactivate_minted/3`
+    # deactivates exactly when the destroy was refused for having served
+    # traffic, and that refusal is permanent — re-running it every mint pays
+    # another existence probe against the traffic table (see
+    # `ProxyUser.proxy_user_used?/3`) to be told the same thing, which is how a
+    # handful of old identities grew into a 30s request.
+    #
+    # Basic auth requires `active == true`, so a skipped row cannot be used to
+    # authenticate; it stays only as the audit trail the destroy guard exists
+    # to protect.
     case ReactiveProxy.Accounts.ProxyUser
-         |> Ash.Query.filter(contains(display_name, @minted_identity_prefix))
+         |> Ash.Query.filter(contains(display_name, @minted_identity_prefix) and active == true)
          |> Ash.read(actor: actor, tenant: tenant_id) do
       {:ok, previous} ->
         previous

@@ -583,15 +583,29 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
   end
 
   # Existence check behind the destroy guard — see the comment there for why
-  # this is not a count. `created_at` is the exchange partition key, so the
-  # lower bound is what keeps the scan off partitions written before this
-  # user existed.
+  # this is not a count.
+  #
+  # `created_at` is NOT what the traffic table is partitioned on, so bounding
+  # on it alone prunes NOTHING: `http_exchanges` is LIST (tenant_id) and
+  # sub-partitioned RANGE (id) over UUIDv7 ids. The `id` bound below is what
+  # keeps the scan off partitions written before this user existed. Without it
+  # each call reads every partition the tenant owns — measured at ~6s on the
+  # load-test tenant, and identity rotation runs one call per previously
+  # minted user, which is what pushed that endpoint past the download
+  # runner's 15s timeout.
+  #
+  # Both bounds are kept: `id` is the one that prunes, `created_at` is the one
+  # that states the actual rule (no exchange predates the user that
+  # authenticated it), with a minute of slack for clock skew.
   defp proxy_user_used?(proxy_user_id, tenant_id, inserted_at) do
     since = DateTime.add(inserted_at || DateTime.from_unix!(0), -60, :second)
+    since_id = UUIDv7.from_datetime(since)
 
     ReactiveProxy.Proxy.HttpExchange
     |> Ash.Query.new()
-    |> Ash.Query.filter(proxy_user_id == ^proxy_user_id and created_at >= ^since)
+    |> Ash.Query.filter(
+      proxy_user_id == ^proxy_user_id and id >= ^since_id and created_at >= ^since
+    )
     |> Ash.Query.select([:id])
     |> Ash.Query.limit(1)
     |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
