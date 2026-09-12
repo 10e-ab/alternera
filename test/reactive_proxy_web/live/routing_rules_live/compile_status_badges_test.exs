@@ -1,0 +1,117 @@
+defmodule ReactiveProxyWeb.RoutingRulesLive.CompileStatusBadgesTest do
+  @moduledoc """
+  "Rules changed" and "Last compile failed" warn that the version serving
+  traffic is stale or that the last compile did not produce one. Both used
+  to render only while the picker stood on "None (Use Interpreted)", and
+  the picker opens on the active version — so with a version active, when
+  the warning matters, neither could appear. "Rules changed" also compared
+  against the latest compile of ANY version, and a failed compile erased
+  the last-compiled time.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.RoutingRules.{RoutingRule, Storage}
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Badges Tenant #{System.unique_integer([:positive])}"})
+
+    admin_user =
+      create_user(%{
+        email: "admin_#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    {:ok, conn: log_in_user(conn, admin_user), tenant: tenant}
+  end
+
+  defp compile_version(tenant, version) do
+    :ok = Storage.store_bytecode(tenant.id, version, :"Badges.V#{version}", <<1, 2, 3>>, nil, %{})
+    {:ok, _status} = Storage.record_successful_compilation(tenant.id, version, 1_000)
+  end
+
+  defp create_rule(tenant, name) do
+    RoutingRule
+    |> Ash.Changeset.for_create(
+      :create,
+      %{tenant_id: tenant.id, name: name, host_pattern: "api.example.com"},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  test "a failed compile is flagged while the active version is selected", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    compile_version(tenant, 1)
+    {:ok, _} = Storage.set_active_version(tenant.id, 1)
+    {:ok, status} = Storage.record_failed_compilation(tenant.id, "boom")
+
+    # The failure does not erase when the last successful compile happened.
+    assert status.status == "failed"
+    assert status.compiled_at
+
+    {:ok, view, html} = live(conn, "/routing-rules")
+
+    assert has_element?(view, "#version-select option[selected]", "Version 1")
+    assert html =~ "Last compile failed"
+    assert html =~ "Last compiled:"
+  end
+
+  test "a rule saved after the active version was compiled is flagged", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    compile_version(tenant, 1)
+    {:ok, _} = Storage.set_active_version(tenant.id, 1)
+    create_rule(tenant, "after v1")
+
+    {:ok, view, html} = live(conn, "/routing-rules")
+
+    assert has_element?(view, "#version-select option[selected]", "Version 1")
+    assert html =~ "Rules changed"
+  end
+
+  test "the reference is the active version, not the latest compile", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    compile_version(tenant, 1)
+    create_rule(tenant, "between v1 and v2")
+    compile_version(tenant, 2)
+    {:ok, _} = Storage.set_active_version(tenant.id, 1)
+
+    # Version 2 is the latest compile and includes the rule; version 1 serves
+    # traffic and does not.
+    {:ok, _view, html} = live(conn, "/routing-rules")
+    assert html =~ "Rules changed"
+
+    {:ok, _} = Storage.set_active_version(tenant.id, 2)
+    {:ok, _view, html} = live(conn, "/routing-rules")
+    refute html =~ "Rules changed"
+  end
+
+  test "activating a version through the page re-derives the flag", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    compile_version(tenant, 1)
+    create_rule(tenant, "between v1 and v2")
+    compile_version(tenant, 2)
+    {:ok, _} = Storage.set_active_version(tenant.id, 1)
+
+    {:ok, view, _html} = live(conn, "/routing-rules")
+    assert render(view) =~ "Rules changed"
+
+    view |> form("#version-selector-form", %{"version" => "2"}) |> render_change()
+    html = view |> element("button[phx-click='set_active_version']") |> render_click()
+    refute html =~ "Rules changed"
+  end
+end

@@ -148,8 +148,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       change fn changeset, _context ->
         changeset
         |> Ash.Changeset.change_attribute(:status, "failed")
-        |> Ash.Changeset.change_attribute(:compiled_at, nil)
-        |> Ash.Changeset.change_attribute(:compilation_time_us, nil)
       end
     end
 

@@ -155,8 +155,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> then(fn s ->
         if tenant_id do
           s
-          |> maybe_load_view()
           |> load_compilation_status()
+          |> maybe_load_view()
         else
           s
         end
@@ -1584,15 +1584,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         end
 
       enabled_count = fetch_enabled_count(tenant_id, current_user)
-
-      rules_changed =
-        case socket.assigns[:compilation_status] do
-          %{compiled_at: compiled_at} when not is_nil(compiled_at) ->
-            any_rules_changed_since?(tenant_id, compiled_at, current_user)
-
-          _ ->
-            false
-        end
+      rules_changed = rules_changed_since_compilation?(socket)
 
       socket
       |> assign(:labels_view_rules, rules)
@@ -2504,15 +2496,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     enabled_count = fetch_enabled_count(tenant_id, current_user)
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
-    # Check if any rules changed since last compilation (if we have a compilation status)
-    rules_changed =
-      case socket.assigns[:compilation_status] do
-        %{compiled_at: compiled_at} when not is_nil(compiled_at) ->
-          any_rules_changed_since?(tenant_id, compiled_at, current_user)
-
-        _ ->
-          false
-      end
+    rules_changed = rules_changed_since_compilation?(socket)
 
     socket = prune_expanded_ids(socket, paginated_rules)
 
@@ -2642,6 +2626,34 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     case Ash.count(query, actor: current_user) do
       {:ok, count} -> count
       _ -> 0
+    end
+  end
+
+  # "Rules changed" means the version SERVING traffic is stale. With a version
+  # active that is the time its module was stored; `compiled_at` on the
+  # status is the latest compile of any version, so compiling v5 while v4
+  # stays active must not clear the badge. Without an active version the
+  # latest compile is the only reference there is.
+  defp rules_changed_since_compilation?(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case rules_changed_reference(socket) do
+      nil -> false
+      reference -> any_rules_changed_since?(tenant_id, reference, current_user)
+    end
+  end
+
+  defp rules_changed_reference(socket) do
+    status = socket.assigns[:compilation_status]
+    active_version = socket.assigns[:active_version]
+
+    with %{} <- status,
+         version when is_integer(version) <- active_version,
+         {:ok, stored_at} <- Storage.version_compiled_at(socket.assigns.tenant_id, version) do
+      stored_at
+    else
+      _ -> status && status.compiled_at
     end
   end
 
@@ -2784,7 +2796,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     List.insert_at(remaining, to_index, moved_rule)
   end
 
+  # The "Rules changed" reference follows the active version, so every
+  # status reload (compile, activate, delete) re-derives the flag.
   defp load_compilation_status(socket) do
+    socket = do_load_compilation_status(socket)
+    assign(socket, :rules_changed_since_compilation, rules_changed_since_compilation?(socket))
+  end
+
+  defp do_load_compilation_status(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
@@ -3100,19 +3119,33 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
             </span>
           <% end %>
-        <% @compilation_status && @compilation_status.status == "failed" -> %>
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
-            <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
-              <circle cx="4" cy="4" r="3" />
-            </svg>
-            Last compile failed
-          </span>
         <% true -> %>
-          <%= if @rules_changed do %>
-            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
-              <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
-            </span>
-          <% end %>
+      <% end %>
+      <%!-- The two warnings are independent of which version is selected:
+            the picker opens on the active version, which is exactly when a
+            stale or failed compile matters. --%>
+      <%= if !@compiling && @compilation_status && @compilation_status.status == "failed" do %>
+        <span
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+          title={@compilation_status.error_message}
+        >
+          <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
+            <circle cx="4" cy="4" r="3" />
+          </svg>
+          Last compile failed
+        </span>
+      <% end %>
+      <%= if !@compiling && @rules_changed do %>
+        <span
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+          title={
+            if @active_version,
+              do: "A rule was saved after Version #{@active_version} was compiled",
+              else: "A rule was saved after the last compile"
+          }
+        >
+          <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
+        </span>
       <% end %>
     </div>
     """
