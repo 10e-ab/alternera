@@ -111,6 +111,113 @@ defmodule ReactiveProxyWeb.Components.Badge do
 
   def badge(assigns) do
     ~H"""
+    <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Badge layout — the invariant part of every <.badge>.
+     *
+     * These rules used to be Tailwind utilities built at runtime by
+     * Badge.default_classes/1, which meant the whole string travelled the wire on
+     * every badge of every row the monitor's stream inserted. The arbitrary-variant
+     * selectors made that far worse than their length suggests: `[&>.indicator]:`
+     * HTML-escapes to `[&amp;&gt;.indicator]:`, so each one costs three times its
+     * own characters. Seven badges per row, twice per exchange, added up to about a
+     * kilobyte of identical bytes per arriving row.
+     *
+     * In @layer components so that Tailwind utilities — including a caller's
+     * `class` override — still win over them.
+     */
+    @layer components {
+      .rp-badge {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        gap: 0.375rem; /* gap-1.5 */
+      }
+      .rp-badge:has(.indicator) {
+        position: relative;
+      }
+      .rp-badge > .indicator {
+        display: inline-block;
+        flex-shrink: 0;
+        border-radius: 9999px;
+      }
+      .rp-badge-ping > .indicator {
+        animation: var(--animate-ping);
+      }
+      /* Badge sizes, likewise moved off the wire. These are exact translations of
+       * what Badge.size_class/2 used to emit as utilities; the indicator sizing in
+       * particular was another `[&>.indicator]:` arbitrary variant paying the
+       * triple escaping cost on every badge. Padding is skipped for circle badges,
+       * which get a fixed box instead — same as the old `is_nil(circle) &&` guard. */
+      .rp-badge-extra_small:not(.rp-badge-circle) {
+        padding: 1px 0.5rem;
+      }
+      .rp-badge-extra_small {
+        font-size: 12px;
+      }
+      .rp-badge-extra_small > .indicator {
+        width: 0.25rem;
+        height: 0.25rem;
+      }
+      .rp-badge-extra_small.rp-badge-circle {
+        width: 1.5rem;
+        height: 1.5rem;
+      }
+      .rp-badge-small:not(.rp-badge-circle) {
+        padding: 0.125rem 0.625rem;
+      }
+      .rp-badge-small {
+        font-size: 13px;
+      }
+      .rp-badge-small > .indicator {
+        width: 0.375rem;
+        height: 0.375rem;
+      }
+      .rp-badge-small.rp-badge-circle {
+        width: 1.75rem;
+        height: 1.75rem;
+      }
+      .rp-badge-medium:not(.rp-badge-circle) {
+        padding: 0.25rem 0.625rem;
+      }
+      .rp-badge-medium {
+        font-size: 14px;
+      }
+      .rp-badge-medium > .indicator {
+        width: 0.5rem;
+        height: 0.5rem;
+      }
+      .rp-badge-medium.rp-badge-circle {
+        width: 2rem;
+        height: 2rem;
+      }
+      .rp-badge-large:not(.rp-badge-circle) {
+        padding: 0.375rem 0.75rem;
+      }
+      .rp-badge-large {
+        font-size: 15px;
+      }
+      .rp-badge-large > .indicator {
+        width: 0.625rem;
+        height: 0.625rem;
+      }
+      .rp-badge-large.rp-badge-circle {
+        width: 2.25rem;
+        height: 2.25rem;
+      }
+      .rp-badge-extra_large:not(.rp-badge-circle) {
+        padding: 0.5rem 0.875rem;
+      }
+      .rp-badge-extra_large {
+        font-size: 16px;
+      }
+      .rp-badge-extra_large > .indicator {
+        width: 0.75rem;
+        height: 0.75rem;
+      }
+      .rp-badge-extra_large.rp-badge-circle {
+        width: 2.5rem;
+        height: 2.5rem;
+      }
+    }</style>
     <div
       id={@id}
       role="status"
@@ -849,9 +956,10 @@ defmodule ReactiveProxyWeb.Components.Badge do
   defp indicator_size("extra_large"), do: "!size-4"
   defp indicator_size(params) when is_binary(params), do: params
 
-  # Sizes live in `.rp-badge-<size>` in app.css — see default_classes/1 above for
-  # why. The named sizes are translated there verbatim; an arbitrary string is
-  # still passed through as a caller-supplied class.
+  # Sizes live in `.rp-badge-<size>` in the colocated <style> block at the top of
+  # badge/1 — see default_classes/1 above for why. The named sizes are translated
+  # there verbatim; an arbitrary string is still passed through as a
+  # caller-supplied class.
   defp size_class(size, circle)
        when size in ~w(extra_small small medium large extra_large) do
     ["rp-badge-#{size}", !is_nil(circle) && "rp-badge-circle"]
@@ -869,8 +977,9 @@ defmodule ReactiveProxyWeb.Components.Badge do
   defp dismiss_position(%{dismiss: true}), do: "right"
   defp dismiss_position(_), do: false
 
-  # The invariant layout of every badge lives in `.rp-badge` in app.css rather
-  # than in ~190 characters of Tailwind utilities rebuilt on every render. The
+  # The invariant layout of every badge lives in `.rp-badge`, in the colocated
+  # <style> block at the top of badge/1, rather than in ~190 characters of
+  # Tailwind utilities rebuilt on every render. The
   # arbitrary-variant selectors cost triple their length once HTML-escaped
   # (`[&>.indicator]:` becomes `[&amp;&gt;.indicator]:`), and a badge string is
   # a template *dynamic*, so all of it shipped again for every badge on every
