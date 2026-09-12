@@ -23,7 +23,7 @@ The **Personal Preferences** card has three settings saved together with
 |---|---|
 | **Display Timezone** | Every timestamp in the application — monitor rows, search results, connection details, executions — is shown in this timezone; column headers name its abbreviation. |
 | **Auto-pause live updates when expanding rows** | Off by default. On the monitor, expanding a row pauses the live stream and collapsing the last expanded row resumes it, so the row you are reading does not scroll away. |
-| **Pause live updates when window loses focus** | On by default. The monitor pauses while the browser tab is hidden and resumes when it returns. The browser only reports hidden tabs, so on a second monitor where the window stays visible nothing pauses. |
+| **Pause live updates when window loses focus** | On by default. A hidden browser tab always pauses the monitor; this setting also pauses it when the window loses focus while it stays visible, as on a second monitor, and resumes when focus returns. |
 
 Both pause preferences are described from the monitor's side under
 [live updates and pausing](recording.md#live-updates-and-pausing).
