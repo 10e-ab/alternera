@@ -35,7 +35,8 @@ installation has `super_admin_bypass`); anyone else is redirected with
 can still create and edit proxy users through the API and MCP tools,
 since those resources authorise both roles.
 
-**Add Member** takes an **Email Address** and a **Role**. An address
+**Add Member** takes an **Email Address** and a **Role**; the role
+defaults to **Log Viewer**, the least privileged one. An address
 that belongs to an existing user is added at once; an unknown address
 creates the account and sends an invitation email with a link to set a
 password. Each row's actions are **Edit role** (an inline select with
