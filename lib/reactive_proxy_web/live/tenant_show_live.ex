@@ -287,9 +287,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp assign_initial_data_states(socket) do
     socket
     |> assign(:members, [])
-    |> assign(:api_keys, [])
     |> assign(:stats, %{member_count: 0, proxy_user_count: 0, exchange_count: 0, mock_count: 0})
-    |> assign(:tenant_data_loading, true)
     |> assign(:pending_loads, 0)
     |> assign(:default_partition_rows, nil)
     |> assign(:interval_transition, nil)
@@ -543,7 +541,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:members, members)
       |> assign(:stats, stats)
       |> assign(:pending_loads, pending)
-      |> then(fn s -> if pending <= 0, do: assign(s, :tenant_data_loading, false), else: s end)
 
     {:noreply, socket}
   end
@@ -556,7 +553,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       socket
       |> assign(:stats, stats)
       |> assign(:pending_loads, pending)
-      |> then(fn s -> if pending <= 0, do: assign(s, :tenant_data_loading, false), else: s end)
 
     {:noreply, socket}
   end
@@ -862,7 +858,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           socket
           |> assign(:tenant, fresh_tenant)
           |> notify_success("Tenant #{action} successfully")
-          |> load_api_keys(fresh_tenant)
 
         {:noreply, socket}
 
@@ -932,40 +927,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       error ->
         Logger.error("Error in disable_tenant_cascade: #{inspect(error)}")
     end
-  end
-
-  defp load_api_keys(socket, tenant) do
-    current_user = socket.assigns.current_user
-    Logger.info("Loading API keys for tenant: #{tenant.id}")
-
-    # Select only fields needed for display (exclude token hash and sensitive data)
-    query =
-      ApiKey
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([
-        :id,
-        :tenant_id,
-        :user_id,
-        :name,
-        :disabled,
-        :expires_at,
-        :inserted_at
-      ])
-      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
-      |> Ash.Query.sort(inserted_at: :desc)
-
-    api_keys =
-      case Ash.read(query, actor: current_user, tenant: tenant.id) do
-        {:ok, results} ->
-          Logger.info("Found #{length(results)} API keys")
-          results
-
-        {:error, error} ->
-          Logger.error("Error loading API keys: #{inspect(error)}")
-          []
-      end
-
-    assign(socket, :api_keys, api_keys)
   end
 
   defp build_tenant_uri(tenant_id, params) do
