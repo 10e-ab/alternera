@@ -87,9 +87,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   @impl true
-  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+  def update(%{id: id, tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket
+      |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
 
@@ -826,19 +827,16 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp format_pool_setting(nil), do: ""
   defp format_pool_setting(value), do: to_string(value)
 
-  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
-    Enum.map_join(errors, ", ", fn error ->
-      case error do
-        %{field: field, message: message} -> "#{field}: #{message}"
-        %{message: message} -> message
-        _ -> "Unknown error"
-      end
-    end)
-  end
-
-  defp format_changeset_errors(_), do: "Unknown error"
+  # `Tenant.update/3` returns an `Ash.Error.Invalid`, never a changeset;
+  # ErrorMessage renders its inner errors with their field names.
+  defp format_changeset_errors(error), do: ReactiveProxy.ErrorMessage.human(error)
 
   defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
+
+  # A one-value-per-line textarea's example lines. Kept out of the template
+  # because the HEEx formatter rewrites a `{"a\nb"}` attribute into a plain
+  # `"a\nb"` attribute, where the `\n` is two literal characters.
+  defp lines_placeholder(lines), do: Enum.join(lines, "\n")
 
   @doc false
   # Redaction patterns only take effect when the enable flag is ticked, and a
