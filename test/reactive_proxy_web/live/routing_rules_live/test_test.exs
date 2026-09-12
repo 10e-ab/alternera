@@ -48,9 +48,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       html = render(view)
 
@@ -76,9 +74,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       # Run the test - use general button selector
       view
@@ -95,9 +91,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       html = render(view)
       assert html =~ "Test Rule: #{rule.name}"
@@ -118,9 +112,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       html = render(view)
 
@@ -156,9 +148,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog for second rule
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule2.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule2.id)
 
       html = render(view)
 
@@ -171,9 +161,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       # Run the test
       view
@@ -192,9 +180,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     test "a request matching the rule renders the matched status", %{conn: conn, rule: rule} do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       # A concrete host under the wildcard pattern and a path under /api/*.
       view
@@ -219,9 +205,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
          %{conn: conn, rule: rule} do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       # The host matches the rule's host pattern, so the engine evaluates the
       # rule (no host fast path) and its path condition rejects the request.
@@ -278,9 +262,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       # Run test
       view
@@ -361,9 +343,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     end
 
     defp run_test_dialog(view, rule) do
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       view
       |> element("button[phx-click=\"run_test\"]")
@@ -484,9 +464,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       # Run test
       view
@@ -528,9 +506,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       html = render(view)
 
@@ -574,9 +550,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Ensure the new rule appears and open its test dialog
-      view
-      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
-      |> render_click()
+      open_test_dialog(view, rule.id)
 
       html = render(view)
 
@@ -584,5 +558,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       assert html =~ "Test Rule: Brand New Rule"
       assert html =~ "new.example.com"
     end
+  end
+
+  # Test Rule sits in a row's Actions menu, so the row has to be expanded first:
+  # a collapsed row renders no details at all. Expansion is mirrored into the
+  # URL, so the patch has to be consumed before the row can be read.
+  defp open_test_dialog(view, rule_id) do
+    render_click(view, "toggle_expand", %{"id" => rule_id})
+    assert_patch(view)
+
+    view
+    |> element(~s([phx-click="test_rule"][phx-value-id="#{rule_id}"]))
+    |> render_click()
   end
 end

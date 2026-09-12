@@ -359,9 +359,13 @@
       <:col :let={test} label="Name / Description" field={:name} sortable={true}>
         <% has_pending_updates = test.update_available == true %>
         <div class="flex items-center gap-2 min-w-0">
+          <%!-- The tooltip is filled in from the element's own text on first
+                hover (the title-from-text listener in app.js). A mock's name is
+                its method and full URL, so rendering it as a `title` sent that
+                string a second time for every row the stream inserted. --%>
           <div
             class="font-medium text-gray-900 dark:text-white truncate"
-            title={test.name || "Unnamed Test"}
+            data-title-from-text
           >
             {test.name || "Unnamed Test"}
           </div>

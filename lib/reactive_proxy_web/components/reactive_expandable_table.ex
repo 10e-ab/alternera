@@ -322,15 +322,20 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                         <% end %>
                       </div>
                     </div>
-                    <%!-- Expanded details section --%>
+                    <%!-- Expanded details section. A collapsed row carries no
+                         details at all under server-side expansion: the slot is
+                         rendered by the same round trip that expands the row,
+                         which already restreams it. It used to be rendered for
+                         every row and merely hidden with display:none — on the
+                         tests table that was 69% of each row's diff, and
+                         streams turn change tracking off, so every restream
+                         paid it again for every row. Client-side expansion has
+                         no round trip, so there the content still has to be in
+                         the DOM before the click. --%>
                     <div
+                      :if={!@server_side_expansion or is_expanded}
                       class="row-details bg-white dark:bg-gray-800 px-6 py-4 border-t border-gray-200 dark:border-gray-700"
-                      style={
-                        if(@server_side_expansion,
-                          do: if(is_expanded, do: "display: block;", else: "display: none;"),
-                          else: "display: none;"
-                        )
-                      }
+                      style={!@server_side_expansion && "display: none;"}
                     >
                       <div :if={@expanded_title} class="flex items-center mb-4">
                         <h2 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
