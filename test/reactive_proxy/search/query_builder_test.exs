@@ -3,6 +3,7 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxy.Search.QueryHelper, as: QueryHelperDefault
 
   describe "validate_query/1" do
     test "validates a simple valid query" do
@@ -320,7 +321,66 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
     end
   end
 
+  describe "text_scan?/1" do
+    test "true for an enabled contains condition on a text field, at any depth" do
+      inner = %{
+        "combinator" => "or",
+        "enabled" => true,
+        "conditions" => [%{"field" => "headers", "operator" => "contains", "value" => "token"}],
+        "groups" => []
+      }
+
+      assert QueryBuilder.text_scan?(%{
+               "combinator" => "and",
+               "conditions" => [],
+               "groups" => [inner]
+             })
+
+      assert QueryBuilder.text_scan?(%{
+               "conditions" => [
+                 %{"field" => "response_body", "operator" => "not_contains", "value" => "x"}
+               ]
+             })
+    end
+
+    test "false for indexed fields, equality on a text field, and disabled conditions or groups" do
+      refute QueryBuilder.text_scan?(%{
+               "conditions" => [
+                 %{"field" => "status_code", "operator" => "gte", "value" => "500"}
+               ]
+             })
+
+      refute QueryBuilder.text_scan?(%{
+               "conditions" => [%{"field" => "url", "operator" => "eq", "value" => "http://x/"}]
+             })
+
+      refute QueryBuilder.text_scan?(%{
+               "conditions" => [
+                 %{"field" => "url", "operator" => "contains", "value" => "x", "enabled" => false}
+               ]
+             })
+
+      refute QueryBuilder.text_scan?(%{
+               "conditions" => [],
+               "groups" => [
+                 %{
+                   "enabled" => false,
+                   "conditions" => [%{"field" => "url", "operator" => "contains", "value" => "x"}]
+                 }
+               ]
+             })
+
+      refute QueryBuilder.text_scan?(QueryHelperDefault.default_query())
+    end
+  end
+
   describe "supported_fields/0" do
+    test "every field label is unique, so the dropdown never lists one twice" do
+      labels = QueryBuilder.supported_fields() |> Map.values() |> Enum.map(& &1.label)
+      assert labels == Enum.uniq(labels)
+      refute Map.has_key?(QueryBuilder.supported_fields(), "exchange_id")
+    end
+
     test "returns map of supported fields with configurations" do
       fields = QueryBuilder.supported_fields()
 

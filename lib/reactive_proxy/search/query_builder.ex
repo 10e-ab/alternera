@@ -238,9 +238,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "id", operator, value, negate),
     do: apply_uuid_field(query, :id, operator, value, negate)
 
-  defp apply_field_condition(query, "exchange_id", operator, value, negate),
-    do: apply_uuid_field(query, :id, operator, value, negate)
-
   defp apply_field_condition(query, "proxy_user_id", operator, value, negate),
     do: apply_uuid_field(query, :proxy_user_id, operator, value, negate)
 
@@ -318,7 +315,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     query
   end
 
-  # UUID field handler (id, proxy_user_id, exchange_id)
+  # UUID field handler (id, proxy_user_id)
   defp apply_uuid_field(query, field, operator, value, negate) do
     escaped_value = escape_like_pattern(value)
 
@@ -909,7 +906,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp valid_field?(field) do
     field in [
       "id",
-      "exchange_id",
       "url",
       "method",
       "status_code",
@@ -931,6 +927,38 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "rules_applied"
     ]
   end
+
+  @text_scan_fields ~w(url headers query_params request_body response_body)
+  @text_scan_operators ~w(contains not_contains)
+
+  @doc """
+  Whether an advanced query holds an enabled `contains` / `not_contains`
+  condition on a text field (URL, headers, query params, bodies). Those are
+  the ILIKE scans no index serves, and the Search page runs them as a
+  chunked scan instead of a single statement — the same trigger the simple
+  form's text boxes have. Disabled conditions and groups are ignored.
+  """
+  @spec text_scan?(map()) :: boolean()
+  def text_scan?(query_structure) when is_map(query_structure) do
+    if Map.get(query_structure, "enabled", true) do
+      conditions = Map.get(query_structure, "conditions", []) || []
+      groups = Map.get(query_structure, "groups", []) || []
+
+      Enum.any?(conditions, &text_scan_condition?/1) or Enum.any?(groups, &text_scan?/1)
+    else
+      false
+    end
+  end
+
+  def text_scan?(_), do: false
+
+  defp text_scan_condition?(condition) when is_map(condition) do
+    Map.get(condition, "enabled", true) and
+      condition["field"] in @text_scan_fields and
+      condition["operator"] in @text_scan_operators
+  end
+
+  defp text_scan_condition?(_), do: false
 
   @doc """
   Returns the list of supported fields with their configurations.
@@ -1032,11 +1060,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq],
         values: ["true", "false"],
         label: "Rules Applied"
-      },
-      "exchange_id" => %{
-        type: :string,
-        operators: [:eq, :not_eq],
-        label: "Exchange ID"
       }
     }
   end
