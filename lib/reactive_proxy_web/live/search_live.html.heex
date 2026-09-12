@@ -234,6 +234,7 @@
       :if={@view_mode == :tree}
       id="search-tree-view"
       data-palette-section="Tree View"
+      phx-hook="CollapseLabelContainer"
       data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
     >
       <div id="search-tree" phx-hook="TreeRecursiveToggle" class="space-y-1">
@@ -285,6 +286,7 @@
       id="search-table-view"
       data-palette-section="Tables"
       data-palette-table
+      phx-hook="CollapseLabelContainer"
       data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
     >
       <.http_exchange_table

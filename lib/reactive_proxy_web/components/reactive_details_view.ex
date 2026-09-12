@@ -188,18 +188,27 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     |> toggle_collapse_naming(label, nil)
   end
 
-  # Server mode: emit the event (the collapsed set lives in the LiveView), and
-  # flip the naming on EVERY toggle for the group — one group's buttons repeat
-  # across expanded rows and all of them change state together. Buttons that
-  # mount later are named by the CollapseLabel hook instead.
+  # Ungrouped server mode: emit the event and flip the naming on the clicked
+  # button. These sections (the filter panel, the Observatory trends pane) keep
+  # their collapsed state in an assign of their own rather than in the
+  # [data-collapsed-groups] ancestor, so the hook cannot derive a label for them
+  # and this client-side flip is the only thing that names them.
   defp section_toggle_js(event, _content_id, _chevron_id, nil = _group, label) do
     JS.push(event) |> toggle_collapse_naming(label, nil)
   end
 
-  defp section_toggle_js(event, _content_id, _chevron_id, group, label) do
-    JS.push(event, value: %{group: group})
-    |> toggle_collapse_naming(label, "[data-details-group-toggle='#{group}']")
-  end
+  # Grouped server mode: a plain event name, not a JS command. `phx-value-group`
+  # already carries the group, so the serialised command added nothing the
+  # button did not already say — and it was expensive, because a serialised
+  # command is an attribute value: every `"` in its JSON becomes `&quot;`. The
+  # two naming toggles pushed each of these past 500 bytes, and an expanded
+  # exchange renders seven of them, every time it is expanded.
+  #
+  # The naming now comes from the CollapseLabel hook alone, which derives it
+  # from the authoritative [data-collapsed-groups] ancestor. That costs a round
+  # trip the client-side flip did not, but it puts the label in step with the
+  # content and chevron, which were always waiting for that round trip anyway.
+  defp section_toggle_js(event, _content_id, _chevron_id, _group, _label), do: event
 
   # aria-label feeds the command palette, title feeds the tooltip; both read
   # "Collapse X" while expanded and "Expand X" while collapsed.
