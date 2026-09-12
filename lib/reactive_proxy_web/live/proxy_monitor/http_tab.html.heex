@@ -685,7 +685,8 @@
   <%!-- HTTP Exchange Table --%>
   <div data-palette-section="HTTP Exchanges">
     <%!-- data-collapsed-groups drives group visibility in expanded rows via CSS
-          (see app.css). It must sit OUTSIDE the stream: stream rows don't
+          (see HttpExchangeComponents.http_exchange_details/1). It must sit
+          OUTSIDE the stream: stream rows don't
           re-render on assign changes, this wrapper does. --%>
     <div data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}>
       <.http_exchange_table

@@ -31,8 +31,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # Collapsible field groups in expanded exchange details, as rendered by the
   # details_subsection calls in http_exchange_details/1. Single source of truth
   # for the `details_collapsed` URL param and the toggle-event guards in
-  # ProxyMonitorLive/SearchLive. The CSS in app.css enumerates the same names
-  # (selectors can't be generated) and must be kept in sync by hand.
+  # ProxyMonitorLive/SearchLive. The colocated <style> block in
+  # http_exchange_details/1 below enumerates the same names (macro components
+  # forbid interpolation, so the selectors can't be generated from this list)
+  # and must be kept in sync by hand.
   @details_groups ~w(request response client transport req_content timing resp_content)
 
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
@@ -549,7 +551,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :group_toggle_event, :string,
     default: nil,
     doc:
-      "Server event for group toggles; nil falls back to client-side JS toggling. Server mode requires a [data-collapsed-groups] ancestor outside the stream (see app.css)."
+      "Server event for group toggles; nil falls back to client-side JS toggling. Server mode requires a [data-collapsed-groups] ancestor outside the stream (see the colocated <style> block in http_exchange_details/1)."
 
   attr :group_toggle_target, :any, default: nil
 
@@ -571,6 +573,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:full_exchange, normalized.full_exchange)
 
     ~H"""
+    <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Deliberately NOT in @layer components: these rules must beat the
+     * utilities on the elements they hide, and the group names below must
+     * stay in step with @details_groups at the top of this module. Macro
+     * components forbid interpolation, so the selectors cannot be generated
+     * from that list — keeping both in one file is what makes the hand-sync
+     * visible. */
+    /* Collapsible detail groups in expanded exchange rows (details_collapsed URL
+       param). Visibility is driven by data-collapsed-groups on an ancestor that
+       sits OUTSIDE the LiveView stream — stream rows don't re-render on assign
+       changes, so classes baked into the row would go stale. The ~= selector
+       matches a word in the space-separated group list. */
+    [data-collapsed-groups~="request"] [data-details-group-content="request"],
+    [data-collapsed-groups~="response"] [data-details-group-content="response"],
+    [data-collapsed-groups~="client"] [data-details-group-content="client"],
+    [data-collapsed-groups~="transport"] [data-details-group-content="transport"],
+    [data-collapsed-groups~="req_content"] [data-details-group-content="req_content"],
+    [data-collapsed-groups~="timing"] [data-details-group-content="timing"],
+    [data-collapsed-groups~="resp_content"] [data-details-group-content="resp_content"] {
+      display: none;
+    }
+
+    [data-collapsed-groups~="request"] [data-details-group-chevron="request"],
+    [data-collapsed-groups~="response"] [data-details-group-chevron="response"],
+    [data-collapsed-groups~="client"] [data-details-group-chevron="client"],
+    [data-collapsed-groups~="transport"] [data-details-group-chevron="transport"],
+    [data-collapsed-groups~="req_content"] [data-details-group-chevron="req_content"],
+    [data-collapsed-groups~="timing"] [data-details-group-chevron="timing"],
+    [data-collapsed-groups~="resp_content"] [data-details-group-chevron="resp_content"] {
+      transform: rotate(-90deg);
+    }</style>
     <.details_loading :if={!@has_full_details} />
     <%= if @has_full_details do %>
       <.details_grid>

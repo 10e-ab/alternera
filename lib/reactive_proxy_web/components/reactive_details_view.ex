@@ -113,7 +113,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :toggle_event, :string,
     default: nil,
     doc:
-      "Server event sent on title click (with phx-value-group). When nil, toggling is client-side (JS.toggle). In server mode the content to hide must carry data-details-group-content=<group> and be hidden via a [data-collapsed-groups] ancestor OUTSIDE any LiveView stream (stream rows don't re-render on assign changes) — see app.css."
+      "Server event sent on title click (with phx-value-group). When nil, toggling is client-side (JS.toggle). In server mode the content to hide must carry data-details-group-content=<group> and be hidden via a [data-collapsed-groups] ancestor OUTSIDE any LiveView stream (stream rows don't re-render on assign changes) — see the colocated <style> block in HttpExchangeComponents.http_exchange_details/1."
 
   attr :toggle_target, :any, default: nil
   attr :group, :string, default: nil, doc: "Group key sent as phx-value-group."
@@ -231,7 +231,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   With `toggle_event` set, the toggle is server-driven (the event receives
   `phx-value-group`) and visibility is controlled by a `[data-collapsed-groups]`
   ancestor that must live OUTSIDE any LiveView stream (stream rows don't
-  re-render on assign changes) — see app.css. Without it, toggling is
+  re-render on assign changes) — see the colocated <style> block in
+  HttpExchangeComponents.http_exchange_details/1. Without it, toggling is
   client-side (JS.toggle) and resets when the row is re-rendered from scratch.
   """
   attr :title, :string, required: true

@@ -278,7 +278,8 @@
     </div>
 
     <%!-- Table component. data-collapsed-groups drives group visibility in
-          expanded rows via CSS (see app.css); it must sit outside the stream. --%>
+          expanded rows via CSS (see HttpExchangeComponents.http_exchange_details/1);
+          it must sit outside the stream. --%>
     <div
       :if={@view_mode == :table}
       id="search-table-view"
