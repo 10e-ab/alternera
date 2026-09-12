@@ -467,6 +467,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            unique: [period: 60]
          )
          |> Oban.insert() do
+      {:ok, %Oban.Job{conflict?: true}} ->
+        Logger.info("Cleanup job for tenant #{tenant.id} already queued within the last minute")
+        notify_parent({:info, "A cleanup job was already queued less than a minute ago"})
+        {:noreply, socket}
+
       {:ok, job} ->
         Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
         notify_parent({:success, "Cleanup job has been queued and will run shortly"})
