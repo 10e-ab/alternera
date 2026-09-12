@@ -441,7 +441,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           {format_datetime(host.last_seen, @timezone)}
         </:col>
         <:col :let={host} label="Host" field={:name} sortable={true}>
-          <div class="font-medium truncate" title={host.host}>
+          <div class="font-medium truncate" data-title-from-text>
             {host.host}
           </div>
         </:col>

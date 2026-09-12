@@ -263,19 +263,15 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   <% row_unique_id = to_string(@row_id.(row)) %>
                   <% is_expanded =
                     @server_side_expansion && row_expanded?(@expanded_ids, row_unique_id) %>
+                  <%!-- The transition, the border and both colour states live
+                       in .rp-row in app.css. As Tailwind utilities they were
+                       112 bytes of identical text on every row of every
+                       diff. --%>
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
                     data-expanded={is_expanded && "true"}
-                    class={[
-                      "group transition-all duration-150 border-l-2",
-                      is_expanded && "row-expanded",
-                      if(is_expanded,
-                        do: "bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600",
-                        else:
-                          "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
-                      )
-                    ]}
+                    class={["rp-row group", is_expanded && "row-expanded"]}
                   >
                     <%!-- Main row content (click to expand/collapse). Only
                          row-expanded is toggled client-side; the CSS
@@ -302,10 +298,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                            for client-side it's driven by the .row-expanded
                            class toggled by the RowExpander hook. --%>
                       <div class="expand-chevron-slot flex-shrink-0 pl-2 -mr-2 flex items-center">
-                        <.icon
-                          name="hero-chevron-right"
-                          class="expand-chevron w-3.5 h-3.5 text-gray-400 transition-transform duration-150"
-                        />
+                        <%!-- Written out rather than <.icon>, which builds
+                             class={[@name, @class]} at runtime. That makes it a
+                             dynamic, and with change tracking off inside a
+                             stream this identical string was re-sent for every
+                             row of every table in the app. As a literal it is a
+                             template static, shared across the whole diff. --%>
+                        <span class="hero-chevron-right expand-chevron w-3.5 h-3.5 text-gray-400 transition-transform duration-150" />
                       </div>
                       <div
                         :for={col <- @col}

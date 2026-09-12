@@ -220,6 +220,54 @@
     height: 2.5rem;
   }
 
+  /* Expandable-table rows. The hover and border utilities are identical on
+   * every row, and at 112 bytes they were 6% of the ~1950-byte diff an
+   * inserted row costs — paid twice per exchange on the monitor, with change
+   * tracking off inside a stream. Exact translations of what the class list
+   * emitted, `@media (hover: hover)` included: that guard is what keeps hover
+   * from sticking after a tap on a touch screen.
+   *
+   * The expanded colours key off .row-expanded, which the ServerRowExpander
+   * hook already toggles for the chevron, so the background now changes on
+   * click rather than on the round trip — the same instant the chevron turns.
+   * A collapsed row's hover is excluded from an expanded one, as the class
+   * list's either/or did. */
+  .rp-row {
+    transition-property: all;
+    transition-timing-function: var(--default-transition-timing-function);
+    transition-duration: 150ms;
+    border-left-width: 2px;
+    border-color: transparent;
+  }
+
+  @media (hover: hover) {
+    .rp-row:not(.row-expanded):hover {
+      background-color: var(--color-gray-50);
+      border-color: var(--color-gray-300);
+    }
+
+    [data-theme="dark"] .rp-row:not(.row-expanded):hover {
+      background-color: color-mix(in srgb, oklch(37.3% 0.034 259.733) 50%, transparent);
+      border-color: var(--color-gray-600);
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      [data-theme="dark"] .rp-row:not(.row-expanded):hover {
+        background-color: color-mix(in oklab, var(--color-gray-700) 50%, transparent);
+      }
+    }
+  }
+
+  .rp-row.row-expanded {
+    background-color: var(--color-gray-50);
+    border-color: var(--color-gray-300);
+  }
+
+  [data-theme="dark"] .rp-row.row-expanded {
+    background-color: var(--color-gray-700);
+    border-color: var(--color-gray-600);
+  }
+
   /* Table badges: the method, status, direction and protocol cells, each
    * carrying one short word. They are the hottest markup in the app — a
    * monitor row is streamed twice per exchange and streams turn change

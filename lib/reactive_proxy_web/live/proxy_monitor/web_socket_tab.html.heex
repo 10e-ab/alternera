@@ -333,7 +333,7 @@
         </div>
       </:col>
       <:col :let={session} label="Upstream Host" class="hidden lg:block w-48">
-        <div class="truncate" title={"#{session.upstream_host}:#{session.upstream_port}"}>
+        <div class="truncate" data-title-from-text>
           {session.upstream_host}:{session.upstream_port}
         </div>
       </:col>
