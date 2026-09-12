@@ -44,6 +44,23 @@ defmodule ReactiveProxyWeb.Layouts do
     default: nil,
     doc: "the current request URI for preserving query params in navigation"
 
+  attr :active_section, :atom,
+    default: nil,
+    doc: """
+    Which nav item to highlight — :monitor, :search, :tests, :rules,
+    :observatory, :settings or :admin; nil highlights none.
+
+    A literal from the caller on purpose. This used to be derived from
+    `current_uri` inside this function, and a value computed in a function
+    component's body is marked changed on EVERY invocation: the assigns map is
+    rebuilt from the call-site attrs, so `assign/3` never finds the key and
+    always force-assigns. That made `active` look changed on every URL patch,
+    and since `<.link>` takes class/title/data-shortcut through `attr :rest,
+    :global` — one fused attribute spread that cannot be diffed apart — every
+    nav item re-sent its full Tailwind class string. About half of each patch
+    diff was bytes that had not changed.
+    """
+
   attr :navbar_memory, :string,
     default: nil,
     doc: "optional memory usage to display in navbar (e.g. '2.7 MB')"
@@ -72,8 +89,6 @@ defmodule ReactiveProxyWeb.Layouts do
     assigns =
       if assigns[:current_uri] do
         uri = URI.parse(assigns.current_uri)
-        current_path = uri.path || "/"
-
         # Apply the same query params to all pages - each LiveView will maintain
         # its own current_uri with the params it wants to preserve
         # Strip page-specific params so they don't leak to other nav links
@@ -107,7 +122,6 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign(:admin_query, general_query)
         |> assign(:tenant_query, general_query)
         |> assign(:observatory_query, observatory_query)
-        |> assign(:current_path, current_path)
       else
         assigns
         |> assign_new(:monitor_query, fn -> "" end)
@@ -118,7 +132,6 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign_new(:admin_query, fn -> "" end)
         |> assign_new(:tenant_query, fn -> "" end)
         |> assign_new(:observatory_query, fn -> "" end)
-        |> assign_new(:current_path, fn -> "/" end)
       end
 
     ~H"""
@@ -199,7 +212,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
         <.nav_link
           navigate={"/monitor" <> @monitor_query}
-          active={String.starts_with?(@current_path, "/monitor")}
+          active={@active_section == :monitor}
           icon="hero-eye"
           label="Live"
           label_class="hidden sm:inline"
@@ -207,7 +220,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <.nav_link
           navigate={"/search" <> @search_query}
-          active={String.starts_with?(@current_path, "/search")}
+          active={@active_section == :search}
           icon="hero-magnifying-glass"
           label="Search"
           label_class="hidden sm:inline"
@@ -215,7 +228,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <.nav_link
           navigate={"/tests" <> @tests_query}
-          active={String.starts_with?(@current_path, "/tests")}
+          active={@active_section == :tests}
           icon="hero-beaker"
           label="Tests"
           label_class="hidden md:inline"
@@ -223,7 +236,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <.nav_link
           navigate={"/routing-rules" <> @rules_query}
-          active={String.starts_with?(@current_path, "/routing-rules")}
+          active={@active_section == :rules}
           icon="hero-share"
           label="Rules"
           label_class="hidden md:inline"
@@ -232,7 +245,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <%= if ReactiveProxy.Features.observatory_enabled?() do %>
           <.nav_link
             navigate={"/observatory" <> @observatory_query}
-            active={String.starts_with?(@current_path, "/observatory")}
+            active={@active_section == :observatory}
             icon="hero-chart-bar-square"
             label="Observatory"
             label_class="hidden md:inline"
@@ -241,7 +254,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <% end %>
         <.nav_link
           navigate={"/settings" <> @settings_query}
-          active={String.starts_with?(@current_path, "/settings")}
+          active={@active_section == :settings}
           icon="hero-cog-6-tooth"
           label="Settings"
           label_class="hidden lg:inline"
@@ -252,10 +265,7 @@ defmodule ReactiveProxyWeb.Layouts do
             <% @current_user.is_super_admin && ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>
               <.nav_link
                 navigate={AdminReturn.target(@admin_query)}
-                active={
-                  String.starts_with?(@current_path, "/admin") ||
-                    String.starts_with?(@current_path, "/tenants")
-                }
+                active={@active_section == :admin}
                 icon="hero-shield-check"
                 label="Admin"
                 label_class="hidden lg:inline"
@@ -264,10 +274,7 @@ defmodule ReactiveProxyWeb.Layouts do
             <% @current_user.current_tenant_id -> %>
               <.nav_link
                 navigate={"/tenants/#{@current_user.current_tenant_id}" <> @tenant_query}
-                active={
-                  String.starts_with?(@current_path, "/admin") ||
-                    String.starts_with?(@current_path, "/tenants")
-                }
+                active={@active_section == :admin}
                 icon="hero-shield-check"
                 label="Admin"
                 label_class="hidden lg:inline"
@@ -582,8 +589,14 @@ defmodule ReactiveProxyWeb.Layouts do
                       navigated away from. data-tenant-switch rebuilds the
                       target from the live URL at click time (live_link_urls.js);
                       the rendered href stays as the no-JS fallback. --%>
-                <.link
-                  navigate={@tenant_switch_paths[membership.tenant_id]}
+                <%!-- Anchor written out rather than `<.link navigate=>`: that
+                      routes class and data-tenant-switch through the single
+                      `{@rest}` spread, which cannot be diffed apart from the
+                      href, so both were re-sent on every URL patch. --%>
+                <a
+                  href={@tenant_switch_paths[membership.tenant_id]}
+                  data-phx-link="redirect"
+                  data-phx-link-state="push"
                   data-tenant-switch={membership.tenant_id}
                   class={[
                     "block px-4 py-2 text-sm",
@@ -602,7 +615,7 @@ defmodule ReactiveProxyWeb.Layouts do
                   <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Role: {format_role(membership.role)}
                   </div>
-                </.link>
+                </a>
               </div>
             <% end %>
           <% end %>
@@ -633,10 +646,19 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :label_class, :string, default: "hidden lg:inline"
   attr :shortcut, :string, default: nil
 
+  # The anchor is written out rather than routed through `<.link navigate=>` on
+  # purpose. `link/1` declares everything except href as `attr :rest, :global`
+  # and renders it as a single `{@rest}` attribute spread, which LiveView cannot
+  # diff apart: the href changes on every URL patch, so class, title and
+  # data-shortcut were re-sent with it every time — about half of each patch
+  # diff, for bytes that never change. Spelled out here, only the href moves.
+  # data-phx-link/-state are what `link/1` emits for live navigation.
   def nav_link(assigns) do
     ~H"""
-    <.link
-      navigate={@navigate}
+    <a
+      href={@navigate}
+      data-phx-link="redirect"
+      data-phx-link-state="push"
       data-shortcut={@shortcut}
       class={[
         "inline-flex items-center px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
@@ -653,7 +675,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
       </span>
       <span class={[@label_class, "ml-1"]}>{@label}</span>
-    </.link>
+    </a>
     """
   end
 
@@ -665,10 +687,13 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :icon, :string, required: true
   attr :label, :string, required: true
 
+  # Anchor spelled out for the same reason as nav_link/1 above.
   def nav_dropdown_link(assigns) do
     ~H"""
-    <.link
-      navigate={@navigate}
+    <a
+      href={@navigate}
+      data-phx-link="redirect"
+      data-phx-link-state="push"
       data-nav-menu-item
       class={[
         "w-full text-left px-4 py-2 text-sm flex items-center gap-2",
@@ -681,7 +706,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
       </span>
       {@label}
-    </.link>
+    </a>
     """
   end
 end

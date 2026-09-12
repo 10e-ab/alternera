@@ -249,6 +249,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       current_scope={@current_scope}
       current_user={@current_user}
       current_uri={@current_uri}
+      active_section={:observatory}
     >
       <div class="max-w-7xl mx-auto px-4 py-6">
         <.link navigate={@back_path} class="text-sm text-blue-500 hover:underline mb-4 inline-block">

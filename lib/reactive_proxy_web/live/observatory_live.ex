@@ -2105,6 +2105,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       current_scope={@current_scope}
       current_user={@current_user}
       current_uri={@current_uri}
+      active_section={:observatory}
     >
       <div>
         <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Test Observatory</h1>
