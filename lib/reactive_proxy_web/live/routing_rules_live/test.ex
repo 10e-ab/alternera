@@ -163,12 +163,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     require Logger
     Logger.info("Test request: #{inspect(request)}")
 
-    # Apply rules through the engine
+    # Apply rules through the engine. It evaluates every enabled rule of the
+    # tenant, so `rules` can hold other rules' ids; only the rule under test
+    # counts. `transformed != request` is not a match signal: the evaluator
+    # merges its tracking keys (`rule_evaluation_mode`, `rule_overrides`,
+    # ...) into the request whether or not any rule matched.
     {:ok, transformed, rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
-    matched = request != transformed
-    Logger.info("Rule match result: matched=#{matched}, rules_applied=#{length(rules)}")
-    Logger.info("Request equals transformed: #{request == transformed}")
+    matched = rule_applied?(rules, rule.id)
+
+    Logger.info(
+      "Rule match result: rule=#{rule.id} matched=#{matched}, " <>
+        "rules_applied=#{inspect(Enum.map(rules, & &1.id))}"
+    )
+
     Logger.info("Original URL: #{request.url}")
     Logger.info("Transformed URL: #{transformed.url}")
     Logger.info("Original headers: #{inspect(request.headers)}")
@@ -189,6 +197,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         success: false,
         error: inspect(error)
       }
+  end
+
+  # Applied rules carry `:id` on both evaluation paths (the struct's id when
+  # interpreted, `rule_id` normalised to `:id` when compiled).
+  defp rule_applied?(applied_rules, rule_id) do
+    Enum.any?(applied_rules, &(&1.id == rule_id))
   end
 
   defp parse_headers(headers_text) do
@@ -277,7 +291,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     {stored, _invalid} = Overrides.parse(Map.get(rule, :metadata))
 
     if stored != %{} and not Overrides.licensed?() do
-      names = stored |> Map.keys() |> Enum.map_join(", ", &Atom.to_string/1)
+      # In the editor's key order. The map's own key order is not stable:
+      # since OTP 26 a small atom-keyed map orders its keys by atom creation
+      # order, which differs from one VM run to the next.
+      key_order = Overrides.keys()
+
+      names =
+        stored
+        |> Map.keys()
+        |> Enum.map(&Atom.to_string/1)
+        |> Enum.sort_by(&Enum.find_index(key_order, fn key -> key == &1 end))
+        |> Enum.join(", ")
 
       [
         "Configuration overrides (#{names}) not applied: the " <>

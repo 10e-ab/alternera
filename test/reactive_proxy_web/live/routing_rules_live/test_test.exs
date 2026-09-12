@@ -189,6 +189,63 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
                html =~ "did not match" or html =~ "transformations"
     end
 
+    test "a request matching the rule renders the matched status", %{conn: conn, rule: rule} do
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+      view
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
+      |> render_click()
+
+      # A concrete host under the wildcard pattern and a path under /api/*.
+      view
+      |> element("#rule-test-form")
+      |> render_change(%{
+        "test_host" => "api.example.com",
+        "test_path" => "/api/users",
+        "test_headers" => "Host: api.example.com"
+      })
+
+      view
+      |> element("button[phx-click=\"run_test\"]")
+      |> render_click()
+
+      html = render(view)
+
+      assert html =~ "Rule matched and applied"
+      refute html =~ "Rule did not match"
+    end
+
+    test "a request matching none of the rule's conditions renders the did-not-match status",
+         %{conn: conn, rule: rule} do
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+      view
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
+      |> render_click()
+
+      # The host matches the rule's host pattern, so the engine evaluates the
+      # rule (no host fast path) and its path condition rejects the request.
+      # The evaluator still stamps tracking keys onto the request, which used
+      # to make the dialog report a match for every run.
+      view
+      |> element("#rule-test-form")
+      |> render_change(%{
+        "test_host" => "api.example.com",
+        "test_path" => "/other",
+        "test_headers" => "Host: api.example.com"
+      })
+
+      view
+      |> element("button[phx-click=\"run_test\"]")
+      |> render_click()
+
+      html = render(view)
+
+      assert html =~ "Rule did not match"
+      refute html =~ "Rule matched and applied"
+      refute html =~ "No transformations applied"
+    end
+
     test "handles errors gracefully", %{conn: conn} do
       # Create a rule with minimal config
       tenant = create_tenant()
