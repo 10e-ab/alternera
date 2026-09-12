@@ -431,17 +431,29 @@ defmodule ReactiveProxy.BodyStorage do
   """
   @spec get_tenant_storage_stats(String.t()) :: {:ok, map()} | {:error, term()}
   def get_tenant_storage_stats(tenant_id) when is_binary(tenant_id) do
-    # Use new path structure: /tenants/<tenant_id>/
-    tenant_path = Path.join([storage_dir(), "tenants", tenant_id])
+    # Every root cleanup_tenant_files/1 removes: the date tree under
+    # tenants/<id> plus the older per-period http/ and websocket/ trees.
+    stats =
+      tenant_id
+      |> tenant_storage_roots()
+      |> Enum.filter(&File.exists?/1)
+      |> Enum.map(&collect_directory_stats/1)
+      |> Enum.reduce(%{file_count: 0, total_size_bytes: 0}, fn stats, acc ->
+        %{
+          file_count: acc.file_count + stats.file_count,
+          total_size_bytes: acc.total_size_bytes + stats.total_size_bytes
+        }
+      end)
 
-    case File.exists?(tenant_path) do
-      false ->
-        {:ok, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0}}
+    {:ok, Map.put(stats, :total_size_mb, Float.round(stats.total_size_bytes / 1_048_576, 2))}
+  end
 
-      true ->
-        stats = collect_directory_stats(tenant_path)
-        {:ok, stats}
-    end
+  defp tenant_storage_roots(tenant_id) do
+    [
+      Path.join([storage_dir(), "tenants", tenant_id]),
+      Path.join([storage_dir(), tenant_id, "http"]),
+      Path.join([storage_dir(), tenant_id, "websocket"])
+    ]
   end
 
   defp collect_directory_stats(path) do
