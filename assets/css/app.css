@@ -119,6 +119,22 @@
  * sides can find; colocating would hide half the contract from the file that
  * drives it. The chevron rules further down stay for the same reason. */
 @layer components {
+  /* Dropdown menu item. The same 126-character utility string was written out
+   * 26 times across four unrelated templates; inside the monitor's expanded
+   * row it is template-static, so every copy that renders travels on every
+   * expand (streams keep no fingerprints, so the statics pool is re-sent).
+   *
+   * @apply rather than a hand translation: it emits exactly what those
+   * utilities do, including the `@media (hover: hover)` guard on the hover
+   * colours and this project's [data-theme=dark] variant.
+   *
+   * Not colocated into a component file, unlike .rp-badge and .rp-tbadge:
+   * four modules emit this class and none of them owns it, so parking it in
+   * one would silently break the other three if that component were removed. */
+  .rp-menu-item {
+    @apply w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center;
+  }
+
   /* Expandable-table rows. The hover and border utilities are identical on
    * every row, and at 112 bytes they were 6% of the ~1950-byte diff an
    * inserted row costs — paid twice per exchange on the monitor, with change

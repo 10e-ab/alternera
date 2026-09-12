@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               JS.push("record_passthrough_host", value: %{host: @host}, target: @target)
               |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             title="Add exact host to recorded list"
           >
             <.icon name="hero-check-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
@@ -58,7 +58,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               JS.push("record_passthrough_domain", value: %{host: @host}, target: @target)
               |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             title="Add entire domain to recorded list (includes all subdomains)"
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               JS.push("stop_ignoring_host", value: %{host: @host}, target: @target)
               |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             title="Remove exact host from ignored list to start recording"
           >
             <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
@@ -86,7 +86,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               JS.push("stop_ignoring_domain", value: %{host: @host}, target: @target)
               |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             title="Remove domain from ignored list (stops ignoring all subdomains)"
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />

@@ -394,7 +394,7 @@
                         data-no-expand
                         phx-click="toggle_enabled"
                         phx-value-rule_id={rule.id}
-                        class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                        class="rp-menu-item"
                       >
                         <.icon
                           name={
@@ -413,7 +413,7 @@
                         data-no-expand
                         phx-click="test_rule"
                         phx-value-id={rule.id}
-                        class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                        class="rp-menu-item"
                       >
                         <.icon
                           name="hero-beaker"
@@ -424,7 +424,7 @@
                       <.link
                         patch={editor_path(@current_uri, ~p"/routing-rules/#{rule}/edit")}
                         data-no-expand
-                        class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                        class="rp-menu-item"
                       >
                         <.icon
                           name="hero-pencil"

@@ -504,7 +504,7 @@
                   phx-click="toggle_enabled"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
-                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                  class="rp-menu-item"
                 >
                   <.icon
                     name={if test.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
@@ -522,7 +522,7 @@
                   phx-click="edit_test"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
-                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                  class="rp-menu-item"
                 >
                   <.icon
                     name="hero-pencil"
@@ -537,7 +537,7 @@
                   phx-click="show_history"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
-                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                  class="rp-menu-item"
                 >
                   <.icon name="hero-clock" class="w-4 h-4 mr-2 text-gray-500 dark:text-gray-300" />
                   <span>History</span>
@@ -549,7 +549,7 @@
                     phx-click="run_probe"
                     phx-target={@myself}
                     phx-value-test-id={test.id}
-                    class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    class="rp-menu-item"
                   >
                     <.icon
                       name="hero-play"
@@ -577,7 +577,7 @@
                     phx-click="show_add_to_scenario"
                     phx-target={@myself}
                     phx-value-test-id={test.id}
-                    class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    class="rp-menu-item"
                   >
                     <.icon
                       name="hero-plus-circle"
@@ -594,7 +594,7 @@
                     phx-click="check_staleness"
                     phx-target={@myself}
                     phx-value-test-id={test.id}
-                    class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    class="rp-menu-item"
                   >
                     <.icon
                       name="hero-arrow-path-rounded-square"

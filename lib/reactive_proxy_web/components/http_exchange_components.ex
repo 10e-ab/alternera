@@ -87,7 +87,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("replay_exchange", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
           >
             <.icon
               name="hero-arrow-path-rounded-square"
@@ -103,7 +103,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("create_mock", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
           >
             <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Create Mock</span>
@@ -116,7 +116,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("create_assertion", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
           >
             <.icon
               name="hero-clipboard-document-check"
@@ -132,7 +132,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("create_probe", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
           >
             <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
             <span>Create Probe</span>
@@ -146,7 +146,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("add_host_to_ignore", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
           >
             <.icon name="hero-eye-slash" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
@@ -159,7 +159,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("ignore_domain", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
@@ -174,7 +174,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("stop_recording_host", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this host? Future requests will be passed through without recording."
           >
             <.icon name="hero-stop" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("stop_recording_domain", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this domain? All subdomains will be passed through without recording."
           >
             <.icon name="hero-stop-circle" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("add_host_to_file_storage", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add this host to file storage domains? Large payloads will be saved to files instead of being truncated."
           >
             <.icon
@@ -222,7 +222,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               )
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add this domain to file storage domains? Large payloads for all subdomains will be saved to files instead of being truncated."
           >
             <.icon
@@ -244,7 +244,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               )
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
           >
             <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Extract cert from host</span>
@@ -256,7 +256,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("skip_ssl_verification_host", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to skip SSL verification for this host? SSL certificates will no longer be validated."
           >
             <.icon
@@ -272,7 +272,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               push_event_with_target("skip_ssl_verification_domain", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            class="rp-menu-item"
             data-confirm="Are you sure you want to skip SSL verification for the entire domain? All subdomains will skip SSL verification."
           >
             <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
