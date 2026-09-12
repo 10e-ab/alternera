@@ -1455,6 +1455,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
   end
 
+  def handle_info({:version_restored, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :info, "Version restored successfully")}
+  end
+
+  def handle_info({:version_restore_failed, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed to restore version")}
+  end
+
   # Catch-all for unexpected messages - helps diagnose wake-up issues
   def handle_info(unexpected_msg, socket) do
     Logger.error(

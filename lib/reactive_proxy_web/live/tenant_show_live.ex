@@ -624,6 +624,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, put_flash(socket, :info, "Version restored successfully")}
   end
 
+  def handle_info({:version_restore_failed, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed to restore version")}
+  end
+
   def handle_info({:ssl_verification_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
