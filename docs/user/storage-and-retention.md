@@ -15,80 +15,114 @@ and holds the retention policy.
 
 ## The storage tab
 
-The tab has four cards. **Manual Cleanup** and the retention editor are
-shown to tenant administrators; the figures are visible to anyone who
-can open the page.
+The tab opens with `?tenants_tab=storage`. The tenant page itself only
+admits tenant admins and licensed super admins, so everything on the tab
+is editable by whoever can see it. Two banners can sit above the cards:
+**Loading storage statistics...** while the catalogue query runs, and an
+amber **Rows in default partitions** when rows have landed in a
+tenant's catch-all partition — those rows are safe but retention never
+expires them, and the banner lists the affected tables with an
+estimated count.
 
 **Manual Cleanup** has **Run Cleanup Now**, which queues the tenant's
-cleanup job at once instead of waiting for the hourly schedule (at most
-once a minute), and **Refresh Stats**, which reloads the figures. The
-job it queues sweeps old notifications and prunes compiled rule versions
-past the **Compiled versions to keep** setting; it does not drop
-partitions, which is the partition cleanup worker's job below. The
-`trigger_data_cleanup` MCP tool queues the same job.
+data cleanup job at once instead of waiting for its hourly schedule; the
+queue accepts one such job per minute, and a second click inside the
+minute says so. The job
+sweeps acknowledged and resolved notifications older than 30 days and
+prunes compiled rule, mock and spy versions past the **Compiled
+versions to keep** setting, keeping the active version and any a proxy
+user is pinned to; it does not drop partitions, which is the partition
+cleanup worker's job below. The `trigger_data_cleanup` MCP tool queues
+the same job. **Refresh Stats** on this card reloads the database
+figures only, without re-analysing the tables, so a stale estimate
+stays stale.
 
 **Retention Policies** is described in the next section.
 
 **Storage Cleanup** shows **Storage Usage** for body files on disk:
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
-Bodies above the 64 KB inline threshold from a domain listed under
+Bodies above the inline threshold (64 KB unless the installation sets
+`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) from a domain listed under
 [Large Payload File Storage](tenant-settings.md#recording) are written to
 files; everything else is stored inline in the database or truncated,
-so many tenants show zero here. **Clean Up Storage** deletes every body
-file of the tenant after a confirmation. It removes files only — the
-exchange rows stay, with their body pointers dangling — and it cannot
-be undone.
+so many tenants show zero here. **Clean Up Storage** opens **Confirm Storage Cleanup**, and **Delete All Files**
+deletes every body file of the tenant. It removes files only — the
+exchange rows stay, with their body pointers dangling — and it cannot be
+undone. This card's own **Refresh Stats** re-reads the file figures.
 
-**Database Storage** lists the partitioned tables with **Rows (est.)**,
-**Disk Size** and **Retention**, and a badge
-naming the partition interval. The counts are PostgreSQL catalogue
-estimates, not `COUNT(*)`, which is why they carry a `~`; after a drop
-or truncate the tenant's tables are analysed so the estimate catches
-up. Clicking a table expands its partitions, each with its own
-estimate, size and an action: a partition before the current period can
-be dropped, the current one can be truncated (rows deleted, partition
-kept), and the `default` catch-all can be neither. Both actions delete
-the matching body files as well. An amber **Rows in default
-partitions** banner appears when rows have landed in a catch-all
-partition, because such rows are never expired by retention.
+**Database Storage** appears once the figures have loaded. Its header
+carries a **Weekly partitions** (or Daily / Monthly) pill and the note
+"Estimated counts from PostgreSQL catalog"; three tiles give **Total
+Rows (est.)**, **Database Size** and **Tables with Data**, and a
+**Total** row closes the table. The table lists the ten partitioned
+tables with **Rows (est.)**, **Disk Size** and **Retention**. The
+counts are catalogue estimates, not `COUNT(*)`, which is why
+they carry a `~`; after a drop or truncate from this tab the tenant's
+tables are analysed so the estimate catches up. Retention shows the
+period that applies, or `—` for a table kept forever; on a free
+installation that is the HTTP exchanges value, in weeks, for every
+table. Clicking a table expands its partitions, newest first, each
+with its own estimate, size and, where one applies, an action: a
+partition before the current period gets a trash icon, **Drop**, and
+the current and the pre-created future periods get an archive icon,
+**Truncate** (rows deleted, partition kept). The `default` catch-all
+has neither. Both ask for confirmation and delete the period's body
+files as well, except that truncating the current period leaves
+today's files in place; a drop or truncate that could not remove every
+file says so in its toast.
 
 ## Retention policies
 
 Retention is a number of periods per table, counted in the partition
 unit — weeks unless the interval was changed — and `0` keeps data
-forever. Defaults come from the installation (`RETENTION_DEFAULT_WEEKS`,
-4 weeks unless set); the bounds are 0–12 weeks, 0–365 days or 0–24
-months.
+forever. Defaults come from the installation: 4 weeks
+(`RETENTION_DEFAULT_WEEKS`), 30 days or 1 month, with a
+per-table `*_RETENTION_DEFAULT_WEEKS` override; the bounds are 0–12
+weeks, 0–365 days or 0–24 months.
 
 Without the `advanced_retention` feature the card offers one field,
 **Retention (weeks, 0 = keep forever)**, and that value drives every
-table. With it, **Edit Retention Policies** exposes a field per table —
-**HTTP Exchanges**, **WebSocket Sessions & Messages**, **Rule
-Executions**, **Passthrough Stats**, **Certificate Errors**,
-**Performance Metrics**, **Test Executions**, **Inbound Connections**,
-**Outbound Connections** — plus **Cleanup Interval (hours)** (1–168,
-default 1) and the **Partition Interval** select: **Daily (retention in
-days)**, **Weekly (retention in weeks)** or **Monthly (retention in
-months)**. Changing the interval converts the retention numbers
-approximately (×7 between days and weeks, ×30 between days and months);
-review them before saving. **Compiled versions to keep** (default 200,
-`0` keeps every version) is on the same card and is not gated.
+table; the read-only view then shows **Keep forever** or "N weeks,
+applied to all data". With it, **Edit Retention Policies** opens with
+**Cleanup Interval (hours)** (1–168, empty for the default of 1), the
+**Partition Interval** select — **Daily (retention in days)**, **Weekly
+(retention in weeks)** or **Monthly (retention in months)** — and a
+field per table, labelled with its unit: **HTTP Exchanges**, **WebSocket
+Sessions & Messages**, **Rule Executions**, **Passthrough Stats**,
+**Certificate Errors**, **Performance Metrics**, **Test Executions**,
+**Inbound Connections**, **Outbound Connections**. Changing the
+interval converts the retention numbers approximately (×7 between days
+and weeks, ×30 between days and months); `0` stays `0`, and a value past
+the new bound stays past it, so review every box before saving. **Compiled versions to keep** (default
+200, `0` keeps every version, no upper bound) is on the same card and is
+not gated; it also decides how many versions the version dropdowns on
+the Rules, Tests and proxy-user pages offer.
+
+**Save Retention Policies** refuses an empty retention box and a value
+outside the bounds, naming the field above the form. A successful save
+toasts "Retention policies updated successfully".
 
 After a licence lapse the stored per-table values remain but stop
 applying: the cleanup worker reads the HTTP exchanges value for every
-table, runs hourly, and treats the interval as weekly — the read-only
-card may still show the old per-table numbers. The gate itself is
-described under [tenant settings](tenant-settings.md#retention).
+table, runs on the default cadence and treats the interval as weekly,
+and the tab shows those effective values. The gate itself is described under
+[tenant settings](tenant-settings.md#retention).
 
 The two storage caps in megabytes on the same settings group are stored
 and shown but not enforced: size-based cleanup is not implemented.
 
 Expiry itself is done by the partition cleanup worker, which runs every
-three hours, and on each tenant only when the tenant's cleanup interval
-has elapsed. For every table it lists the partitions whose end date is
-older than today minus the retention, drops each one with
-`DROP TABLE`, and deletes the body files of the same period. A table
-whose retention is `0` is skipped. Nothing else deletes traffic rows.
+three hours over every enabled tenant, and on each tenant only when its
+cleanup interval has elapsed since the worker's last completed run for
+it (so a cadence below three hours is effectively three). For every
+table it lists the partitions whose end date is on or before today
+minus the retention, drops each one with `DROP TABLE`, and deletes the
+HTTP exchange and WebSocket message body files of the same period. A
+table whose retention is `0` is skipped, and a disabled tenant is never
+visited. Nothing else drops partitions; two things do delete rows
+one by one: passthrough statistics are rolled up hourly and pruned past
+30 days, and the maintenance worker deletes stray rows that belong to a
+tenant that no longer exists.
 
 ## Partitions
 
@@ -98,16 +132,19 @@ stats, certificate errors, performance metrics, inbound connections and
 outbound connections. Each is partitioned first by tenant, then by time
 period. A partition's name carries both — for example
 `http_exchanges_tenant_1a2b3c4d_2026w36` for ISO week 36 of a tenant
-whose id starts with `1a2b3c4d`; a daily partition ends in `_d20260907`
-and a monthly one in `_m202609`. The storage tab shows the period
-alone: `2026-W36`, `2026-09-07`, `2026-09` or `default`.
+whose id starts with `1a2b3c4d` (other tables use their own prefix,
+such as `ws_messages` or `rule_exec`); a daily partition ends in
+`_d20260907` and a monthly one in `_m202609`. The storage tab shows the
+period alone: `2026-W36`, `2026-09-07`, `2026-09` or `default`.
 
 The range key is the row id, a time-ordered UUID, so a row's partition
 is decided by when it was written. Rows that arrive with no matching
-partition go to the tenant's `default` partition, which retention never
-touches; the maintenance worker creates partitions ahead of time
-(28 daily, 4 weekly or 2 monthly) every three hours to keep that from
-happening, and moves stray rows out of the top-level catch-all.
+period go to the tenant's `default` partition, which retention never
+touches and nothing moves out again; the maintenance worker creates
+partitions ahead of time (28 daily, 4 weekly or 2 monthly) every three
+hours to keep that from happening, and moves rows that landed in the
+table-level catch-all — because the tenant had no partition at all —
+into the right tenant and period, in batches.
 
 ```mermaid
 flowchart LR
@@ -121,14 +158,15 @@ flowchart LR
 
 Time partitions cannot overlap, so a new interval only starts once the
 partitions already created under the old one run out. Until then the
-card shows **Partition interval change not yet in effect** with the date
-the new interval begins, and new data keeps landing in the existing
-partitions. Interval changes require `advanced_retention`; without it
-every tenant is weekly whatever the stored value says.
+Retention Policies card shows **Partition interval change not yet in
+effect**, naming the old interval, the date its partitions cover and
+the date the new interval begins, and new data keeps landing in the
+existing partitions. Interval changes require `advanced_retention`;
+without it every tenant is weekly whatever the stored value says.
 
-The `get_partition_stats` MCP tool reports row counts for the tenant's
-default partitions only — the rows the banner above is about — not for
-the whole tables.
+The `get_partition_stats` MCP tool reports estimated row counts for the
+tenant's default partitions only — the rows the banner above is about,
+across all ten tables — not for the whole tables.
 
 ## Screenshots
 
