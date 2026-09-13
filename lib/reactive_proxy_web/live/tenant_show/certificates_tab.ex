@@ -7,7 +7,6 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   require Logger
 
   alias ReactiveProxy.SSL.{
-    CaNotifications,
     CertificateHelper,
     CertificateManager,
     TenantCertificate
@@ -167,13 +166,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
 
     if cert do
+      # `:deactivate` refreshes the settings cache, drops the tenant's cached
+      # leaf certificates on every node and raises the "no active CA -> 100%
+      # passthrough" warning itself — see
+      # `ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate`.
       case TenantCertificate.deactivate(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
-          # Clean up certificate files and cache
-          CertificateManager.deactivate_tenant_certificate(socket.assigns.tenant.id)
-          # Raise the "no active CA -> 100% passthrough" warning (now none active).
-          CaNotifications.reconcile(socket.assigns.tenant.id, socket.assigns.current_user)
-
           socket =
             socket
             |> load_certificates()
@@ -196,17 +194,10 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
 
     if cert do
+      # `:destroy` removes the CA files from disk, refreshes the caches and
+      # reconciles the notification itself (same notifier as `:deactivate`).
       case TenantCertificate.destroy(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
-          # Clean up certificate files from disk
-          CertificateManager.delete_tenant_certificate(
-            socket.assigns.tenant.id,
-            cert.id
-          )
-
-          # Deleting the active cert leaves the tenant with none — reconcile.
-          CaNotifications.reconcile(socket.assigns.tenant.id, socket.assigns.current_user)
-
           socket = load_certificates(socket)
           notify_parent({:success, "Certificate deleted"})
           {:noreply, socket}

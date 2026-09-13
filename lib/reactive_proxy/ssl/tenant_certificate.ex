@@ -9,7 +9,14 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
     domain: ReactiveProxy.SSL,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    # Deactivating or deleting a CA has to clean up this node (settings cache,
+    # cached leaf paths, CA files on disk) and reconcile the "no active CA"
+    # notification. A notifier is the only hook every caller — the
+    # certificates tab, the MCP tools, the JSON:API routes — goes through
+    # without changing the atomicity of `:deactivate`/`:destroy`; see the
+    # module doc.
+    notifiers: [ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate]
 
   postgres do
     table "tenant_certificates"

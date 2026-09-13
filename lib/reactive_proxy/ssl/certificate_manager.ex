@@ -29,11 +29,18 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   @pdict_table_key :certificate_manager_table
   @pdict_paths_key :certificate_manager_storage_paths
 
+  # Cross-node leaf-cache invalidation (see `invalidate_tenant_everywhere/1`).
+  @pubsub_topic "ssl:cert_cache"
+  @subscribe_retry_ms 1_000
+
   @doc "Registered name of the manager this process should talk to."
   def server_name, do: Process.get(@pdict_server_key, @default_server)
 
   @doc "ETS table this process should use for cert-path lookups."
   def cache_table, do: Process.get(@pdict_table_key, @default_cert_cache_table)
+
+  @doc "PubSub topic carrying leaf-cache invalidations between nodes."
+  def pubsub_topic, do: @pubsub_topic
 
   @doc """
   The process-dictionary entries that point a process at whichever instance the
@@ -172,6 +179,18 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     File.mkdir_p!(Path.dirname(ca_cert_file()))
     File.mkdir_p!(certs_dir())
 
+    # Listen for other nodes' leaf-cache invalidations. Only the production
+    # singleton subscribes: a test instance owns its own table and must not
+    # react to (or be counted in) another test's announcement — those tests
+    # drive `handle_info/2` directly.
+    #
+    # `Application.start/2` calls `init/0` BEFORE the supervision tree starts
+    # Phoenix.PubSub, so the subscription cannot be taken here; it is retried
+    # from `handle_info/2` until the registry exists.
+    if table_name == @default_cert_cache_table do
+      send(self(), {:subscribe_invalidations, 1})
+    end
+
     {:ok, %{}}
   end
 
@@ -235,6 +254,94 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   def clear_cache do
     :ets.delete_all_objects(cache_table())
     :ok
+  end
+
+  @doc """
+  Drop every cached leaf-cert path belonging to one tenant, on this node.
+
+  The ETS fast path in `get_certificate_for_domain/2` returns cached file paths
+  without consulting the tenant's active CA — that check happens only on a
+  cache miss, inside the manager. So a host already intercepted on this node
+  kept being MITM'd with the old CA's leaf after the tenant deactivated its CA
+  (the tenant page said "no active CA — HTTPS is 100% passthrough" while
+  CONNECTs were still intercepted), and after a switch to another CA kept being
+  served a leaf the new CA never signed. Every activation, deactivation and
+  deletion therefore drops the tenant's entries, so the next lookup re-resolves
+  the active CA.
+
+  Local to this node; `invalidate_tenant_everywhere/1` also announces it to the
+  rest of the cluster.
+  """
+  @spec invalidate_tenant(String.t()) :: :ok
+  def invalidate_tenant(tenant_id) when is_binary(tenant_id) do
+    case :ets.whereis(cache_table()) do
+      :undefined ->
+        :ok
+
+      _ ->
+        # Keys are `{hostname, tenant_id}`; the tenant id is the string UUID
+        # that `build_tenant_cert_directory/2` puts in the leaf path.
+        :ets.match_delete(cache_table(), {{:_, normalize_tenant_id(tenant_id)}, :_, :_})
+        :ok
+    end
+  end
+
+  @doc """
+  `invalidate_tenant/1` on this node, plus an announcement so every other node
+  in the cluster drops the same entries.
+
+  Each node caches its own leaf paths, so a CA change made on one node leaves
+  the others serving leaves signed by the previous CA — and, unlike the settings
+  cache, nothing re-reads the fast path periodically, so they never converge on
+  their own. Same shape as the licence-change announcement
+  (`ReactiveProxy.Licensing.Loader`): tagged with the origin node, which
+  ignores it because it has already invalidated locally.
+
+  Instances that share a database without being an Erlang cluster do not
+  receive this; their leaf cache still needs the operator to restart the node
+  or re-request interception after their settings cache picks up the new active
+  CA id.
+  """
+  @spec invalidate_tenant_everywhere(String.t()) :: :ok
+  def invalidate_tenant_everywhere(tenant_id) when is_binary(tenant_id) do
+    invalidate_tenant(tenant_id)
+
+    case Phoenix.PubSub.broadcast(
+           ReactiveProxy.PubSub,
+           @pubsub_topic,
+           {:invalidate_tenant_certs, tenant_id, node()}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "[cert] failed to announce leaf-cache invalidation for tenant #{tenant_id}: " <>
+            "#{inspect(reason)}"
+        )
+
+        :ok
+    end
+  catch
+    # The topic is broadcast on operator actions, and PubSub is not running in
+    # every context that reaches here (tests, mix tasks). Never fail the
+    # activation/deactivation over the announcement — the local purge is done.
+    :exit, reason ->
+      Logger.error(
+        "[cert] leaf-cache invalidation announcement for tenant #{tenant_id} exited: " <>
+          "#{inspect(reason)}"
+      )
+
+      :ok
+  end
+
+  # Mirrors `SettingsCache.normalize_tenant_id/1`: callers hand us either the
+  # string UUID (what the cache keys hold) or a raw 16-byte one.
+  defp normalize_tenant_id(tenant_id) when is_binary(tenant_id) do
+    case byte_size(tenant_id) do
+      16 -> Ecto.UUID.cast!(tenant_id)
+      _ -> tenant_id
+    end
   end
 
   @doc """
@@ -502,6 +609,42 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   @impl true
+  def handle_info({:subscribe_invalidations, attempt}, state) do
+    if Process.whereis(ReactiveProxy.PubSub) do
+      :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, @pubsub_topic)
+    else
+      # Every 10th attempt, so a PubSub that never starts is visible in the
+      # logs instead of retrying silently forever.
+      if rem(attempt, 10) == 0 do
+        Logger.error(
+          "[cert] PubSub not available after #{attempt} attempts; this node will not see " <>
+            "other nodes' certificate-cache invalidations yet"
+        )
+      end
+
+      Process.send_after(self(), {:subscribe_invalidations, attempt + 1}, @subscribe_retry_ms)
+    end
+
+    {:noreply, state}
+  end
+
+  # Our own announcement, already applied locally by
+  # `invalidate_tenant_everywhere/1`.
+  def handle_info({:invalidate_tenant_certs, _tenant_id, origin}, state)
+      when origin == node() do
+    {:noreply, state}
+  end
+
+  def handle_info({:invalidate_tenant_certs, tenant_id, origin}, state) do
+    Logger.info(
+      "[cert] active CA changed for tenant #{tenant_id} on #{origin}; dropping cached leaves"
+    )
+
+    invalidate_tenant(tenant_id)
+    {:noreply, state}
+  end
+
+  @impl true
   def handle_info({:cleanup_temp_files, files}, state) do
     Enum.each(files, fn file ->
       case File.rm(file) do
@@ -516,6 +659,13 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       end
     end)
 
+    {:noreply, state}
+  end
+
+  # This module defines handle_info/2, so an unexpected message would otherwise
+  # crash the manager and take the leaf cache's owner process with it.
+  def handle_info(message, state) do
+    Logger.debug("[cert] ignoring unexpected message: #{inspect(message)}")
     {:noreply, state}
   end
 
@@ -774,14 +924,24 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   @doc """
-  Deactivates a tenant certificate by clearing the cache.
+  Deactivates a tenant certificate by clearing the caches.
   Certificate files are kept on disk for potential reactivation.
+
+  The settings refresh is synchronous and comes FIRST: it is what makes the
+  tenant read as having no active CA. Dropping the cached leaves before that
+  landed would let a CONNECT arriving in between regenerate and re-cache a leaf
+  under the CA being deactivated — and nothing re-checks the fast path, so that
+  entry would survive indefinitely.
   """
   def deactivate_tenant_certificate(tenant_id) do
     Logger.info("Deactivating certificate for tenant #{tenant_id}")
 
     # Refresh settings cache to reflect the deactivated certificate
-    Settings.refresh()
+    Settings.refresh_sync()
+
+    # Hosts already intercepted on this node still have their leaf paths
+    # cached, and the fast path never re-checks the active CA.
+    invalidate_tenant_everywhere(tenant_id)
 
     Logger.info(
       "Tenant certificate deactivated for tenant #{tenant_id}. Certificate files preserved on disk."
@@ -816,8 +976,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       Logger.warning("Certificate directory does not exist: #{cert_dir}")
     end
 
-    # Refresh settings cache to reflect the deleted certificate
-    Settings.refresh()
+    # Refresh settings cache to reflect the deleted certificate, then drop the
+    # tenant's cached leaf paths — they point into the directory just removed.
+    # Order matters for the same reason as in deactivate_tenant_certificate/1.
+    Settings.refresh_sync()
+    invalidate_tenant_everywhere(tenant_id)
 
     Logger.info("Permanently deleted certificate #{certificate_id} for tenant #{tenant_id}")
   end

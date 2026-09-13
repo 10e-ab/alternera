@@ -24,6 +24,8 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.TenantCaProvisioner
+  alias ReactiveProxy.SSL.TenantCertificate
+  alias ReactiveProxy.SystemActor
 
   @test_ca_root "test/tmp/ssl"
 
@@ -324,6 +326,85 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     end
   end
 
+  describe "invalidate_tenant/1 (active-CA changes)" do
+    setup :start_manager_with_ca
+
+    test "a deactivated CA stops interception for a host already intercepted on this node",
+         %{tenant_id: tenant_id} do
+      # First lookup signs a leaf; the second is served from the ETS fast path,
+      # which is the path that used to survive a CA change.
+      assert {:ok, cert_file, key_file} =
+               CertificateManager.get_certificate_for_domain("cached-ca.example.com", tenant_id)
+
+      assert {:ok, ^cert_file, ^key_file} =
+               CertificateManager.get_certificate_for_domain("cached-ca.example.com", tenant_id)
+
+      deactivate_active_ca!(tenant_id)
+
+      # The tenant now has no active CA, so the CONNECT ingress must fall back
+      # to a blind passthrough tunnel instead of MITM-ing with the old leaf.
+      assert {:error, :no_active_ca} =
+               CertificateManager.get_certificate_for_domain("cached-ca.example.com", tenant_id)
+    end
+
+    test "only the named tenant's entries are dropped", %{
+      tenant_id: tenant_id,
+      storage_paths: storage_paths
+    } do
+      other_tenant = create_tenant()
+
+      assert {:ok, _, _} =
+               CertificateManager.get_certificate_for_domain("keep.example.com", tenant_id)
+
+      # A second tenant's entry, seeded directly: it has no CA of its own, so a
+      # real lookup would be refused before anything was cached.
+      :ets.insert(
+        CertificateManager.cache_table(),
+        {{"keep.example.com", other_tenant.id}, Path.join(storage_paths[:ssl_certs_dir], "x.pem"),
+         Path.join(storage_paths[:ssl_certs_dir], "x-key.pem")}
+      )
+
+      assert %{size: 2} = CertificateManager.cache_stats()
+
+      assert :ok = CertificateManager.invalidate_tenant(other_tenant.id)
+
+      assert %{size: 1} = CertificateManager.cache_stats()
+
+      assert [{_, _, _}] =
+               :ets.lookup(CertificateManager.cache_table(), {"keep.example.com", tenant_id})
+    end
+
+    test "another node's announcement drops this node's cached leaves", %{tenant_id: tenant_id} do
+      assert {:ok, _, _} =
+               CertificateManager.get_certificate_for_domain("remote.example.com", tenant_id)
+
+      assert %{size: 1} = CertificateManager.cache_stats()
+
+      # What a peer node's `invalidate_tenant_everywhere/1` puts on the topic.
+      # Delivered directly: the test instance deliberately does not subscribe.
+      manager = Process.whereis(CertificateManager.server_name())
+      send(manager, {:invalidate_tenant_certs, tenant_id, :"peer@127.0.0.1"})
+      # Synchronize on the manager so the message has been handled.
+      _ = :sys.get_state(manager)
+
+      assert %{size: 0} = CertificateManager.cache_stats()
+    end
+
+    test "this node ignores its own announcement", %{tenant_id: tenant_id} do
+      assert {:ok, _, _} =
+               CertificateManager.get_certificate_for_domain("self.example.com", tenant_id)
+
+      manager = Process.whereis(CertificateManager.server_name())
+      send(manager, {:invalidate_tenant_certs, tenant_id, node()})
+      _ = :sys.get_state(manager)
+
+      # `invalidate_tenant_everywhere/1` already purged locally before
+      # broadcasting; re-applying it here would be harmless but pointless, and
+      # the origin check is what keeps it that way.
+      assert %{size: 1} = CertificateManager.cache_stats()
+    end
+  end
+
   describe "tenant CA invariant (CA-removal)" do
     test "a real tenant with no active CA gets :no_active_ca, not a system CA", %{
       storage_paths: storage_paths
@@ -350,6 +431,24 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert {:error, :no_active_ca} =
                CertificateManager.get_certificate_for_domain("nil-tenant.example.com", nil)
     end
+  end
+
+  # Deactivate the tenant's active CA the way the operator does: the Ash action
+  # (the DB is the source of truth) followed by the manager's node-local
+  # cleanup, which is what the certificates tab calls.
+  defp deactivate_active_ca!(tenant_id) do
+    cert_id = Settings.get_active_certificate_id(tenant_id)
+
+    {:ok, cert} =
+      TenantCertificate.get_by_id(%{id: cert_id},
+        actor: SystemActor.new(),
+        tenant: tenant_id
+      )
+
+    {:ok, _} =
+      Ash.update(cert, %{}, action: :deactivate, actor: SystemActor.new(), tenant: tenant_id)
+
+    CertificateManager.deactivate_tenant_certificate(tenant_id)
   end
 
   # Task.async/1 propagates $callers (so the sandbox works) but NOT the process

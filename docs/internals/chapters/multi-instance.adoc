@@ -77,10 +77,14 @@ is up.
 * Certificates: tenant CAs live in the database and are materialised to
   local disk as a cache; leaf serials are random 128-bit values, so two
   nodes signing from the same CA never collide; the endpoint certificate
-  is one active database row re-materialised on any node. A worktree
-  instance that shares a data directory with another instance while
-  pointing at a different database will materialise *its* endpoint
-  certificate over the other's, which broke relay pinning once.
+  is one active database row re-materialised on any node. The minted-leaf
+  path cache is node-local, and its fast path does not re-read which CA is
+  active, so a CA activation, deactivation or deletion announces the purge
+  on the `ssl:cert_cache` PubSub topic and every clustered node drops that
+  tenant's entries (<<tls>>). A worktree instance that shares a data
+  directory with another instance while pointing at a different database
+  will materialise *its* endpoint certificate over the other's, which broke
+  relay pinning once.
 * Registries, `ConnectionTracker`, the H2 holder and H1 pool registries:
   node-local by design, tracking node-local sockets.
 * Graceful drain and `GET /up`: a draining node answers 503 while its

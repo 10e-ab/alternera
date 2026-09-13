@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Settings do
   defdelegate get_recorded_hosts(tenant_id \\ nil), to: ReactiveProxy.SettingsCache
   defdelegate get_active_certificate_id(tenant_id), to: ReactiveProxy.SettingsCache
   defdelegate refresh(), to: ReactiveProxy.SettingsCache
+  defdelegate refresh_sync(), to: ReactiveProxy.SettingsCache
   defdelegate update_tenant_settings(tenant_id, tenant), to: ReactiveProxy.SettingsCache
   defdelegate update_tenant_settings_sync(tenant_id, tenant), to: ReactiveProxy.SettingsCache
 

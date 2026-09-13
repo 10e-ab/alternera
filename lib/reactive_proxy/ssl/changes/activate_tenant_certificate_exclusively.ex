@@ -35,12 +35,25 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
   when a leaf is requested (see `TenantCaProvisioner.materialize_to_disk/2`,
   which this mirrors) — so a disk or cache hiccup is logged, never raised,
   and never fails the activation itself.
+
+  ## After-transaction: publish the new active CA (best-effort)
+
+  The after-action's `Settings.refresh/0` runs inside the transaction and the
+  settings cache reloads on its own database connection, so it can still read
+  the *previous* active certificate. After the commit this change therefore
+  reloads the settings cache synchronously and then drops the tenant's cached
+  leaf-certificate paths on every node
+  (`CertificateManager.invalidate_tenant_everywhere/1`) — without that, hosts
+  already intercepted keep being served leaves signed by the CA this
+  activation replaced, because the leaf cache's fast path never re-checks which
+  CA is active. Best-effort like the rest.
   """
   use Ash.Resource.Change
 
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CaNotifications
   alias ReactiveProxy.SSL.CertificateActivationLock
   alias ReactiveProxy.SSL.CertificateManager
@@ -53,6 +66,13 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
     |> Ash.Changeset.after_action(fn changeset, cert ->
       materialize_and_notify(changeset, cert)
       {:ok, cert}
+    end)
+    |> Ash.Changeset.after_transaction(fn changeset, result ->
+      with {:ok, cert} <- result do
+        publish_active_ca(changeset.tenant || cert.tenant_id)
+      end
+
+      result
     end)
   end
 
@@ -68,7 +88,20 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
     TenantCertificate
     |> Ash.Query.set_tenant(tenant_id)
     |> Ash.Query.filter(active == true and id != ^id)
-    |> Ash.bulk_update(:deactivate, %{}, actor: actor, authorize?: false, tenant: tenant_id)
+    # `ca_release: :skip` tells `Notifiers.ReleaseTenantCertificate` that this
+    # is an activation's bookkeeping, not an operator deactivating a CA: the
+    # after-transaction hook below publishes the new active CA, and running the
+    # release cleanup per sibling would refresh the settings cache, purge the
+    # leaf cache and reconcile the "no active CA" warning for a tenant that is
+    # about to have an active CA again. A safeguard rather than load-bearing
+    # today: the `[:atomic]` strategy this bulk update runs under emits no
+    # per-record notification for the notifier to act on.
+    |> Ash.bulk_update(:deactivate, %{},
+      actor: actor,
+      authorize?: false,
+      tenant: tenant_id,
+      context: %{ca_release: :skip}
+    )
     |> case do
       %Ash.BulkResult{status: :error} = result ->
         Logger.error(
@@ -115,6 +148,21 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
 
           :ok
       end
+    end)
+  end
+
+  # Runs after the commit, which is the first moment another process can read
+  # the new active CA: the settings cache reloads on its own connection, so the
+  # `Settings.refresh/0` inside the after-action above may still have seen the
+  # previous active certificate. Reload synchronously, then drop the tenant's
+  # cached leaf-certificate paths — the ETS fast path in
+  # `CertificateManager.get_certificate_for_domain/2` does not consult the
+  # active CA, so hosts already intercepted on this node would keep being
+  # served leaves signed by the CA this activation replaced.
+  defp publish_active_ca(tenant_id) do
+    best_effort("settings reload + leaf-cache invalidation for tenant #{tenant_id}", fn ->
+      Settings.refresh_sync()
+      CertificateManager.invalidate_tenant_everywhere(tenant_id)
     end)
   end
 

@@ -12,6 +12,13 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
   when another certificate is already active, and that both the resource's
   own "active" pointer and the (synchronously-refreshed) settings cache agree
   on the new certificate afterwards.
+
+  The `deactivate_tenant_certificate` and `delete_tenant_certificate` tools had
+  the mirror-image gap: they ran the bare Ash action, so the deactivated CA
+  stayed in the settings cache and in the leaf-certificate cache (CONNECTs went
+  on being intercepted with it) and a deleted CA left its key material on disk.
+  `ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate` now carries that
+  cleanup on the actions themselves; the tests below pin that the tools get it.
   """
   use ReactiveProxy.DataCase, async: true
   # The active-certificate lookup used to assert the settings-cache refresh is
@@ -22,6 +29,7 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
   alias ReactiveProxy.Mcp.CertificateTools
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.TestHelpers
 
@@ -51,6 +59,39 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
   setup do
     tenant = TestHelpers.create_tenant()
     %{tenant: tenant}
+  end
+
+  # Named setup for the tools whose cleanup touches the certificate cache and
+  # the SSL directory: an isolated manager (unique GenServer + ETS table) under
+  # its own temp root, so nothing here reaches the global singleton.
+  defp isolated_manager(_ctx) do
+    ca_dir = Path.join("test/tmp/ssl", "mcp-cert-#{System.unique_integer([:positive])}")
+    certs_dir = Path.join(ca_dir, "certs")
+    File.mkdir_p!(certs_dir)
+    on_exit(fn -> File.rm_rf!(ca_dir) end)
+
+    {:ok, _pid} =
+      CertificateManager.start_test_instance(
+        ca_cert_file: Path.join(ca_dir, "ca-cert.pem"),
+        ssl_certs_dir: certs_dir,
+        ca_serial_file: Path.join(ca_dir, "ca-cert.srl"),
+        ca_serial_backup_file: Path.join(ca_dir, "ca-cert.srl.backup")
+      )
+
+    %{ca_dir: ca_dir}
+  end
+
+  # The leaf paths an intercepted host leaves on the ETS fast path. Seeded
+  # directly because these rows carry no CA to sign a real leaf with.
+  defp cache_leaf!(tenant_id, hostname) do
+    :ets.insert(
+      CertificateManager.cache_table(),
+      {{hostname, tenant_id}, "/tmp/#{hostname}.pem", "/tmp/#{hostname}-key.pem"}
+    )
+  end
+
+  defp cert_dir(ca_dir, tenant_id, cert_id) do
+    Path.join([ca_dir, "tenants", tenant_id, "certificates", "cert-#{cert_id}"])
   end
 
   describe "activate_tenant_certificate" do
@@ -95,6 +136,58 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
         assert {:error, %Ash.Error.Forbidden{}} =
                  run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant, role)
       end
+    end
+  end
+
+  describe "deactivate_tenant_certificate" do
+    setup :isolated_manager
+
+    test "clears the settings cache and the tenant's cached leaves", %{tenant: tenant} do
+      cert = create_cert!(tenant, "CA")
+
+      assert {:ok, %{active: true}} =
+               run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert Settings.get_active_certificate_id(tenant.id) == cert.id
+
+      cache_leaf!(tenant.id, "mcp-deactivate.example.com")
+      assert %{size: 1} = CertificateManager.cache_stats()
+
+      assert {:ok, %{active: false}} =
+               run(:deactivate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      # Both used to survive the tool: the tenant page said "no active CA"
+      # while CONNECTs for cached hosts were still intercepted.
+      assert Settings.get_active_certificate_id(tenant.id) == :no_active_cert
+      assert %{size: 0} = CertificateManager.cache_stats()
+    end
+  end
+
+  describe "delete_tenant_certificate" do
+    setup :isolated_manager
+
+    test "removes the CA directory and clears the caches", %{tenant: tenant, ca_dir: ca_dir} do
+      cert = create_cert!(tenant, "CA")
+
+      assert {:ok, %{active: true}} =
+               run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      # The row is bare, so the activation skipped disk materialization; stand
+      # in for the CA files the real path would have written.
+      dir = cert_dir(ca_dir, tenant.id, cert.id)
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "ca.pem"), "not-a-real-ca")
+      File.write!(Path.join(dir, "ca-key.pem"), "not-a-real-key")
+
+      cache_leaf!(tenant.id, "mcp-delete.example.com")
+
+      assert {:ok, %{deleted: true}} =
+               run(:delete_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      # The key material used to be left behind on every node.
+      refute File.exists?(dir)
+      assert Settings.get_active_certificate_id(tenant.id) == :no_active_cert
+      assert %{size: 0} = CertificateManager.cache_stats()
     end
   end
 end

@@ -248,6 +248,31 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
+  Synchronous `refresh/0`: blocks until the reload has been written to ETS.
+
+  `refresh/0` is a cast, so a caller that must not race the reload cannot use
+  it. `SSL.CertificateManager.deactivate_tenant_certificate/1` is the case
+  this exists for: it refreshes settings and then drops the tenant's cached
+  leaf-certificate paths, and if a CONNECT for an already-intercepted host
+  arrives between the two it would re-cache a leaf signed by the CA that was
+  just deactivated — permanently, since nothing re-checks the fast path.
+  Refreshing synchronously first means such a lookup sees no active CA and
+  falls back to passthrough instead.
+
+  Returns `:ok` once applied, or `{:error, reason}` if the cache process did
+  not answer within `timeout` (the cast-based `refresh/0` and the periodic
+  reload still converge).
+  """
+  @spec refresh_sync(timeout()) :: :ok | {:error, term()}
+  def refresh_sync(timeout \\ 15_000) do
+    GenServer.call(server_name(), :refresh, timeout)
+  catch
+    :exit, reason ->
+      Logger.error("Settings cache synchronous refresh failed: #{inspect(reason)}")
+      {:error, reason}
+  end
+
+  @doc """
   Update settings for a specific tenant. Called when tenant settings are updated.
   Uses async cast for performance - callers don't need to wait for ETS update.
   """
@@ -392,21 +417,8 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
-  def handle_cast(:refresh, %{table: table} = state) do
-    case safe_load_tenant_settings(state.certificate_lookup) do
-      {:ok, tenant_settings} ->
-        populate_ets(table, tenant_settings)
-
-        Logger.info(
-          "Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants"
-        )
-
-        {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
-
-      :error ->
-        # Keep serving the current cache; the periodic refresh will retry.
-        {:noreply, state}
-    end
+  def handle_cast(:refresh, state) do
+    {:noreply, reload_from_database(state)}
   end
 
   @impl true
@@ -472,6 +484,11 @@ defmodule ReactiveProxy.SettingsCache do
     :ets.delete(table, {:settings, normalized_id})
     Logger.info("Invalidated settings cache (sync) for tenant #{normalized_id}")
     {:reply, :ok, state}
+  end
+
+  @impl true
+  def handle_call(:refresh, _from, state) do
+    {:reply, :ok, reload_from_database(state)}
   end
 
   @impl true
@@ -771,6 +788,25 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp schedule_refresh(interval \\ nil) do
     Process.send_after(self(), :scheduled_refresh, interval || refresh_interval())
+  end
+
+  # Reload every tenant's settings into ETS. Shared by the cast and the call
+  # (`refresh_sync/0`); a failed load keeps the current cache, which the
+  # periodic reload retries.
+  defp reload_from_database(%{table: table} = state) do
+    case safe_load_tenant_settings(state.certificate_lookup) do
+      {:ok, tenant_settings} ->
+        populate_ets(table, tenant_settings)
+
+        Logger.info(
+          "Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants"
+        )
+
+        %{state | tenant_count: map_size(tenant_settings)}
+
+      :error ->
+        state
+    end
   end
 
   # A DB outage during load must degrade (stale cache + retry), not crash

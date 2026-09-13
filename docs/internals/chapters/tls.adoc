@@ -119,13 +119,32 @@ therefore no index, nothing catches it and the table is left with two
 active rows. Taking the lock before the sibling query makes the pair
 atomic: the second activation waits, then reads a fresh snapshot in which
 the first one's row is the sibling to deactivate, and both callers get
-what they asked for. Reconciliation on deactivate and
-delete is still called from the certificates tab, and every run of the
-certificate expiry checker reconciles as a safety net. The signing path
+what they asked for.
+
+Deactivation and deletion are one path too, but hung off a notifier rather
+than a change: `Notifiers.ReleaseTenantCertificate` reacts to `:deactivate`
+and `:destroy`, reloading the settings cache, dropping the tenant's cached
+leaves and — on a delete — removing the CA directory from disk, then
+reconciling the warning. Both actions `require_atomic?`, and the
+activation's sibling deactivation runs through `Ash.bulk_update/4` with the
+`[:atomic]` strategy, so a change carrying hooks would either be skipped on
+the atomic path or, with `require_atomic? false`, break that bulk update; a
+notification is orthogonal to the strategy and is held until the
+transaction closes. The certificates tab used to do this itself and the MCP
+tools and the JSON:API routes did not do it at all, which left a
+deactivated CA in both caches, intercepting traffic it no longer had the
+right to intercept, and a deleted CA's key material on disk. The
+activation's own bulk deactivation marks its changesets `ca_release: :skip`,
+since it is bookkeeping for a tenant that is about to have an active CA
+again; that is a safeguard rather than load-bearing, as the atomic strategy
+emits no per-record notification for the notifier to act on. Every run of
+the certificate expiry checker reconciles the warning as a safety net. The signing path
 reads the active CA id from `SettingsCache` (<<tenancy-and-auth>>), which
-the activation refreshes on the node that ran it; every other node picks
-up only on its scheduled refresh, so the new CA starts signing there a
-refresh interval later.
+the activation reloads on the node that ran it — synchronously, and after
+the transaction commits, because the cache reloads on its own database
+connection and a reload started inside the transaction can still read the
+previous active row. Every other node picks up only on its scheduled
+refresh, so the new CA starts signing there a refresh interval later.
 
 `CertificateManager.get_certificate_for_domain/2` is the hot path. It
 checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
@@ -141,14 +160,31 @@ server certificates generated through `openssl`, with validity capped at
 the smaller of the CA's remaining lifetime and 365 days, well under the
 398 days above which Apple's TLS stack rejects a server certificate. A
 certificate file that turns out unusable at handshake time is invalidated
-from the cache so the next request regenerates it. Note what the cache key
-does not carry: leaves live on disk under the signing CA's id, but the key
-is only `{hostname, tenant_id}`. Deleting a CA is self-healing, since the
-files go, the handshake fails and the entry is invalidated, but activating
-a different CA leaves the old entries in place, pointing at leaves the
-previous CA signed, until the node restarts. `SSL.CertificateBundleBuilder` produces
-per-domain bundles for tenants in `record_selected` mode, so a client can
-trust only the domains being recorded rather than the whole CA.
+from the cache so the next request regenerates it.
+
+Note what the cache key does not carry: leaves live on disk under the
+signing CA's id, but the key is only `{hostname, tenant_id}`, and the fast
+path never re-reads which CA is active — that check happens inside the
+GenServer, on a miss. Activating, deactivating and deleting a CA therefore
+drop the tenant's entries explicitly, with
+`CertificateManager.invalidate_tenant/1` (a match-delete on the tenant half
+of the key) — from the activation change and from
+`Notifiers.ReleaseTenantCertificate` respectively — so the next lookup
+resolves the active CA again. Order
+matters: the settings reload that makes the change visible comes first,
+because a `CONNECT` arriving between a purge and the reload would mint and
+cache a leaf under the CA being replaced, and nothing would re-check it
+afterwards. `invalidate_tenant_everywhere/1` also announces the purge on
+the `ssl:cert_cache` PubSub topic tagged with the origin node, which
+ignores its own message; every other node in the cluster drops the same
+entries on receipt. Each node caches its own paths and, unlike the settings
+cache, nothing re-reads the fast path on a timer, so instances that share a
+database without forming a cluster keep serving their cached leaves until
+they restart.
+
+`SSL.CertificateBundleBuilder` produces per-domain bundles for tenants in
+`record_selected` mode, so a client can trust only the domains being
+recorded rather than the whole CA.
 
 Reverse-site certificates can be uploaded or minted from the tenant CA by
 `SSL.LeafCertificateMinter`. It shares the leaf profile with the manager
