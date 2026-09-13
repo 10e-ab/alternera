@@ -19,16 +19,23 @@ findings and so on) are a separate thing; see
 System notifications belong to the installation, not to any tenant, so they
 are shown only to super admins (with the `super_admin_bypass` feature — see
 [Super admins](admin-users-and-tenants.md#super-admins)). Tenant users never
-see them, and neither the JSON:API nor the MCP tools return them.
+see them, and neither the JSON:API nor the MCP tools return them. The one
+exception is the `license` category: the licence card is every super
+admin's to fix, so a super admin without the gate still sees and may
+acknowledge those rows, and their link leads to the licence card the
+account can reach.
 
-- **The banner** — a super admin sees every unacknowledged notification as a
-  coloured banner at the top of every page, alongside their tenant's own.
-  Red is an error, amber a warning. It updates live: a notification raised
-  or cleared by a monitor appears without a reload.
+- **The banner** — a super admin sees the unacknowledged notifications as
+  coloured banners at the top of every page, three at a time with a line
+  counting the rest, alongside their tenant's own. Red is an error, amber a
+  warning. The X acknowledges the row for every super admin. It updates
+  live: a notification raised or cleared by a monitor appears without a
+  reload.
 - **Admin Panel → Notifications** — the **Installation-wide** list holds all
   of them, including acknowledged and recovered ones, with the message, when
   it was created, recovered and acknowledged (and by whom), and a link where
-  the producer offered one. The counter next to the heading is the total.
+  the producer offered one; pending rows come first, then the worst
+  severity. The counter next to the heading counts the pending rows.
   Each row has an **Acknowledge** and a **Delete** button. **Nothing to
   report** is the normal, healthy state.
 
@@ -60,11 +67,12 @@ deleted, however old.
 | `system:health:oban` | error / warning | A failed job-stats query is DOWN; a queue backlog older than the threshold on two consecutive checks is DEGRADED | The check reports UP |
 | `system:health:proxy_listener` | error | The proxy listener process is missing, shutting down or has no accept workers | The check reports UP |
 | `system:health:recording_buffers` | error / warning | A missing recording-buffer table is DOWN; a deep queue on two consecutive checks is DEGRADED | The check reports UP |
+| `cert_expiry:endpoint_cert:<id>` | warning / error | The secure forward-proxy endpoint certificate is within 30 days of expiry (error at 7), checked every four hours. A certificate the proxy provisioned itself is renewed on the spot instead; only an operator-supplied `SECURE_INGRESS_CERTFILE` leaves the notification standing | The certificate is renewed or replaced |
+| `license_expiry` | warning / error | The licence key is within 30 days of expiry (error at 7), in its grace period, expired, or rejected; checked every four hours | The key is renewed or removed |
+| `api_key_expiry:<id>` | warning / error | An installation-wide (tenant-less) API key is within 30 days of expiry (error at 7) | The key is revoked, deleted or regenerated |
 
 Each condition owns its reference, so they raise and clear independently: a
-recovered database does not silence a still-dead listener. The Notifications
-tab also carries the installation's own certificate warnings, such as the
-secure forward-proxy endpoint certificate nearing expiry.
+recovered database does not silence a still-dead listener.
 
 A proxy holds connections, so a port spike is its job; the sustained window
 exists so that only a count which never drains counts as a leak. Its
@@ -98,8 +106,10 @@ notifications can never disagree:
 - `GET /health` renders it for an external monitor. It runs real database
   queries and OS probes, so it is gated by a bearer token: set
   `HEALTH_CHECK_TOKEN` and send it as `Authorization: Bearer <token>`. With
-  no token configured every request is rejected. It is not a load-balancer
-  probe — that is `GET /up`, unauthenticated and cheap.
+  no token configured every request is rejected, as is a wrong one, with
+  `401` and `{"status":"unauthorized"}`. It is not a load-balancer probe —
+  that is `GET /up`, unauthenticated and cheap, and the only path a
+  production release serves over plain HTTP.
 - A background job runs the same check every 5 minutes and turns what it
   finds into the notifications above.
 
@@ -115,24 +125,46 @@ The dependencies checked:
 
 | Dependency | What is checked | Failure |
 |---|---|---|
-| Database | `SELECT 1` against each of the four pools (main, traffic, jobs, search), in parallel with a timeout | DOWN |
+| Database | `SELECT 1` against each of the four pools (`main`, `traffic`, `oban`, `search`), in parallel with a timeout | DOWN |
 | OS | CPU load per core, available memory and swap, disk usage of the configured mounts | DEGRADED |
 | BEAM | Process, port, ETS and atom counts against their limits, binary memory, run queue | DEGRADED |
 | Oban | Age of the oldest waiting job per queue | DEGRADED; DOWN if the query itself fails |
 | Proxy Listener | Listener process, bound port, accept workers, active connections, drain flag | DOWN |
 | Recording Buffers | Queue depth of the never-drop recording buffers | DEGRADED; DOWN if a buffer table is missing |
 
-The thresholds are the `health_check_*` configuration keys (CPU load per
-core, available-memory percent, free-swap percent, disk used percent, BEAM
-limit percentages, binary MB, oldest waiting seconds, buffer depth) and
-apply to the endpoint and the notifications alike. The body follows the
-usual `/health` shape:
+Only the forward-proxy listener is probed: the secure ingress and the
+reverse-proxy listeners have no health coverage. A node whose proxy
+server is disabled (`DISABLE_PROXY_SERVER=true`) reports the listener
+**UP** with a note, and a node marked draining reports it **UP** with a
+`draining` flag while `GET /up` answers 503 for the same node, since
+the two answer different questions. A probe that itself fails — an
+operating-system query that raises — is reported as DEGRADED with an
+`error` field, not as DOWN.
+
+The thresholds are `health_check_*` configuration keys read from the
+application environment, with no environment variables in a release:
+
+| Key | Default |
+|---|---|
+| `health_check_cpu_alert_load_per_core` | 2.0 |
+| `health_check_memory_alert_available_percent` | 5 |
+| `health_check_memory_alert_free_swap_percent` | 10 |
+| `health_check_disk_alert_used_percent` | 90 |
+| `health_check_disk_mounts` | `["/"]` — a second data volume is not watched unless listed |
+| `health_check_beam_alert_process_percent`, `_port_percent`, `_ets_percent` | 80 |
+| `health_check_beam_alert_atom_percent` | 50 |
+| `health_check_beam_alert_binary_mb` | 500 |
+| `health_check_oban_alert_oldest_waiting_seconds` | 300 |
+| `health_check_recording_buffer_alert_depth` | 50,000 |
+
+They apply to the endpoint and the notifications alike. The body follows
+the usual `/health` shape, with a microsecond timestamp:
 
 ```json
 {
   "status": "DEGRADED",
   "apiName": "reactive-proxy",
-  "timestamp": "2026-09-07T10:15:00Z",
+  "timestamp": "2026-09-07T10:15:00.123456Z",
   "dependencies": [
     {"name": "Database", "status": "UP"},
     {"name": "OS", "status": "DEGRADED"},
@@ -145,15 +177,18 @@ usual `/health` shape:
 
 A DOWN dependency notifies on the first observation: a database that
 stopped answering is not something to sit on. A DEGRADED one notifies only
-after two consecutive checks — ten minutes at the default cadence. CPU load,
-queue depth and buffer depth all wobble under normal traffic, and an alarm
-that fires during normal operation is one people learn to ignore. UP clears
-the dependency's notification.
+after two consecutive checks — ten minutes at the default cadence — unless
+a notification is already standing, so a dependency that was DOWN and
+improves to DEGRADED is updated on the first degraded observation and
+reads "on 1 check". CPU load, queue depth and buffer depth all wobble
+under normal traffic, and an alarm that fires during normal operation is
+one people learn to ignore. UP clears the dependency's notification.
 
-The consecutive count lives in memory on the node that ran the check and is
-lost on restart, deliberately: a genuinely degraded dependency re-qualifies
-within two checks, while a durable count would carry a stale streak across a
-deploy that fixed the problem.
+The consecutive count, together with whether a notification stands and
+its last text, lives in memory on the node that ran the check and is
+lost on restart, deliberately: a genuinely degraded dependency
+re-qualifies within two checks, while a durable count would carry a stale
+streak across a deploy that fixed the problem.
 
 ### Several instances
 
