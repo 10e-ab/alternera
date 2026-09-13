@@ -30,7 +30,8 @@ import { commandPaletteData, CommandPaletteHook } from "./hooks/command_palette"
 import { tenantSwitcherData } from "./hooks/tenant_switcher";
 import AdvancedSearchTab from "./hooks/advanced_search_tab";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
-import CollapseLabel from "./hooks/collapse_label";
+import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
+import ActionsDropdown from "./hooks/actions_dropdown";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 
@@ -1292,7 +1293,45 @@ const CopyContent = {
       let textContent = "";
       
       // Check for different data attributes to determine what to copy
-      if (this.el.dataset.copyText) {
+      // hasAttribute, not dataset: HEEx renders a boolean attribute bare, so
+      // dataset.copyKv is "" — falsy — and this branch would be skipped while
+      // looking present in the markup.
+      if (this.el.hasAttribute("data-copy-kv")) {
+        // Rebuild from the rendered rows of the enclosing key/value list.
+        //
+        // The alternative is data-copy-text, which means every key and value
+        // travels twice: once as the rows the user reads, once inside the
+        // attribute. Request headers run to ~4 KB at p90 and query params to
+        // ~8 KB, and these lists sit inside a LiveView stream, which keeps no
+        // fingerprints — so the duplicate is re-sent in full on every expand.
+        //
+        // The rows already match the clipboard format one-to-one: a multi-value
+        // header renders one row per value, which is one line per value. The
+        // separators are declared on the list because they differ — headers
+        // join "key: value" with newlines, query params "key=value" with "&".
+        //
+        // textContent is used verbatim, never trimmed: some query-param values
+        // legitimately end in whitespace, and trimming would quietly change
+        // what the user pastes. That is why the key and value are rendered
+        // tight against their tags.
+        const list = this.el.closest("[data-kv-list]") ||
+          this.el.parentElement?.closest("[data-kv-list]");
+
+        if (!list) {
+          console.error("No [data-kv-list] found for copy button", this.el.id);
+          return;
+        }
+
+        const pairSep = list.dataset.copyPairSep ?? ": ";
+        const lineSep = list.dataset.copyLineSep ?? "\n";
+
+        textContent = [...list.querySelectorAll("[data-kv-key]")]
+          .map((key) => {
+            const value = key.parentElement.querySelector("[data-kv-value]");
+            return key.textContent + pairSep + (value ? value.textContent : "");
+          })
+          .join(lineSep);
+      } else if (this.el.dataset.copyText) {
         // Direct text provided
         textContent = this.el.dataset.copyText;
       } else if (this.el.dataset.copySelector) {
@@ -1692,69 +1731,6 @@ const Dropdown = {
   destroyed() {
     if (this.closeHandler) {
       document.removeEventListener('click', this.closeHandler);
-    }
-  }
-};
-
-// DropdownPosition Hook - positions fixed dropdowns relative to trigger button
-const DropdownPosition = {
-  mounted() {
-    this.button = this.el.querySelector('button');
-    this.menu = this.el.querySelector('[id$="_menu_"]') || this.el.querySelector('div[class*="fixed"]');
-
-    if (!this.menu) {
-      // Find menu by looking for the second child div
-      const divs = this.el.querySelectorAll(':scope > div');
-      if (divs.length > 0) {
-        this.menu = divs[divs.length - 1];
-      }
-    }
-
-    if (this.button && this.menu) {
-      // Create a MutationObserver to watch for class changes (hidden toggle)
-      this.observer = new MutationObserver((mutations) => {
-        mutations.forEach((mutation) => {
-          if (mutation.attributeName === 'class') {
-            if (!this.menu.classList.contains('hidden')) {
-              this.positionMenu();
-            }
-          }
-        });
-      });
-
-      this.observer.observe(this.menu, { attributes: true, attributeFilter: ['class'] });
-
-      // Also position on button click
-      this.button.addEventListener('click', () => {
-        requestAnimationFrame(() => this.positionMenu());
-      });
-    }
-  },
-
-  positionMenu() {
-    if (!this.button || !this.menu) return;
-
-    const buttonRect = this.button.getBoundingClientRect();
-    const menuWidth = this.menu.offsetWidth || 224; // w-56 = 224px
-
-    // Position below the button, aligned to the right edge
-    let top = buttonRect.bottom + 4;
-    let left = buttonRect.right - menuWidth;
-
-    // Ensure menu doesn't go off screen
-    if (left < 8) left = 8;
-    if (top + 200 > window.innerHeight) {
-      // Position above if not enough space below
-      top = buttonRect.top - this.menu.offsetHeight - 4;
-    }
-
-    this.menu.style.top = `${top}px`;
-    this.menu.style.left = `${left}px`;
-  },
-
-  destroyed() {
-    if (this.observer) {
-      this.observer.disconnect();
     }
   }
 };
@@ -2332,7 +2308,6 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ModalFocus: ModalFocus,
     ResetSelect: ResetSelect,
     Dropdown: Dropdown,
-    DropdownPosition: DropdownPosition,
     SortableConditions: SortableConditions,
     SortableGroupBy: SortableGroupBy,
     AddLabel: AddLabel,
@@ -2346,6 +2321,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ResizableTable: ResizableTable,
     TreeRecursiveToggle: TreeRecursiveToggle,
     CollapseLabel: CollapseLabel,
+    CollapseLabelContainer: CollapseLabelContainer,
+    ActionsDropdown: ActionsDropdown,
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,

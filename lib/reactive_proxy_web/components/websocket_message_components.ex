@@ -6,7 +6,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
-  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter
@@ -49,7 +48,11 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:timestamp}></:col>
       <:col :let={message} label="URL">
         <div class="truncate font-mono">
-          <span class="cursor-help" title={get_session_url(message)}>
+          <%!-- Tooltip filled in from the element's own text on first hover
+                (the title-from-text listener in app.js). As a `title` the URL
+                travelled twice per inserted row, and this is the highest-volume
+                stream in the monitor. --%>
+          <span class="cursor-help" data-title-from-text>
             {get_session_url(message)}
           </span>
         </div>
@@ -147,7 +150,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 items={message.session.query_params}
                 id={"ws-query-params-#{message.id}"}
                 label="Query Parameters"
-                format_for_copy={&format_query_params_for_copy/1}
+                copy_pair_sep="="
+                copy_line_sep="&"
               />
 
               <.details_kv_list
@@ -158,7 +162,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 items={message.session.headers}
                 id={"ws-headers-#{message.id}"}
                 label="Headers"
-                format_for_copy={&format_headers_for_copy/1}
               />
             </.details_section>
 
@@ -275,19 +278,23 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     end
   end
 
+  # The arrows are written out rather than <.icon>, which builds
+  # class={[@name, @class]} at runtime: that makes it a dynamic, and change
+  # tracking is off inside a stream, so the same string travelled with every
+  # inserted row of the monitor's highest-volume table.
   defp render_direction_badge(assigns, direction) do
     case direction do
       "client_to_server" ->
         ~H"""
         <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-          <.icon name="hero-arrow-up" class="w-3 h-3 mr-1" /> Client → Server
+          <span class="hero-arrow-up w-3 h-3 mr-1" /> Client → Server
         </span>
         """
 
       "server_to_client" ->
         ~H"""
         <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-          <.icon name="hero-arrow-down" class="w-3 h-3 mr-1" /> Server → Client
+          <span class="hero-arrow-down w-3 h-3 mr-1" /> Server → Client
         </span>
         """
 
@@ -445,23 +452,4 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       raw_payload: payload
     }
   end
-
-  defp format_query_params_for_copy(params) when is_map(params) do
-    Enum.map_join(params, "\n", fn {key, value} -> "#{key}=#{value}" end)
-  end
-
-  defp format_query_params_for_copy(_), do: ""
-
-  defp format_headers_for_copy(headers) when is_map(headers) do
-    Enum.map_join(headers, "\n", fn
-      {key, value} when is_list(value) ->
-        # For headers with multiple values, format each on its own line
-        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
-
-      {key, value} ->
-        "#{key}: #{value}"
-    end)
-  end
-
-  defp format_headers_for_copy(_), do: ""
 end

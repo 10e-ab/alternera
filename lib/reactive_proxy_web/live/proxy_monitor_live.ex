@@ -239,6 +239,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  # HttpTab holds a request's pending row back briefly (see its
+  # @pending_defer_ms) so an exchange that completes quickly costs one stream
+  # insert instead of two. A LiveComponent's timers land here, in the parent
+  # process, so route it back. If the user has since left the tab the component
+  # is gone along with everything it was holding, and there is nothing to flush.
+  def handle_info(:flush_deferred_pending, socket) do
+    if socket.assigns.active_tab == "http" do
+      send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
+        id: "http-tab",
+        flush_deferred_pending: true
+      )
+    end
+
+    {:noreply, socket}
+  end
+
   # Handle batched messages from StreamBuffer
   def handle_info({:stream_batch, stream_type, batch}, socket) do
     # Track dropped messages - but only log/notify when tab is visible and not paused

@@ -719,13 +719,16 @@ config :esbuild,
 
 # Configure tailwind (the version is required)
 config :tailwind,
-  version: "4.1.7",
+  version: "4.2.4",
   reactive_proxy: [
     args: ~w(
       --input=assets/css/app.css
       --output=priv/static/assets/css/app.css
     ),
-    cd: Path.expand("..", __DIR__)
+    cd: Path.expand("..", __DIR__),
+    # Lets Tailwind resolve the `phoenix-colocated` import that app.css pulls in
+    # for Phoenix.LiveView.ColocatedCSS. Mirrors the :esbuild config above.
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
 
 # Configures Elixir's Logger with Erlang :logger_std_h handlers for file rotation

@@ -31,8 +31,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # Collapsible field groups in expanded exchange details, as rendered by the
   # details_subsection calls in http_exchange_details/1. Single source of truth
   # for the `details_collapsed` URL param and the toggle-event guards in
-  # ProxyMonitorLive/SearchLive. The CSS in app.css enumerates the same names
-  # (selectors can't be generated) and must be kept in sync by hand.
+  # ProxyMonitorLive/SearchLive. The colocated <style> block in
+  # http_exchange_details/1 below enumerates the same names (macro components
+  # forbid interpolation, so the selectors can't be generated from this list)
+  # and must be kept in sync by hand.
   @details_groups ~w(request response client transport req_content timing resp_content)
 
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
@@ -58,15 +60,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def actions_dropdown(assigns) do
     ~H"""
     <div
+      id={"actions_dropdown_#{@id_prefix}_#{@exchange.id}"}
+      phx-hook="ActionsDropdown"
+      phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
       class="relative actions-dropdown"
-      phx-click-away={JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+      data-palette-section="Actions"
       data-no-expand="true"
     >
       <button
         type="button"
-        phx-click={JS.toggle(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")}
+        data-actions-trigger
+        aria-haspopup="true"
+        aria-expanded="false"
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-        id={"actions_button_#{@id_prefix}_#{@exchange.id}"}
         data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
@@ -74,18 +80,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </button>
 
       <div
-        id={"actions_menu_#{@id_prefix}_#{@exchange.id}"}
+        data-actions-menu
         class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
       >
         <div class="py-1">
           <button
             :if={replayable_exchange?(@exchange)}
             type="button"
-            phx-click={
-              push_event_with_target("replay_exchange", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="replay_exchange"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
+            class="rp-menu-item"
           >
             <.icon
               name="hero-arrow-path-rounded-square"
@@ -97,11 +102,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
-            phx-click={
-              push_event_with_target("create_mock", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="create_mock"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
+            class="rp-menu-item"
           >
             <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Create Mock</span>
@@ -110,11 +114,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
-            phx-click={
-              push_event_with_target("create_assertion", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="create_assertion"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
+            class="rp-menu-item"
           >
             <.icon
               name="hero-clipboard-document-check"
@@ -126,11 +129,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             :if={@probes_enabled && Map.get(@exchange, :status_code)}
             type="button"
-            phx-click={
-              push_event_with_target("create_probe", %{request_id: @exchange.id}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="create_probe"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
+            class="rp-menu-item"
           >
             <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
             <span>Create Probe</span>
@@ -140,11 +142,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_ignore_buttons && @recording_mode == :record_all} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target("add_host_to_ignore", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="add_host_to_ignore"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
           >
             <.icon name="hero-eye-slash" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
@@ -153,11 +154,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("ignore_domain", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="ignore_domain"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
@@ -168,11 +168,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_ignore_buttons && @recording_mode == :record_selected} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target("stop_recording_host", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="stop_recording_host"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this host? Future requests will be passed through without recording."
           >
             <.icon name="hero-stop" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
@@ -181,11 +180,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("stop_recording_domain", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="stop_recording_domain"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this domain? All subdomains will be passed through without recording."
           >
             <.icon name="hero-stop-circle" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
@@ -196,11 +194,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_file_storage_buttons} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target("add_host_to_file_storage", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="add_host_to_file_storage"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add this host to file storage domains? Large payloads will be saved to files instead of being truncated."
           >
             <.icon
@@ -212,15 +209,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target(
-                "add_domain_to_file_storage",
-                %{url: @exchange.url},
-                @target
-              )
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="add_domain_to_file_storage"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to add this domain to file storage domains? Large payloads for all subdomains will be saved to files instead of being truncated."
           >
             <.icon
@@ -234,15 +226,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div :if={@show_ssl_skip_buttons} class="py-1">
           <button
             type="button"
-            phx-click={
-              push_event_with_target(
-                "extract_cert_from_exchange",
-                %{exchange_id: @exchange.id},
-                @target
-              )
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="extract_cert_from_exchange"
+            phx-value-exchange_id={@exchange.id}
+            phx-target={@target}
+            class="rp-menu-item"
           >
             <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Extract cert from host</span>
@@ -250,11 +237,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("skip_ssl_verification_host", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="skip_ssl_verification_host"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to skip SSL verification for this host? SSL certificates will no longer be validated."
           >
             <.icon
@@ -266,11 +252,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <button
             type="button"
-            phx-click={
-              push_event_with_target("skip_ssl_verification_domain", %{url: @exchange.url}, @target)
-              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
-            }
-            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            phx-click="skip_ssl_verification_domain"
+            phx-value-url={@exchange.url}
+            phx-target={@target}
+            class="rp-menu-item"
             data-confirm="Are you sure you want to skip SSL verification for the entire domain? All subdomains will skip SSL verification."
           >
             <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
@@ -290,15 +275,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     status = Map.get(exchange, :status_code)
 
     method != "CONNECT" and status != 101
-  end
-
-  # Helper to build JS.push with optional target
-  defp push_event_with_target(event, value, nil) do
-    JS.push(event, value: value)
-  end
-
-  defp push_event_with_target(event, value, target) do
-    JS.push(event, value: value, target: target)
   end
 
   @doc """
@@ -549,7 +525,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :group_toggle_event, :string,
     default: nil,
     doc:
-      "Server event for group toggles; nil falls back to client-side JS toggling. Server mode requires a [data-collapsed-groups] ancestor outside the stream (see app.css)."
+      "Server event for group toggles; nil falls back to client-side JS toggling. Server mode requires a [data-collapsed-groups] ancestor outside the stream (see the colocated <style> block in http_exchange_details/1)."
 
   attr :group_toggle_target, :any, default: nil
 
@@ -571,6 +547,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:full_exchange, normalized.full_exchange)
 
     ~H"""
+    <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Deliberately NOT in @layer components: these rules must beat the
+     * utilities on the elements they hide, and the group names below must
+     * stay in step with @details_groups at the top of this module. Macro
+     * components forbid interpolation, so the selectors cannot be generated
+     * from that list — keeping both in one file is what makes the hand-sync
+     * visible. */
+    /* Collapsible detail groups in expanded exchange rows (details_collapsed URL
+       param). Visibility is driven by data-collapsed-groups on an ancestor that
+       sits OUTSIDE the LiveView stream — stream rows don't re-render on assign
+       changes, so classes baked into the row would go stale. The ~= selector
+       matches a word in the space-separated group list. */
+    [data-collapsed-groups~="request"] [data-details-group-content="request"],
+    [data-collapsed-groups~="response"] [data-details-group-content="response"],
+    [data-collapsed-groups~="client"] [data-details-group-content="client"],
+    [data-collapsed-groups~="transport"] [data-details-group-content="transport"],
+    [data-collapsed-groups~="req_content"] [data-details-group-content="req_content"],
+    [data-collapsed-groups~="timing"] [data-details-group-content="timing"],
+    [data-collapsed-groups~="resp_content"] [data-details-group-content="resp_content"] {
+      display: none;
+    }
+
+    [data-collapsed-groups~="request"] [data-details-group-chevron="request"],
+    [data-collapsed-groups~="response"] [data-details-group-chevron="response"],
+    [data-collapsed-groups~="client"] [data-details-group-chevron="client"],
+    [data-collapsed-groups~="transport"] [data-details-group-chevron="transport"],
+    [data-collapsed-groups~="req_content"] [data-details-group-chevron="req_content"],
+    [data-collapsed-groups~="timing"] [data-details-group-chevron="timing"],
+    [data-collapsed-groups~="resp_content"] [data-details-group-chevron="resp_content"] {
+      transform: rotate(-90deg);
+    }</style>
     <.details_loading :if={!@has_full_details} />
     <%= if @has_full_details do %>
       <.details_grid>
@@ -951,7 +957,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               region_label="Request headers"
               filter_field={if @show_filter_buttons, do: "headers"}
               show_filter_buttons={@show_filter_buttons}
-              format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
             />
 
@@ -974,7 +979,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               label="Trailing Headers"
               region_label="Request trailing headers"
               show_filter_buttons={false}
-              format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
             />
 
@@ -997,7 +1001,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               label="Query Parameters"
               filter_field={if @show_filter_buttons, do: "query_params"}
               show_filter_buttons={@show_filter_buttons}
-              format_for_copy={&format_query_params_for_copy/1}
+              copy_pair_sep="="
+              copy_line_sep="&"
               value_class_fn={&masked_value_class/1}
             />
 
@@ -1145,7 +1150,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 label="Headers"
                 region_label="Response headers"
                 show_filter_buttons={false}
-                format_for_copy={&format_headers_for_copy/1}
                 value_class_fn={&masked_value_class/1}
               />
 
@@ -1168,7 +1172,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 label="Trailing Headers"
                 region_label="Response trailing headers"
                 show_filter_buttons={false}
-                format_for_copy={&format_headers_for_copy/1}
                 value_class_fn={&masked_value_class/1}
               />
 
@@ -1210,6 +1213,114 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def method_badge(assigns) do
     ~H"""
+    <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Shared by method_badge/1, protocol_badge/1, direction_badge/1 and
+     * status_badge/1; colocated here, on the first of them. */
+    @layer components {
+      /* Table badges: the method, status, direction and protocol cells, each
+       * carrying one short word. They are the hottest markup in the app — a
+       * monitor row is streamed twice per exchange and streams turn change
+       * tracking off, so the whole cell travels every time — and going through
+       * <.badge> cost 1740 of a row's 2602 column bytes. Two thirds of that was
+       * not even the colours: it was an empty dynamic for every icon, indicator
+       * and dismiss slot none of these four ever use.
+       *
+       * These rules are exact translations of what Badge emitted for those calls,
+       * checked by comparing computed styles in both themes. `[&>.indicator]:`
+       * colours are simply gone: a table badge never renders an indicator, so
+       * they styled nothing, and they HTML-escape to `[&amp;&gt;.indicator]:`,
+       * costing three times their own length.
+       *
+       * .rp-tbadge carries the border the outlined variants want; the filled
+       * status colours turn it off, which is what border_size/2 did for them. */
+      .rp-tbadge {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        gap: 0.375rem;
+        padding: 1px 0.5rem;
+        font-size: 12px;
+        line-height: 1rem;
+        font-weight: 400;
+        border-radius: 0.25rem;
+        border-width: 1px;
+      }
+
+      /* Badge put its content in an inner `leading-5` div. The line box decides
+       * the pill's height, so it has to stay 1.25rem and not the 1rem above. */
+      .rp-tbadge-text {
+        display: block;
+        line-height: 1.25rem;
+      }
+
+      /* A 2xx is the overwhelming, uninteresting majority, so it stays outlined
+       * and lets the eye land on the codes that need attention. Was
+       * Badge's ("outline", "natural"). */
+      .rp-tbadge-natural {
+        background-color: transparent;
+        color: #4b4b4b;
+        border-color: #4b4b4b;
+      }
+      [data-theme="dark"] .rp-tbadge-natural {
+        color: #dddddd;
+        border-color: #dddddd;
+      }
+
+      /* Badge's ("default", <colour>): filled, no border. */
+      .rp-tbadge-info,
+      .rp-tbadge-warning,
+      .rp-tbadge-danger,
+      .rp-tbadge-natural-filled {
+        border-width: 0;
+        color: #ffffff;
+      }
+      [data-theme="dark"] .rp-tbadge-info,
+      [data-theme="dark"] .rp-tbadge-warning,
+      [data-theme="dark"] .rp-tbadge-danger,
+      [data-theme="dark"] .rp-tbadge-natural-filled {
+        color: #000000;
+      }
+
+      .rp-tbadge-natural-filled {
+        background-color: #4b4b4b;
+      }
+      [data-theme="dark"] .rp-tbadge-natural-filled {
+        background-color: #dddddd;
+      }
+
+      .rp-tbadge-info {
+        background-color: #0b84ba;
+      }
+      [data-theme="dark"] .rp-tbadge-info {
+        background-color: #3eb7ed;
+      }
+
+      .rp-tbadge-warning {
+        background-color: #ca8d01;
+      }
+      [data-theme="dark"] .rp-tbadge-warning {
+        background-color: #fdc034;
+      }
+
+      .rp-tbadge-danger {
+        background-color: #de1135;
+      }
+      [data-theme="dark"] .rp-tbadge-danger {
+        background-color: #fc7f79;
+      }
+
+      /* An aborted exchange keeps its real status code but wears the "client
+       * aborted" chip's pale amber. Was the chip's utilities passed through
+       * Badge's unknown-variant escape hatch, with border="none". */
+      .rp-tbadge-aborted {
+        border-width: 0;
+        background-color: var(--color-amber-100);
+        color: var(--color-amber-800);
+      }
+      [data-theme="dark"] .rp-tbadge-aborted {
+        background-color: var(--color-amber-900);
+        color: var(--color-amber-200);
+      }
+    }</style>
     <span role="status" class="rp-tbadge">
       <span class="rp-tbadge-text">{@method}</span>
     </span>
@@ -1514,8 +1625,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # that reads like the method column, leaving the eye to land on the codes that
   # need attention. Everything else is filled.
   #
-  # These name CSS classes rather than Badge variants: see .rp-tbadge in
-  # app.css for why the markup no longer goes through <.badge>.
+  # These name CSS classes rather than Badge variants: see .rp-tbadge in the
+  # colocated <style> block at the top of method_badge/1 for why the markup no
+  # longer goes through <.badge>.
   defp status_badge_class(true, _code), do: "rp-tbadge-aborted"
   defp status_badge_class(false, 0), do: "rp-tbadge-danger"
   defp status_badge_class(false, code) when code in 200..299, do: "rp-tbadge-natural"
@@ -1531,24 +1643,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_status_code(0), do: "Failed"
   defp format_status_code(code), do: to_string(code)
-
-  defp format_headers_for_copy(headers) when is_map(headers) do
-    Enum.map_join(headers, "\n", fn {key, value} ->
-      if is_list(value) do
-        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
-      else
-        "#{key}: #{value}"
-      end
-    end)
-  end
-
-  defp format_headers_for_copy(_), do: ""
-
-  defp format_query_params_for_copy(params) when is_map(params) do
-    Enum.map_join(params, "&", fn {key, value} -> "#{key}=#{value}" end)
-  end
-
-  defp format_query_params_for_copy(_), do: ""
 
   defp timezone_abbrev("UTC"), do: "UTC"
 
@@ -2464,13 +2558,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           type="button"
           data-no-expand
           aria-label="Show inbound connection"
-          phx-click={
-            push_event_with_target(
-              "show_connection",
-              %{"connection-id": @inbound_connection_id, type: "inbound"},
-              @target
-            )
-          }
+          phx-click="show_connection"
+          phx-value-connection-id={@inbound_connection_id}
+          phx-value-type="inbound"
+          phx-target={@target}
           class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
@@ -2485,13 +2576,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           type="button"
           data-no-expand
           aria-label="Show outbound connection"
-          phx-click={
-            push_event_with_target(
-              "show_connection",
-              %{"connection-id": @outbound_connection_id, type: "outbound"},
-              @target
-            )
-          }
+          phx-click="show_connection"
+          phx-value-connection-id={@outbound_connection_id}
+          phx-value-type="outbound"
+          phx-target={@target}
           class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />

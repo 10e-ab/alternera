@@ -224,6 +224,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
          %{messages: [{:new_request, request}], count: 1, dropped: 0}}
       )
 
+      # The pending row is held back briefly (HttpTab's @pending_defer_ms), and
+      # each deferred row carries its own deadline, so the real timer has to
+      # run: without it this would pass whether the filter worked or not. The
+      # flush goes parent -> send_update, hence the extra round-trip.
+      Process.sleep(650)
+      render(view)
+
       refute render(view) =~ "eu1.ingest.example.com"
     end
   end

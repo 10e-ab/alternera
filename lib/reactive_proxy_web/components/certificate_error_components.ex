@@ -50,7 +50,10 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
         <.error_type_badge type={error.error_type} />
       </:col>
       <:col :let={error} label="Error Message">
-        <div class="line-clamp-2" title={error.error_message}>
+        <%!-- The clamp is visual only, so the element's own text is still the
+              whole message: the title-from-text listener in app.js fills the
+              tooltip in on first hover rather than sending it twice per row. --%>
+        <div class="line-clamp-2" data-title-from-text>
           {error.error_message}
         </div>
       </:col>

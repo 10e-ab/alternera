@@ -333,7 +333,7 @@
         </div>
       </:col>
       <:col :let={session} label="Upstream Host" class="hidden lg:block w-48">
-        <div class="truncate" title={"#{session.upstream_host}:#{session.upstream_port}"}>
+        <div class="truncate" data-title-from-text>
           {session.upstream_host}:{session.upstream_port}
         </div>
       </:col>
@@ -449,7 +449,8 @@
                 items={session.query_params}
                 id={"ws-session-query-params-#{session.id}"}
                 label="Query Parameters"
-                format_for_copy={&format_query_params_for_copy/1}
+                copy_pair_sep="="
+                copy_line_sep="&"
               />
 
               <.details_kv_list
@@ -457,7 +458,6 @@
                 items={session.headers}
                 id={"ws-session-headers-#{session.id}"}
                 label="Headers"
-                format_for_copy={&format_headers_for_copy/1}
               />
 
               <.details_empty

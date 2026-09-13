@@ -113,7 +113,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :toggle_event, :string,
     default: nil,
     doc:
-      "Server event sent on title click (with phx-value-group). When nil, toggling is client-side (JS.toggle). In server mode the content to hide must carry data-details-group-content=<group> and be hidden via a [data-collapsed-groups] ancestor OUTSIDE any LiveView stream (stream rows don't re-render on assign changes) — see app.css."
+      "Server event sent on title click (with phx-value-group). When nil, toggling is client-side (JS.toggle). In server mode the content to hide must carry data-details-group-content=<group> and be hidden via a [data-collapsed-groups] ancestor OUTSIDE any LiveView stream (stream rows don't re-render on assign changes) — see the colocated <style> block in HttpExchangeComponents.http_exchange_details/1."
 
   attr :toggle_target, :any, default: nil
   attr :group, :string, default: nil, doc: "Group key sent as phx-value-group."
@@ -188,18 +188,27 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     |> toggle_collapse_naming(label, nil)
   end
 
-  # Server mode: emit the event (the collapsed set lives in the LiveView), and
-  # flip the naming on EVERY toggle for the group — one group's buttons repeat
-  # across expanded rows and all of them change state together. Buttons that
-  # mount later are named by the CollapseLabel hook instead.
+  # Ungrouped server mode: emit the event and flip the naming on the clicked
+  # button. These sections (the filter panel, the Observatory trends pane) keep
+  # their collapsed state in an assign of their own rather than in the
+  # [data-collapsed-groups] ancestor, so the hook cannot derive a label for them
+  # and this client-side flip is the only thing that names them.
   defp section_toggle_js(event, _content_id, _chevron_id, nil = _group, label) do
     JS.push(event) |> toggle_collapse_naming(label, nil)
   end
 
-  defp section_toggle_js(event, _content_id, _chevron_id, group, label) do
-    JS.push(event, value: %{group: group})
-    |> toggle_collapse_naming(label, "[data-details-group-toggle='#{group}']")
-  end
+  # Grouped server mode: a plain event name, not a JS command. `phx-value-group`
+  # already carries the group, so the serialised command added nothing the
+  # button did not already say — and it was expensive, because a serialised
+  # command is an attribute value: every `"` in its JSON becomes `&quot;`. The
+  # two naming toggles pushed each of these past 500 bytes, and an expanded
+  # exchange renders seven of them, every time it is expanded.
+  #
+  # The naming now comes from the CollapseLabel hook alone, which derives it
+  # from the authoritative [data-collapsed-groups] ancestor. That costs a round
+  # trip the client-side flip did not, but it puts the label in step with the
+  # content and chevron, which were always waiting for that round trip anyway.
+  defp section_toggle_js(event, _content_id, _chevron_id, _group, _label), do: event
 
   # aria-label feeds the command palette, title feeds the tooltip; both read
   # "Collapse X" while expanded and "Expand X" while collapsed.
@@ -213,9 +222,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     |> JS.toggle_attribute({"title", collapse, expand}, opts)
   end
 
-  # Server mode omits aria-expanded entirely: the button sits inside a LiveView
+  # Server mode renders no aria-expanded: the button sits inside a LiveView
   # stream row that never re-renders on assign changes, so any rendered value
-  # would go stale on the first toggle. Client mode starts expanded.
+  # would go stale on the first toggle. A grouped toggle gets one from the
+  # CollapseLabel hook instead, derived from the same [data-collapsed-groups]
+  # ancestor as its label. An ungrouped one keeps none — its collapsed state is
+  # an assign of the owning LiveView, which the hook cannot see.
+  # Client mode starts expanded.
   defp section_aria_expanded(nil = _toggle_event), do: "true"
   defp section_aria_expanded(_event), do: nil
 
@@ -231,7 +244,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   With `toggle_event` set, the toggle is server-driven (the event receives
   `phx-value-group`) and visibility is controlled by a `[data-collapsed-groups]`
   ancestor that must live OUTSIDE any LiveView stream (stream rows don't
-  re-render on assign changes) — see app.css. Without it, toggling is
+  re-render on assign changes) — see the colocated <style> block in
+  HttpExchangeComponents.http_exchange_details/1. Without it, toggling is
   client-side (JS.toggle) and resets when the row is re-rendered from scratch.
   """
   attr :title, :string, required: true
@@ -402,7 +416,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     * `show_filter_buttons` - Show filter buttons (default: true)
     * `filter_event` - Event name for filter (default: "add_filter")
     * `target` - phx-target for filter events
-    * `format_for_copy` - Function to format items for copy (optional)
+    * `copy_pair_sep` / `copy_line_sep` - How the copy button joins the pairs.
+      The text is rebuilt from the rendered rows rather than carried in an
+      attribute, so the list is never sent twice.
 
   ## Examples
 
@@ -426,7 +442,14 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :show_filter_buttons, :boolean, default: true
   attr :filter_event, :string, default: "add_filter"
   attr :target, :any, default: nil
-  attr :format_for_copy, :any, default: nil
+
+  attr :copy_pair_sep, :string,
+    default: ": ",
+    doc: "Between key and value in the copied text. Headers use \": \", query params \"=\"."
+
+  attr :copy_line_sep, :string,
+    default: "\n",
+    doc: "Between pairs in the copied text. Headers use a newline, query params \"&\"."
 
   attr :value_class_fn, :any,
     default: nil,
@@ -434,30 +457,35 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       "Function that takes a value and returns additional CSS classes (e.g., for masked values)"
 
   def details_kv_list(assigns) do
-    # Default format function for copy
-    default_format = fn items ->
-      Enum.map_join(items, "\n", fn {k, v} ->
-        if is_list(v) do
-          Enum.map_join(v, "\n", &"#{k}: #{&1}")
-        else
-          "#{k}: #{v}"
-        end
-      end)
-    end
-
-    format_fn = assigns.format_for_copy || default_format
-    copy_text = format_fn.(assigns.items)
-    assigns = assign(assigns, :copy_text, copy_text)
-
     ~H"""
-    <div :if={@items && map_size(@items) > 0}>
+    <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* The key is displayed with a trailing colon but must not carry one in the
+       DOM: CopyContent reads the key's textContent to rebuild the clipboard
+       text, and query params join with "=" rather than ": ". A pseudo-element
+       keeps the colon visual only, and costs nothing per row. */
+    @layer components {
+      [data-kv-key]::after {
+        content: ":";
+      }
+    }</style>
+    <div
+      :if={@items && map_size(@items) > 0}
+      data-kv-list
+      data-copy-pair-sep={@copy_pair_sep}
+      data-copy-line-sep={@copy_line_sep}
+    >
       <div class="flex items-center justify-between">
         <span :if={@label} class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {@label}:
         </span>
+        <%!-- No text= here on purpose. Passing the formatted list would duplicate
+             every key and value into an attribute, on top of the copy of them
+             already rendered below. Headers and query params reach several
+             kilobytes (p90 ~4 KB of request headers alone, query params up to
+             ~8 KB), and inside a stream the whole lot is re-sent on every
+             expand. CopyContent rebuilds the text from the rendered rows. --%>
         <.copy_button
           id={"copy-all-#{@id}"}
-          text={@copy_text}
+          copy_kv={true}
           title={"Copy all #{@label || "items"} to clipboard"}
         />
       </div>
@@ -503,18 +531,24 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     <%= if is_list(@value) do %>
       <%!-- Handle multi-value (like duplicate headers) --%>
       <div :for={single_value <- @value} class="flex items-start gap-2">
-        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-          {@key}:
-        </dt>
-        <dd class={[
-          "break-all flex-1",
-          if(@value_class_fn,
-            do: @value_class_fn.(single_value),
-            else: "text-gray-600 dark:text-gray-300"
-          )
-        ]}>
-          {single_value}
-        </dd>
+        <%!-- The key and value sit tight against their tags, and phx-no-format is
+             what keeps them there: CopyContent rebuilds the clipboard text from
+             these nodes and must not trim, or it would eat whitespace that is
+             part of a value. Any newline or indentation inside the tag lands in
+             textContent. Without phx-no-format the formatter reflows the tag and
+             silently reintroduces it — kv_list_copy_test.exs fails if it does. --%>
+        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2" data-kv-key phx-no-format>{@key}</dt>
+        <dd
+          data-kv-value
+          phx-no-format
+          class={[
+            "break-all flex-1",
+            if(@value_class_fn,
+              do: @value_class_fn.(single_value),
+              else: "text-gray-600 dark:text-gray-300"
+            )
+          ]}
+        >{single_value}</dd>
         <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
           <.filter_buttons
             field={@filter_field}
@@ -527,15 +561,18 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     <% else %>
       <%!-- Handle single value --%>
       <div class="flex items-start gap-2">
-        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-          {@key}:
-        </dt>
-        <dd class={[
-          "break-all flex-1",
-          if(@value_class_fn, do: @value_class_fn.(@value), else: "text-gray-600 dark:text-gray-300")
-        ]}>
-          {@value}
-        </dd>
+        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2" data-kv-key phx-no-format>{@key}</dt>
+        <dd
+          data-kv-value
+          phx-no-format
+          class={[
+            "break-all flex-1",
+            if(@value_class_fn,
+              do: @value_class_fn.(@value),
+              else: "text-gray-600 dark:text-gray-300"
+            )
+          ]}
+        >{@value}</dd>
         <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
           <.filter_buttons field={@filter_field} key={@key} value={@value} event={@filter_event} />
         </div>
@@ -892,6 +929,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :id, :string, required: true
   attr :text, :string, default: nil
   attr :container_id, :string, default: nil
+
+  attr :copy_kv, :boolean,
+    default: false,
+    doc:
+      "Rebuild the text from the enclosing [data-kv-list]'s rendered rows instead " <>
+        "of carrying a copy of them in an attribute."
+
   attr :title, :string, default: "Copy to clipboard"
   attr :class, :string, default: nil
 
@@ -903,6 +947,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       id={@id}
       data-copy-text={@text}
       data-container-id={@container_id}
+      data-copy-kv={@copy_kv || nil}
       data-no-expand="true"
       class={[
         "inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150",

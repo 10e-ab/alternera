@@ -207,7 +207,7 @@
       <:col label="Time" class="w-56" type="datetime" field={:inserted_at}></:col>
       <:col :let={execution} label="Test">
         <div class="truncate">
-          <span class="font-medium" title={execution_test_name(execution)}>
+          <span class="font-medium" data-title-from-text>
             {execution_test_name(execution)}
           </span>
         </div>
