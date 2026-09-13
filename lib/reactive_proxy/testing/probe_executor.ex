@@ -57,7 +57,9 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     triggered_by = Keyword.get(opts, :triggered_by, :manual)
     actor = Keyword.get(opts, :actor)
     scenario_execution_id = Keyword.get(opts, :scenario_execution_id)
-    environment_id = Keyword.get(opts, :environment_id)
+    # A scenario run passes its own environment (nil for the global-only
+    # run); a manual or scheduled run uses the one chosen in the editor.
+    environment_id = Keyword.get(opts, :environment_id, test.environment_id)
     timeout = test.timeout_ms || @default_timeout
 
     # Load variables for the specified environment (or global only if nil)
