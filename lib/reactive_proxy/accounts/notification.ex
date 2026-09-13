@@ -343,6 +343,11 @@ defmodule ReactiveProxy.Accounts.Notification do
   @spec severity_rank(atom()) :: integer()
   def severity_rank(severity), do: Map.get(@severity_rank, severity, 0)
 
+  @doc "True while the notification is neither acknowledged nor recovered."
+  @spec pending?(t()) :: boolean()
+  def pending?(%__MODULE__{} = n), do: not n.acknowledged and is_nil(n.resolved_at)
+
+
   calculations do
     calculate :severity_rank,
               :integer,

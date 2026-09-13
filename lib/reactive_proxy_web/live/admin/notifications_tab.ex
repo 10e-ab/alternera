@@ -63,6 +63,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
      |> assign(:all_notifications, [])
      |> assign(:revision, nil)
      |> assign(:initialized, false)
+     |> assign(:notifications_pending_count, 0)
      |> Pagination.assign_page(:notifications, [], 1)}
   end
 
@@ -210,6 +211,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
 
     socket
     |> assign(:all_notifications, notifications)
+    |> assign(:notifications_pending_count, Enum.count(notifications, &Notification.pending?/1))
     |> Pagination.assign_page(:notifications, notifications, page)
   end
 

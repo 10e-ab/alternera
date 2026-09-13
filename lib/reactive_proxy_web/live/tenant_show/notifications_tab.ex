@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
     {:ok,
      socket
      |> assign(:all_notifications, [])
+     |> assign(:notifications_pending_count, 0)
      |> Pagination.assign_page(:notifications, [], 1)}
   end
 
@@ -137,6 +138,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
     # every notification rather than against the ten currently on screen.
     socket
     |> assign(:all_notifications, notifications)
+    |> assign(:notifications_pending_count, Enum.count(notifications, &Notification.pending?/1))
     |> Pagination.assign_page(
       :notifications,
       notifications,
@@ -161,9 +163,10 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
             </div>
             <span
               id="tenant-notifications-count"
+              title="Pending notifications"
               class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
             >
-              {@notifications_total_count}
+              {@notifications_pending_count} pending
             </span>
           </div>
         </div>
