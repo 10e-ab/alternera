@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Testing.Environment do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  alias ReactiveProxy.Testing.VariableSubstitutor
+
   postgres do
     table "environments"
     repo ReactiveProxy.Repo
@@ -58,7 +60,19 @@ defmodule ReactiveProxy.Testing.Environment do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      # The database cascades the environment's variables away; the cached
+      # copies in the substitutor would otherwise keep resolving.
+      change after_action(fn _changeset, record, _context ->
+               VariableSubstitutor.invalidate_cache(record.tenant_id)
+               {:ok, record}
+             end)
+    end
 
     create :create do
       primary? true
