@@ -666,11 +666,12 @@ defmodule ReactiveProxyWeb.Layouts do
   defp notification_icon(:info), do: "hero-information-circle"
   defp notification_icon(_), do: "hero-bell"
 
-  defp format_role(:tenant_admin), do: "Administrator"
-  defp format_role(:test_admin), do: "Test Admin"
-  defp format_role(:log_viewer), do: "Log Viewer"
-  defp format_role(:proxy_user), do: "Proxy User"
-  defp format_role(role), do: Phoenix.Naming.humanize(to_string(role))
+  @doc "The label a membership role is shown under everywhere in the UI."
+  def format_role(:tenant_admin), do: "Administrator"
+  def format_role(:test_admin), do: "Test Admin"
+  def format_role(:log_viewer), do: "Log Viewer"
+  def format_role(:proxy_user), do: "Proxy User"
+  def format_role(role), do: Phoenix.Naming.humanize(to_string(role))
 
   @doc """
   Renders a navigation link for the main navbar.

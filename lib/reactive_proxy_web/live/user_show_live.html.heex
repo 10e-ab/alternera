@@ -373,7 +373,7 @@
                   </h4>
                   <div class="flex items-center gap-2 mt-1">
                     <.reactive_badge color="blue" variant="small">
-                      {String.capitalize(to_string(membership.role))}
+                      {Layouts.format_role(membership.role)}
                     </.reactive_badge>
                     <.reactive_badge
                       color={if membership.disabled, do: "red", else: "green"}
