@@ -165,6 +165,14 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       |> refresh_token_statuses()
 
     case result do
+      {:ok, %{suppressed: true}} ->
+        notify_parent(
+          {:info,
+           "Token for #{profile.name} was fetched less than five seconds ago; using that one"}
+        )
+
+        {:noreply, socket}
+
       {:ok, _token} ->
         notify_parent({:success, "Token fetched for #{profile.name}"})
         {:noreply, socket}

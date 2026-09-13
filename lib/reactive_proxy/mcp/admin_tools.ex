@@ -1301,9 +1301,15 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               environment_id = input.arguments[:environment_id]
 
               case AuthTokenCache.fetch_now(tenant_id, profile, environment_id) do
-                {:ok, _token} ->
+                {:ok, token} ->
                   status = AuthTokenCache.status(tenant_id, profile.id, environment_id)
-                  {:ok, %{ok: true, expires_at: status.expires_at}}
+
+                  {:ok,
+                   %{
+                     ok: true,
+                     expires_at: status.expires_at,
+                     cooldown: Map.get(token, :suppressed, false)
+                   }}
 
                 {:error, %{detail: detail}} ->
                   {:ok, %{ok: false, error: detail}}
