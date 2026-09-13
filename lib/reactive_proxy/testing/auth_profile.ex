@@ -501,7 +501,9 @@ defmodule ReactiveProxy.Testing.AuthProfile do
     attribute :header_prefix, :string do
       public? true
       default "Bearer"
-      description "Prefix written before the token in the Authorization header"
+      constraints allow_empty?: true
+
+      description "Prefix written before the token in the Authorization header; empty sends the bare token"
     end
 
     attribute :enabled, :boolean do

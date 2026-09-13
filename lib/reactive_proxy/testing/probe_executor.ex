@@ -535,7 +535,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         headers =
           AuthHeaderWriter.put_authorization(
             substituted_test.request_headers || %{},
-            "#{prefix} #{token}"
+            AuthHeaderWriter.header_value(prefix, token)
           )
 
         {:ok, %{substituted_test | request_headers: headers}}

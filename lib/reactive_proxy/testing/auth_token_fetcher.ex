@@ -366,9 +366,8 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
     %{token: token, expires_at: expires_at, header_prefix: header_prefix(profile)}
   end
 
-  defp header_prefix(%AuthProfile{header_prefix: prefix}) when is_binary(prefix) and prefix != "",
-    do: prefix
-
+  # An empty prefix is deliberate (a bare token); only nil means the default.
+  defp header_prefix(%AuthProfile{header_prefix: prefix}) when is_binary(prefix), do: prefix
   defp header_prefix(_profile), do: "Bearer"
 
   defp err(detail), do: %{type: @error_type, detail: detail}
