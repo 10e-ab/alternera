@@ -1132,9 +1132,8 @@ systemProp.https.proxyPort=8888</pre>
                     Type: {cert.cert_type}
                   </div>
                   <div>
-                    Valid: {Calendar.strftime(cert.valid_from, "%Y-%m-%d")} - {Calendar.strftime(
-                      cert.valid_until,
-                      "%Y-%m-%d"
+                    Valid: {format_cert_date(cert.valid_from)} - {format_cert_date(
+                      cert.valid_until
                     )}
                   </div>
                   <div class="font-mono break-all">

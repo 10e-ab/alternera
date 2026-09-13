@@ -114,6 +114,8 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   defp ca_display_name(nil), do: "the tenant CA"
   defp ca_display_name(active_ca), do: active_ca.name
 
+  defp format_cert_date(nil), do: "—"
+  defp format_cert_date(date), do: Calendar.strftime(date, "%Y-%m-%d")
 
   # Private helpers
 
