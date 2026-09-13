@@ -106,7 +106,7 @@ defmodule ReactiveProxy.Licensing do
     stored key on the current UTC date, with `days_left` signed.
   """
   @type status :: %{
-          state: :none | :invalid | License.state(),
+          state: :none | :configured | :invalid | License.state(),
           license: License.t() | nil,
           reason: License.parse_error() | nil,
           days_left: integer() | nil,
@@ -285,7 +285,10 @@ defmodule ReactiveProxy.Licensing do
   def status(today) do
     case :persistent_term.get(@license_key, :none) do
       :none ->
-        %{state: :none, license: nil, reason: nil, days_left: nil, grace_days_left: nil}
+        # No key, but the `:pro` configuration may license everything anyway;
+        # the UI must not call that "Free mode".
+        state = if pro_config(), do: :configured, else: :none
+        %{state: state, license: nil, reason: nil, days_left: nil, grace_days_left: nil}
 
       {:invalid, reason} ->
         %{state: :invalid, license: nil, reason: reason, days_left: nil, grace_days_left: nil}
