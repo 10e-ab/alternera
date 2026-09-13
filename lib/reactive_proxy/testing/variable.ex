@@ -190,6 +190,12 @@ defmodule ReactiveProxy.Testing.Variable do
             |> Ash.Changeset.force_change_attribute(:encrypted_value, encrypted)
             |> Ash.Changeset.force_change_attribute(:value, nil)
 
+          is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) &&
+            Ash.Changeset.changing_attribute?(changeset, :value) && value ->
+            # Converting to non-secret with a fresh value: the old ciphertext
+            # is not needed, so an undecryptable one does not block the change.
+            Ash.Changeset.force_change_attribute(changeset, :encrypted_value, nil)
+
           is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) ->
             # Converting from secret to non-secret: decrypt the value
             current = Ash.Changeset.get_data(changeset, :encrypted_value)
