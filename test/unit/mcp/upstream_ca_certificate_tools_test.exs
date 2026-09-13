@@ -1,0 +1,59 @@
+defmodule ReactiveProxy.Mcp.UpstreamCaCertificateToolsTest do
+  @moduledoc """
+  The MCP `create_upstream_ca_cert` tool passed only the name, description and
+  PEM to a resource whose subject, validity and fingerprint attributes are
+  required and derived by nobody, so it could never create anything. It now
+  derives them from the PEM the way the SSL Verification tab does.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Fixtures
+  alias ReactiveProxy.Mcp.CertificateTools
+  alias ReactiveProxy.SSL.UpstreamCaCertificate
+  alias ReactiveProxy.TestHelpers
+
+  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+
+  defp run(action, args, tenant, role \\ :tenant_admin) do
+    CertificateTools
+    |> Ash.ActionInput.for_action(action, args, actor: actor(role), tenant: tenant.id)
+    |> Ash.run_action()
+  end
+
+  setup do
+    %{tenant: TestHelpers.create_tenant()}
+  end
+
+  test "creates the certificate with its derived metadata", %{tenant: tenant} do
+    assert {:ok, cert} =
+             run(
+               :create_upstream_ca_cert,
+               %{
+                 name: "Corp Root",
+                 description: "via MCP",
+                 cert_pem: Fixtures.test_ca_cert_pem()
+               },
+               tenant
+             )
+
+    assert cert.name == "Corp Root"
+    assert is_binary(cert.fingerprint_sha256) and cert.fingerprint_sha256 != ""
+    assert is_binary(cert.subject) and cert.subject != ""
+    assert %DateTime{} = cert.valid_until
+
+    assert [%UpstreamCaCertificate{name: "Corp Root"}] =
+             Ash.read!(UpstreamCaCertificate, tenant: tenant.id, authorize?: false)
+  end
+
+  test "refuses input that is not a certificate", %{tenant: tenant} do
+    assert {:error, error} =
+             run(
+               :create_upstream_ca_cert,
+               %{name: "Garbage", cert_pem: Fixtures.invalid_pem()},
+               tenant
+             )
+
+    assert Exception.message(error) =~ "Failed to create: No certificate found in PEM data"
+    assert Ash.read!(UpstreamCaCertificate, tenant: tenant.id, authorize?: false) == []
+  end
+end
