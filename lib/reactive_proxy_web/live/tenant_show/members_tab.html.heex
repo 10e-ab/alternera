@@ -58,11 +58,16 @@
           <select
             name="role"
             class="text-sm rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
-            value={@editing_member_role}
           >
-            <option value="tenant_admin">Administrator</option>
-            <option value="test_admin">Test Admin</option>
-            <option value="log_viewer">Log Viewer</option>
+            <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>
+              Administrator
+            </option>
+            <option value="test_admin" selected={@editing_member_role == "test_admin"}>
+              Test Admin
+            </option>
+            <option value="log_viewer" selected={@editing_member_role == "log_viewer"}>
+              Log Viewer
+            </option>
           </select>
           <button
             type="submit"
