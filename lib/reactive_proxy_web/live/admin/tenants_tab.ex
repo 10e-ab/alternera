@@ -283,7 +283,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
   defp get_member_counts_for_tenants(tenant_ids, actor) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(tenant_id in ^tenant_ids)
+      |> Ash.Query.filter(tenant_id in ^tenant_ids and disabled == false)
       |> Ash.Query.select([:tenant_id])
 
     case Ash.read(query, actor: actor) do
