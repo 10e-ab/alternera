@@ -309,7 +309,7 @@ defmodule ReactiveProxyWeb.Layouts do
     </header>
 
     <div
-      :for={notification <- @persistent_notifications}
+      :for={notification <- Enum.take(@persistent_notifications, persistent_banner_cap())}
       data-persistent-notification={notification.severity}
       class={[
         "px-4 py-3 flex items-center justify-between border-b",
@@ -369,6 +369,13 @@ defmodule ReactiveProxyWeb.Layouts do
       >
         <.icon name="hero-x-mark" class="w-4 h-4" />
       </button>
+    </div>
+    <div
+      :if={length(@persistent_notifications) > persistent_banner_cap()}
+      id="persistent-notifications-overflow"
+      class="px-4 py-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300"
+    >
+      {length(@persistent_notifications) - persistent_banner_cap()} more notifications are not shown — acknowledge one above to see the next.
     </div>
 
     <.command_palette />
@@ -665,6 +672,9 @@ defmodule ReactiveProxyWeb.Layouts do
   defp notification_icon(:warning), do: "hero-exclamation-triangle"
   defp notification_icon(:info), do: "hero-information-circle"
   defp notification_icon(_), do: "hero-bell"
+
+  @doc "How many pending notifications the banner shows at once; the rest wait behind an overflow line."
+  def persistent_banner_cap, do: 3
 
   @doc "The label a membership role is shown under everywhere in the UI."
   def format_role(:tenant_admin), do: "Administrator"
