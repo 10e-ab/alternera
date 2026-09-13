@@ -54,7 +54,7 @@ defmodule ReactiveProxyWeb.SignInLive do
       |> assign(:context, session["context"] || %{})
       |> assign(:auth_routes_prefix, session["auth_routes_prefix"])
       |> assign(:gettext_fn, session["gettext_fn"])
-      |> assign(:free_mode?, not ReactiveProxy.Licensing.pro?())
+      |> assign(:free_mode?, not ReactiveProxy.Licensing.feature_enabled?(:multi_user))
 
     socket =
       if socket.assigns.free_mode? do

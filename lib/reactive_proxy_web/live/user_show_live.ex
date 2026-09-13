@@ -192,7 +192,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
   @impl true
   def handle_event("send_password_reset", _params, socket) do
-    if ReactiveProxy.Licensing.pro?() do
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
       send_password_reset(socket)
     else
       # The gated action answers :ok in free mode on purpose (the public

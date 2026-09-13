@@ -52,9 +52,12 @@ settings that the rest of the system reads.
 |===
 
 Web sign-in is AshAuthentication with the password strategy; API keys use
-its API-key strategy. In Free mode there is exactly one user, whose login
-is the literal username `admin` rather than an email, and password reset
-by email is refused server-side. The seeds create that admin with an
+its API-key strategy. Without the `multi_user` feature there is exactly
+one usable login, the literal username `admin` rather than an email
+(`Preparations.FreeModeAdminSignIn` maps it to the super admin and
+refuses everything else), and password reset by email is refused
+server-side; a subset key that grants `multi_user` lifts both, the same
+as a full licence. The seeds create that admin with an
 unusable random password, and the one-shot `/setup` page sets the first
 one; a completed setup or a password reset closes it.
 
