@@ -10,6 +10,14 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  # Mirrors SearchLive's @unrestricted_sort_fields: the two columns that stay
+  # sortable when the result-set size is unknown, because both are covered by
+  # the primary key.
+  @pk_sort_fields [:id, :requested_at]
+
+  @settle_timeout_ms 2_000
+  @poll_ms 20
+
   setup do
     tenant = create_tenant()
 
@@ -135,6 +143,12 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
 
       render_click(view, "search", %{})
       refute assert_patch(view) =~ "search_expanded="
+
+      # Pressing Search clears the expansion assigns, but the row on screen is
+      # a stream entry rendered expanded — it only re-renders collapsed when
+      # the new results land, and that search runs in a Task. Without this wait
+      # the refute reads the previous page and passes or fails on timing.
+      await_search_settled(view)
       refute has_element?(view, "[data-row-id='#{exchange.id}'][data-expanded]")
     end
   end
@@ -324,8 +338,23 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       render_click(view, "load_search", %{"id" => saved.id})
       assert_patch(view)
 
+      # Loading the saved search has to have happened at all: it reads the row
+      # from the database inside the event, and its error branch leaves every
+      # assign — the sort included — exactly as it was. Assert that first, so a
+      # failed read reports itself instead of surfacing as a sort mismatch.
+      # (The "Loaded search" toast is a pushed event, not markup, so the
+      # loaded row itself is what there is to look at.)
+      assert :sys.get_state(view.pid).socket.assigns.current_saved_search.id == saved.id
+
+      # The saved search re-runs the query in a Task, and until it delivers the
+      # table has no row count — which locks every non-PK sort and takes the
+      # sort attributes off the header entirely (see `sort_restricted` in
+      # SearchLive). Wait for the page before reading the column.
+      await_search_settled(view)
+      assert_row_rendered(view, exchange.id)
+
       assert next_sort_direction(view, "response_time_us") == "asc",
-             "expected the saved search to restore the default sort"
+             "expected the saved search to restore the default sort, got #{sort_state(view)}"
     end
 
     test "an expanded row keeps its position in the sorted page after a reload", %{
@@ -420,16 +449,67 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
     end
   end
 
+  # Actions that re-run the search (pressing Search, loading a saved search)
+  # hand the query to a Task and return before it answers, so anything the
+  # delivered page decides — which rows are in the stream, whether the row
+  # count unlocks the sort headers — is not on screen when the event returns.
+  # Polls the LiveView's own in-flight markers rather than sleeping a fixed
+  # amount; `:sys.get_state` is ordered behind the messages already queued, so
+  # a false here means the results really have been applied.
+  defp await_search_settled(view, tries \\ div(@settle_timeout_ms, @poll_ms)) do
+    assigns = :sys.get_state(view.pid).socket.assigns
+
+    cond do
+      not assigns.search_loading and is_nil(assigns.search_ref) ->
+        :ok
+
+      tries == 0 ->
+        flunk("the search was still running after #{@settle_timeout_ms} ms")
+
+      true ->
+        Process.sleep(@poll_ms)
+        await_search_settled(view, tries - 1)
+    end
+  end
+
   # The direction a column header would send on its next click. The active
   # column offers the opposite of the current direction; every other column
   # offers "asc", so this doubles as "is this column the active sort".
   defp next_sort_direction(view, field) do
-    view
-    |> render()
-    |> Floki.parse_fragment!()
-    |> Floki.find("[phx-click=sort][phx-value-field=#{field}]")
-    |> Floki.attribute("phx-value-direction")
-    |> List.first()
+    direction =
+      view
+      |> render()
+      |> Floki.parse_fragment!()
+      |> Floki.find("[phx-click=sort][phx-value-field=#{field}]")
+      |> Floki.attribute("phx-value-direction")
+      |> List.first()
+
+    # A locked column renders no sort attributes at all, so a bare comparison
+    # would report "nil != asc" and say nothing about why. The table locks
+    # every sort outside the primary-key fields whenever the row count is
+    # unknown — the state a search that has not delivered, or has failed,
+    # leaves behind.
+    direction ||
+      flunk("""
+      the #{field} column is not offering a sort.
+
+      SearchLive locks non-PK sorts while the result-set size is unknown, so
+      either the search has not delivered yet (wait for the page first) or it
+      failed. Sorting is only ever offered on #{inspect(@pk_sort_fields)} then.
+
+      #{sort_state(view)}
+      """)
+  end
+
+  # The assigns behind a sort header, for a failure message: which column is
+  # sorted, whether sorting is locked at all, and what locked it.
+  defp sort_state(view) do
+    assigns = :sys.get_state(view.pid).socket.assigns
+
+    "sort=#{inspect({assigns.sort_field, assigns.sort_direction})} " <>
+      "sort_restricted=#{inspect(assigns.sort_restricted)} " <>
+      "total_count=#{inspect(assigns.total_count)} " <>
+      "error_message=#{inspect(assigns.error_message)}"
   end
 
   # True when the given exchange ids appear in this order in the rendered page.

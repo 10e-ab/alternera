@@ -33,14 +33,18 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   @pdict_ip_table_key :authenticator_ip_table
 
   @doc """
-  Get the current auth cache table name (from process dictionary or default).
+  The auth cache this process reads: the named application-wide table, or —
+  inside a test that called `start_test_instance/1` — the reference of that
+  test's own unnamed table. Both work with every `:ets` function except
+  `:ets.whereis/1`, which insists on a name.
   """
   def auth_table_name do
     Process.get(@pdict_auth_table_key, @default_auth_table)
   end
 
   @doc """
-  Get the current IP cache table name (from process dictionary or default).
+  The IP cache this process reads; see `auth_table_name/0` for the two shapes
+  this returns.
   """
   def ip_table_name do
     Process.get(@pdict_ip_table_key, @default_ip_table)
@@ -52,17 +56,16 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   Returns :ok.
   """
   def start_test_instance(test_pid) when is_pid(test_pid) do
-    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
-    auth_table = :"proxy_auth_cache_test_#{unique_id}"
-    ip_table = :"proxy_ip_cache_test_#{unique_id}"
+    # Unnamed tables: the reference IS the identity. The names used to be atoms
+    # built from `phash2({test_pid, monotonic_time})`, which minted two atoms
+    # per test and could collide with a table a live test still owned. The atom
+    # passed to `:ets.new/2` without `:named_table` is only a label, so nothing
+    # is registered and no atom is created.
+    auth_table = :ets.new(@default_auth_table, [:set, :public, {:read_concurrency, true}])
+    ip_table = :ets.new(@default_ip_table, [:set, :public, {:read_concurrency, true}])
 
-    # Store in process dictionary
     Process.put(@pdict_auth_table_key, auth_table)
     Process.put(@pdict_ip_table_key, ip_table)
-
-    # Create the tables
-    :ets.new(auth_table, [:set, :public, :named_table, {:read_concurrency, true}])
-    :ets.new(ip_table, [:set, :public, :named_table, {:read_concurrency, true}])
 
     :ok
   end
@@ -75,19 +78,32 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     auth_table = auth_table_name()
     ip_table = ip_table_name()
 
-    if :ets.whereis(auth_table) == :undefined do
-      :ets.new(auth_table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
-
-    if :ets.whereis(ip_table) == :undefined do
-      :ets.new(ip_table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
+    # A test's tables are references and already exist; the `is_atom/1` clause
+    # of create_named_table/1 leaves them alone.
+    create_named_table(auth_table)
+    create_named_table(ip_table)
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
     # This avoids trying to access the Repo before it's started
 
     :ok
   end
+
+  defp create_named_table(name) when is_atom(name) do
+    unless table_exists?(name) do
+      :ets.new(name, [:set, :public, :named_table, {:read_concurrency, true}])
+    end
+
+    :ok
+  end
+
+  defp create_named_table(_table), do: :ok
+
+  # Existence check that accepts both shapes a table value can take — the
+  # application-wide name and a test instance's reference. `:ets.whereis/1`
+  # raises on the latter; `:ets.info/2` answers `:undefined` for either kind of
+  # table that is not there.
+  defp table_exists?(table), do: :ets.info(table, :size) != :undefined
 
   @doc """
   Check if a request requires authentication (doesn't have valid auth header).
@@ -965,7 +981,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     # Clear IP cache entries for this user
     ip_table = ip_table_name()
 
-    if :ets.whereis(ip_table) != :undefined do
+    if table_exists?(ip_table) do
       :ets.match_delete(ip_table, {:_, proxy_user_id, :_, :_, :_, :_, :_, :_, :_})
 
       # Re-resolve THIS user's entries from the just-committed DB state.
@@ -984,7 +1000,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     # The auth cache stores {cache_key, {proxy_user_id, ...}, expiry}
     auth_table = auth_table_name()
 
-    if :ets.whereis(auth_table) != :undefined do
+    if table_exists?(auth_table) do
       match_spec = [
         {{:_, {proxy_user_id, :_, :_, :_, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {proxy_user_id, :_, :_, :_, :_, :_}, :_}, [], [true]},
@@ -1015,7 +1031,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   def invalidate_tenant_cache(tenant_id) do
     ip_table = ip_table_name()
 
-    if :ets.whereis(ip_table) != :undefined do
+    if table_exists?(ip_table) do
       :ets.match_delete(ip_table, {:_, :_, :_, tenant_id, :_, :_, :_, :_, :_})
 
       # Targeted reload for the same reason invalidate_proxy_user_cache/1
@@ -1030,7 +1046,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     # (check_cache treats them as a miss), so they can be left to expire.
     auth_table = auth_table_name()
 
-    if :ets.whereis(auth_table) != :undefined do
+    if table_exists?(auth_table) do
       match_spec = [{{:_, {:_, tenant_id, :_, :_, :_, :_, :_, :_}, :_}, [], [true]}]
       :ets.select_delete(auth_table, match_spec)
     end

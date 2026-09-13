@@ -66,7 +66,21 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
+
+    destroy :destroy do
+      primary? true
+      # The refusal below hooks before_action, which the atomic path cannot
+      # run. Nothing bulk-destroys this resource, and the cleanup the destroy
+      # owes its caller arrives through the resource's notifier, which is
+      # delivered whatever strategy the action used.
+      require_atomic? false
+
+      # Refuses the tenant's ACTIVE CA, re-reading the row inside this
+      # transaction with FOR UPDATE rather than trusting the flag on the
+      # record the caller loaded — see the change module moduledoc.
+      change ReactiveProxy.SSL.Changes.RefuseDestroyingActiveCertificate
+    end
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000

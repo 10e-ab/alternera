@@ -382,7 +382,8 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       # What a peer node's `invalidate_tenant_everywhere/1` puts on the topic.
       # Delivered directly: the test instance deliberately does not subscribe.
-      manager = Process.whereis(CertificateManager.server_name())
+      # GenServer.whereis/1: a test instance's server_name/0 is a pid.
+      manager = GenServer.whereis(CertificateManager.server_name())
       send(manager, {:invalidate_tenant_certs, tenant_id, :"peer@127.0.0.1"})
       # Synchronize on the manager so the message has been handled.
       _ = :sys.get_state(manager)
@@ -394,7 +395,8 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert {:ok, _, _} =
                CertificateManager.get_certificate_for_domain("self.example.com", tenant_id)
 
-      manager = Process.whereis(CertificateManager.server_name())
+      # GenServer.whereis/1: a test instance's server_name/0 is a pid.
+      manager = GenServer.whereis(CertificateManager.server_name())
       send(manager, {:invalidate_tenant_certs, tenant_id, node()})
       _ = :sys.get_state(manager)
 

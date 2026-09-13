@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Telemetry.InstanceHealthTest do
   # Not async: `socket_ports/0` counts every open port in the VM, so a
   # concurrent test file opening or closing a socket would move the number
-  # between this test's two reads.
+  # between this test's two reads. Necessary but not sufficient — the
+  # application's own listeners and database connections come and go too; see
+  # the retry in the socket_ports test.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.MemoryPressure
@@ -116,14 +118,20 @@ defmodule ReactiveProxy.Telemetry.InstanceHealthTest do
   end
 
   test "socket_ports counts an opened listen socket" do
-    before = InstanceHealth.socket_ports()
+    # The count is VM-wide, and `async: false` stops other tests, not the
+    # application: a listener or a database connection opening or closing
+    # between the two reads shifts the figure and the delta comes out as 0 or
+    # 2 (seen in CI). Retry until one attempt reads an undisturbed pair — the
+    # assertion is still the exact delta, just not hostage to a single sample.
+    assert Enum.any?(1..20, fn _ ->
+             before = InstanceHealth.socket_ports()
+             {:ok, listen_socket} = :gen_tcp.listen(0, [])
+             after_open = InstanceHealth.socket_ports()
+             :gen_tcp.close(listen_socket)
 
-    {:ok, listen_socket} = :gen_tcp.listen(0, [])
-    after_open = InstanceHealth.socket_ports()
-
-    :gen_tcp.close(listen_socket)
-
-    assert after_open == before + 1
+             after_open == before + 1
+           end),
+           "socket_ports never counted the socket this test opened"
   end
 
   describe "memory_ceiling/1" do
