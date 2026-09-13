@@ -3159,6 +3159,94 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (case-insensitive), keeping the original key bytes exactly as sent.
   # Returns `{:replaced, lines}` or `:not_found`. Lines starting with
   # SP/HT are obs-fold continuations, never a header start.
+  # RFC 9112 §3.2.2, the proxy clause: "When a proxy receives a request with an
+  # absolute-form of request-target, the proxy MUST ignore the received Host
+  # header field (if any) and instead REPLACE it with the host information of
+  # the request-target."
+  #
+  # `upstream_target/3` already implements the "ignore" half — routing takes the
+  # target's authority and disregards Host (N2, and correct). This is the
+  # "replace" half, which was missing.
+  #
+  # It matters because `upstream_request_line/4` rewrites the absolute-form
+  # request line to origin-form before the send. Once the authority leaves the
+  # request line, the Host header is the ONLY authority the origin sees — and an
+  # unreconciled one names a host we did not dial, which is vhost selection and
+  # cache-key poisoning on the origin. On the H1→H2 bridge the same value becomes
+  # `:authority`, which in H2 IS the routing authority (there is no separate Host
+  # field), so the upstream sees an authority contradicting the connection it
+  # arrived on. Having stripped the authoritative half ourselves, relaying a
+  # contradicting one is exactly the "cannot faithfully represent" case the
+  # forward door refuses elsewhere.
+  #
+  # The predicate is `original_target`, NOT `target`: `build_request_target/2`
+  # collapses an absolute-form target to origin-form on ANY rule match, even a
+  # header-only one, so a `target`-based test would silently stop firing as soon
+  # as a tenant had a rule. The VALUE comes from the final `parsed.host`/`port`,
+  # so a `rewrite_host`/`rewrite_url` rule's target still wins over the client's
+  # original authority.
+  #
+  # Both representations are updated because the two paths read different ones:
+  # the H1→H2 bridge takes `parsed.headers`, the pooled H1 send takes
+  # `parsed.headers_block`. A request with no Host at all (absolute-form
+  # HTTP/1.0) is left alone rather than injected into — the bridge already
+  # supplies the dialled authority via its `authority_fallback`, and HTTP/1.1
+  # clients using absolute-form must send Host anyway.
+  #
+  # Scope: the two forwarding paths. The WebSocket and h2c handoffs dispatch
+  # before forwarding and are not covered here.
+  defp reconcile_absolute_form_host(state, parsed) do
+    original_target = Map.get(parsed, :original_target) || parsed.target
+
+    if absolute_target_scheme(original_target) do
+      authority =
+        authority_header_value(
+          upstream_scheme_for(state, parsed),
+          parsed.host,
+          parsed.port
+        )
+
+      %{
+        parsed
+        | headers: replace_host_in_headers(parsed.headers, authority),
+          headers_block: replace_host_in_block(parsed.headers_block, authority)
+      }
+    else
+      parsed
+    end
+  end
+
+  # Port elided when it is the scheme default, matching both what clients send
+  # and `reverse_host_value/1` on the reverse path.
+  defp authority_header_value(scheme, host, port) do
+    if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
+  end
+
+  # Parsed-list names are lowercased by `parse_headers/1`, and a duplicate Host
+  # was already rejected at parse (`duplicate_host?/1`), so at most one matches.
+  defp replace_host_in_headers(headers, authority) do
+    Enum.map(headers, fn
+      {"host", _old} -> {"host", authority}
+      other -> other
+    end)
+  end
+
+  # Same block shape as `reverse_upstream_headers_block/2`: split off the
+  # terminating blank line so the rejoin keeps the exact trailing bytes, and
+  # replace the value under the EXISTING key so the header's original casing
+  # survives (project rule: never manipulate header case).
+  defp replace_host_in_block(headers_block, authority) do
+    {header_lines, tail} =
+      headers_block
+      |> :binary.split("\r\n", [:global])
+      |> Enum.split_while(&(&1 != ""))
+
+    case replace_header_line_value(header_lines, "host", fn _old -> authority end) do
+      {:replaced, lines} -> Enum.join(lines ++ tail, "\r\n")
+      :not_found -> headers_block
+    end
+  end
+
   defp replace_header_line_value(lines, lname, value_fun) do
     do_replace_header_line_value(lines, lname, value_fun, [])
   end
@@ -3459,6 +3547,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # reports, no SETTINGS broadcast — those are H2-only); it only
   # consumes/releases slots against the shared budget.
   defp claim_and_forward(state, parsed, bridge_setting, bridging?, outbound_protocol) do
+    parsed = reconcile_absolute_form_host(state, parsed)
+
     case StreamBudget.claim_stream(state.tenant_id) do
       :ok ->
         try do

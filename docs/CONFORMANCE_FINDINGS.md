@@ -1751,6 +1751,25 @@ the request-target's authority and ignore `Host`. Ours is the correct
 behaviour; recorded so the difference from the reverse door is not
 mistaken for one.
 
+**2026-09-13 — the other half of the same sentence.** §3.2.2 does not stop
+at "ignore": *"the proxy MUST ignore the received `Host` header field (if
+any) and instead REPLACE it with the host information of the
+request-target."* Routing implemented the ignore half from the start; the
+replace half was missing, so the client's `Host` was relayed unreconciled.
+That mattered because `upstream_request_line/4` rewrites the absolute-form
+request line to origin-form before the send — once the authority leaves the
+request line, `Host` is the only authority the origin sees, and on the
+H1→H2 bridge it becomes `:authority`, which in H2 *is* the routing
+authority. `H1PoolForwarder.reconcile_absolute_form_host/2` now replaces it
+with the dialled authority on both forwarding paths.
+
+This case itself is unchanged: `elsewhere.example` still does not resolve,
+so the response is still `502` and the verdict still a tied pass. What does
+change is the `Host` we emit for any absolute-form request whose authority
+*does* resolve — and the garden compares emitted requests, so re-run
+`http-garden-forward` after this lands rather than assuming the matrix is
+untouched.
+
 ## N3 — Where the two HTTP/1.1 suites disagree {#n3}
 
 The point of running a normative suite next to a differential one is the

@@ -151,9 +151,17 @@ flowchart TD
 ....
 endif::[]
 
-"Verbatim" is the default, not an absolute. Three things change between
+"Verbatim" is the default, not an absolute. Four things change between
 the inbound head and the upstream one. An absolute-form request target is
-rewritten to origin form, which is what an origin server expects.
+rewritten to origin form, which is what an origin server expects. Its
+`Host` is replaced with the request-target's authority, the half of RFC
+9112 §3.2.2 that pairs with routing by that authority: the rewrite above
+has just taken the authority out of the request line, so a relayed `Host`
+would be the only authority the origin sees and would name a host the
+proxy never dialled. On the H1→H2 bridge the same value becomes
+`:authority`, which in HTTP/2 is the routing authority itself. The
+replacement uses the target actually dialled, so a `rewrite_host` rule
+still wins.
 `proxy-authorization` and `proxy-connection` are dropped: the proxy is
 their sole consumer. And `Expect: 100-continue` is answered at the proxy
 boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself

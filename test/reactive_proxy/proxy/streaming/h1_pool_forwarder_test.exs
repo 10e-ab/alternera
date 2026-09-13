@@ -1057,6 +1057,96 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "absolute-form Host reconciliation (RFC 9112 §3.2.2)" do
+    test "Host is replaced with the request-target authority we actually dialled" do
+      # The proxy clause of §3.2.2: ignore the received Host AND replace it with
+      # the request-target's authority. Routing already ignored it (N2); without
+      # the replacement the origin sees `decoy.example` as the only authority,
+      # because `upstream_request_line/4` has meanwhile rewritten the absolute
+      # request line to origin-form.
+      parent = self()
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        {:ok, head} = read_until_request_end(sock)
+        send(parent, {:upstream_saw_head, head})
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+        :gen_tcp.close(sock)
+      end)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-absform-host-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET http://127.0.0.1:#{upstream_port}/abs HTTP/1.1\r\n" <>
+            "Host: decoy.example\r\n" <>
+            "Connection: close\r\n\r\n"
+        )
+
+      assert_receive {:upstream_saw_head, head}, 3_000
+      lower = String.downcase(head)
+
+      assert String.contains?(lower, "\r\nhost: 127.0.0.1:#{upstream_port}\r\n"),
+             "Host was not reconciled to the dialled authority: #{head}"
+
+      refute String.contains?(lower, "decoy.example"),
+             "the unreconciled client Host reached the upstream: #{head}"
+
+      {:ok, resp} = recv_response(client_sock)
+      assert String.starts_with?(resp, "HTTP/1.1 200 OK")
+
+      _ = Task.await(task, 5_000)
+      _ = :gen_tcp.close(client_sock)
+    end
+
+    test "origin-form requests keep their Host verbatim" do
+      # Guards the blast radius: origin-form routes BY Host, so there is nothing
+      # to reconcile and the client's bytes must pass through untouched.
+      parent = self()
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        {:ok, head} = read_until_request_end(sock)
+        send(parent, {:upstream_saw_head, head})
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+        :gen_tcp.close(sock)
+      end)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-originform-host-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /a HTTP/1.1\r\n" <>
+            "Host: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Connection: close\r\n\r\n"
+        )
+
+      assert_receive {:upstream_saw_head, head}, 3_000
+
+      assert String.contains?(String.downcase(head), "\r\nhost: 127.0.0.1:#{upstream_port}\r\n")
+
+      {:ok, resp} = recv_response(client_sock)
+      assert String.starts_with?(resp, "HTTP/1.1 200 OK")
+
+      _ = Task.await(task, 5_000)
+      _ = :gen_tcp.close(client_sock)
+    end
+  end
+
   describe "keep-alive — back-to-back requests share the pool worker" do
     test "two sequential requests on one inbound connection succeed" do
       {upstream_port, _} =
