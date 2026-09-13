@@ -14,29 +14,54 @@ endpoints and scenario webhooks.
 ## API keys
 
 Keys are created on **Settings → API & Integration** with **Generate API
-Key**. Fill in a name, the tenant it is for, its **Role**, an optional
-**Default Tenant** and an expiry; the key is shown once — **Save this API
-key now. You won't be able to see it again.** — and only its hash is
-stored. Keys start with `apikey_`.
+Key**. Fill in an optional **Key Name**, the **Tenant** it is for, its
+**Role**, and **Expires In**; the key is shown once — **Save this API
+key now. You won't be able to see it again.** — and only a hash is
+stored. Keys start with `apikey_`, and the **Client ID** shown in every
+list is the key's own id, embedded in the key material.
 
 | Field              | Meaning                                                                                              |
 |--------------------|------------------------------------------------------------------------------------------------------|
-| **Tenant**         | The tenant the key may act in. A super admin can choose **— No tenant (Super Admin key) —** instead  |
-| **Role**           | `log_viewer` (read), `test_admin` (also tests, rules, scenarios), `tenant_admin` (also settings, members, certificates), `super_admin` |
-| **Default Tenant** | Where a tenant-less key starts; used by MCP clients                                                   |
-| **Expires**        | 7, 30, 90, 180 or 365 days; an expired key is refused                                                |
+| **Tenant**         | The tenant the key may act in, one of your enabled memberships. A super admin can choose **— No tenant (Super Admin key) —** instead |
+| **Role**           | **Log Viewer** (read), **Test Admin** (also tests, rules, scenarios), **Administrator** (also settings, members, certificates), **Super Admin** |
+| **Default Tenant** | Super-admin keys only: where an MCP session starts                                                   |
+| **Expires In**     | 7, 30 (the default), 90 or 180 days or 1 year; an expired key is refused                             |
 
-A key's role cannot exceed your own membership role in that tenant, only a
-super admin can create super-admin keys, and a super-admin key cannot be
-scoped to a tenant. A key belongs to the user who created it and stops
-working when that user is disabled.
+The role select offers only what your membership in the chosen tenant
+allows, and the server checks the same: "role exceeds your membership
+level in this tenant", "a tenant must be selected" for a non-super-admin
+key without one, "only super admins can create super admin keys", and a
+super-admin key cannot be scoped to a tenant. A key belongs to the user
+who created it and stops working the moment that user is disabled.
 
-The tenant page's **API** tab lists every key bound to the tenant with its
-**Name**, **Client ID**, **Expires**, **Role**, **Default Tenant** and
-**Status**, and offers **Change Role**, **Regenerate** (a new secret with a
-fresh expiry, shown once), **Revoke** and **Delete**. An installation can
-also mint one from a shell: `mix run scripts/create_mcp_api_key.exs
-<email> [name]`.
+A key's expiry cannot be changed: **Regenerate** is the way to extend
+one. It asks "The old key will be immediately invalidated", takes a new
+**Expires In** (30 days by default), and replaces the key with a new
+one — same name, role, tenant and default tenant, a new secret shown
+once and a new client id; the old record is deleted, not kept.
+**Revoke** disables a key and keeps the record, shown as **Revoked** on
+your own list and **Disabled** on the tenant page; **Delete** removes
+it. On the account page the **Edit** dialog currently fails on save,
+because it submits the tenant, which a key cannot change; change a key's
+name or role from the tenant page instead.
+
+The tenant page's **API & Integration** tab (`?tenants_tab=api`, shown
+with the `multi_user` feature) lists every key bound to the tenant with
+its **Name** (with the creation date and the creator's email),
+**Client ID** with a copy button, **Tenant** (with the `multi_tenant`
+feature), **Expires**, **Role** (**Super Admin**, **Admin**, **Test
+Admin**, **Log Viewer**), **Default Tenant** and **Status** (**Valid**,
+**Expired**, **Disabled**), newest first, ten per page. A super admin
+with the `super_admin_bypass` gate also sees the tenant-less super-admin
+keys of the tenant's members here. The actions are **Change Role**
+(the role only; a super-admin key's role cannot change), **Regenerate**,
+**Revoke** and **Delete**; only super admins with that gate can change
+or delete super-admin keys, and for a super admin without it the Edit
+button does nothing and Delete answers "Only super admins can delete
+super admin API keys". An installation can also mint a key from a
+shell: `mix run scripts/create_mcp_api_key.exs <email> [name]` creates a
+tenant-less **Log Viewer** key valid for a year, prints it once and
+writes it to `mcp_api_key.txt` in the current directory.
 
 Send the key as a bearer token:
 
@@ -44,22 +69,35 @@ Send the key as a bearer token:
 Authorization: Bearer apikey_...
 ```
 
+A missing, unknown, expired or revoked key gets `401` with
+`{"error":"Unauthorized"}`; the three cases are not distinguished.
+Session cookies do not work on `/api`, and authenticated keys are cached
+for a minute (`REACTIVE_PROXY_API_KEY_CACHE_TTL_MS`), though revoking or
+deleting a key takes effect at once.
+
 ## JSON:API
 
 The JSON:API router is mounted at `/api/json` and, identically, at
 `/api`. Its OpenAPI description is at `/api/json/open_api` and a Swagger
-UI at `/api/json/swaggerui`; neither needs a key. Requests and responses
-use the JSON:API media type, `application/vnd.api+json`.
+UI at `/api/json/swaggerui`; neither needs a key, and the Observatory's
+test-run resources are missing from both although the router serves
+them. Requests and responses use the JSON:API media type,
+`application/vnd.api+json`.
 
 Tenant-scoped resources live under `/tenants/:tenant_id/...`: tests,
 test executions, test versions, scenarios, scenario executions, routing
-rules, proxy users, certificates, reverse sites and more. The router reads
-the tenant id from the path, checks that the key may act in that tenant — a
-tenant-bound key only in its own, a super-admin key everywhere — and
-refuses with `403` otherwise.
-A disabled tenant answers `403` for everything except reading the tenant
-record and the settings-group `PATCH` routes such as
-`/tenants/:id/basic`, which is how it is re-enabled over the API.
+rules, proxy users, variables, environments, auth profiles, the four
+certificate kinds, reverse sites, exchanges, connections, WebSocket
+sessions and messages, and more. The router reads the tenant id from the
+path and checks that the key may act in that tenant: a tenant-bound key
+only in its own, even in a super admin's hands; a tenant-less key
+wherever its owner has an enabled membership, or everywhere for a super
+admin with the `super_admin_bypass` gate. Otherwise the answer is `403`
+with "You do not have access to this tenant", or `404` "Tenant not
+found". A disabled tenant answers `403` "This tenant is disabled" for
+everything except reading the tenant record and the settings-group
+`PATCH` routes such as `/tenants/:id/basic`, which is how it is
+re-enabled over the API.
 
 List the tests of tenant Acme:
 
@@ -95,13 +133,21 @@ recorded exchange exactly as the UI does, and
 `POST /tenants/:tenant_id/proxy-client-certificates/generate` returns a
 generated access certificate's private key once in the response `meta`.
 Index routes that paginate take `page[limit]` and `page[offset]` (default
-100, at most 1000 per page). Every route, with its method and path, is on
+100, at most 1000 per page; the traffic resources — exchanges,
+connections, WebSocket messages, passthrough statistics, certificate
+errors — cap at 250). Every route, with its method and path, is on
 [JSON:API routes](reference-json-api.md).
 
 A few controllers sit beside the JSON:API and take the same key:
-`/api/tenants/:tenant_id/export` and `/import/*` for
+`/api/tenants/:tenant_id/export`, the per-object export routes and
+`/import/validate` and `/import/apply` for
 [import and export](import-export.md#importing), and
-`/api/webhooks/scenarios/:token` to trigger a scenario.
+`/api/webhooks/scenarios/:token` to trigger a scenario. The webhook
+still needs a key that may act in the scenario's tenant; an unknown
+token answers `404` whichever tenant it belongs to, repeated unknown
+tokens from one address are rate limited with `429`, a disabled webhook
+answers `403`, a disabled scenario `409`, and a run is accepted with
+`202`.
 
 ## GraphQL
 
