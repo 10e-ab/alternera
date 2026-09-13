@@ -207,7 +207,10 @@ defmodule ReactiveProxyWeb.ImportLive do
                 Map.get(@preview.summary.rules, :update, 0) %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) + Map.get(@preview.summary.rules, :skip, 0) %>
-            <div class="grid grid-cols-3 gap-4 mb-6">
+            <%!-- A settings block is applied whole, never diffed, so it is its
+                  own tile rather than a line in Changed. --%>
+            <% total_settings = Map.get(@preview.summary[:settings] || %{}, :update, 0) %>
+            <div class="grid grid-cols-4 gap-4 mb-6">
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-green-600 dark:text-green-400">
                   {total_create}
@@ -226,9 +229,18 @@ defmodule ReactiveProxyWeb.ImportLive do
                 </p>
                 <p class="text-xs text-gray-500 dark:text-gray-300">Unchanged</p>
               </div>
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
+                <p
+                  id="import-preview-settings"
+                  class="text-2xl font-bold text-purple-600 dark:text-purple-400"
+                >
+                  {total_settings}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Settings</p>
+              </div>
             </div>
 
-            <%= if total_create == 0 and total_update == 0 do %>
+            <%= if total_create == 0 and total_update == 0 and total_settings == 0 do %>
               <div class="text-center py-6 mb-6">
                 <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
                 <p class="text-sm text-gray-600 dark:text-gray-300">
@@ -246,9 +258,8 @@ defmodule ReactiveProxyWeb.ImportLive do
               Enum.any?(@preview.changes, &(&1.resource_type == "routing_rule")) or
                 Map.get(@preview.summary.rules, :skip, 0) > 0 or
                 Map.get(@preview.summary.rules, :create, 0) > 0 %>
-            <% has_settings =
-              @preview.summary[:settings] && Map.get(@preview.summary.settings, :update, 0) > 0 %>
-            <%= if Enum.count([has_tests, has_rules, has_settings], & &1) > 1 do %>
+            <% has_settings = total_settings > 0 %>
+            <%= if Enum.any?([has_tests, has_rules, has_settings]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label :if={has_tests} class="inline-flex items-center gap-1.5 cursor-pointer">
@@ -387,6 +398,16 @@ defmodule ReactiveProxyWeb.ImportLive do
                   <p>Updated: {Map.get(@results.rules, :updated, 0)}</p>
                   <p>Skipped: {Map.get(@results.rules, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.rules, :failed, 0)}</p>
+                </div>
+              </div>
+              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">
+                  Settings
+                </h3>
+                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+                  <p id="import-results-settings">
+                    Updated: {Map.get(@results[:settings] || %{}, :updated, 0)}
+                  </p>
                 </div>
               </div>
             </div>
