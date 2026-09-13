@@ -54,7 +54,13 @@
             title={
               if @tenant.disabled,
                 do: "Enable tenant and restore access",
-                else: "Disable tenant and all its resources"
+                else: "Disable tenant: refuse its proxy traffic and block switching into it"
+            }
+            data-confirm={
+              if @tenant.disabled,
+                do: nil,
+                else:
+                  "Disable this tenant? Its proxy traffic is refused at once, and members whose current tenant it is are moved to another tenant — Enable Tenant does not move them back."
             }
             class={[
               "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
