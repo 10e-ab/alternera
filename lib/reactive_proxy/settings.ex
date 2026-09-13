@@ -467,16 +467,14 @@ defmodule ReactiveProxy.Settings do
   # Pool Tuning Settings
   # ============================================================================
 
+  # Every pool setting the proxy reads per tenant; each has a global default
+  # in `Defaults.pool_defaults/0`.
   @pool_setting_keys [
-    :http1_pool_size,
+    :streaming_h1_pool_size,
     :http1_pool_timeout_ms,
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
     :http2_busy_threshold,
-    :http2_call_timeout_ms,
-    :http2_queue_timeout_ms,
-    :http2_retry_max_attempts,
-    :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
@@ -488,14 +486,15 @@ defmodule ReactiveProxy.Settings do
   @doc """
   Get all pool tuning settings for a tenant with global default fallback.
 
-  Returns a map with all 7 pool settings. For each setting, returns the
-  tenant-specific value if set, otherwise falls back to the global default.
+  Returns a map with every key of `pool_setting_keys/0`. For each setting,
+  returns the tenant-specific value if set, otherwise falls back to the
+  global default.
 
   ## Examples
 
       iex> Settings.get_pool_config("tenant-123")
       %{
-        http1_pool_size: 20,          # tenant-specific
+        streaming_h1_pool_size: 8,    # tenant-specific
         http1_pool_timeout_ms: 5000,  # global default
         ...
       }
@@ -517,8 +516,8 @@ defmodule ReactiveProxy.Settings do
 
   ## Examples
 
-      iex> Settings.get_pool_setting("tenant-123", :http1_pool_size)
-      20
+      iex> Settings.get_pool_setting("tenant-123", :streaming_h1_pool_size)
+      16
   """
   def get_pool_setting(tenant_id, key) when key in @pool_setting_keys do
     tenant_settings = get_settings(tenant_id)

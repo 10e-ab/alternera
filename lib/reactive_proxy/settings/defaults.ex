@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   ## Usage
 
       # Type-safe accessor (preferred)
-      Defaults.http1_pool_size()
+      Defaults.streaming_h1_pool_size()
 
       # Section-based bulk load
       Defaults.section(:pool_tuning)
@@ -36,6 +36,8 @@ defmodule ReactiveProxy.Settings.Defaults do
       # Generic key lookup for buffer configs
       Defaults.exchange_buffer(:flush_interval_ms, 1_000)
   """
+
+  alias ReactiveProxy.Proxy.Streaming.H1ConnectionPool
 
   @doc """
   Get all default settings as a map.
@@ -346,12 +348,9 @@ defmodule ReactiveProxy.Settings.Defaults do
     proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
 
     %{
-      http1_pool_size:
-        Keyword.get(
-          outbound_config,
-          :http1_pool_size,
-          Keyword.get(proxy_defaults, :outbound_http1_pool_size, 20)
-        ),
+      # The streaming H1 pool's worker count per key; no env var, the
+      # module constant is the single default.
+      streaming_h1_pool_size: H1ConnectionPool.default_size(),
       http1_pool_timeout_ms:
         Keyword.get(
           outbound_config,
@@ -376,30 +375,6 @@ defmodule ReactiveProxy.Settings.Defaults do
           :http2_busy_threshold,
           Keyword.get(proxy_defaults, :outbound_http2_busy_threshold, 0.8)
         ),
-      http2_call_timeout_ms:
-        Keyword.get(
-          outbound_config,
-          :http2_call_timeout_ms,
-          Keyword.get(proxy_defaults, :outbound_http2_call_timeout_ms, 30_000)
-        ),
-      http2_queue_timeout_ms:
-        Keyword.get(
-          outbound_config,
-          :http2_queue_timeout_ms,
-          Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 2_000)
-        ),
-      http2_retry_max_attempts:
-        Keyword.get(
-          outbound_config,
-          :http2_retry_max_attempts,
-          Keyword.get(proxy_defaults, :outbound_http2_retry_max_attempts, 3)
-        ),
-      http2_retry_wait_increment_ms:
-        Keyword.get(
-          outbound_config,
-          :http2_retry_wait_increment_ms,
-          Keyword.get(proxy_defaults, :outbound_http2_retry_wait_increment_ms, 1_000)
-        ),
       http2_fallback_to_http1:
         Keyword.get(
           outbound_config,
@@ -410,7 +385,7 @@ defmodule ReactiveProxy.Settings.Defaults do
         Keyword.get(
           outbound_config,
           :http2_idle_timeout_ms,
-          Keyword.get(proxy_defaults, :outbound_http2_idle_timeout_ms, 120_000)
+          Keyword.get(proxy_defaults, :outbound_http2_idle_timeout_ms, 30_000)
         ),
       read_timeout_ms:
         Keyword.get(
@@ -454,8 +429,8 @@ defmodule ReactiveProxy.Settings.Defaults do
   #
   # Currently all callers are in pool init/startup code (not hot paths).
 
-  @doc "Get default HTTP/1.1 pool size per host"
-  def http1_pool_size, do: pool_defaults().http1_pool_size
+  @doc "Get default streaming HTTP/1.1 pool size (workers per upstream key)"
+  def streaming_h1_pool_size, do: pool_defaults().streaming_h1_pool_size
 
   @doc "Get default HTTP/1.1 pool checkout timeout in ms"
   def http1_pool_timeout_ms, do: pool_defaults().http1_pool_timeout_ms
@@ -469,19 +444,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default HTTP/2 busy threshold (0.0-1.0)"
   def http2_busy_threshold, do: pool_defaults().http2_busy_threshold
 
-  @doc "Get default HTTP/2 pool call timeout in ms"
-  def http2_call_timeout_ms, do: pool_defaults().http2_call_timeout_ms
-
-  @doc "Get default HTTP/2 queue timeout in ms"
-  def http2_queue_timeout_ms, do: pool_defaults().http2_queue_timeout_ms
-
-  @doc "Get default HTTP/2 retry max attempts"
-  def http2_retry_max_attempts, do: pool_defaults().http2_retry_max_attempts
-
-  @doc "Get default HTTP/2 retry wait increment in ms"
-  def http2_retry_wait_increment_ms, do: pool_defaults().http2_retry_wait_increment_ms
-
-  @doc "Get default HTTP/2 fallback to HTTP/1.1 setting"
+  @doc "Get default HTTP/2 fallback to HTTP/1.1 setting (at the connection limit)"
   def http2_fallback_to_http1, do: pool_defaults().http2_fallback_to_http1
 
   @doc "Get default read timeout in ms"
@@ -491,7 +454,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   def inbound_body_min_rate_bytes_per_sec,
     do: pool_defaults().inbound_body_min_rate_bytes_per_sec
 
-  @doc "Get default HTTP/2 idle timeout in ms"
+  @doc "Get default upstream HTTP/2 connection idle close in ms"
   def http2_idle_timeout_ms, do: pool_defaults().http2_idle_timeout_ms
 
   @doc "Get default inbound HTTP/2 max concurrent streams"

@@ -56,7 +56,7 @@ defmodule ReactiveProxy.PaperTrail.TenantVersioningTest do
         tenant
         |> Ash.Changeset.for_update(
           :update_pool_settings,
-          %{http1_pool_size: 20},
+          %{streaming_h1_pool_size: 20},
           actor: user
         )
         |> Ash.update()
@@ -66,7 +66,7 @@ defmodule ReactiveProxy.PaperTrail.TenantVersioningTest do
       assert update_versions != []
 
       [version | _] = update_versions
-      assert version.changes["http1_pool_size"] == 20
+      assert version.changes["streaming_h1_pool_size"] == 20
     end
   end
 

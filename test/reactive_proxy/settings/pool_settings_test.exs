@@ -1,34 +1,52 @@
 defmodule ReactiveProxy.Settings.PoolSettingsTest do
   @moduledoc """
-  Tests for pool settings accessors with global default fallback.
-  TDD: These tests should be written FIRST and should FAIL until implementation is complete.
+  Pool settings accessors with global default fallback. The key set is the
+  one the streaming proxy reads per tenant — every key here has a reader.
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Proxy.Streaming.H1ConnectionPool
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
 
+  @keys [
+    :streaming_h1_pool_size,
+    :http1_pool_timeout_ms,
+    :http1_idle_timeout_ms,
+    :http2_max_connections_per_host,
+    :http2_busy_threshold,
+    :http2_fallback_to_http1,
+    :http2_idle_timeout_ms,
+    :read_timeout_ms,
+    :inbound_body_min_rate_bytes_per_sec,
+    :inbound_http2_max_concurrent_streams,
+    :upstream_connect_timeout_ms
+  ]
+
   describe "pool_defaults/0" do
-    test "returns map with all 15 pool settings" do
+    test "returns a map with exactly the pool settings the proxy reads" do
       defaults = Defaults.pool_defaults()
 
-      assert is_map(defaults)
-      assert Map.has_key?(defaults, :http1_pool_size)
-      assert Map.has_key?(defaults, :http1_pool_timeout_ms)
-      assert Map.has_key?(defaults, :http1_idle_timeout_ms)
-      assert Map.has_key?(defaults, :http2_max_connections_per_host)
-      assert Map.has_key?(defaults, :http2_busy_threshold)
-      assert Map.has_key?(defaults, :http2_call_timeout_ms)
-      assert Map.has_key?(defaults, :http2_queue_timeout_ms)
-      assert Map.has_key?(defaults, :http2_retry_max_attempts)
-      assert Map.has_key?(defaults, :http2_retry_wait_increment_ms)
-      assert Map.has_key?(defaults, :http2_idle_timeout_ms)
-      assert Map.has_key?(defaults, :http2_fallback_to_http1)
-      assert Map.has_key?(defaults, :read_timeout_ms)
-      assert Map.has_key?(defaults, :inbound_body_min_rate_bytes_per_sec)
-      assert Map.has_key?(defaults, :inbound_http2_max_concurrent_streams)
-      assert Map.has_key?(defaults, :upstream_connect_timeout_ms)
-      assert map_size(defaults) == 15
+      assert Enum.sort(Map.keys(defaults)) == Enum.sort(@keys)
+    end
+
+    test "the retired legacy-pool knobs have no global default any more" do
+      defaults = Defaults.pool_defaults()
+
+      for key <- [
+            :http1_pool_size,
+            :http2_call_timeout_ms,
+            :http2_queue_timeout_ms,
+            :http2_retry_max_attempts,
+            :http2_retry_wait_increment_ms
+          ] do
+        refute Map.has_key?(defaults, key), "#{key} still has a default"
+      end
+    end
+
+    test "streaming_h1_pool_size defaults to the pool module's constant" do
+      assert Defaults.pool_defaults().streaming_h1_pool_size == H1ConnectionPool.default_size()
+      assert Defaults.streaming_h1_pool_size() == 16
     end
 
     test "inbound_body_min_rate_bytes_per_sec defaults to 500 B/s (Apache MinRate-style floor)" do
@@ -40,14 +58,6 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       defaults = Defaults.pool_defaults()
       assert defaults.upstream_connect_timeout_ms == 10_000
       assert Defaults.upstream_connect_timeout_ms() == 10_000
-    end
-
-    test "http1_pool_size has sensible default" do
-      defaults = Defaults.pool_defaults()
-      # Default is read from config, just verify it's a positive integer in range
-      assert is_integer(defaults.http1_pool_size)
-      assert defaults.http1_pool_size >= 1
-      assert defaults.http1_pool_size <= 200
     end
 
     test "http1_pool_timeout_ms has sensible default (30000)" do
@@ -70,17 +80,16 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert defaults.http2_busy_threshold == 0.8
     end
 
-    test "http2_call_timeout_ms has sensible default (30000)" do
-      defaults = Defaults.pool_defaults()
-      assert defaults.http2_call_timeout_ms == 30_000
+    test "http2_fallback_to_http1 defaults to true" do
+      assert Defaults.pool_defaults().http2_fallback_to_http1 == true
     end
 
-    test "http2_queue_timeout_ms has sensible default (2000)" do
-      defaults = Defaults.pool_defaults()
-      assert defaults.http2_queue_timeout_ms == 2_000
+    test "http2_idle_timeout_ms matches the holder's own 30 s idle close" do
+      assert Defaults.pool_defaults().http2_idle_timeout_ms == 30_000
+      assert Defaults.http2_idle_timeout_ms() == 30_000
     end
 
-    test "read_timeout_ms has sensible default (30000)" do
+    test "read_timeout_ms has sensible default (60000)" do
       defaults = Defaults.pool_defaults()
       assert defaults.read_timeout_ms == 60_000
     end
@@ -96,11 +105,6 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "individual pool default accessors" do
-    test "http1_pool_size/0 returns default value from config" do
-      defaults = Defaults.pool_defaults()
-      assert Defaults.http1_pool_size() == defaults.http1_pool_size
-    end
-
     test "http1_pool_timeout_ms/0 returns default value" do
       assert Defaults.http1_pool_timeout_ms() == 30_000
     end
@@ -117,40 +121,17 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Defaults.http2_busy_threshold() == 0.8
     end
 
-    test "http2_call_timeout_ms/0 returns default value" do
-      assert Defaults.http2_call_timeout_ms() == 30_000
-    end
-
-    test "http2_queue_timeout_ms/0 returns default value" do
-      assert Defaults.http2_queue_timeout_ms() == 2_000
-    end
-
     test "read_timeout_ms/0 returns default value" do
       assert Defaults.read_timeout_ms() == 60_000
     end
   end
 
   describe "get_pool_config/1" do
-    test "returns map with all 15 pool settings" do
+    test "returns a map with exactly the pool settings the proxy reads" do
       # Using a non-existent tenant should return all defaults
       config = Settings.get_pool_config("non-existent-tenant")
 
-      assert is_map(config)
-      assert Map.has_key?(config, :http1_pool_size)
-      assert Map.has_key?(config, :http1_pool_timeout_ms)
-      assert Map.has_key?(config, :http1_idle_timeout_ms)
-      assert Map.has_key?(config, :http2_max_connections_per_host)
-      assert Map.has_key?(config, :http2_busy_threshold)
-      assert Map.has_key?(config, :http2_call_timeout_ms)
-      assert Map.has_key?(config, :http2_queue_timeout_ms)
-      assert Map.has_key?(config, :http2_retry_max_attempts)
-      assert Map.has_key?(config, :http2_retry_wait_increment_ms)
-      assert Map.has_key?(config, :http2_idle_timeout_ms)
-      assert Map.has_key?(config, :http2_fallback_to_http1)
-      assert Map.has_key?(config, :read_timeout_ms)
-      assert Map.has_key?(config, :inbound_http2_max_concurrent_streams)
-      assert Map.has_key?(config, :upstream_connect_timeout_ms)
-      assert map_size(config) == 15
+      assert Enum.sort(Map.keys(config)) == Enum.sort(@keys)
     end
 
     test "returns global defaults when tenant has no custom settings" do
@@ -162,10 +143,10 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "get_pool_setting/2" do
-    test "returns default value for http1_pool_size" do
-      value = Settings.get_pool_setting("non-existent-tenant", :http1_pool_size)
+    test "returns default value for streaming_h1_pool_size" do
+      value = Settings.get_pool_setting("non-existent-tenant", :streaming_h1_pool_size)
       defaults = Defaults.pool_defaults()
-      assert value == defaults.http1_pool_size
+      assert value == defaults.streaming_h1_pool_size
     end
 
     test "returns default value for http2_busy_threshold" do
@@ -177,6 +158,11 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       value = Settings.get_pool_setting("non-existent-tenant", :read_timeout_ms)
       assert value == 60_000
     end
+
+    test "a nil tenant gets the defaults too" do
+      assert Settings.get_pool_setting(nil, :http2_max_connections_per_host) == 20
+      assert Settings.get_pool_setting(nil, :http2_fallback_to_http1) == true
+    end
   end
 
   describe "has_custom_pool_settings?/1" do
@@ -187,24 +173,8 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "pool_setting_keys/0" do
-    test "returns list of all pool setting keys" do
-      keys = Settings.pool_setting_keys()
-
-      assert is_list(keys)
-      assert length(keys) == 15
-      assert :http1_pool_size in keys
-      assert :http1_pool_timeout_ms in keys
-      assert :http1_idle_timeout_ms in keys
-      assert :http2_max_connections_per_host in keys
-      assert :http2_busy_threshold in keys
-      assert :http2_call_timeout_ms in keys
-      assert :http2_queue_timeout_ms in keys
-      assert :http2_retry_max_attempts in keys
-      assert :http2_retry_wait_increment_ms in keys
-      assert :http2_idle_timeout_ms in keys
-      assert :http2_fallback_to_http1 in keys
-      assert :read_timeout_ms in keys
-      assert :upstream_connect_timeout_ms in keys
+    test "returns exactly the pool settings the proxy reads" do
+      assert Enum.sort(Settings.pool_setting_keys()) == Enum.sort(@keys)
     end
   end
 end

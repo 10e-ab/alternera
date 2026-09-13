@@ -144,16 +144,16 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :rate_limit_persist_month
   ]
 
+  # Every field here is read by the streaming proxy per tenant. The legacy
+  # pool's knobs that the streaming path has no equivalent for
+  # (`http1_pool_size`, `http2_call_timeout_ms`, `http2_queue_timeout_ms`,
+  # `http2_retry_max_attempts`, `http2_retry_wait_increment_ms`) keep their
+  # columns for stored rows but are no longer accepted, exported or shown.
   @pool_tuning_fields [
-    :http1_pool_size,
     :http1_pool_timeout_ms,
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
     :http2_busy_threshold,
-    :http2_call_timeout_ms,
-    :http2_queue_timeout_ms,
-    :http2_retry_max_attempts,
-    :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
@@ -1130,8 +1130,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     # Connection pool tuning settings (nullable - nil means use global default)
+
+    # Retired: the legacy pool's size. Not accepted by any action and not read;
+    # the streaming pool's size is `streaming_h1_pool_size`. Column kept.
     attribute :http1_pool_size, :integer do
-      description "HTTP/1.1 connection pool size per host (nil = global default)"
+      description "Retired — not read; use streaming_h1_pool_size"
       allow_nil? true
       public? true
       constraints min: 1, max: 200
@@ -1152,48 +1155,51 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     attribute :http2_max_connections_per_host, :integer do
-      description "Maximum HTTP/2 connections per host (nil = global default)"
+      description "Most upstream HTTP/2 connections the proxy opens to one host (per scheme, port and client identity) for this tenant; at the limit new streams share the least-loaded connection (nil = global default 20)"
       allow_nil? true
       public? true
       constraints min: 1, max: 50
     end
 
     attribute :http2_busy_threshold, :float do
-      description "HTTP/2 stream utilization threshold before opening new connection (nil = global default)"
+      description "Share of an upstream HTTP/2 connection's advertised stream limit at which the proxy opens another connection instead of reusing it (nil = global default 0.8)"
       allow_nil? true
       public? true
       constraints min: 0.1, max: 1.0
     end
 
+    # Retired legacy-pool knobs: not accepted by any action and not read.
+    # The streaming path has no request queue or retry loop; a stream that
+    # finds no capacity is refused at once. Columns kept for stored rows.
     attribute :http2_queue_timeout_ms, :integer do
-      description "HTTP/2 request queue timeout in milliseconds (nil = global default)"
+      description "Retired — not read; the streaming path has no request queue"
       allow_nil? true
       public? true
       constraints min: 0, max: 60_000
     end
 
     attribute :http2_retry_max_attempts, :integer do
-      description "Max retry attempts after HTTP/2 queue wait (nil = global default)"
+      description "Retired — not read; the streaming path has no retry loop"
       allow_nil? true
       public? true
       constraints min: 0, max: 10
     end
 
     attribute :http2_retry_wait_increment_ms, :integer do
-      description "Wait increment per retry in milliseconds for progressive backoff (nil = global default)"
+      description "Retired — not read; the streaming path has no retry loop"
       allow_nil? true
       public? true
       constraints min: 100, max: 10_000
     end
 
     attribute :http2_fallback_to_http1, :boolean do
-      description "Fallback to HTTP/1.1 when HTTP/2 pools are exhausted (nil = global default of true)"
+      description "Serve a request over HTTP/1.1 when every upstream HTTP/2 connection to the host is at the connection limit and full; false refuses it instead (nil = global default true)"
       allow_nil? true
       public? true
     end
 
     attribute :http2_idle_timeout_ms, :integer do
-      description "HTTP/2 connection idle timeout in milliseconds (nil = global default)"
+      description "How long an upstream HTTP/2 connection with no open stream stays open before the proxy closes it, in milliseconds (nil = global default 30000)"
       allow_nil? true
       public? true
       constraints min: 10_000, max: 900_000
@@ -1213,9 +1219,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 0, max: 100_000_000
     end
 
-    # HTTP/2 call timeout (completes the set - already in proxy_defaults but was missing per-tenant)
+    # Retired legacy-pool knob: not accepted by any action and not read (the
+    # streaming path bounds a stream by `read_timeout_ms`). Column kept.
     attribute :http2_call_timeout_ms, :integer do
-      description "HTTP/2 pool call timeout in milliseconds (nil = global default 30s)"
+      description "Retired — not read; read_timeout_ms bounds a stream"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 120_000
@@ -1241,7 +1248,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     attribute :streaming_h1_pool_size, :integer do
-      description "Per-tenant override for the streaming H1 NimblePool worker count per (host, port, scheme). nil = global default of 16. Read at first pool acquisition for the key; existing pools keep their original size until the idle sweeper tears them down."
+      description "Connections the proxy keeps per upstream host, port and scheme for HTTP/1.1 (nil = global default of 16). Read when a pool is spawned; saving the card recreates the tenant's pools so the new size applies to the next request."
       allow_nil? true
       public? true
       constraints min: 1, max: 32

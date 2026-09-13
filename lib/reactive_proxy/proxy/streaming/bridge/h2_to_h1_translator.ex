@@ -247,7 +247,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp acquire_opts_from(opts) do
     # Mirror H1PoolForwarder.pool_acquire_opts/1 so the H2->H1 bridge pool honors
     # the tenant's streaming_h1_pool_size instead of always spawning at the
-    # H1ConnectionPool default size (4).
+    # H1ConnectionPool default size (16).
     size_opts =
       case ReactiveProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
         %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> [size: size]

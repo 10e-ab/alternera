@@ -109,6 +109,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
     end
   end
 
+  @doc """
+  True when no live caller has a transaction in flight on the pool — the
+  same test the sweeper applies before an idle teardown (a row whose caller
+  died is pruned on the way). A queued checkout counts as in flight, so a
+  pool a caller is waiting on is never idle. `PoolManager` uses this to
+  decide when a retired pool can be terminated without failing a request.
+  """
+  @spec idle?(pid()) :: boolean()
+  def idle?(pool_pid), do: not busy?(pool_pid)
+
   ## ── GenServer ──────────────────────────────────────────────────────────
 
   @impl true

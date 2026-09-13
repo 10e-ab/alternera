@@ -611,11 +611,23 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp apply_settings_update(tenant, action, params, actor) when is_map(params) do
-    # Convert string keys to atoms for Ash, skipping unknown keys
+    # Convert string keys to atoms for Ash, skipping unknown keys. A key that
+    # is an atom but no longer a settings field — an export from a build that
+    # still carried the retired pool knobs — is skipped the same way rather
+    # than failing the whole section as an unaccepted argument.
+    settings_fields = Tenant.settings_fields()
+
     atom_params =
       Enum.reduce(params, %{}, fn {k, v}, acc ->
         try do
-          Map.put(acc, String.to_existing_atom(k), v)
+          key = String.to_existing_atom(k)
+
+          if key in settings_fields do
+            Map.put(acc, key, v)
+          else
+            Logger.warning("Skipping retired settings key #{inspect(k)} for #{action}")
+            acc
+          end
         rescue
           ArgumentError ->
             Logger.warning("Skipping unknown settings key #{inspect(k)} for #{action}")

@@ -203,15 +203,19 @@ refusal from either gate is a 403 with a recorded exchange, not a 502.
 
 [source,elixir]
 ----
-{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}
+{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp, generation}
 ----
 
 spawned lazily on first use and registered in `H1PoolRegistry`. Two
 callers racing to create the same pool are resolved by the registry: the
-loser gets `{:already_started, pid}` and uses the winner. The last two key
-elements exist so that a reverse site that trusts its upstream and a
-tenant identity presented to the upstream (<<tls>>) never share a
-connection with traffic that must not carry them.
+loser gets `{:already_started, pid}` and uses the winner. The
+`reverse_trusted?` and `client_identity_fp` elements exist so that a
+reverse site that trusts its upstream and a tenant identity presented to
+the upstream (<<tls>>) never share a connection with traffic that must not
+carry them. The last element is the tenant's pool generation, read from
+`PoolManager` on every acquisition; how it changes is described under
+<<applying-pool-settings>>. A pool's worker count is the tenant's
+`streaming_h1_pool_size` (default 16), read when the pool is spawned.
 
 `transaction/3` checks out an `H1Connection` *struct*, not a process, and
 runs the caller's function in the caller's own process. Every operation on
@@ -278,6 +282,33 @@ mid-flight. The row carries the caller pid rather than a count because
 `mark_idle/1` runs in an `after` block that a hard kill skips: a dead
 caller's row can be pruned, where a stuck counter wedged the pool as busy
 for ever. A new pool gets one full grace period.
+
+[[applying-pool-settings]]
+==== Applying changed pool settings
+
+A pool reads its settings when it is spawned, and a holder when it is
+connected, so a saved change has to reach pools that already exist.
+Saving the tenant's Connection Pool Tuning card calls
+`PoolManager.recreate_pools/3`, which bumps the tenant's pool generation
+in the manager's public ETS table. The generation is the last element of
+both registry keys, so the next acquisition for any upstream misses the
+registry and spawns a pool or holder under the new settings; nothing
+picks a pool of an older generation again. The old pools are then
+drained rather than killed. The manager terminates each stale H1 pool as
+soon as `H1PoolSweeper.idle?/1` reports no caller in flight, a queued
+checkout counting as in flight, and asks each stale holder to
+`close_when_idle/1`: the holder drops out of selection at once and sends
+`GOAWAY(NO_ERROR)` the moment its last stream is released. The manager
+polls every `drain_poll_interval_ms` (100 ms) and, after
+`drain_timeout_ms` (30 s, both under `:pool_internals`), terminates
+whatever is still busy; only the requests in flight on those fail. A
+caller that acquired an old pool just before it was terminated sees the
+checkout fail with `:noproc` and re-acquires, as described above. One
+recreation runs per tenant at a time. The card's "Force Apply Pools"
+button is the ungraceful sibling: `stop_tenant/1` on both registries,
+every generation, at once. A protocol settings save (allowed protocols or
+bridging) still uses that path, since a pool dialled under the old policy
+must not serve another request.
 
 ==== The TLS connect gate
 
@@ -416,14 +447,27 @@ socket to a new holder.
 A key holds a *set* of holders, not one. `acquire/5` asks every holder
 registered under the key for its capacity and returns the least loaded of
 those still usable; a holder is skipped when it is draining, and it counts
-as full at 80% of the upstream's advertised `MAX_CONCURRENT_STREAMS`. When
-nothing is usable a new holder is spawned for the same key, and if the
-reason was saturation rather than a cold start, that is genuine outbound
-pressure and is reported to the tenant's `StreamBudget`. A holder starts
-draining when the upstream sends `GOAWAY`: it keeps serving streams at or
-below the peer's `last_stream_id`, answers the rest with
-`RST_STREAM(REFUSED_STREAM)`, and drops out of selection so replacement
-traffic lands on a fresh connection.
+as full at the tenant's `http2_busy_threshold` (default 0.8) of the
+upstream's advertised `MAX_CONCURRENT_STREAMS`. When nothing is usable a
+new holder is spawned for the same key, and if the reason was saturation
+rather than a cold start, that is genuine outbound pressure and is
+reported to the tenant's `StreamBudget`. The tenant's
+`http2_max_connections_per_host` (default 20) caps the non-draining
+holders per key: at the cap the least-loaded holder with a free stream
+slot is reused even past the threshold, still reported as pressure, and
+when none has a slot the acquire fails with `:h2_connections_exhausted`.
+Both codecs treat that failure the same way: when the tenant's
+`http2_fallback_to_http1` is true (the default) and the bridge policy is
+not `:disabled`, the request is served over an H1 worker instead (the
+same bridge an upstream without `h2` gets); when it is false the H2 codec
+answers `RST_STREAM(REFUSED_STREAM)`, nothing having been sent, and the
+H1 forwarder a 503. A holder starts draining when the upstream sends
+`GOAWAY`: it keeps serving streams at or below the peer's
+`last_stream_id`, answers the rest with `RST_STREAM(REFUSED_STREAM)`, and
+drops out of selection so replacement traffic lands on a fresh
+connection. A holder with no open stream closes itself with
+`GOAWAY(NO_ERROR)` after the tenant's `http2_idle_timeout_ms` (default
+30 s), a value fixed when the holder is spawned.
 
 Acquiring a holder is serialised per key by `H2AcquireCoordinator`, a
 short-lived GenServer registered in `H2AcquireRegistry`. Before it existed,
@@ -583,7 +627,8 @@ once a decrease has fired, recovery is ceilinged at 85% of the level that
 proved unsustainable rather than climbing back to the initial budget. Two
 signals decrease it: a timeout report halves it, and an outbound-pressure
 report, raised when every `H2ConnectionHolder` for an upstream key is at
-80% of its stream capacity, nudges it down a fifth.
+the tenant's busy threshold of its stream capacity (default 80%), nudges
+it down a fifth.
 
 What is pushed to H2 connections is not the budget but a per-connection
 fair share: 70% of the budget divided by the recent peak connection count,

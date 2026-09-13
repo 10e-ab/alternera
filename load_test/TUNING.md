@@ -75,7 +75,7 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
-| `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE` | 10 | HTTP/1.1 connections per tenant/host |
+| (tenant setting `streaming_h1_pool_size`) | 16 | HTTP/1.1 connections per tenant/host — Connection Pool Tuning card, no env var |
 | `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS` | 5000 | Timeout to acquire connection from pool |
 | `REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS` | 10000 | Idle connection timeout |
 | `REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS` | 100 | Max concurrent HTTP/2 streams per connection |
@@ -130,15 +130,10 @@ The proxy overhead is expected due to:
 
 ### Connection Pooling
 
-The proxy uses connection pools for outbound HTTP/1.1 connections. Tune based on your workload:
-
-```bash
-# High-throughput single backend
-export REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE=50
-
-# Many backends, lower per-backend pool
-export REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE=5
-```
+The proxy uses connection pools for outbound HTTP/1.1 connections. The pool
+size is a tenant setting, **Streaming H1 Pool Size** on the tenant's
+Connection Pool Tuning card (`streaming_h1_pool_size`, 1–32, default 16);
+saving it recreates the tenant's pools gracefully. There is no env var.
 
 ### HTTP/2 Multiplexing
 
@@ -219,12 +214,11 @@ Start with IEx to access PerformanceMetrics, and inline env vars for easy tuning
 ./scripts/start_server.sh iex
 
 # With custom parameters inline
-REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE=20 \
 REACTIVE_PROXY_ACCEPT_WORKERS=20 \
 iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
 
-# Example: Test with larger connection pool
-REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE=50 \
+# Example: a longer pool checkout wait (the pool size itself is the
+# tenant's streaming_h1_pool_size setting)
 REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS=10000 \
 iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
 ```
@@ -382,7 +376,7 @@ ulimit -n 65536
 Symptoms: Requests timing out waiting for connections.
 
 Solutions:
-1. Increase pool size: `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE=20`
+1. Raise the tenant's **Streaming H1 Pool Size** (`streaming_h1_pool_size`, up to 32)
 2. Reduce idle timeout to recycle connections faster
 3. Use HTTP/2 for backends that support it
 

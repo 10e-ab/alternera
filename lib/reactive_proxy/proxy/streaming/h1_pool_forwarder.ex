@@ -3687,41 +3687,87 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:error, reason} ->
-        # Bridge couldn't reach upstream over HTTP/2 — e.g. h2c
-        # cleartext upstream is actually H1-only, so the H2 preface
-        # bounces. When the tenant allows H1 outbound, fall back to the
-        # regular H1 pool path so the request still completes — matches
-        # the `http2_fallback_to_http1` semantics the legacy parse-
-        # reserialize path provided. Bodied requests can fall back too:
-        # the body bytes are still on the inbound socket (nothing was
-        # consumed beyond the head, since the translator hadn't asked
-        # for chunks yet), and `do_forward` will drain them via the
-        # regular H1 path.
-        if h1_outbound_allowed?(state.tenant_id) do
-          Logger.info(
-            "[H1PoolForwarder] H1→H2 bridge start failed (#{inspect(reason)}); " <>
-              "falling back to H1 pool"
-          )
+        bridge_start_failed(state, parsed, rec_acc, reason)
+    end
+  end
 
-          do_forward(state, parsed)
-        else
-          Logger.warning("[H1PoolForwarder] H1→H2 bridge start failed: #{inspect(reason)}")
+  # A bridge that could not be started: fall back to the H1 pool, refuse, or
+  # answer 502 — see the comment on each arm.
+  defp bridge_start_failed(state, parsed, rec_acc, reason) do
+    # Bridge couldn't reach upstream over HTTP/2 — e.g. h2c
+    # cleartext upstream is actually H1-only, so the H2 preface
+    # bounces — or every HTTP/2 connection to the host is at the
+    # tenant's connection limit and full (`:h2_connections_exhausted`).
+    # When the tenant allows H1 outbound, fall back to the regular H1
+    # pool path so the request still completes; for the exhausted
+    # case the tenant's `http2_fallback_to_http1` decides. Bodied
+    # requests can fall back too: the body bytes are still on the
+    # inbound socket (nothing was consumed beyond the head, since the
+    # translator hadn't asked for chunks yet), and `do_forward` will
+    # drain them via the regular H1 path.
+    cond do
+      h1_outbound_allowed?(state.tenant_id) and
+          bridge_fallback_allowed?(state.tenant_id, reason) ->
+        Logger.info(
+          "[H1PoolForwarder] H1→H2 bridge start failed (#{inspect(reason)}); " <>
+            "falling back to H1 pool"
+        )
 
-          # A TLS handshake failure on the bridge's holder dial was
-          # previously invisible to the Certificate Errors monitor (the
-          # H2-inbound path records these; this H1-inbound bridge leg did
-          # not). Classify + record for parity, and carry the concrete
-          # reason on the wire and in the exchange row.
-          maybe_record_bridge_tls_error(state, parsed, reason)
-          failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
+        do_forward(state, parsed)
 
-          emit_bridge_failure_recording(state, parsed, rec_acc, 502, failure_body,
-            termination: reason
-          )
+      h2_connections_exhausted?(reason) ->
+        # Nothing was sent upstream and the condition is transient, so
+        # this is a 503 the client may retry, not a 502 about the host.
+        Logger.warning(
+          "[H1PoolForwarder] every HTTP/2 connection to #{parsed.host}:#{parsed.port} " <>
+            "is at the tenant's connection limit and full; HTTP/1.1 fallback is disabled"
+        )
 
-          send_error(state, 502, failure_body)
-          {:ok, :close, state}
-        end
+        failure_body =
+          "Service unavailable - every HTTP/2 connection to #{parsed.host}:#{parsed.port} " <>
+            "is at the tenant's connection limit and full"
+
+        emit_bridge_failure_recording(state, parsed, rec_acc, 503, failure_body,
+          termination: reason
+        )
+
+        send_error(state, 503, failure_body)
+        {:ok, :close, state}
+
+      true ->
+        Logger.warning("[H1PoolForwarder] H1→H2 bridge start failed: #{inspect(reason)}")
+
+        # A TLS handshake failure on the bridge's holder dial was
+        # previously invisible to the Certificate Errors monitor (the
+        # H2-inbound path records these; this H1-inbound bridge leg did
+        # not). Classify + record for parity, and carry the concrete
+        # reason on the wire and in the exchange row.
+        maybe_record_bridge_tls_error(state, parsed, reason)
+        failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
+
+        emit_bridge_failure_recording(state, parsed, rec_acc, 502, failure_body,
+          termination: reason
+        )
+
+        send_error(state, 502, failure_body)
+        {:ok, :close, state}
+    end
+  end
+
+  # `H2ConnectionHolder.acquire/5` found the key at the tenant's
+  # `http2_max_connections_per_host` with no free stream slot anywhere; the
+  # translator wraps it as a holder-acquire failure.
+  defp h2_connections_exhausted?({:holder_acquire_failed, :h2_connections_exhausted}), do: true
+  defp h2_connections_exhausted?(_), do: false
+
+  # `http2_fallback_to_http1` only governs the exhausted case: an upstream
+  # that does not speak HTTP/2 falls back under the outbound-protocol policy
+  # alone, as before.
+  defp bridge_fallback_allowed?(tenant_id, reason) do
+    if h2_connections_exhausted?(reason) do
+      ReactiveProxy.Settings.get_pool_setting(tenant_id, :http2_fallback_to_http1) == true
+    else
+      true
     end
   end
 
@@ -6904,8 +6950,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Pool size is read at first acquisition for a `(tenant_id, host, port,
   # scheme)` key. Subsequent acquires for the same key see the existing
   # pool and ignore size opts (NimblePool's pool_size is fixed at start).
-  # Tenants who change `streaming_h1_pool_size` get the new size after the
-  # idle sweeper tears down the existing pool (default 60s idle).
+  # Saving a new `streaming_h1_pool_size` bumps the tenant's pool
+  # generation (`PoolManager`), so the next acquire misses the registry and
+  # spawns a pool at the new size while the old one drains.
   #
   # `streaming_h1_pool_max_overflow` is intentionally NOT supported — the
   # cut-#2 NimblePool architecture has no overflow concept. The original

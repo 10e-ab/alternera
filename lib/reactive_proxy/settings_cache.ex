@@ -730,15 +730,14 @@ defmodule ReactiveProxy.SettingsCache do
   defp pool_tuning_settings(tenant) do
     # Pool tuning settings - nil values mean "use global default"
     %{
-      http1_pool_size: tenant.http1_pool_size,
       http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
       http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,
+      # H2 holder selection: connection cap per upstream key, the busy
+      # threshold, and the H1 fallback at the cap
       http2_max_connections_per_host: tenant.http2_max_connections_per_host,
       http2_busy_threshold: tenant.http2_busy_threshold,
-      http2_queue_timeout_ms: tenant.http2_queue_timeout_ms,
-      http2_retry_max_attempts: tenant.http2_retry_max_attempts,
-      http2_retry_wait_increment_ms: tenant.http2_retry_wait_increment_ms,
       http2_fallback_to_http1: tenant.http2_fallback_to_http1,
+      # Idle close of an upstream H2 connection with no open stream
       http2_idle_timeout_ms: tenant.http2_idle_timeout_ms,
       read_timeout_ms: tenant.read_timeout_ms,
       # Inbound request-body rate floor (bytes/sec) - nil means global default, 0 disables

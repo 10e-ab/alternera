@@ -4192,7 +4192,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # refuses every stream for which the bridge would be selected), and
         # it must not bridge through the back door when ALPN says the
         # upstream only speaks HTTP/1.1.
-        if alpn_fallback_eligible?(reason) and
+        if (alpn_fallback_eligible?(reason) or exhausted_fallback?(state.tenant_id, reason)) and
              bridge_h2_to_h1_setting(state.tenant_id) != :disabled do
           # A fresh ALPN discovery is worth one info line; a cache-served
           # answer (`H2AlpnCache`) would repeat it per request to an
@@ -4202,6 +4202,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               Logger.debug(
                 "[H2HolderCodec] upstream known no-h2 (cached #{inspect(cached_reason)}); " <>
                   "bridging to H1 for #{host}:#{port}"
+              )
+
+            :h2_connections_exhausted ->
+              Logger.info(
+                "[H2HolderCodec] every HTTP/2 connection to #{host}:#{port} is at the " <>
+                  "tenant's connection limit and full; bridging to H1 (http2_fallback_to_http1)"
               )
 
             _fresh ->
@@ -4234,7 +4240,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           # error (no `:status` response), so without this path the client
           # has to time out instead of getting a clean gateway error.
           case reason do
-            r when r in [:no_capacity, :goaway] ->
+            r when r in [:no_capacity, :goaway, :h2_connections_exhausted] ->
               # Refused before promotion into `state.streams`: rebind so the RST's
               # byte accounting is kept (returning the pre-RST state dropped it),
               # and drop the dispatch-stashed `pending_rule_meta` entry — parity
@@ -4300,6 +4306,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp alpn_fallback_eligible?({:alpn_no_h2_cached, _}), do: true
   defp alpn_fallback_eligible?(_), do: false
 
+  # Every HTTP/2 connection to the host is at the tenant's
+  # `http2_max_connections_per_host` with no free stream slot. The tenant's
+  # `http2_fallback_to_http1` (default true) decides whether the stream is
+  # served over an H1 worker instead of refused.
+  defp exhausted_fallback?(tenant_id, :h2_connections_exhausted) do
+    ReactiveProxy.Settings.get_pool_setting(tenant_id, :http2_fallback_to_http1) == true
+  end
+
+  defp exhausted_fallback?(_tenant_id, _reason), do: false
+
   # RFC 7540 §8.1.4: RST_STREAM(REFUSED_STREAM, 0x7) signals "the stream was
   # closed before ANY processing occurred — the request may be safely retried."
   # Reasons where no upstream request was ever sent map here so RFC-compliant
@@ -4313,6 +4329,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp h2_internal_error_for(:no_capacity), do: 0x7
   defp h2_internal_error_for(:goaway), do: 0x7
   defp h2_internal_error_for(:pool_full), do: 0x7
+  #   * `:h2_connections_exhausted` — the tenant's HTTP/2 connection limit
+  #     with no free stream slot and H1 fallback off; nothing was sent.
+  defp h2_internal_error_for(:h2_connections_exhausted), do: 0x7
 
   # RFC 9113 §8.1.1: "Malformed requests or responses that are detected MUST be
   # treated as a stream error of type PROTOCOL_ERROR." These three reasons are

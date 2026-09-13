@@ -1,179 +1,186 @@
 defmodule ReactiveProxy.Proxy.PoolManagerTest do
   @moduledoc """
-  Tests for graceful pool recreation when tenant pool settings change.
-  TDD: These tests should be written FIRST and should FAIL until implementation is complete.
+  Pool recreation: a settings save bumps the tenant's pool generation, so
+  new acquisitions spawn pools under the new settings while the previous
+  generation's pools are terminated once idle (or at the drain timeout).
   """
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.PoolManager
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H1PoolRegistry}
 
-  # Setup: ensure PoolManager is started
-  setup do
-    # PoolManager should be started in the application supervision tree
-    # For tests, we may need to start it manually if not already running
-    :ok
+  @host "upstream.example"
+
+  defp tenant_id, do: "pm-tenant-#{System.unique_integer([:positive])}"
+
+  # A pool needs no upstream here: acquire/5 spawns the NimblePool without
+  # dialling (workers connect lazily on first I/O), and the transaction funs
+  # below never touch the socket.
+  defp acquire!(tenant) do
+    {:ok, pid} = H1ConnectionPool.acquire(tenant, @host, 80, :http, size: 1)
+    pid
+  end
+
+  # Holds a worker checked out until told to finish, so the pool counts as busy.
+  defp hold_pool(pool) do
+    parent = self()
+
+    caller =
+      spawn(fn ->
+        result =
+          H1ConnectionPool.transaction(pool, fn conn ->
+            send(parent, :in_transaction)
+
+            receive do
+              :finish -> {:ok, :done, conn}
+            end
+          end)
+
+        send(parent, {:transaction, result})
+      end)
+
+    assert_receive :in_transaction, 1_000
+    caller
+  end
+
+  describe "generation/1" do
+    test "is 0 for a tenant that never had a recreation" do
+      assert PoolManager.generation(tenant_id()) == 0
+      assert PoolManager.generation(nil) == 0
+    end
+
+    test "bumps on every recreation" do
+      tenant = tenant_id()
+
+      {:ok, :completed} = PoolManager.recreate_pools(tenant, %{})
+      assert PoolManager.generation(tenant) == 1
+
+      {:ok, :completed} = PoolManager.recreate_pools(tenant, %{})
+      assert PoolManager.generation(tenant) == 2
+    end
   end
 
   describe "recreate_pools/3" do
-    test "initiates pool recreation for a tenant" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "completes at once when the tenant has no pools" do
+      tenant = tenant_id()
 
-      result = PoolManager.recreate_pools(tenant_id, new_settings)
-
-      assert result == {:ok, :in_progress} or result == {:ok, :completed}
+      assert {:ok, :completed} = PoolManager.recreate_pools(tenant, %{streaming_h1_pool_size: 4})
+      assert %{status: :completed, generation: 1} = PoolManager.get_recreation_state(tenant)
+      refute PoolManager.recreation_in_progress?(tenant)
     end
 
-    test "prevents concurrent recreation for same tenant" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "terminates an idle pool; the next acquire spawns one under the new generation" do
+      tenant = tenant_id()
+      old = acquire!(tenant)
+      ref = Process.monitor(old)
 
-      # Start first recreation
-      {:ok, _} = PoolManager.recreate_pools(tenant_id, new_settings)
+      assert [{^old, _}] =
+               Registry.lookup(H1PoolRegistry, {tenant, @host, 80, :http, false, nil, 0})
 
-      # Attempt second recreation while first is in progress
-      result = PoolManager.recreate_pools(tenant_id, new_settings)
+      assert {:ok, :completed} = PoolManager.recreate_pools(tenant, %{streaming_h1_pool_size: 4})
+      assert_receive {:DOWN, ^ref, :process, ^old, _}, 2_000
 
-      # Should either be:
-      # - :already_recreating if first is still in progress
-      # - :completed if first completed and we completed synchronously
-      # - :in_progress if first completed and we started a new recreation
-      assert result == {:error, :already_recreating} or
-               result == {:ok, :completed} or
-               result == {:ok, :in_progress}
+      new = acquire!(tenant)
+      refute new == old
+
+      assert [{^new, _}] =
+               Registry.lookup(H1PoolRegistry, {tenant, @host, 80, :http, false, nil, 1})
     end
 
-    test "accepts drain_timeout_ms option" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "keeps a busy pool until its transaction returns, while new requests get a new pool" do
+      tenant = tenant_id()
+      old = acquire!(tenant)
+      caller = hold_pool(old)
 
-      result = PoolManager.recreate_pools(tenant_id, new_settings, drain_timeout_ms: 1_000)
+      assert {:ok, :in_progress} =
+               PoolManager.recreate_pools(tenant, %{}, poll_interval_ms: 20)
 
-      assert match?({:ok, _}, result)
+      assert PoolManager.recreation_in_progress?(tenant)
+
+      assert %{status: :draining, pools_draining: [^old]} =
+               PoolManager.get_recreation_state(tenant)
+
+      # A request arriving mid-drain lands on a fresh pool at once.
+      new = acquire!(tenant)
+      refute new == old
+
+      Process.sleep(60)
+      assert Process.alive?(old)
+
+      send(caller, :finish)
+      assert_receive {:transaction, {:ok, :done}}, 1_000
+
+      assert {:ok, :completed} = PoolManager.await_recreation(tenant, timeout: 2_000)
+      refute Process.alive?(old)
+      assert Process.alive?(new)
     end
 
-    test "accepts force option" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "terminates a pool still busy at the drain timeout" do
+      tenant = tenant_id()
+      old = acquire!(tenant)
+      caller = hold_pool(old)
 
-      result = PoolManager.recreate_pools(tenant_id, new_settings, force: true)
+      assert {:ok, :in_progress} =
+               PoolManager.recreate_pools(tenant, %{},
+                 drain_timeout_ms: 100,
+                 poll_interval_ms: 20
+               )
 
-      assert match?({:ok, _}, result)
-    end
-  end
+      assert {:ok, :timeout} = PoolManager.await_recreation(tenant, timeout: 2_000)
+      refute Process.alive?(old)
 
-  describe "recreation_in_progress?/1" do
-    test "returns false when no recreation is in progress" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-
-      result = PoolManager.recreation_in_progress?(tenant_id)
-
-      assert result == false
+      send(caller, :finish)
     end
 
-    test "returns true during active recreation" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "refuses a second recreation while one is draining" do
+      tenant = tenant_id()
+      caller = hold_pool(acquire!(tenant))
 
-      # Start recreation with a long timeout to ensure it's still in progress
-      PoolManager.recreate_pools(tenant_id, new_settings, drain_timeout_ms: 30_000)
+      assert {:ok, :in_progress} = PoolManager.recreate_pools(tenant, %{})
+      assert {:error, :already_recreating} = PoolManager.recreate_pools(tenant, %{})
 
-      # Check if recreation is in progress
-      # Note: This may be flaky if recreation completes very quickly
-      result = PoolManager.recreation_in_progress?(tenant_id)
-
-      # Accept either true or false since recreation might complete quickly
-      assert is_boolean(result)
-    end
-  end
-
-  describe "get_recreation_state/1" do
-    test "returns nil when no recreation state exists" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-
-      result = PoolManager.get_recreation_state(tenant_id)
-
-      assert result == nil
-    end
-
-    test "returns state map during recreation" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
-
-      PoolManager.recreate_pools(tenant_id, new_settings, drain_timeout_ms: 30_000)
-      state = PoolManager.get_recreation_state(tenant_id)
-
-      # State might be nil if recreation completed quickly
-      if state != nil do
-        assert is_map(state)
-        assert Map.has_key?(state, :tenant_id)
-        assert Map.has_key?(state, :started_at)
-        assert Map.has_key?(state, :status)
-      end
+      send(caller, :finish)
+      assert {:ok, :completed} = PoolManager.await_recreation(tenant, timeout: 2_000)
     end
   end
 
   describe "cancel_recreation/1" do
     test "returns error when no recreation is in progress" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-
-      result = PoolManager.cancel_recreation(tenant_id)
-
-      assert result == {:error, :not_recreating}
+      assert PoolManager.cancel_recreation(tenant_id()) == {:error, :not_recreating}
     end
 
-    test "cancels active recreation" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "drops the drain but keeps the bumped generation" do
+      tenant = tenant_id()
+      old = acquire!(tenant)
+      caller = hold_pool(old)
 
-      # Start recreation
-      PoolManager.recreate_pools(tenant_id, new_settings, drain_timeout_ms: 30_000)
+      {:ok, :in_progress} = PoolManager.recreate_pools(tenant, %{})
+      assert :ok = PoolManager.cancel_recreation(tenant)
+      assert PoolManager.get_recreation_state(tenant) == nil
+      assert PoolManager.generation(tenant) == 1
 
-      # Cancel it
-      result = PoolManager.cancel_recreation(tenant_id)
-
-      # Should return :ok or :not_recreating if it completed quickly
-      assert result == :ok or result == {:error, :not_recreating}
+      send(caller, :finish)
+      assert_receive {:transaction, {:ok, :done}}, 1_000
+      # Left to the idle sweeper, not to the (cancelled) drain.
+      Process.sleep(50)
+      assert Process.alive?(old)
     end
   end
 
   describe "await_recreation/2" do
     test "returns error when no recreation is in progress" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-
-      result = PoolManager.await_recreation(tenant_id)
-
-      assert result == {:error, :not_recreating}
+      assert PoolManager.await_recreation(tenant_id()) == {:error, :not_recreating}
     end
 
-    test "waits for recreation to complete" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
+    test "gives up after its own timeout while a drain is still running" do
+      tenant = tenant_id()
+      caller = hold_pool(acquire!(tenant))
 
-      # Start recreation
-      PoolManager.recreate_pools(tenant_id, new_settings)
+      {:ok, :in_progress} = PoolManager.recreate_pools(tenant, %{})
+      assert {:error, :wait_timeout} = PoolManager.await_recreation(tenant, timeout: 150)
 
-      # Wait for completion
-      result = PoolManager.await_recreation(tenant_id, timeout: 5_000)
-
-      # Should complete successfully or report not_recreating if already done
-      assert match?({:ok, _}, result) or result == {:error, :not_recreating}
-    end
-
-    test "respects timeout option" do
-      tenant_id = "test-tenant-#{System.unique_integer([:positive])}"
-      new_settings = %{http1_pool_size: 20}
-
-      # Start recreation with a long drain timeout
-      PoolManager.recreate_pools(tenant_id, new_settings, drain_timeout_ms: 60_000)
-
-      # Wait with a short timeout
-      result = PoolManager.await_recreation(tenant_id, timeout: 100)
-
-      # Should timeout or complete
-      assert match?({:ok, _}, result) or
-               result == {:error, :wait_timeout} or
-               result == {:error, :not_recreating}
+      send(caller, :finish)
+      assert {:ok, :completed} = PoolManager.await_recreation(tenant, timeout: 2_000)
     end
   end
 end

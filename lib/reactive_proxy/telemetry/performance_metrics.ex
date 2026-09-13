@@ -3389,8 +3389,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         IO.puts("    Outbound HTTP/1.1:")
 
-        pool_size = pool_config.http1_pool_size
-        pool_size_indicator = if settings[:http1_pool_size], do: "", else: " (default)"
+        pool_size = pool_config.streaming_h1_pool_size
+        pool_size_indicator = if settings[:streaming_h1_pool_size], do: "", else: " (default)"
         IO.puts("      pool_size: #{pool_size}#{pool_size_indicator}")
 
         idle_timeout = pool_config.http1_idle_timeout_ms
@@ -3445,7 +3445,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # No active tenants - show global defaults
       IO.puts("  No active tenants - showing global defaults:")
       IO.puts("  Outbound HTTP/1.1:")
-      IO.puts("    pool_size: #{global_defaults.http1_pool_size}")
+      IO.puts("    pool_size: #{global_defaults.streaming_h1_pool_size}")
       IO.puts("    idle_timeout: #{global_defaults.http1_idle_timeout_ms}ms")
       IO.puts("    pool_timeout: #{global_defaults.http1_pool_timeout_ms}ms")
       IO.puts("  Outbound HTTP/2:")

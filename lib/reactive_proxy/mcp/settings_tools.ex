@@ -335,16 +335,15 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       description """
       Update connection pool tuning settings.
 
-      Fields: http1_pool_size, http1_pool_timeout_ms, http1_idle_timeout_ms,
-      http2_max_connections_per_host, http2_busy_threshold, http2_call_timeout_ms,
-      http2_queue_timeout_ms, http2_retry_max_attempts, http2_retry_wait_increment_ms,
+      Fields: http1_pool_timeout_ms, http1_idle_timeout_ms,
+      http2_max_connections_per_host, http2_busy_threshold,
       http2_fallback_to_http1, http2_idle_timeout_ms, read_timeout_ms,
       inbound_body_min_rate_bytes_per_sec, inbound_http2_max_concurrent_streams,
       streaming_h1_pool_size, upstream_connect_timeout_ms.
-      Set to null to revert to global defaults.
+      Set to null to revert to global defaults. Saving starts a graceful
+      pool recreation: new requests use the new values at once, existing
+      pools close once idle (or after the drain timeout).
       """
-
-      argument :http1_pool_size, :integer, description: "HTTP/1.1 pool size per host"
 
       argument :http1_pool_timeout_ms, :integer,
         description: "HTTP/1.1 pool checkout timeout (ms)"
@@ -352,15 +351,17 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       argument :http1_idle_timeout_ms, :integer, description: "HTTP/1.1 idle timeout (ms)"
 
       argument :http2_max_connections_per_host, :integer,
-        description: "Max HTTP/2 connections per host"
+        description: "Max upstream HTTP/2 connections per host (1-50)"
 
-      argument :http2_busy_threshold, :float, description: "HTTP/2 stream utilization threshold"
-      argument :http2_call_timeout_ms, :integer, description: "HTTP/2 pool call timeout (ms)"
-      argument :http2_queue_timeout_ms, :integer, description: "HTTP/2 request queue timeout (ms)"
-      argument :http2_retry_max_attempts, :integer, description: "Max retry attempts"
-      argument :http2_retry_wait_increment_ms, :integer, description: "Retry wait increment (ms)"
-      argument :http2_fallback_to_http1, :boolean, description: "Fallback to HTTP/1.1"
-      argument :http2_idle_timeout_ms, :integer, description: "HTTP/2 idle timeout (ms)"
+      argument :http2_busy_threshold, :float,
+        description: "Share of a connection's stream limit at which another is opened (0.1-1.0)"
+
+      argument :http2_fallback_to_http1, :boolean,
+        description: "At the connection limit with every connection full, serve over HTTP/1.1"
+
+      argument :http2_idle_timeout_ms, :integer,
+        description: "Idle close for an upstream HTTP/2 connection with no open stream (ms)"
+
       argument :read_timeout_ms, :integer, description: "Read timeout between data chunks (ms)"
 
       argument :inbound_body_min_rate_bytes_per_sec, :integer,

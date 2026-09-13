@@ -29,18 +29,18 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
   end
 
   describe "settings change triggers pool recreation" do
-    test "changing http1_pool_size triggers recreation", %{tenant: tenant} do
+    test "changing streaming_h1_pool_size triggers recreation", %{tenant: tenant} do
       # Update pool size
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 20})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 8})
         |> Ash.update(authorize?: false)
 
       # Update settings cache (this should trigger recreation in real implementation)
       SettingsCache.update_tenant_settings_sync(tenant.id, updated)
 
       # Trigger recreation manually for this test
-      result = PoolManager.recreate_pools(tenant.id, %{http1_pool_size: 20})
+      result = PoolManager.recreate_pools(tenant.id, %{streaming_h1_pool_size: 8})
 
       assert match?({:ok, _}, result)
     end
@@ -50,7 +50,7 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
       {:ok, updated} =
         tenant
         |> Ash.Changeset.for_update(:update_pool_settings, %{
-          http1_pool_size: 25,
+          streaming_h1_pool_size: 12,
           http2_max_connections_per_host: 8
         })
         |> Ash.update(authorize?: false)
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
       # Single recreation should handle all changes
       result =
         PoolManager.recreate_pools(tenant.id, %{
-          http1_pool_size: 25,
+          streaming_h1_pool_size: 12,
           http2_max_connections_per_host: 8
         })
 
@@ -69,24 +69,21 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
   end
 
   describe "graceful drain behavior" do
-    test "recreation waits for drain timeout", %{tenant: tenant} do
-      # Start recreation with a short drain timeout
+    test "a tenant without pools completes at once, before any drain timeout", %{tenant: tenant} do
       start_time = System.monotonic_time(:millisecond)
 
-      {:ok, :in_progress} =
-        PoolManager.recreate_pools(tenant.id, %{http1_pool_size: 20}, drain_timeout_ms: 500)
+      {:ok, :completed} =
+        PoolManager.recreate_pools(tenant.id, %{streaming_h1_pool_size: 8}, drain_timeout_ms: 500)
 
-      {:ok, _} = PoolManager.await_recreation(tenant.id, timeout: 5_000)
+      {:ok, :completed} = PoolManager.await_recreation(tenant.id, timeout: 5_000)
 
       elapsed = System.monotonic_time(:millisecond) - start_time
-
-      # Should complete within reasonable time (allowing some buffer)
-      assert elapsed < 2_000
+      assert elapsed < 500
     end
 
     test "recreation completes successfully without active pools", %{tenant: tenant} do
       # New tenant has no active pools
-      result = PoolManager.recreate_pools(tenant.id, %{http1_pool_size: 20})
+      result = PoolManager.recreate_pools(tenant.id, %{streaming_h1_pool_size: 8})
 
       assert result == {:ok, :completed} or result == {:ok, :in_progress}
 
@@ -107,19 +104,19 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
       # Get initial config (should be defaults from config)
       initial_config = Settings.get_pool_config(tenant.id)
       defaults = Settings.Defaults.pool_defaults()
-      assert initial_config.http1_pool_size == defaults.http1_pool_size
+      assert initial_config.streaming_h1_pool_size == defaults.streaming_h1_pool_size
 
       # Update settings
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 30})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 30})
         |> Ash.update(authorize?: false)
 
       SettingsCache.update_tenant_settings_sync(tenant.id, updated)
 
       # Get updated config
       new_config = Settings.get_pool_config(tenant.id)
-      assert new_config.http1_pool_size == 30
+      assert new_config.streaming_h1_pool_size == 30
     end
   end
 
@@ -128,20 +125,20 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
       # This is a conceptual test - actual pool creation is handled by the H1 connection pool
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 50})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 32})
         |> Ash.update(authorize?: false)
 
       SettingsCache.update_tenant_settings_sync(tenant.id, updated)
 
       config = Settings.get_pool_config(tenant.id)
-      assert config.http1_pool_size == 50
+      assert config.streaming_h1_pool_size == 32
     end
 
     test "decreasing pool count triggers graceful drain", %{tenant: tenant} do
       # First set a higher pool count
       {:ok, high_count} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 50})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 32})
         |> Ash.update(authorize?: false)
 
       SettingsCache.update_tenant_settings_sync(tenant.id, high_count)
@@ -149,13 +146,13 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
       # Then decrease it
       {:ok, low_count} =
         high_count
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 10})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 4})
         |> Ash.update(authorize?: false)
 
       SettingsCache.update_tenant_settings_sync(tenant.id, low_count)
 
       # Trigger recreation
-      result = PoolManager.recreate_pools(tenant.id, %{http1_pool_size: 10})
+      result = PoolManager.recreate_pools(tenant.id, %{streaming_h1_pool_size: 4})
       assert match?({:ok, _}, result)
     end
   end
@@ -164,7 +161,7 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
     test "handles invalid settings gracefully", %{tenant: tenant} do
       # Try to recreate with invalid settings (should be caught by validation)
       # This test verifies the system doesn't crash
-      result = PoolManager.recreate_pools(tenant.id, %{http1_pool_size: -1})
+      result = PoolManager.recreate_pools(tenant.id, %{streaming_h1_pool_size: -1})
 
       # Should either reject or complete (implementation dependent)
       assert match?({:ok, _}, result) or match?({:error, _}, result)

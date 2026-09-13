@@ -157,8 +157,10 @@ Reading the children in start order:
   registration must complete before the first accept. The recording policy
   is "never drop", and a connection accepted before the recorder is up would
   be a drop.
-. `PoolManager`, the routing-rule engine and the three hot-reload runtimes
-  (compiled rules, rule compilation, compiled tests) provide the interception
+. `PoolManager` owns the per-tenant pool generation that every H1 pool and
+  H2 holder key carries, and drains the old pools when a settings save bumps
+  it. The routing-rule engine and the three hot-reload runtimes (compiled
+  rules, rule compilation, compiled tests) provide the interception
   machinery every request consults.
 . `MemoryPressure` is placed before `StreamBudget` so the persistent term it
   publishes exists before any HTTP/2 window expansion logic runs.

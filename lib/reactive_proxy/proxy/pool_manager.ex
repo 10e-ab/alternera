@@ -1,21 +1,43 @@
 defmodule ReactiveProxy.Proxy.PoolManager do
   @moduledoc """
-  Manages graceful pool recreation when tenant pool settings change.
+  Graceful pool recreation when a tenant's pool settings change.
 
-  Key behaviors:
-  - Existing pools continue serving requests during recreation
-  - New requests use new configuration
-  - Pools drain naturally with configurable timeout
-  - Prevents concurrent recreation for same tenant
+  Every H1 pool and H2 holder is registered under a key whose last element
+  is the tenant's **pool generation**, an integer this process keeps in a
+  public ETS table (`generation/1`). `recreate_pools/3` bumps the
+  generation, so the next acquisition for any key misses the registry and
+  spawns a fresh pool or holder that reads the tenant's current settings.
+  Nothing ever picks a pool from an older generation again.
+
+  The pools of the previous generations are then drained rather than
+  killed:
+
+    * an H1 pool is terminated as soon as it has no caller in flight
+      (`H1PoolSweeper.idle?/1` — a queued checkout counts as in flight);
+    * an H2 holder is asked to close when its last stream ends
+      (`H2ConnectionHolder.close_when_idle/1`), which sends the upstream a
+      `GOAWAY(NO_ERROR)`.
+
+  The manager polls every `:poll_interval_ms` until every old pool is
+  gone, and after `:drain_timeout_ms` terminates whatever is still busy —
+  the requests in flight on those fail. Both defaults come from the
+  `:pool_internals` config (`drain_timeout_ms`, 30 s; `drain_poll_interval_ms`,
+  100 ms). Only one recreation runs per tenant at a time.
+
+  "Force Apply Pools" on the tenant page is the ungraceful sibling: it
+  calls `H1ConnectionPool.stop_tenant/1` and `H2ConnectionHolder.stop_tenant/1`
+  directly, across every generation.
   """
 
   use GenServer
   require Logger
 
-  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H1PoolSweeper, H2ConnectionHolder}
   alias ReactiveProxy.Settings.Defaults
 
   @ets_table :pool_recreation_state
+  @cleanup_delay_ms 5_000
+
   defp default_drain_timeout_ms,
     do: Defaults.pool_internal(:drain_timeout_ms, 30_000)
 
@@ -34,27 +56,46 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   end
 
   @doc """
-  Initiates graceful pool recreation for a tenant.
+  The tenant's current pool generation — the last element of every H1 pool
+  and H2 holder registry key. `0` until the first recreation, and `0` when
+  the manager (and so its table) is not running.
+  """
+  @spec generation(binary() | nil) :: non_neg_integer()
+  def generation(nil), do: 0
 
-  If pool settings changed:
-  1. Marks existing pools for draining
-  2. New pools created with new settings
-  3. Old pools drain naturally (max 30 seconds)
-  4. Returns :in_progress immediately (non-blocking)
+  def generation(tenant_id) do
+    case :ets.whereis(@ets_table) do
+      :undefined ->
+        0
+
+      _ ->
+        case :ets.lookup(@ets_table, {:generation, tenant_id}) do
+          [{_, n}] -> n
+          [] -> 0
+        end
+    end
+  end
+
+  @doc """
+  Retires the tenant's current pools and holders and drains them.
+
+  Bumps the tenant's pool generation, so every acquisition from now on
+  creates pools under the tenant's current settings, then drains the pools
+  of the previous generations as described in the moduledoc.
+
+  Returns `{:ok, :completed}` when the tenant had no pools to drain,
+  `{:ok, :in_progress}` when a drain was started (follow it with
+  `await_recreation/2`), and `{:error, :already_recreating}` while an
+  earlier drain for the tenant is still running.
 
   ## Options
 
-  - `:drain_timeout_ms` - Max time to wait for pools to drain (default: 30_000)
-  - `:poll_interval_ms` - How often to check drain status (default: 100)
-  - `:force` - Force recreation even if settings unchanged (default: false)
-
-  ## Examples
-
-      iex> PoolManager.recreate_pools("tenant-123", %{http1_pool_size: 20})
-      {:ok, :in_progress}
-
-      iex> PoolManager.recreate_pools("tenant-123", %{http1_pool_size: 20})
-      {:error, :already_recreating}
+  - `:drain_timeout_ms` — after this, still-busy pools are terminated
+    (default: `pool_internals.drain_timeout_ms`, 30 s)
+  - `:poll_interval_ms` — how often idle pools are collected
+    (default: `pool_internals.drain_poll_interval_ms`, 100 ms)
+  - `:force` — accepted for compatibility; a recreation always bumps the
+    generation, so the option changes nothing
   """
   @spec recreate_pools(String.t(), map(), keyword()) ::
           {:ok, :completed | :in_progress} | {:error, :already_recreating | term()}
@@ -68,7 +109,7 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   @spec recreation_in_progress?(String.t()) :: boolean()
   def recreation_in_progress?(tenant_id) do
     case :ets.lookup(@ets_table, {:recreating, tenant_id}) do
-      [{_, %{status: status}}] when status in [:draining, :in_progress] -> true
+      [{_, %{status: :draining}}] -> true
       _ -> false
     end
   end
@@ -85,8 +126,9 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   end
 
   @doc """
-  Cancels ongoing pool recreation for a tenant.
-  Forces immediate termination of draining pools.
+  Stops following an ongoing recreation. The generation stays bumped, so
+  new requests keep using new pools; the old pools are left to the idle
+  sweeper and the holders' idle timers instead of being polled.
   """
   @spec cancel_recreation(String.t()) :: :ok | {:error, :not_recreating}
   def cancel_recreation(tenant_id) do
@@ -116,21 +158,19 @@ defmodule ReactiveProxy.Proxy.PoolManager do
 
   @impl true
   def init(_opts) do
-    # Create ETS table for recreation state
-    :ets.new(@ets_table, [:named_table, :public, :set])
+    # Recreation state and per-tenant generations. Public so the acquire
+    # paths read the generation without a call.
+    :ets.new(@ets_table, [:named_table, :public, :set, read_concurrency: true])
 
     {:ok, %{}}
   end
 
   @impl true
   def handle_call({:recreate_pools, tenant_id, new_settings, opts}, _from, state) do
-    case recreation_in_progress?(tenant_id) do
-      true ->
-        {:reply, {:error, :already_recreating}, state}
-
-      false ->
-        result = do_recreate_pools(tenant_id, new_settings, opts)
-        {:reply, result, state}
+    if recreation_in_progress?(tenant_id) do
+      {:reply, {:error, :already_recreating}, state}
+    else
+      {:reply, start_recreation(tenant_id, new_settings, opts), state}
     end
   end
 
@@ -148,18 +188,24 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   end
 
   @impl true
-  def handle_info({:drain_complete, tenant_id}, state) do
+  def handle_info({:drain_tick, tenant_id}, state) do
     case :ets.lookup(@ets_table, {:recreating, tenant_id}) do
-      [{_, recreation_state}] ->
-        updated_state = %{recreation_state | status: :completed}
-        :ets.insert(@ets_table, {{:recreating, tenant_id}, updated_state})
+      [{_, %{status: :draining} = recreation}] ->
+        remaining = collect_idle(tenant_id, recreation.generation)
 
-        Logger.info("Pool recreation completed for tenant #{tenant_id}")
+        if remaining == [] do
+          complete(tenant_id, recreation)
+        else
+          :ets.insert(
+            @ets_table,
+            {{:recreating, tenant_id}, %{recreation | pools_draining: remaining}}
+          )
 
-        # Clean up the state after a short delay
-        Process.send_after(self(), {:cleanup_state, tenant_id}, 5_000)
+          Process.send_after(self(), {:drain_tick, tenant_id}, recreation.poll_interval_ms)
+        end
 
-      [] ->
+      _ ->
+        # Completed, timed out or cancelled — the tick is stale.
         :ok
     end
 
@@ -169,18 +215,22 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   @impl true
   def handle_info({:drain_timeout, tenant_id}, state) do
     case :ets.lookup(@ets_table, {:recreating, tenant_id}) do
-      [{_, %{status: :draining} = recreation_state}] ->
-        Logger.warning("Pool drain timeout for tenant #{tenant_id}, forcing completion")
+      [{_, %{status: :draining} = recreation}] ->
+        stale = stale_pids(tenant_id, recreation.generation)
 
-        updated_state = %{recreation_state | status: :timeout}
-        :ets.insert(@ets_table, {{:recreating, tenant_id}, updated_state})
+        Logger.warning(
+          "Pool drain timeout for tenant #{tenant_id}: terminating #{length(stale)} " <>
+            "pool(s) still busy after #{recreation.drain_timeout_ms}ms"
+        )
 
-        # Force remove all H1 pools and H2 holders for this tenant.
-        H1ConnectionPool.stop_tenant(tenant_id)
-        H2ConnectionHolder.stop_tenant(tenant_id)
+        Enum.each(stale, &terminate_stale/1)
 
-        # Clean up the state after a short delay
-        Process.send_after(self(), {:cleanup_state, tenant_id}, 5_000)
+        :ets.insert(
+          @ets_table,
+          {{:recreating, tenant_id}, %{recreation | status: :timeout, pools_draining: []}}
+        )
+
+        Process.send_after(self(), {:cleanup_state, tenant_id}, @cleanup_delay_ms)
 
       _ ->
         :ok
@@ -191,7 +241,12 @@ defmodule ReactiveProxy.Proxy.PoolManager do
 
   @impl true
   def handle_info({:cleanup_state, tenant_id}, state) do
-    :ets.delete(@ets_table, {:recreating, tenant_id})
+    case :ets.lookup(@ets_table, {:recreating, tenant_id}) do
+      # A recreation started after this one finished must not lose its row.
+      [{_, %{status: :draining}}] -> :ok
+      _ -> :ets.delete(@ets_table, {:recreating, tenant_id})
+    end
+
     {:noreply, state}
   end
 
@@ -199,43 +254,94 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   # Private Functions
   # ============================================================================
 
-  defp do_recreate_pools(tenant_id, new_settings, opts) do
-    drain_timeout = Keyword.get(opts, :drain_timeout_ms, default_drain_timeout_ms())
-    _poll_interval = Keyword.get(opts, :poll_interval_ms, default_poll_interval_ms())
+  defp start_recreation(tenant_id, new_settings, opts) do
+    drain_timeout_ms = Keyword.get(opts, :drain_timeout_ms, default_drain_timeout_ms())
+    poll_interval_ms = Keyword.get(opts, :poll_interval_ms, default_poll_interval_ms())
 
-    # Create recreation state
-    recreation_state = %{
-      tenant_id: tenant_id,
-      started_at: DateTime.utc_now(),
-      new_settings: new_settings,
-      status: :draining,
-      pools_draining: MapSet.new()
-    }
-
-    # Insert state into ETS
-    :ets.insert(@ets_table, {{:recreating, tenant_id}, recreation_state})
+    generation = bump_generation(tenant_id)
 
     Logger.info(
-      "Starting pool recreation for tenant #{tenant_id} with settings: #{inspect(new_settings)}"
+      "Starting pool recreation for tenant #{tenant_id} (generation #{generation}) " <>
+        "with settings: #{inspect(new_settings)}"
     )
 
-    # Schedule drain timeout
-    Process.send_after(self(), {:drain_timeout, tenant_id}, drain_timeout)
+    recreation = %{
+      tenant_id: tenant_id,
+      generation: generation,
+      started_at: DateTime.utc_now(),
+      new_settings: new_settings,
+      drain_timeout_ms: drain_timeout_ms,
+      poll_interval_ms: poll_interval_ms,
+      status: :draining,
+      pools_draining: []
+    }
 
-    # In a real implementation, we would:
-    # 1. Get list of current pools for tenant
-    # 2. Mark them as draining (stop accepting new connections)
-    # 3. Poll for active connections to drain
-    # 4. Once drained, remove the old pools
-    #
-    # For now, we just trigger immediate completion since we don't have
-    # active connection tracking in place. New pools will be created
-    # with new settings when requests come in.
+    # First pass now: idle pools go immediately, busy ones are polled.
+    case collect_idle(tenant_id, generation) do
+      [] ->
+        complete(tenant_id, recreation)
+        {:ok, :completed}
 
-    # Send completion message immediately since we don't have pools to drain
-    send(self(), {:drain_complete, tenant_id})
+      remaining ->
+        :ets.insert(
+          @ets_table,
+          {{:recreating, tenant_id}, %{recreation | pools_draining: remaining}}
+        )
 
-    {:ok, :in_progress}
+        Process.send_after(self(), {:drain_tick, tenant_id}, poll_interval_ms)
+        Process.send_after(self(), {:drain_timeout, tenant_id}, drain_timeout_ms)
+        {:ok, :in_progress}
+    end
+  end
+
+  defp bump_generation(tenant_id) do
+    :ets.update_counter(
+      @ets_table,
+      {:generation, tenant_id},
+      {2, 1},
+      {{:generation, tenant_id}, 0}
+    )
+  end
+
+  # One drain pass. Terminates every stale H1 pool with no caller in flight,
+  # asks every stale holder to close once its streams are done, and returns
+  # the stale pids still alive afterwards. Re-selects from the registries
+  # each pass so a pool that registered under the old generation between
+  # the bump and the first pass is caught by the next one.
+  defp collect_idle(tenant_id, generation) do
+    tenant_id
+    |> H1ConnectionPool.stale_pool_pids(generation)
+    |> Enum.each(fn pid ->
+      if H1PoolSweeper.idle?(pid), do: H1ConnectionPool.terminate_pool(pid)
+    end)
+
+    tenant_id
+    |> H2ConnectionHolder.stale_holder_pids(generation)
+    |> Enum.each(&H2ConnectionHolder.close_when_idle/1)
+
+    Enum.filter(stale_pids(tenant_id, generation), &Process.alive?/1)
+  end
+
+  defp stale_pids(tenant_id, generation) do
+    H1ConnectionPool.stale_pool_pids(tenant_id, generation) ++
+      H2ConnectionHolder.stale_holder_pids(tenant_id, generation)
+  end
+
+  # Drain timeout: the pid is either a NimblePool (H1) or a holder (H2);
+  # both terminate functions ignore a pid that is not theirs.
+  defp terminate_stale(pid) do
+    H1ConnectionPool.terminate_pool(pid)
+    H2ConnectionHolder.terminate_holder(pid)
+  end
+
+  defp complete(tenant_id, recreation) do
+    :ets.insert(
+      @ets_table,
+      {{:recreating, tenant_id}, %{recreation | status: :completed, pools_draining: []}}
+    )
+
+    Logger.info("Pool recreation completed for tenant #{tenant_id}")
+    Process.send_after(self(), {:cleanup_state, tenant_id}, @cleanup_delay_ms)
   end
 
   defp await_loop(tenant_id, deadline) do

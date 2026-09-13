@@ -1881,11 +1881,11 @@
                 </div>
                 <div class="ml-3">
                   <h3 class="text-sm font-medium text-yellow-900 dark:text-yellow-200">
-                    Pool Recreation Warning
+                    Saving recreates the tenant's pools
                   </h3>
                   <div class="mt-2 text-sm text-yellow-800 dark:text-yellow-300">
                     <p>
-                      Changing pool settings will trigger graceful pool recreation. Active connections will be allowed to complete before being replaced with new pools using the updated configuration.
+                      Requests that arrive after the save use pools created with the new values. The pools that exist now finish the requests they carry and are closed once idle; a pool still busy after 30 seconds is closed anyway, and the requests in flight on it fail. Force Apply Pools below the summary closes every pool at once without the wait.
                     </p>
                   </div>
                 </div>
@@ -1900,30 +1900,13 @@
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Pool Size
-                  </label>
-                  <input
-                    type="number"
-                    name="form[http1_pool_size]"
-                    value={@form_data["http1_pool_size"]}
-                    placeholder={"#{@defaults.http1_pool_size} (default)"}
-                    min="1"
-                    max="200"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Connections per host (1-200)
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     Streaming H1 Pool Size
                   </label>
                   <input
                     type="number"
                     name="form[streaming_h1_pool_size]"
                     value={@form_data["streaming_h1_pool_size"]}
-                    placeholder="16 (default)"
+                    placeholder={"#{ReactiveProxy.Proxy.Streaming.H1ConnectionPool.default_size()} (default)"}
                     min="1"
                     max="32"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -1987,7 +1970,7 @@
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Maximum HTTP/2 connections (1-50)
+                    Upstream HTTP/2 connections per host (1-50); at the limit new streams share the least-loaded one
                   </p>
                 </div>
                 <div>
@@ -2005,74 +1988,7 @@
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Stream utilization before scaling (0.1-1.0)
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Call Timeout (ms)
-                  </label>
-                  <input
-                    type="number"
-                    name="form[http2_call_timeout_ms]"
-                    value={@form_data["http2_call_timeout_ms"]}
-                    placeholder={"#{@defaults.http2_call_timeout_ms} (default)"}
-                    min="1000"
-                    max="120000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Total time for pool call (1s-2min)
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Queue Timeout (ms)
-                  </label>
-                  <input
-                    type="number"
-                    name="form[http2_queue_timeout_ms]"
-                    value={@form_data["http2_queue_timeout_ms"]}
-                    placeholder={"#{@defaults.http2_queue_timeout_ms} (default)"}
-                    min="0"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Wait time when all connections busy (0 = disable)
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Retry Max Attempts
-                  </label>
-                  <input
-                    type="number"
-                    name="form[http2_retry_max_attempts]"
-                    value={@form_data["http2_retry_max_attempts"]}
-                    placeholder={"#{@defaults.http2_retry_max_attempts} (default)"}
-                    min="0"
-                    max="10"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Retries after queue wait (0-10)
-                  </p>
-                </div>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Retry Wait Increment (ms)
-                  </label>
-                  <input
-                    type="number"
-                    name="form[http2_retry_wait_increment_ms]"
-                    value={@form_data["http2_retry_wait_increment_ms"]}
-                    placeholder={"#{@defaults.http2_retry_wait_increment_ms} (default)"}
-                    min="100"
-                    max="10000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Progressive backoff per retry (100-10000)
+                    Share of a connection's stream limit at which another connection is opened (0.1-1.0)
                   </p>
                 </div>
                 <div>
@@ -2102,7 +2018,7 @@
                     </option>
                   </select>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Fallback to HTTP/1.1 when HTTP/2 exhausted
+                    At the connection limit with every connection full: serve over HTTP/1.1, or refuse the request
                   </p>
                 </div>
                 <div>
@@ -2118,7 +2034,7 @@
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                    Close idle connections after this time
+                    Close an upstream HTTP/2 connection with no open stream after this time (min 10000)
                   </p>
                 </div>
                 <div>
@@ -2227,12 +2143,12 @@
         </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
-          <:item label="HTTP/1.1 Pool Size">
-            <%= if @tenant.http1_pool_size do %>
-              {@tenant.http1_pool_size}
+          <:item label="Streaming H1 Pool Size">
+            <%= if @tenant.streaming_h1_pool_size do %>
+              {@tenant.streaming_h1_pool_size}
             <% else %>
               <span class="text-gray-600 dark:text-gray-300 italic">
-                {@defaults.http1_pool_size} (global default)
+                {ReactiveProxy.Proxy.Streaming.H1ConnectionPool.default_size()} (global default)
               </span>
             <% end %>
           </:item>
@@ -2269,42 +2185,6 @@
             <% else %>
               <span class="text-gray-600 dark:text-gray-300 italic">
                 {@defaults.http2_busy_threshold} (global default)
-              </span>
-            <% end %>
-          </:item>
-          <:item label="HTTP/2 Call Timeout">
-            <%= if @tenant.http2_call_timeout_ms do %>
-              {@tenant.http2_call_timeout_ms} ms
-            <% else %>
-              <span class="text-gray-600 dark:text-gray-300 italic">
-                {@defaults.http2_call_timeout_ms} ms (global default)
-              </span>
-            <% end %>
-          </:item>
-          <:item label="HTTP/2 Queue Timeout">
-            <%= if @tenant.http2_queue_timeout_ms do %>
-              {@tenant.http2_queue_timeout_ms} ms
-            <% else %>
-              <span class="text-gray-600 dark:text-gray-300 italic">
-                {@defaults.http2_queue_timeout_ms} ms (global default)
-              </span>
-            <% end %>
-          </:item>
-          <:item label="HTTP/2 Retry Max Attempts">
-            <%= if @tenant.http2_retry_max_attempts do %>
-              {@tenant.http2_retry_max_attempts}
-            <% else %>
-              <span class="text-gray-600 dark:text-gray-300 italic">
-                {@defaults.http2_retry_max_attempts} (global default)
-              </span>
-            <% end %>
-          </:item>
-          <:item label="HTTP/2 Retry Wait Increment">
-            <%= if @tenant.http2_retry_wait_increment_ms do %>
-              {@tenant.http2_retry_wait_increment_ms} ms
-            <% else %>
-              <span class="text-gray-600 dark:text-gray-300 italic">
-                {@defaults.http2_retry_wait_increment_ms} ms (global default)
               </span>
             <% end %>
           </:item>
@@ -2362,7 +2242,7 @@
         <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
           <div class="flex items-center justify-between">
             <div class="text-sm text-gray-500 dark:text-gray-300">
-              Force clear all existing pools and apply current settings immediately.
+              Close every pool of this tenant now, without waiting for requests in flight; the next request opens pools with the current settings.
             </div>
             <button
               type="button"

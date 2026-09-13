@@ -117,15 +117,10 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "rate_limit_persist_month" => tenant.rate_limit_persist_month
       },
       "pool" => %{
-        "http1_pool_size" => tenant.http1_pool_size,
         "http1_pool_timeout_ms" => tenant.http1_pool_timeout_ms,
         "http1_idle_timeout_ms" => tenant.http1_idle_timeout_ms,
         "http2_max_connections_per_host" => tenant.http2_max_connections_per_host,
         "http2_busy_threshold" => tenant.http2_busy_threshold,
-        "http2_call_timeout_ms" => tenant.http2_call_timeout_ms,
-        "http2_queue_timeout_ms" => tenant.http2_queue_timeout_ms,
-        "http2_retry_max_attempts" => tenant.http2_retry_max_attempts,
-        "http2_retry_wait_increment_ms" => tenant.http2_retry_wait_increment_ms,
         "http2_fallback_to_http1" => tenant.http2_fallback_to_http1,
         "http2_idle_timeout_ms" => tenant.http2_idle_timeout_ms,
         "read_timeout_ms" => tenant.read_timeout_ms,

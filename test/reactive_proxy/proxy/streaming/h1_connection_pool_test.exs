@@ -411,8 +411,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
       {port, _, _} = accept_only_upstream()
 
       # Key includes the feature-026 `reverse_trusted?` element (false = the
-      # normal/forward path).
-      key = {nil, "127.0.0.1", port, :http, false, nil}
+      # normal/forward path) and ends with the tenant's pool generation (0
+      # until a settings save recreates the pools).
+      key = {nil, "127.0.0.1", port, :http, false, nil, 0}
 
       {:ok, pid} =
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)

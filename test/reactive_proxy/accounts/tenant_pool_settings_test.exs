@@ -20,21 +20,21 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
 
     test "tenant has pool settings attributes", %{tenant: tenant} do
       # All pool settings should exist and be nil by default
-      assert Map.has_key?(tenant, :http1_pool_size)
+      assert Map.has_key?(tenant, :streaming_h1_pool_size)
       assert Map.has_key?(tenant, :http1_pool_timeout_ms)
       assert Map.has_key?(tenant, :http1_idle_timeout_ms)
       assert Map.has_key?(tenant, :http2_max_connections_per_host)
       assert Map.has_key?(tenant, :http2_busy_threshold)
-      assert Map.has_key?(tenant, :http2_queue_timeout_ms)
+      assert Map.has_key?(tenant, :http2_idle_timeout_ms)
       assert Map.has_key?(tenant, :read_timeout_ms)
 
       # Default values should be nil (use global default)
-      assert tenant.http1_pool_size == nil
+      assert tenant.streaming_h1_pool_size == nil
       assert tenant.http1_pool_timeout_ms == nil
       assert tenant.http1_idle_timeout_ms == nil
       assert tenant.http2_max_connections_per_host == nil
       assert tenant.http2_busy_threshold == nil
-      assert tenant.http2_queue_timeout_ms == nil
+      assert tenant.http2_idle_timeout_ms == nil
       assert tenant.read_timeout_ms == nil
     end
   end
@@ -49,13 +49,13 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       {:ok, tenant: tenant}
     end
 
-    test "updates http1_pool_size", %{tenant: tenant} do
+    test "updates streaming_h1_pool_size", %{tenant: tenant} do
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 20})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 20})
         |> Ash.update(authorize?: false)
 
-      assert updated.http1_pool_size == 20
+      assert updated.streaming_h1_pool_size == 20
     end
 
     test "updates http1_pool_timeout_ms", %{tenant: tenant} do
@@ -94,13 +94,22 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       assert updated.http2_busy_threshold == 0.9
     end
 
-    test "updates http2_queue_timeout_ms", %{tenant: tenant} do
+    test "updates http2_idle_timeout_ms", %{tenant: tenant} do
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http2_queue_timeout_ms: 10_000})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{http2_idle_timeout_ms: 60_000})
         |> Ash.update(authorize?: false)
 
-      assert updated.http2_queue_timeout_ms == 10_000
+      assert updated.http2_idle_timeout_ms == 60_000
+    end
+
+    test "updates http2_fallback_to_http1", %{tenant: tenant} do
+      {:ok, updated} =
+        tenant
+        |> Ash.Changeset.for_update(:update_pool_settings, %{http2_fallback_to_http1: false})
+        |> Ash.update(authorize?: false)
+
+      assert updated.http2_fallback_to_http1 == false
     end
 
     test "updates read_timeout_ms", %{tenant: tenant} do
@@ -144,13 +153,13 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       {:ok, updated} =
         tenant
         |> Ash.Changeset.for_update(:update_pool_settings, %{
-          http1_pool_size: 25,
+          streaming_h1_pool_size: 25,
           http2_max_connections_per_host: 10,
           read_timeout_ms: 45_000
         })
         |> Ash.update(authorize?: false)
 
-      assert updated.http1_pool_size == 25
+      assert updated.streaming_h1_pool_size == 25
       assert updated.http2_max_connections_per_host == 10
       assert updated.read_timeout_ms == 45_000
     end
@@ -159,18 +168,18 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       # First set a value
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 20})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 20})
         |> Ash.update(authorize?: false)
 
-      assert updated.http1_pool_size == 20
+      assert updated.streaming_h1_pool_size == 20
 
       # Then reset to nil
       {:ok, reset} =
         updated
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: nil})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: nil})
         |> Ash.update(authorize?: false)
 
-      assert reset.http1_pool_size == nil
+      assert reset.streaming_h1_pool_size == nil
     end
   end
 
@@ -184,19 +193,19 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       {:ok, tenant: tenant}
     end
 
-    test "rejects http1_pool_size below minimum (1)", %{tenant: tenant} do
+    test "rejects streaming_h1_pool_size below minimum (1)", %{tenant: tenant} do
       result =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 0})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 0})
         |> Ash.update(authorize?: false)
 
       assert match?({:error, _}, result)
     end
 
-    test "rejects http1_pool_size above maximum (200)", %{tenant: tenant} do
+    test "rejects streaming_h1_pool_size above maximum (32)", %{tenant: tenant} do
       result =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 201})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 33})
         |> Ash.update(authorize?: false)
 
       assert match?({:error, _}, result)
@@ -229,13 +238,20 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       assert match?({:error, _}, result)
     end
 
-    test "accepts http2_queue_timeout_ms of 0 (disable queuing)", %{tenant: tenant} do
-      {:ok, updated} =
-        tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http2_queue_timeout_ms: 0})
-        |> Ash.update(authorize?: false)
-
-      assert updated.http2_queue_timeout_ms == 0
+    test "the retired legacy-pool knobs are no longer accepted", %{tenant: tenant} do
+      for {field, value} <- [
+            http1_pool_size: 20,
+            http2_call_timeout_ms: 30_000,
+            http2_queue_timeout_ms: 0,
+            http2_retry_max_attempts: 3,
+            http2_retry_wait_increment_ms: 1_000
+          ] do
+        assert {:error, _} =
+                 tenant
+                 |> Ash.Changeset.for_update(:update_pool_settings, %{field => value})
+                 |> Ash.update(authorize?: false),
+               "#{field} is still accepted"
+      end
     end
   end
 end
