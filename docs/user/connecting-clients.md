@@ -6,8 +6,8 @@ summary: Point a tool at the proxy, trust the tenant CA, and choose how the conn
 verified: "0.1.0"
 ---
 
-The forward proxy listens on port `8888`; the web application on port
-`4000`. A client needs three things: the proxy address, trust in the
+The forward proxy listens on port `8888` (`REACTIVE_PROXY_PORT`); the
+web application on port `4000`. A client needs three things: the proxy address, trust in the
 tenant's CA for HTTPS interception, and a way to identify itself so the
 proxy knows which tenant to record under. The examples below use
 `localhost`; substitute the proxy's host name for a shared installation.
@@ -125,8 +125,9 @@ Two places offer the download:
   CA itself; each certificate has a download button. See
   [tenant CA](certificates.md#tenant-ca).
 
-The file is PEM, named after the certificate (`<name>-CA.pem`). In brief,
-per platform:
+The file is PEM either way, named `<name>-CA.pem` from the account page
+and `<name>_ca.crt` from the tenant's Certificates tab. In brief, per
+platform:
 
 | Platform      | How                                                                 |
 |---------------|---------------------------------------------------------------------|
@@ -141,7 +142,9 @@ per platform:
 The CA is one per tenant: switching tenants means trusting another CA.
 Hosts on the tenant's ignored list are tunnelled without interception
 and never see the CA, which is the way to handle a client that pins its
-certificates.
+certificates; in **Record Selected** mode the rule inverts and only the
+recorded hosts are intercepted. A tenant with no active CA intercepts
+nothing at all — see [tenant CA](certificates.md#tenant-ca).
 
 ## TLS to the proxy
 
@@ -152,13 +155,16 @@ plain HTTP as before. Without TLS, proxy credentials travel in clear
 between the client and the proxy; with it they do not, and a client can
 authenticate with a certificate instead of credentials.
 
-TLS on the port is on whenever an endpoint certificate exists. The
+TLS on the port is on whenever an endpoint certificate exists and the
+`secure_ingress` feature is on, which the free tier includes. The
 operator either provides one (`SECURE_INGRESS_CERTFILE` and
-`SECURE_INGRESS_KEYFILE`) or lets the installation generate a
-self-signed one on first boot, with the host names from
+`SECURE_INGRESS_KEYFILE`, both needed) or lets the installation generate
+a self-signed one on first boot, with the host names from
 `SECURE_INGRESS_HOSTNAMES` (`localhost` by default). The public
-certificate of a generated endpoint is downloadable from
-`/api/certificates/endpoint/download` while logged in, for pinning:
+certificate of a generated endpoint is downloadable by any signed-in
+user from `/api/certificates/endpoint/download` as
+`reactive-proxy-endpoint.pem`, for pinning; with an operator-supplied
+file the download has nothing to serve, so pin the file you configured:
 
 ```bash
 curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
@@ -169,12 +175,17 @@ curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
 Note the two trust anchors: `--proxy-cacert` for the hop to the proxy,
 `--cacert` for the intercepted site. A `CONNECT` inside the TLS leg is
 intercepted under exactly the same conditions as on the plain port, so
-the tenant CA is still needed. The TLS leg negotiates HTTP/1.1 only.
+the tenant CA is still needed. The TLS leg negotiates HTTP/1.1 with the
+client, plus the relay channel where that is licensed, and the tunnels
+it intercepts are HTTP/1.1 too; on the plain port an intercepted tunnel
+may negotiate HTTP/2 and a client may open cleartext HTTP/2 with prior
+knowledge.
 
 An installation can refuse plain connections altogether with
-`SECURE_INGRESS_PLAINTEXT=deny`, which answers every non-TLS connection
-with a `400`; the default `allow` keeps both. Both settings are read at
-boot.
+`SECURE_INGRESS_PLAINTEXT=deny`: a plain HTTP/1 connection then gets
+`400 Bad Request` with "Plaintext proxy connections are disabled on this
+endpoint. Use TLS.", and a cleartext HTTP/2 one is closed without a
+reply; the default `allow` keeps both. Both settings are read at boot.
 
 ### Client certificates
 
@@ -218,17 +229,42 @@ Selecting the certificate method under **All** is how to require TLS to
 the proxy for a user, since a certificate can only be presented there.
 
 A request without valid credentials on a tenant that expects them gets
-`407 Proxy Authentication Required` with `Proxy-Authenticate: Basic`;
-repeated failures from one address are rate limited. A connection that
-authenticated by certificate is refused, never downgraded to anonymous,
-when the certificate is unknown, deactivated, expired or unassigned. The
-method that admitted a connection is recorded on it and on every
-exchange — **Auth Method** in the expanded row — as `basic`, `ip`,
-`cert` or a combination such as `cert+basic`.
+`407 Proxy Authentication Required` with
+`Proxy-Authenticate: Basic realm="ReactiveProxy"` and the connection is
+closed. After 10 failures from one address the proxy answers
+`429 Too Many Requests` for 60 seconds before looking at credentials at
+all (`REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
+`REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
+counts as a failure. Verified credentials are cached for five minutes
+per node with the user's active flag re-checked on every hit, and a
+change to a proxy user or its addresses drops the cache at once. A
+connection that authenticated by certificate is refused, never
+downgraded to anonymous, when the certificate is unknown, deactivated,
+expired, not yet valid or unassigned. The method that admitted a
+connection is recorded on it — **Client Identity** in the expanded
+connection row — and on every exchange as **Auth Method**: `basic`,
+`ip`, `both` for password and address together under **All**, `cert`,
+`cert+basic`, `cert+ip` or `cert+basic+ip`, and `internal` for the
+proxy's own replay and token requests.
 
 Proxy users, their addresses and passwords are managed under the
 tenant's **Proxy Users** tab; see
 [proxy users](members-and-proxy-users.md#proxy-users).
+
+## What the proxy does to a request
+
+Hop-by-hop headers — `Proxy-Connection`, `Proxy-Authorization`,
+`Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade` — are stripped
+before a request goes upstream; nothing is added on the forward path, and
+there are no `X-Reactive-Proxy-*` headers to look for. A request head of
+more than 100 headers or 8 KiB is refused with
+`431 Request Header Fields Too Large`, a malformed head with
+`400 Bad Request`, and a request body that trickles in below 500 bytes
+per second is cut off. Each client address may hold up to 5,000
+connections, and the node as a whole the same, with at most 1,000 TLS
+handshakes in flight; a burst beyond that is refused at accept time.
+While the node drains for a restart, a kept-alive connection is closed
+after its current request instead of taking the next one.
 
 ## Screenshots
 
