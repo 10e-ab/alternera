@@ -30,6 +30,7 @@
 
     <:action>
       <.reactive_button
+        :if={ReactiveProxy.Licensing.feature_enabled?(:multi_user)}
         type="button"
         variant="primary"
         class="h-[38px]"

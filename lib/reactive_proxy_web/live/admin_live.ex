@@ -137,7 +137,10 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   @impl true
   def handle_event("palette_create_user", _params, socket) do
-    send_update(ReactiveProxyWeb.Admin.UsersTab, id: "users-tab", show_create_modal: true)
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
+      send_update(ReactiveProxyWeb.Admin.UsersTab, id: "users-tab", show_create_modal: true)
+    end
+
     {:noreply, socket}
   end
 
