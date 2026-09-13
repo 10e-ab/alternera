@@ -10,11 +10,12 @@
 #   elixir --name mig@127.0.0.1 --cookie reactive_proxy_secret \
 #     scripts/reencrypt_vault_rows.exs [--apply]
 #
-# Scope note: `tenant_certificates.ca_key_pem_encrypted` is deliberately NOT
-# listed. Those rows are not Cloak ciphertexts — they use the separate
-# `sha256("#{secret_key_base}:#{tenant_id}")` envelope in
-# `ReactiveProxy.SSL.CertificateHelper`, and migrating them onto the vault is
-# separate work.
+# Scope note: `tenant_certificates.ca_key_pem_encrypted` IS now covered, by a
+# second pass at the bottom of this script. Those rows may carry either format
+# — the retired `sha256("#{secret_key_base}:#{tenant_id}")` envelope from
+# `ReactiveProxy.SSL.CertificateHelper`, or a Cloak ciphertext — so they go
+# through `CertificateHelper.decrypt_private_key/2`, which reads both, rather
+# than through `Vault.safe_decrypt/1` directly.
 
 node = :"reactive_proxy@127.0.0.1"
 apply? = "--apply" in System.argv()
@@ -89,8 +90,79 @@ end
     end)
   end)
 
-IO.puts("\nmigrated=#{migrated} skipped=#{skipped} failed=#{failed}")
+# --- tenant CA keys -------------------------------------------------------
+#
+# A separate pass, because these rows may carry EITHER envelope and the legacy
+# one is keyed on the row's own tenant_id. Every row therefore goes through
+# CertificateHelper.decrypt_private_key/2, which dispatches on the Cloak tag
+# header and falls back to the retired secret_key_base envelope.
 
-if failed > 0 do
-  IO.puts("NOTE: #{failed} row(s) could not be read and were not modified.")
+ca_query =
+  "select id::text, tenant_id::text, ca_key_pem_encrypted from tenant_certificates " <>
+    "where ca_key_pem_encrypted is not null order by id"
+
+{:ok, %{rows: ca_rows}} =
+  :rpc.call(node, Ecto.Adapters.SQL, :query, [ReactiveProxy.Repo, ca_query, []])
+
+{ca_migrated, ca_skipped, ca_failed} =
+  Enum.reduce(ca_rows, {0, 0, 0}, fn [id, tenant_id, ciphertext], {m, s, f} ->
+    short = String.slice(id, 0, 8)
+    label = "tenant_certificates.ca_key_pem_encrypted #{short}"
+
+    # binary_part/3 raises on a blob shorter than the tag header, which a
+    # truncated row really can be — check the size before reading the tag.
+    already_v2? = byte_size(ciphertext) >= 12 and cipher_tag.(ciphertext) == "AES.GCM.V2"
+
+    if already_v2? do
+      IO.puts("SKIP     #{label} — already V2")
+      {m, s + 1, f}
+    else
+      case :rpc.call(node, ReactiveProxy.SSL.CertificateHelper, :decrypt_private_key, [
+             ciphertext,
+             tenant_id
+           ]) do
+        {:ok, plaintext} ->
+          # A wrong key fails AEAD authentication rather than yielding garbage,
+          # so this is belt-and-braces — but the cost of writing a "successfully
+          # decrypted" non-key back over a CA key is total, so assert the shape.
+          true = String.contains?(plaintext, "PRIVATE KEY")
+
+          new_ciphertext = :rpc.call(node, ReactiveProxy.Vault, :encrypt!, [plaintext])
+
+          {:ok, ^plaintext} =
+            :rpc.call(node, ReactiveProxy.Vault, :safe_decrypt, [new_ciphertext])
+
+          "AES.GCM.V2" = cipher_tag.(new_ciphertext)
+
+          if apply? do
+            {:ok, %{num_rows: 1}} =
+              :rpc.call(node, Ecto.Adapters.SQL, :query, [
+                ReactiveProxy.Repo,
+                "update tenant_certificates set ca_key_pem_encrypted = $1 where id::text = $2",
+                [new_ciphertext, id]
+              ])
+
+            IO.puts("MIGRATED #{label} (#{byte_size(plaintext)}B plaintext)")
+          else
+            IO.puts("WOULD    #{label} (#{byte_size(plaintext)}B plaintext)")
+          end
+
+          {m + 1, s, f}
+
+        other ->
+          IO.puts("FAIL     #{label} — #{inspect(other)} — LEFT UNTOUCHED")
+          {m, s, f + 1}
+      end
+    end
+  end)
+
+total_migrated = migrated + ca_migrated
+total_skipped = skipped + ca_skipped
+total_failed = failed + ca_failed
+
+IO.puts("\nmigrated=#{total_migrated} skipped=#{total_skipped} failed=#{total_failed}")
+
+if total_failed > 0 do
+  IO.puts("NOTE: #{total_failed} row(s) could not be read and were not modified.")
+  IO.puts("A tenant CA row that cannot be read leaves that tenant on HTTPS passthrough.")
 end

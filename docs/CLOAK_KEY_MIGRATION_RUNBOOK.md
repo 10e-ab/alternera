@@ -20,7 +20,7 @@ someone holding the encrypted rows.
 | Instance | Priority | Why |
 |---|---|---|
 | Internet-reachable, `MIX_ENV=dev` | **Do it** | A database dump plus a clone of this repo is plaintext. |
-| Release build (`MIX_ENV=prod`) | Not applicable | `config/runtime.exs` raises without `CLOAK_KEY`, so it always had a real key. |
+| Release build (`MIX_ENV=prod`) | Not applicable for the vault columns, but **do step 8** | `config/runtime.exs` raises without `CLOAK_KEY` (`:73-88`), so a release always had a real key, and `retired_cloak_key` defaults to it (`:95-110`) — nothing there was ever on the committed fallback. Tenant CA keys are a separate envelope and *do* affect production: see step 8. |
 | Local-only dev instance (laptop, LAN, not exposed) | **Low** | The only people who can read the database are people who already have your filesystem. The committed key adds little for an attacker who is already local. |
 
 For a local-only instance the honest answer is that this is hygiene, not an
@@ -282,8 +282,11 @@ An instance with real auth profiles, test variables, or upstream client
 certificates will have V1 rows left after step 6. Extend the script's `targets`
 list before running, or accept keeping the retired cipher.
 
-`tenant_certificates.ca_key_pem_encrypted` is deliberately excluded and will
-show `0/0`: those keys are **not** Cloak ciphertexts. See "Not covered" below.
+`tenant_certificates.ca_key_pem_encrypted` **is** now covered, by a second pass
+at the bottom of the script. Those rows may carry either envelope, so they go
+through `CertificateHelper.decrypt_private_key/2` — which reads both — rather
+than through `Vault.safe_decrypt/1` directly. A row that decrypts under neither
+needs step 8 below, not this script.
 
 ---
 
@@ -323,26 +326,99 @@ delete the backups at the same time.
 
 ---
 
-## Not covered by this runbook
+## Step 8 — Tenant CA private keys (every instance, production included)
 
-**Tenant CA private keys** (`tenant_certificates.ca_key_pem_encrypted`, 5 rows
-on a typical instance) do not use Cloak. They use a separate envelope in
-`ReactiveProxy.SSL.CertificateHelper`:
-`sha256("#{secret_key_base}:#{tenant_id}")`, AES-256-GCM, no AAD, no key
-version, and the attribute lacks `sensitive? true`.
+Tenant CA keys used to live in their own envelope keyed on
+`sha256("<secret_key_base>:<tenant_id>")` rather than in the vault. They are now
+vault-encrypted like every other private key, and
+`CertificateHelper.decrypt_private_key/2` still reads the old envelope, so
+deploying the change strands nothing.
 
-Consequences:
+This step applies to **production too** — unlike the rest of this runbook, which
+production never needed. It is independent of `CLOAK_KEY` rotation: what breaks
+these keys is a change of `SECRET_KEY_BASE`.
 
-- Rotating `SECRET_KEY_BASE` makes every tenant CA key permanently
-  undecryptable, and the failure is **silent**: `certificate_manager` returns
-  `:no_active_ca` and the proxy passes HTTPS through instead of intercepting it.
-- Two checkouts sharing one database get different `SECRET_KEY_BASE` values
-  (`config/runtime.exs` generates one per checkout into `.dev_secrets/`), so CA
-  keys written by one instance cannot be read by the other — same silent
-  passthrough.
+### Why it is urgent even when nothing looks wrong
 
-This is audit finding **H3** and applies to production too. Migrating those keys
-onto the vault is separate work.
+The failure is silent and self-concealing. The interception path reads the
+plaintext `ca-key.pem` it already materialised under the SSL storage path and
+never consults the database copy again, so a tenant whose stored key is
+unreadable keeps intercepting normally. `CaNotifications.reconcile/1` cannot see
+it either: it asks only whether an *active row* exists, not whether its key
+works, so it will resolve the "no active CA" warning and report the tenant
+healthy.
+
+Nothing surfaces the problem until the SSL storage directory is cleared — and at
+that point the keys are gone and the only remedy is issuing a new CA and
+redistributing trust. **Recovery is possible only while the plaintext files
+exist.**
+
+### Order
+
+1. Deploy the new code **first**. It reads both envelopes, so it is a no-op for
+   healthy rows.
+2. Run the status pass below. It writes nothing.
+3. `HEALTHY` everywhere → run the apply pass at your convenience; it just moves
+   the rows onto the vault.
+4. Anything refused → recover **before** touching the SSL storage volume.
+5. Only once every row reports `AES.GCM.V2` is rotating `SECRET_KEY_BASE` safe.
+   That is the point of the change.
+
+Back up `tenant_certificates` first, the same way as step 1.
+
+### Dev instance (Mix, distributed node)
+
+The server must be running *with* a node name — `scripts/start_server.sh` passes
+`--name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret`. A bare
+`mix phx.server` has no node name and the script cannot connect.
+
+```bash
+elixir --name recover@127.0.0.1 --cookie reactive_proxy_secret \
+  scripts/recover_tenant_ca_keys.exs            # dry run
+elixir --name recover@127.0.0.1 --cookie reactive_proxy_secret \
+  scripts/recover_tenant_ca_keys.exs --apply
+```
+
+### Production release
+
+A release ships **no `scripts/` directory**, and outside Fly `rel/env.sh.eex`
+leaves `RELEASE_DISTRIBUTION`/`RELEASE_NODE` unset — the node is an `sname` with
+a cookie baked into `releases/COOKIE`, so it is not reachable as
+`reactive_proxy@127.0.0.1` and the scripts above cannot be used. Drive the same
+code through the release instead:
+
+```bash
+docker compose -f docker-compose.prod.yml exec app \
+  /app/bin/reactive_proxy rpc "ReactiveProxy.Release.ca_key_status()"
+
+docker compose -f docker-compose.prod.yml exec app \
+  /app/bin/reactive_proxy rpc "ReactiveProxy.Release.recover_tenant_ca_keys()"
+
+docker compose -f docker-compose.prod.yml exec app \
+  /app/bin/reactive_proxy rpc "ReactiveProxy.Release.recover_tenant_ca_keys(apply: true)"
+```
+
+`recover_tenant_ca_keys/1` raises when any row was refused, so a scripted run
+exits non-zero.
+
+Two production specifics:
+
+- Plaintext lives under `/app/priv/ssl/tenants/…`, which is the `app_priv` named
+  volume. Confirm that volume is intact before doing anything else.
+- If the instance has **never intercepted HTTPS**, those files were never
+  written. An orphaned key is then unrecoverable, and the remedy is a new CA.
+
+### What recovery actually does
+
+For each row whose stored ciphertext will not decrypt, it reads the materialised
+`ca-key.pem`, compares that key's RSA modulus against the modulus in the row's
+*own* `ca_cert_pem`, and only then re-encrypts under the vault. A row whose key
+does not match its certificate, or whose plaintext is missing or unparseable, is
+reported and left untouched — never rewritten on a guess. The replacement is
+proven to read back byte-identically and to carry the `AES.GCM.V2` tag before it
+reaches the database.
+
+This closes audit finding **H3**.
 
 ---
 

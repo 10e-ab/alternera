@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Release do
   """
   @app :reactive_proxy
 
+  alias ReactiveProxy.SSL.TenantCaKeyMigration
+
   def migrate do
     load_app()
 
@@ -79,6 +81,99 @@ defmodule ReactiveProxy.Release do
         # recovery must be able to detect failure.
         raise "Admin password reset failed: #{inspect(reason)}"
     end
+  end
+
+  @doc """
+  Reports the state of every tenant CA private key without writing anything.
+
+  Use this first on any instance. A release ships no `scripts/*.exs`, so this is
+  the production equivalent of `scripts/recover_tenant_ca_keys.exs`:
+
+      bin/reactive_proxy rpc "ReactiveProxy.Release.ca_key_status()"
+
+  `rpc` runs inside the already-started node. `eval` also works and starts just
+  the repositories.
+  """
+  def ca_key_status do
+    ensure_repos!()
+
+    TenantCaKeyMigration.analyze()
+    |> print_rows()
+
+    :ok
+  end
+
+  @doc """
+  Rewrites tenant CA private keys under the Cloak vault, recovering rows whose
+  stored ciphertext no longer decrypts from the plaintext the interception path
+  materialised on disk.
+
+  Dry run by default — pass `apply: true` to write:
+
+      bin/reactive_proxy rpc "ReactiveProxy.Release.recover_tenant_ca_keys()"
+      bin/reactive_proxy rpc "ReactiveProxy.Release.recover_tenant_ca_keys(apply: true)"
+
+  Every write is gated on the on-disk key's RSA modulus matching that row's own
+  certificate; a row that fails the check, or whose plaintext is gone, is
+  reported and left untouched. Raises when rows were refused, so a scripted run
+  exits non-zero.
+  """
+  def recover_tenant_ca_keys(opts \\ []) do
+    ensure_repos!()
+
+    summary = TenantCaKeyMigration.recover(opts)
+    print_rows(summary.rows)
+
+    IO.puts(
+      "\nhealthy=#{summary.healthy} recovered=#{summary.recovered} " <>
+        "recoverable=#{summary.recoverable} refused=#{summary.refused}"
+    )
+
+    cond do
+      summary.refused > 0 ->
+        raise """
+        #{summary.refused} tenant CA key(s) could neither be decrypted nor recovered from disk.
+        Those tenants intercept only while their materialised ca-key.pem survives; clearing the
+        SSL storage path drops them to HTTPS passthrough permanently. Recovery there means
+        issuing a new CA and redistributing trust.
+        """
+
+      summary.recoverable > 0 ->
+        IO.puts("\nRe-run with `apply: true` to write the #{summary.recoverable} row(s).")
+        :ok
+
+      true ->
+        :ok
+    end
+  end
+
+  defp print_rows([]), do: IO.puts("No tenant certificates carry a stored CA key.")
+
+  defp print_rows(rows) do
+    Enum.each(rows, fn row ->
+      IO.puts("#{pad(row.state)} #{String.slice(row.id, 0, 8)} #{row.name}")
+      if row.detail, do: IO.puts("         #{row.detail}")
+    end)
+  end
+
+  defp pad(state), do: state |> Atom.to_string() |> String.upcase() |> String.pad_trailing(17)
+
+  # Tolerates an already-running node so the same function works under `rpc`
+  # (application started) and `eval` (nothing started).
+  defp ensure_repos! do
+    load_app()
+
+    {:ok, _} = Application.ensure_all_started(:postgrex)
+    {:ok, _} = Application.ensure_all_started(:ecto_sql)
+
+    for repo <- repos() do
+      case repo.start_link(pool_size: 2) do
+        {:ok, _pid} -> :ok
+        {:error, {:already_started, _pid}} -> :ok
+      end
+    end
+
+    :ok
   end
 
   defp repos do
