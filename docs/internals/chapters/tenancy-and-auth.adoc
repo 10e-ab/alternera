@@ -317,7 +317,11 @@ every other tenant to Free mode.
 instead, on the same expiry rule. Because the check is live, saving a key
 or letting one expire changes the licensed surfaces without a restart,
 while the supervisor children that read the boot snapshot (the reverse
-proxy, metrics collection) follow at the next restart.
+proxy, metrics collection) follow at the next restart. `Licensing.status/1`
+is what the licence card and the expiry worker read: `:none` for no key,
+`:configured` for no key on an installation whose `:pro` configuration
+licenses everything, `:invalid` for a stored key that fails to verify,
+otherwise the key's `License.state/2`.
 `Workers.LicenseExpiryChecker` turns the key's standing into one
 installation-scoped notification of category `:license` (see
 <<background-jobs>>).
