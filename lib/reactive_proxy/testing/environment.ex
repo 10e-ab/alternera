@@ -210,8 +210,17 @@ defmodule ReactiveProxy.Testing.Environment do
       authorize_if always()
     end
 
-    policy action_type(:create) do
+    # Environments exist for variables, so the writes follow the same
+    # feature gate and membership roles as `Variable`; reads stay open to
+    # every member so the scenario editor can list them.
+    policy action_type([:create, :update, :destroy]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
       authorize_if always()
+    end
+
+    policy action_type(:create) do
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin]}
     end
 
     policy action_type([:update, :destroy]) do

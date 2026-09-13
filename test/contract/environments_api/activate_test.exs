@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       conn =
         conn
@@ -65,13 +65,13 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
       {:ok, env1} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       # Second environment is automatically inactive
       {:ok, env2} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       conn =
         conn
@@ -107,7 +107,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
       {:ok, other_env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other"}, tenant: other_tenant.id)
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(authorize?: false, tenant: other_tenant.id)
 
       conn =
         conn
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Active"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       conn =
         conn

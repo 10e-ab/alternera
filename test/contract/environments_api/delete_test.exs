@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "To Delete"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       conn =
         conn
@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
       {:ok, other_env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other"}, tenant: other_tenant.id)
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(authorize?: false, tenant: other_tenant.id)
 
       conn =
         conn
@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "With Variables"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       {:ok, _var} =
         ReactiveProxy.Testing.Variable
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
           %{key: "TEST_VAR", value: "test", environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id, authorize?: false)
+        |> Ash.create(authorize?: false, tenant: tenant_id, authorize?: false)
 
       conn =
         conn

@@ -91,7 +91,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.CreateTest do
       {:ok, _env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       params = %{
         "data" => %{
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.CreateTest do
       {:ok, _env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: other_tenant.id)
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(authorize?: false, tenant: other_tenant.id)
 
       params = %{
         "data" => %{
