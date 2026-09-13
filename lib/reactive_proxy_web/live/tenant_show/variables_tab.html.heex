@@ -399,7 +399,8 @@
             value={@variable_form["key"]}
             placeholder="e.g., API_KEY, DATABASE_URL"
             class="font-mono"
-            pattern="[A-Za-z_][A-Za-z0-9_]*"
+            pattern="[A-Z0-9_]+"
+            title="Uppercase letters, digits and underscores"
             required
           />
           <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
