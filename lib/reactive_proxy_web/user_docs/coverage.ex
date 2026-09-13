@@ -298,7 +298,7 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       :admin_notifications,
       @admin_bar,
       "notifications",
-      "/admin?tab=notifications",
+      "/admin?admin_tab=notifications",
       :admin_notifications,
       "admin/notifications_tab.html.heex"
     ),
