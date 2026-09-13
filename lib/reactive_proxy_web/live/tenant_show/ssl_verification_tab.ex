@@ -13,6 +13,11 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
+  # A `"a\nb"` string literal in a HEEx attribute is rewritten to a plain
+  # attribute by the formatter, which renders the backslash-n verbatim, so
+  # multi-line placeholders are built here.
+  defp lines_placeholder(lines), do: Enum.join(lines, "\n")
+
   @impl true
   def mount(socket) do
     socket =
