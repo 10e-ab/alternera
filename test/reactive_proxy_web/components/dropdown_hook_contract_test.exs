@@ -94,6 +94,18 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
       assert html =~ ~s(phx-value-request_id="#{exchange().id}")
     end
 
+    test "the menu is offered to the command palette as an Actions section" do
+      html = actions_dropdown()
+
+      # The palette collects buttons and skips invisible ones, and this menu is
+      # hidden until clicked — so its commands were never reachable from ⌘K. The
+      # palette now makes an exception for [data-actions-menu]; this attribute is
+      # what files the commands under Actions rather than under the table's own
+      # section, which is what the nearest ancestor would otherwise give.
+      assert html =~ ~s(data-palette-section="Actions")
+      assert html =~ "data-actions-menu"
+    end
+
     test "the trigger is announced as a disclosure" do
       html = actions_dropdown()
 
@@ -177,6 +189,10 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
 
         assert body =~ "data-actions-trigger",
                "#{file} mounts ActionsDropdown but has no [data-actions-trigger]"
+
+        assert body =~ ~s(data-palette-section="Actions"),
+               "#{file} has an actions menu that the command palette would file " <>
+                 "under the surrounding section instead of Actions"
       end
     end
 

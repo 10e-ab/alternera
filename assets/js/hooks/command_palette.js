@@ -230,10 +230,25 @@ export function commandPaletteData() {
           inputType: el.type,
         }));
 
+      // A row's actions menu is closed until clicked, so its commands would
+      // never pass the visibility check below — yet they are exactly what
+      // someone reaches for the palette to run. Only the first menu is offered:
+      // every expanded row renders the same list, so several rows would fill
+      // the palette with identical "Replay" entries and no way to tell which
+      // row each belonged to.
+      const firstActionsMenu = document.querySelector("[data-actions-menu]");
+
       const buttons = [...document.querySelectorAll("button:not([disabled])")]
         .filter((el) => {
           if (paletteEl && paletteEl.contains(el)) return false;
           if (isExcluded(el)) return false;
+
+          const actionsMenu = el.closest("[data-actions-menu]");
+          if (actionsMenu) {
+            if (actionsMenu !== firstActionsMenu) return false;
+            return !!this._getButtonLabel(el);
+          }
+
           // data-palette-action marks explicitly palette-managed buttons that
           // bypass the visibility check (e.g. the hidden filter toggle button).
           if (!isVisible(el) && !("paletteAction" in el.dataset)) return false;

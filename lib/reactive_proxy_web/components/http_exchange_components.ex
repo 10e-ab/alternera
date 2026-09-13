@@ -64,6 +64,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       phx-hook="ActionsDropdown"
       phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
       class="relative actions-dropdown"
+      data-palette-section="Actions"
       data-no-expand="true"
     >
       <button
