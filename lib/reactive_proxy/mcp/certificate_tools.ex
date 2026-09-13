@@ -104,7 +104,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
                 {:error, error} ->
                   ErrorLog.log("activate certificate", error)
-                  {:error, "Failed to activate: #{inspect(error)}"}
+                  {:error, "Failed to activate: #{describe_error(error)}"}
               end
 
             {:error, error} ->
@@ -142,7 +142,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
                 {:error, error} ->
                   ErrorLog.log("deactivate certificate", error)
-                  {:error, "Failed to deactivate: #{inspect(error)}"}
+                  {:error, "Failed to deactivate: #{describe_error(error)}"}
               end
 
             {:error, error} ->
@@ -180,7 +180,10 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
                 {:error, error} ->
                   ErrorLog.log("delete certificate", error)
-                  {:error, "Failed to delete: #{inspect(error)}"}
+                  # Renders the refusal to delete an ACTIVE certificate as the
+                  # sentence the operator needs ("deactivate the certificate
+                  # before deleting it"), not an inspected Ash error struct.
+                  {:error, "Failed to delete: #{describe_error(error)}"}
               end
 
             {:error, error} ->

@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
   # `test/unit/ssl/certificate_manager_test.exs`).
   @moduletag :settings_cache_db
 
+  alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.Mcp.CertificateTools
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SettingsCache
@@ -179,6 +180,11 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
       File.write!(Path.join(dir, "ca.pem"), "not-a-real-ca")
       File.write!(Path.join(dir, "ca-key.pem"), "not-a-real-key")
 
+      # An active CA cannot be deleted (see below), and this test is about what
+      # the delete itself cleans up — so seed the leaf cache afterwards.
+      assert {:ok, %{active: false}} =
+               run(:deactivate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
       cache_leaf!(tenant.id, "mcp-delete.example.com")
 
       assert {:ok, %{deleted: true}} =
@@ -189,5 +195,78 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
       assert Settings.get_active_certificate_id(tenant.id) == :no_active_cert
       assert %{size: 0} = CertificateManager.cache_stats()
     end
+
+    test "refuses the active certificate and says what to do", %{tenant: tenant} do
+      cert = create_cert!(tenant, "CA")
+
+      assert {:ok, %{active: true}} =
+               run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      # What the MCP client is handed: the tool's own sentence, carrying the
+      # validation's stable code, wrapped by `Ash.run_action/1`. The tool used
+      # to delete the active CA outright, dropping the tenant to full HTTPS
+      # passthrough without saying so; the certificates tab has always hidden
+      # Delete on that row.
+      assert {:error, %Ash.Error.Unknown{errors: [%{error: message}]}} =
+               run(:delete_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert message =~ "invalid_changes: deactivate the certificate before deleting it"
+
+      assert {:ok, %{active: true}} =
+               Ash.get(TenantCertificate, cert.id,
+                 actor: system(),
+                 tenant: tenant.id,
+                 not_found_error?: false
+               )
+    end
+  end
+
+  describe "the no-active-CA warning" do
+    setup :isolated_manager
+
+    test "is raised by deactivating through the tool and resolved by activating",
+         %{tenant: tenant} do
+      cert = create_cert!(tenant, "CA")
+
+      assert {:ok, %{active: true}} =
+               run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert [] = no_active_ca_notifications(tenant.id)
+
+      assert {:ok, %{active: false}} =
+               run(:deactivate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert [notification] = no_active_ca_notifications(tenant.id)
+      assert notification.title =~ "No active CA"
+
+      assert {:ok, %{active: true}} =
+               run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert [] = no_active_ca_notifications(tenant.id)
+    end
+
+    test "is left standing when the tool deletes the last certificate", %{tenant: tenant} do
+      cert = create_cert!(tenant, "CA")
+
+      assert {:ok, %{active: true}} =
+               run(:activate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert {:ok, %{active: false}} =
+               run(:deactivate_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert {:ok, %{deleted: true}} =
+               run(:delete_tenant_certificate, %{certificate_id: cert.id}, tenant)
+
+      assert [_warning] = no_active_ca_notifications(tenant.id)
+    end
+  end
+
+  # The persistent "no active CA -> 100% passthrough" warning, by reference id
+  # (see `ReactiveProxy.SSL.CaNotifications`).
+  defp no_active_ca_notifications(tenant_id) do
+    {:ok, notifications} =
+      Notification.pending_for_tenant(tenant_id, actor: system(), tenant: tenant_id)
+
+    Enum.filter(notifications, &(&1.reference_id == "no_active_ca"))
   end
 end

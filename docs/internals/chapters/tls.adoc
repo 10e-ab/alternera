@@ -138,7 +138,20 @@ activation's own bulk deactivation marks its changesets `ca_release: :skip`,
 since it is bookkeeping for a tenant that is about to have an active CA
 again; that is a safeguard rather than load-bearing, as the atomic strategy
 emits no per-record notification for the notifier to act on. Every run of
-the certificate expiry checker reconciles the warning as a safety net. The signing path
+the certificate expiry checker reconciles the warning as a safety net.
+
+`:destroy` refuses the tenant's *active* CA outright — deactivate it first.
+Destroying it would drop the tenant to full HTTPS passthrough without the
+warning a deactivation raises, which is why the certificates tab has always
+hidden Delete on that row; the refusal is what tells the MCP tool and the
+JSON:API route the same thing. The check reads the record handed in rather
+than the row, so a caller holding a struct loaded before the deactivation is
+refused until it reloads. The disk half of the cleanup logs a failed
+`rm -rf` and names the directory to remove by hand instead of raising: it
+runs from the notifier, after the row is already gone, so raising would only
+fail a caller whose delete had succeeded.
+
+The signing path
 reads the active CA id from `SettingsCache` (<<tenancy-and-auth>>), which
 the activation reloads on the node that ran it — synchronously, and after
 the transaction commits, because the cache reloads on its own database

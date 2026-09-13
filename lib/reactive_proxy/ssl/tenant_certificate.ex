@@ -66,7 +66,32 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
+
+    destroy :destroy do
+      primary? true
+      # The refusal below is a validation, which the atomic path cannot run.
+      # Nothing bulk-destroys this resource, and the cleanup the destroy owes
+      # its caller arrives through the resource's notifier, which is delivered
+      # whatever strategy the action used.
+      require_atomic? false
+
+      # Destroying the tenant's ACTIVE CA drops it to 100% HTTPS passthrough
+      # without saying so — deactivating at least raises the warning. The
+      # certificates tab has always hidden Delete on the active row; this is
+      # what tells the MCP tool and the JSON:API route the same thing.
+      #
+      # Reads the record handed in, not the row: a caller holding a struct it
+      # loaded before deactivating is refused until it reloads. Every caller
+      # today loads the certificate immediately before destroying it.
+      validate fn changeset, _context ->
+        if changeset.data.active do
+          {:error, message: "deactivate the certificate before deleting it"}
+        else
+          :ok
+        end
+      end
+    end
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000

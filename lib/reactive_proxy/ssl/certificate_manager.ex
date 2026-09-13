@@ -979,7 +979,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   @doc """
   Permanently deletes a tenant certificate from disk.
-  This removes the certificate files.
+
+  Removes the certificate's directory — the CA pair and every leaf minted under
+  it. A failed removal is logged and does not raise: the caller is
+  `SSL.Notifiers.ReleaseTenantCertificate`, running after the row is already
+  destroyed.
   """
   def delete_tenant_certificate(tenant_id, certificate_id) do
     ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
@@ -997,9 +1001,17 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         {:ok, _} ->
           Logger.info("Successfully removed certificate files for #{certificate_id}")
 
-        {:error, reason, _} ->
-          Logger.error("Failed to remove certificate files: #{inspect(reason)}")
-          raise "Failed to delete certificate #{certificate_id}: #{inspect(reason)}"
+        {:error, reason, path} ->
+          # Logged and survived, not raised: this runs from
+          # `SSL.Notifiers.ReleaseTenantCertificate`, after the row is already
+          # destroyed, so raising would only fail a caller whose delete had
+          # succeeded. What is left behind is a directory of key material for a
+          # certificate nobody can reach, which the log line names for removal
+          # by hand.
+          Logger.error(
+            "Failed to remove certificate files for #{certificate_id} at #{inspect(path)}: " <>
+              "#{inspect(reason)} — remove #{cert_dir} by hand"
+          )
       end
     else
       Logger.warning("Certificate directory does not exist: #{cert_dir}")
