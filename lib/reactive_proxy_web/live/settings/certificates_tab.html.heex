@@ -67,8 +67,16 @@
             <p class="text-sm text-amber-800 dark:text-amber-300 mt-1">
               This tenant has no active CA certificate, so HTTPS traffic is tunneled
               through untouched (blind passthrough) and cannot be recorded or modified.
-              Create and activate a CA in the <strong>Tenant Certificates</strong>
-              section below, then download and install it here.
+              A tenant administrator creates and activates one on the tenant's
+              <.link
+                :if={@current_tenant}
+                id="no-active-ca-certificates-link"
+                navigate={"/tenants/#{@current_tenant.id}?tenants_tab=certificates"}
+                class="font-semibold underline"
+              >
+                Certificates tab
+              </.link>
+              <span :if={!@current_tenant}>Certificates tab</span>; then download and install it here.
             </p>
           </div>
         </div>
