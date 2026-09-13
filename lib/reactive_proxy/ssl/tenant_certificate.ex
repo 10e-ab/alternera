@@ -154,6 +154,21 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
       accept []
       require_atomic? false
 
+      # An uploaded CA without its private key can be listed but cannot sign
+      # leaf certificates: activating it used to clear the "no active CA"
+      # banner while every CONNECT still fell back to passthrough.
+      validate fn changeset, _context ->
+        case changeset.data do
+          %{cert_type: :uploaded, ca_key_pem_encrypted: nil} ->
+            {:error,
+             message:
+               "this CA was uploaded without its private key and cannot sign; upload it again with the key before activating it"}
+
+          _ ->
+            :ok
+        end
+      end
+
       change set_attribute(:active, true)
       # Deactivates the tenant's other active certificate (so the partial
       # unique index never fires), materializes the CA to disk, refreshes the
