@@ -164,6 +164,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
 
     case Ash.read(query, actor: SystemActor.new()) do
       {:ok, notifications} ->
+        notifications = Enum.sort_by(notifications, &Notification.display_order/1, :desc)
         paginate(socket, notifications)
 
       {:error, error} ->

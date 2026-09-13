@@ -347,6 +347,15 @@ defmodule ReactiveProxy.Accounts.Notification do
   @spec pending?(t()) :: boolean()
   def pending?(%__MODULE__{} = n), do: not n.acknowledged and is_nil(n.resolved_at)
 
+  @doc """
+  Sort key for a list view, descending: pending rows first, then the worst
+  severity, then the newest — the order the banner uses, extended to history.
+  """
+  @spec display_order(t()) :: {0 | 1, non_neg_integer(), integer()}
+  def display_order(%__MODULE__{} = n) do
+    {if(pending?(n), do: 1, else: 0), severity_rank(n.severity),
+     DateTime.to_unix(n.inserted_at, :microsecond)}
+  end
 
   calculations do
     calculate :severity_rank,

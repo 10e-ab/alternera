@@ -127,7 +127,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
              tenant: tenant_id
            ) do
         {:ok, results} ->
-          results
+          Enum.sort_by(results, &Notification.display_order/1, :desc)
 
         {:error, error} ->
           Logger.error("Failed to load notifications for tenant #{tenant_id}: #{inspect(error)}")
