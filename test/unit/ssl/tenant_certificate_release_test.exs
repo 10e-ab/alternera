@@ -103,8 +103,7 @@ defmodule ReactiveProxy.SSL.TenantCertificateReleaseTest do
 
   describe ":destroy" do
     test "is refused while the certificate is the tenant's active CA", ctx do
-      assert {:error, %Ash.Error.Invalid{} = error} =
-               Ash.destroy(ctx.cert, actor: SystemActor.new(), tenant: ctx.tenant_id)
+      assert {:error, %Ash.Error.Invalid{} = error} = destroy(ctx.cert, ctx.tenant_id)
 
       assert Exception.message(error) =~ "deactivate the certificate before deleting it"
 
@@ -122,15 +121,30 @@ defmodule ReactiveProxy.SSL.TenantCertificateReleaseTest do
       assert Settings.get_active_certificate_id(ctx.tenant_id) == ctx.cert.id
     end
 
+    test "is refused on the row's state, not the record the caller holds", ctx do
+      # The struct says `active: false` while the row is the tenant's active
+      # CA — what a caller that loaded before someone else activated this
+      # certificate would hand in. The guard re-reads the row, so the delete
+      # is refused rather than taking the live CA with it.
+      stale = %{ctx.cert | active: false}
+
+      assert {:error, %Ash.Error.Invalid{} = error} = destroy(stale, ctx.tenant_id)
+      assert Exception.message(error) =~ "deactivate the certificate before deleting it"
+
+      assert Settings.get_active_certificate_id(ctx.tenant_id) == ctx.cert.id
+      assert File.exists?(Path.join(ctx.cert_dir, "ca.pem"))
+    end
+
     test "removes the CA directory from disk", ctx do
       assert File.exists?(Path.join(ctx.cert_dir, "ca.pem"))
       assert File.exists?(Path.join(ctx.cert_dir, "ca-key.pem"))
 
-      # Only an inactive CA can be destroyed (see above), and the refusal reads
-      # the record it is handed — so destroy the row the deactivation returned,
-      # not the stale struct from setup.
-      assert {:ok, inactive} = deactivate(ctx.cert, ctx.tenant_id)
-      assert :ok = destroy(inactive, ctx.tenant_id)
+      # Only an inactive CA can be destroyed (see above). Deliberately passes
+      # the struct from setup, which still says `active: true`: the refusal
+      # re-reads the row, so a caller holding a stale record is not punished
+      # for it.
+      assert {:ok, _} = deactivate(ctx.cert, ctx.tenant_id)
+      assert :ok = destroy(ctx.cert, ctx.tenant_id)
 
       refute File.exists?(ctx.cert_dir)
     end
@@ -144,11 +158,11 @@ defmodule ReactiveProxy.SSL.TenantCertificateReleaseTest do
       # The deactivation the destroy now requires clears both itself, so seed
       # the fast path again afterwards: what is asserted below is the destroy's
       # own cleanup, not the deactivation's.
-      assert {:ok, inactive} = deactivate(ctx.cert, ctx.tenant_id)
+      assert {:ok, _} = deactivate(ctx.cert, ctx.tenant_id)
       cache_leaf!(ctx.tenant_id, "gone.example.com")
       assert %{size: 1} = CertificateManager.cache_stats()
 
-      assert :ok = destroy(inactive, ctx.tenant_id)
+      assert :ok = destroy(ctx.cert, ctx.tenant_id)
 
       assert %{size: 0} = CertificateManager.cache_stats()
       assert Settings.get_active_certificate_id(ctx.tenant_id) == :no_active_cert
