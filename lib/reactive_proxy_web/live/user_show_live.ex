@@ -25,6 +25,25 @@ defmodule ReactiveProxyWeb.UserShowLive do
   def mount(%{"id" => user_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
 
+    # The read policy also admits a tenant admin who shares a tenant with the
+    # user, but every action on this page is a super-admin one; gate the page
+    # the way the Admin Panel does instead of offering buttons that all fail.
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
+      mount_user(user_id, params, socket)
+    else
+      socket =
+        socket
+        |> notify_error("You must be a super admin to access this page")
+        |> redirect(to: ~p"/")
+
+      {:ok, socket}
+    end
+  end
+
+  defp mount_user(user_id, params, socket) do
+    current_user = socket.assigns.current_user
+
     case load_user(user_id, current_user) do
       {:ok, user} ->
         # Build current_uri from params to preserve query params

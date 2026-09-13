@@ -7,19 +7,17 @@
 >
   <%!-- Header --%>
   <div class="mb-4">
-    <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
-      <nav class="mb-2" aria-label="Breadcrumb">
-        <%!-- Forgets this user, so the navbar "Admin" link doesn't drag you
-              straight back in after you explicitly asked for the list. --%>
-        <.link
-          id="back-to-admin"
-          navigate={AdminReturn.list_path("users", @query_string)}
-          class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
-        >
-          ← Back to Users
-        </.link>
-      </nav>
-    <% end %>
+    <nav class="mb-2" aria-label="Breadcrumb">
+      <%!-- Forgets this user, so the navbar "Admin" link doesn't drag you
+            straight back in after you explicitly asked for the list. --%>
+      <.link
+        id="back-to-admin"
+        navigate={AdminReturn.list_path("users", @query_string)}
+        class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+      >
+        ← Back to Users
+      </.link>
+    </nav>
 
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="min-w-0">
