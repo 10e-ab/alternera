@@ -49,17 +49,11 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
         # Policy allows users to change their own password via :change_password action
         case Ash.update(user_with_password, params, action: :change_password, actor: current_user) do
           {:ok, _updated_user} ->
-            # Clear the password form
-            password_form_data = %{
-              "current_password" => "",
-              "password" => "",
-              "password_confirmation" => ""
-            }
-
-            {:noreply,
-             socket
-             |> notify_success("Password changed successfully")
-             |> assign(:password_form, to_form(password_form_data))}
+            # log_out_everywhere revoked this session too; the parent LiveView
+            # sends the user to sign in with the new password (a component's
+            # own flash is dropped, so the parent puts it).
+            send(self(), {:security_tab_notify, :password_changed})
+            {:noreply, socket}
 
           {:error, %Ash.Error.Invalid{errors: errors}} ->
             error_messages =

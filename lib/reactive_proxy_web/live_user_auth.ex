@@ -369,9 +369,17 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     end
   end
 
-  defp handle_user_status_info(status, socket)
-       when status in [:user_disabled, :sessions_revoked] do
+  defp handle_user_status_info(:user_disabled, socket) do
     {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
+  end
+
+  # Fired by a password change (own or console reset); this page may well be
+  # the one the user changed it on, so say why they are back at sign-in.
+  defp handle_user_status_info(:sessions_revoked, socket) do
+    {:halt,
+     socket
+     |> Phoenix.LiveView.put_flash(:info, "Password changed — sign in with your new password")
+     |> Phoenix.LiveView.redirect(to: ~p"/sign-in")}
   end
 
   defp handle_user_status_info(_message, socket), do: {:cont, socket}

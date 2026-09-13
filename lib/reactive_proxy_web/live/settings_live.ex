@@ -162,6 +162,13 @@ defmodule ReactiveProxyWeb.SettingsLive do
     {:noreply, notify_warning(socket, message)}
   end
 
+  def handle_info({:security_tab_notify, :password_changed}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, "Password changed — sign in with your new password")
+     |> redirect(to: ~p"/sign-in")}
+  end
+
   # Catch-all for unexpected messages - helps diagnose wake-up issues
   def handle_info(unexpected_msg, socket) do
     Logger.error(
