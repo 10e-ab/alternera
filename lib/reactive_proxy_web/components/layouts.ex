@@ -365,7 +365,7 @@ defmodule ReactiveProxyWeb.Layouts do
           notification.severity == :info &&
             "text-blue-500 hover:text-blue-700 hover:bg-blue-100 dark:text-blue-400 dark:hover:text-blue-200 dark:hover:bg-blue-800/50"
         ]}
-        title="Dismiss notification"
+        title="Acknowledge notification"
       >
         <.icon name="hero-x-mark" class="w-4 h-4" />
       </button>
