@@ -232,22 +232,32 @@ export function commandPaletteData() {
 
       // A row's actions menu is closed until clicked, so its commands would
       // never pass the visibility check below — yet they are exactly what
-      // someone reaches for the palette to run. Only the first menu is offered:
-      // every expanded row renders the same list, so several rows would fill
-      // the palette with identical "Replay" entries and no way to tell which
-      // row each belonged to.
-      const firstActionsMenu = document.querySelector("[data-actions-menu]");
+      // someone reaches for the palette to run.
+      //
+      // Every row renders the same list, so an unqualified "Replay" would give
+      // no way to tell which row it belonged to — and picking one menu
+      // arbitrarily would silently run the wrong row's action. Each dropdown
+      // therefore carries data-palette-scope naming its row, and the label is
+      // qualified with it whenever the page holds more than one menu.
+      const actionsMenuCount = document.querySelectorAll("[data-actions-menu]").length;
+
+      const scopeFor = (el) => {
+        if (actionsMenuCount < 2) return null;
+        const scoped = el.closest("[data-palette-scope]");
+        return scoped ? scoped.dataset.paletteScope : null;
+      };
+
+      const qualify = (label, el) => {
+        const scope = scopeFor(el);
+        return scope ? `${label} — ${scope}` : label;
+      };
 
       const buttons = [...document.querySelectorAll("button:not([disabled])")]
         .filter((el) => {
           if (paletteEl && paletteEl.contains(el)) return false;
           if (isExcluded(el)) return false;
 
-          const actionsMenu = el.closest("[data-actions-menu]");
-          if (actionsMenu) {
-            if (actionsMenu !== firstActionsMenu) return false;
-            return !!this._getButtonLabel(el);
-          }
+          if (el.closest("[data-actions-menu]")) return !!this._getButtonLabel(el);
 
           // data-palette-action marks explicitly palette-managed buttons that
           // bypass the visibility check (e.g. the hidden filter toggle button).
@@ -264,7 +274,7 @@ export function commandPaletteData() {
           return {
             id: `focus_button_${i}`,
             el,
-            label: this._getButtonLabel(el),
+            label: qualify(this._getButtonLabel(el), el),
             section: this._getSectionForEl(el),
             iconClass: disclosure ? null : this._extractIconClass(el),
             shortcut: this._shortcutFor(el),
@@ -284,13 +294,16 @@ export function commandPaletteData() {
           if (isExcluded(el)) return false;
           const href = el.getAttribute("href");
           if (!href || href === "#") return false;
-          if (!isVisible(el)) return false;
+          // Same exception as the buttons above: a menu item rendered as a
+          // link (routing rules' "Edit") sits in a menu that is hidden until
+          // clicked, and would otherwise be the one item the palette dropped.
+          if (!isVisible(el) && !el.closest("[data-actions-menu]")) return false;
           return !!this._getLinkLabel(el);
         })
         .map((el, i) => ({
           id: `focus_link_${i}`,
           el,
-          label: this._getLinkLabel(el),
+          label: qualify(this._getLinkLabel(el), el),
           section: this._getSectionForEl(el),
           iconClass: this._extractIconClass(el),
           shortcut: this._shortcutFor(el),

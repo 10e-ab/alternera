@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+
   @matching_url "https://erp.local:443/translate-sapi/v1/ping"
   @other_url "https://eu1.ingest.example.com:8443/api/v2/metrics"
 
@@ -228,7 +230,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
       # each deferred row carries its own deadline, so the real timer has to
       # run: without it this would pass whether the filter worked or not. The
       # flush goes parent -> send_update, hence the extra round-trip.
-      Process.sleep(650)
+      Process.sleep(HttpTab.pending_defer_ms() + 150)
       render(view)
 
       refute render(view) =~ "eu1.ingest.example.com"

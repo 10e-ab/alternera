@@ -73,6 +73,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # data-requested-at, so holding the row back does not skew what it reads.
   @pending_defer_ms 500
 
+  @doc """
+  How long a pending row is held back before it is inserted, in milliseconds.
+
+  Exposed so tests can wait out the window without duplicating the constant.
+  """
+  def pending_defer_ms, do: @pending_defer_ms
+
   # Maximum rows the monitor will scan when column filters (URL, headers, body, etc.)
   # are active. Without this cap, an ILIKE filter over a 7-day range could scan millions
   # of rows since those columns aren't indexed. The cap works by finding the timestamp
@@ -1373,23 +1380,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
           {:new_exchange, exchange} ->
             id = to_string(exchange.id)
+            deferred? = Map.has_key?(acc_socket.assigns.deferred_pending, id)
 
-            cond do
+            # Drop what was deferred whichever branch runs below. Leaving the
+            # entry behind on the request_ids_in_batch path would flush a
+            # pending row on top of this completed one a window later, and the
+            # completion that would have cleared it is already consumed.
+            acc_socket =
+              if deferred?,
+                do: update(acc_socket, :deferred_pending, &Map.delete(&1, id)),
+                else: acc_socket
+
+            if deferred? or MapSet.member?(request_ids_in_batch, exchange.id) do
               # The request was in this batch, or is still being held back: no
               # pending row ever reached the client, so insert the completed
-              # exchange directly and drop what was deferred.
-              MapSet.member?(request_ids_in_batch, exchange.id) ->
-                process_completed_exchange_direct(acc_socket, exchange)
-
-              Map.has_key?(acc_socket.assigns.deferred_pending, id) ->
-                acc_socket
-                |> update(:deferred_pending, &Map.delete(&1, id))
-                |> process_completed_exchange_direct(exchange)
-
+              # exchange directly.
+              process_completed_exchange_direct(acc_socket, exchange)
+            else
               # Ran longer than @pending_defer_ms: its pending row is on the
               # client, so update it in place.
-              true ->
-                process_new_exchange(acc_socket, exchange)
+              process_new_exchange(acc_socket, exchange)
             end
 
           _ ->
@@ -1415,11 +1425,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if request do
       pending = build_pending_exchange(request)
       deadline = System.monotonic_time(:millisecond) + @pending_defer_ms
+      # Arrival order, which the map cannot preserve and the millisecond
+      # deadline cannot separate under load. Flush order is display order.
+      seq = System.unique_integer([:monotonic])
 
       update(
         socket,
         :deferred_pending,
-        &Map.put(&1, to_string(pending.id), {pending, deadline})
+        &Map.put(&1, to_string(pending.id), {pending, deadline, seq})
       )
     else
       socket
@@ -1447,16 +1460,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # Insert the rows whose deadline has passed: those exchanges are still running
   # and really are pending. Anything deferred more recently keeps waiting, and
   # the timer is re-armed for whichever of those comes due first.
+  #
+  # The due rows are sorted back into arrival order first. Every insert lands at
+  # position 0, so the order they are written in is the order the tail shows
+  # them in, reversed — and a map hands them over in hash order, not the order
+  # they were deferred in.
   defp flush_deferred_pending(socket) do
     now = System.monotonic_time(:millisecond)
 
     {due, waiting} =
-      Enum.split_with(socket.assigns.deferred_pending, fn {_id, {_pending, deadline}} ->
+      Enum.split_with(socket.assigns.deferred_pending, fn {_id, {_pending, deadline, _seq}} ->
         deadline <= now
       end)
 
     socket =
-      Enum.reduce(due, socket, fn {_id, {pending, _deadline}}, acc ->
+      due
+      |> Enum.sort_by(fn {_id, {_pending, _deadline, seq}} -> seq end)
+      |> Enum.reduce(socket, fn {_id, {pending, _deadline, _seq}}, acc ->
         acc
         |> update(:pending_ids, &MapSet.put(&1, to_string(pending.id)))
         |> handle_exchange_update(pending)

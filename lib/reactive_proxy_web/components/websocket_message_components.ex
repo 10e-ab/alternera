@@ -282,6 +282,11 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   # class={[@name, @class]} at runtime: that makes it a dynamic, and change
   # tracking is off inside a stream, so the same string travelled with every
   # inserted row of the monitor's highest-volume table.
+  # The arrow is written out rather than <.icon>, which builds class={[@name,
+  # @class]} at runtime. That makes it a dynamic, and with change tracking off
+  # inside a stream this identical string is re-sent for every message row. As
+  # a literal it is a template static shared across the whole diff. See the
+  # icon carve-out in CLAUDE.md.
   defp render_direction_badge(assigns, direction) do
     case direction do
       "client_to_server" ->

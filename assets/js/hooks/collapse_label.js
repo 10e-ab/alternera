@@ -70,11 +70,18 @@ export const CollapseLabelContainer = {
     this.syncAll();
   },
 
+  // The container wraps the whole exchange table, so this runs on every patch
+  // of it — which on the monitor is every stream insert, twice per exchange.
+  // The collapsed set almost never changes between those, and re-labelling
+  // every toggle of every expanded row is the one thing here that costs real
+  // work, so it is skipped unless the set actually moved.
   updated() {
+    if (this.el.getAttribute("data-collapsed-groups") === this.lastGroups) return;
     this.syncAll();
   },
 
   syncAll() {
+    this.lastGroups = this.el.getAttribute("data-collapsed-groups");
     this.el
       .querySelectorAll("[data-details-group-toggle]")
       .forEach((el) => syncLabel(el, this.el));

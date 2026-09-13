@@ -1081,10 +1081,11 @@ const RowExpander = {
       // Toggle visibility
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
-        // Add expanded styling
-        row.classList.add("row-expanded", "bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
-        // Remove collapsed/hover styling
-        row.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+        // Only row-expanded, as ServerRowExpander does. Both the expanded and
+        // the hover colours live in .rp-row / .rp-row.row-expanded now, so
+        // adding the old utilities here would put a second, higher-layer copy
+        // of them on the row and make the two drift apart.
+        row.classList.add("row-expanded");
 
         // Auto-prettify JSON content when expanding
         const formatButtons = detailsDiv.querySelectorAll('button[phx-click="prettify_body"]');
@@ -1097,10 +1098,7 @@ const RowExpander = {
         this.pushEvent("client_expanded_row", {id: rowId});
       } else {
         detailsDiv.style.display = "none";
-        // Remove expanded styling
-        row.classList.remove("row-expanded", "bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
-        // Add collapsed/hover styling
-        row.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+        row.classList.remove("row-expanded");
 
         // Notify server that we collapsed a row (for auto-pause)
         this.pushEvent("client_collapsed_row", {id: rowId});
@@ -1314,8 +1312,7 @@ const CopyContent = {
         // legitimately end in whitespace, and trimming would quietly change
         // what the user pastes. That is why the key and value are rendered
         // tight against their tags.
-        const list = this.el.closest("[data-kv-list]") ||
-          this.el.parentElement?.closest("[data-kv-list]");
+        const list = this.el.closest("[data-kv-list]");
 
         if (!list) {
           console.error("No [data-kv-list] found for copy button", this.el.id);

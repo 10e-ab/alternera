@@ -309,6 +309,35 @@ Buffers are created per tenant and per stream type on demand, so an idle one
 is a leak waiting to happen: a cleanup pass runs every minute and reaps any
 buffer untouched for five.
 
+One consumer holds its own queue in front of the stream. The monitor's HTTP
+tab hears about an exchange twice, once when the request arrives and once
+when it completes, and a stream keeps no fingerprints, so the second insert
+re-renders the whole row even where almost none of it changed.
+`ProxyMonitor.HttpTab` therefore defers a request's pending row by
+`@pending_defer_ms`, 500 ms, in a `deferred_pending` map keyed by exchange
+id. A completion that lands inside that window deletes the entry and inserts
+the finished row directly: one render instead of two, which on measured
+traffic of 90,000 exchanges at a median 430 ms is 42% of them. The window is
+not a response-time budget. The two broadcasts travel different pipelines —
+`:new_request` goes straight to `StreamBuffer`, while `:new_exchange` waits
+for `ExchangeBuffer` to drain first — so a completion arrives around 200 ms
+after the exchange really finished, and the window has to cover response
+time plus that lag. At 300 ms it caught only 44% of exchanges that had all
+completed within about 250 ms.
+
+Each deferred row carries its own deadline rather than sharing the first
+one's, or a steady stream would flush later arrivals early and pay for the
+second render anyway. Batches only arrive when there is traffic, so the
+flush is driven by a timer; `self()` in a LiveComponent is the parent
+LiveView, which routes `:flush_deferred_pending` back with `send_update` and
+drops it if the user has left the tab. Rows that come due are sorted back
+into arrival order before they are inserted, because every insert lands at
+position 0 and a map hands its entries over in hash order. Pausing purges
+whatever is still deferred along with the pending rows already on the
+client, since neither will complete while broadcasts are suppressed. The
+elapsed time a pending row shows is computed in the browser from
+`data-requested-at`, so holding the row back does not skew what it reads.
+
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks
 high-water marks and logs a throttled warning past a threshold. It is

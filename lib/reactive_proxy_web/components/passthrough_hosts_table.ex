@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     <div
       class="relative actions-dropdown"
       data-palette-section="Actions"
+      data-palette-scope={@host}
       phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
       data-no-expand="true"
       id={"passthrough_actions_dropdown_#{@id_prefix}"}

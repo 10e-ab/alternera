@@ -103,14 +103,16 @@ defmodule ReactiveProxyWeb.Components.KvListCopyTest do
       |> Enum.map_join(line_sep, fn {k, v} -> unescape(k) <> pair_sep <> unescape(v) end)
     end
 
+    # &amp; is undone LAST. Doing it first turns the literal text `a&lt;b`,
+    # which renders as `a&amp;lt;b`, into `a&lt;b` and then into `a<b` — a
+    # string the browser would never put on the clipboard.
     defp unescape(s) do
       s
-      |> String.replace("&amp;", "&")
       |> String.replace("&quot;", "\"")
       |> String.replace("&#39;", "'")
       |> String.replace("&lt;", "<")
       |> String.replace("&gt;", ">")
-      |> String.replace("\n", "\n")
+      |> String.replace("&amp;", "&")
     end
 
     # Verbatim copies of the formatters this change deleted.

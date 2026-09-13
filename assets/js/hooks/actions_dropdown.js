@@ -50,9 +50,25 @@ export default {
         return;
       }
 
+      if (!this.menu.contains(event.target)) return;
+
       // A pick inside the menu closes it. The phx-click on the item is
       // unaffected — LiveView handles that click independently.
-      if (this.menu.contains(event.target)) this.close();
+      //
+      // Except when the item asks for confirmation. This listener is on the
+      // hook element, so it runs before the window listeners that follow:
+      // phoenix_html's, which shows the prompt and, on Cancel, marks the click
+      // defaultPrevented and stops LiveView's from ever seeing it. Closing
+      // here would take the menu away from someone who just said no, so the
+      // decision waits until the dispatch is over and the answer is readable.
+      if (event.target.closest("[data-confirm]")) {
+        setTimeout(() => {
+          if (!event.defaultPrevented) this.close();
+        }, 0);
+        return;
+      }
+
+      this.close();
     };
 
     this.onKeydown = (event) => {

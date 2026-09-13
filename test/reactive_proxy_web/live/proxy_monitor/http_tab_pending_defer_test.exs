@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+
   @url "https://defer.example.test/v1/thing"
 
   setup %{conn: conn} do
@@ -49,9 +51,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
   # does nothing. The timer lands on the parent, which forwards it to the
   # component with send_update, and that enqueues a further message — hence two
   # round-trips once the sleep is over.
-  @defer_window_ms 500
   defp await_pending_flush(view) do
-    Process.sleep(@defer_window_ms + 150)
+    Process.sleep(HttpTab.pending_defer_ms() + 150)
     render(view)
     render(view)
   end

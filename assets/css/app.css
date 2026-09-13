@@ -10,8 +10,12 @@
 @source "../css";
 @source "../js";
 @source "../../lib/reactive_proxy_web";
-/* Required for Tailwind to pick up changes in colocated CSS files in dev */
-@source "../../_build/dev/phoenix-colocated/reactive_proxy/*/";
+/* Required for Tailwind to pick up changes in colocated CSS files. The env
+   segment is a glob: pinning it to dev made a prod build in a tree that also
+   holds a dev build (the CI image builds both) scan dev's output instead of
+   its own. The generated files are identical across envs, so matching them
+   all is safe. */
+@source "../../_build/*/phoenix-colocated/reactive_proxy/*/";
 
 /* A Tailwind plugin that makes "hero-#{ICON}" classes available.
    The heroicons installation itself is managed by your mix.exs */

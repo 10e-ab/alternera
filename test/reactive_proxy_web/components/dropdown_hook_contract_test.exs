@@ -35,6 +35,14 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
 
+  # Read once for the whole module: the cross-file tests below slurp every
+  # source file in the project, and three of them want the same map. Not a
+  # module attribute — that would freeze lib/ at the moment this test file was
+  # last compiled, and stay frozen while lib/ moved on.
+  setup_all do
+    {:ok, sources: Map.new(Path.wildcard("lib/**/*.{ex,heex}"), &{&1, File.read!(&1)})}
+  end
+
   # A serialised JS command renders as an escaped JSON array. Scoped to
   # phx-click: the wrapper's phx-click-away is deliberately still a command,
   # it is just paid once per menu instead of once per item.
@@ -176,13 +184,8 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
   # These read the sources because the invariant is cross-file: a component test
   # can only see the one component it renders.
   describe "every actions menu across the codebase" do
-    defp sources do
-      Path.wildcard("lib/**/*.{ex,heex}")
-      |> Map.new(&{&1, File.read!(&1)})
-    end
-
-    test "declares the hook wherever it marks a menu" do
-      for {file, body} <- sources(), String.contains?(body, "data-actions-menu") do
+    test "declares the hook wherever it marks a menu", %{sources: sources} do
+      for {file, body} <- sources, String.contains?(body, "data-actions-menu") do
         assert body =~ ~s(phx-hook="ActionsDropdown"),
                "#{file} marks [data-actions-menu] but never mounts ActionsDropdown, " <>
                  "so nothing will open it"
@@ -193,12 +196,17 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
         assert body =~ ~s(data-palette-section="Actions"),
                "#{file} has an actions menu that the command palette would file " <>
                  "under the surrounding section instead of Actions"
+
+        assert body =~ "data-palette-scope",
+               "#{file} has an actions menu with no [data-palette-scope]. Every row " <>
+                 "renders the same items, so without a scope naming the row the " <>
+                 "palette cannot tell two menus apart and would run the wrong one."
       end
     end
 
-    test "never pipes a hide command onto an item" do
+    test "never pipes a hide command onto an item", %{sources: sources} do
       offenders =
-        for {file, body} <- sources(), body =~ ~r/\|>\s*JS\.hide\(to: "#/, do: file
+        for {file, body} <- sources, body =~ ~r/\|>\s*JS\.hide\(to: "#/, do: file
 
       assert offenders == [],
              "#{inspect(offenders)} pipe JS.hide onto each menu item. That is the " <>
@@ -206,9 +214,9 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
                "every expand. Use the ActionsDropdown hook instead."
     end
 
-    test "dismisses with add_class rather than JS.hide" do
+    test "dismisses with add_class rather than JS.hide", %{sources: sources} do
       offenders =
-        for {file, body} <- sources(),
+        for {file, body} <- sources,
             body =~ ~r/phx-click-away=\{JS\.hide\(/,
             do: file
 

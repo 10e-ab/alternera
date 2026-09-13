@@ -481,6 +481,7 @@
           <div
             class="absolute -top-12 right-0 actions-dropdown"
             data-palette-section="Actions"
+            data-palette-scope={test.name || "Unnamed Test"}
             id={"actions_dropdown_#{test.id}"}
             phx-hook="ActionsDropdown"
             phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}

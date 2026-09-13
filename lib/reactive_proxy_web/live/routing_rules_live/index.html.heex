@@ -372,6 +372,7 @@
                 <div
                   class="relative actions-dropdown"
                   data-palette-section="Actions"
+                  data-palette-scope={rule.name}
                   id={"rule_actions_dropdown_#{rule.id}"}
                   phx-hook="ActionsDropdown"
                   phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
