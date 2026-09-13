@@ -291,6 +291,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(joined_at: :asc)
       |> Ash.Query.select([:id, :user_id, :role, :joined_at, :disabled])
       |> Ash.Query.load(
         user: Ash.Query.select(User, [:id, :email, :is_super_admin, :confirmed_at])

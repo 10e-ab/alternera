@@ -932,6 +932,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(display_name: :asc)
       |> Ash.Query.select([
         :id,
         :display_name,
