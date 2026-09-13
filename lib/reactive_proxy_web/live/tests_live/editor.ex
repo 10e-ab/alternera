@@ -10,10 +10,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
+  alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.Variable
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Helper functions for JSONPath and XPath extraction
 
@@ -119,7 +121,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Evaluate a single condition against the source request
   # Returns {:match, details} or {:no_match, details}
-  defp evaluate_condition_against_request(condition, exchange_data) do
+  defp evaluate_condition_against_request(condition, exchange_data, socket) do
+    # The matcher substitutes {{VARIABLES}} for the test's environment at run
+    # time; the preview has to do the same or a condition holding a
+    # reference always reads as a mismatch here.
+    condition =
+      ConditionEvaluator.substitute_condition_variables(
+        condition,
+        preview_variables(socket)
+      )
+
     # Build a request map from exchange_data
     # Use host and scheme from exchange URL, not from request headers
     # NOTE: TestMatcher expects :scheme not :protocol
@@ -141,6 +152,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     # Use TestMatcher to evaluate with details
     TestMatcher.evaluate_condition_with_details(condition, request)
+  end
+
+  defp preview_variables(socket) do
+    case socket.assigns[:tenant_id] do
+      nil ->
+        %{}
+
+      tenant_id ->
+        VariableSubstitutor.load_variables(
+          tenant_id,
+          Map.get(socket.assigns.test, :environment_id)
+        )
+    end
   end
 
   # Helper functions for update_condition event handler
@@ -253,7 +277,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     condition_match_status = socket.assigns[:condition_match_status] || %{}
     condition_validation_errors = socket.assigns[:condition_validation_errors] || %{}
 
-    match_result = evaluate_condition_against_request(condition, exchange_data)
+    match_result = evaluate_condition_against_request(condition, exchange_data, socket)
     updated_match_status = Map.put(condition_match_status, key, match_result)
 
     updated_validation_errors =
@@ -1085,7 +1109,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
       if is_map(condition) and Map.has_key?(condition, "type") do
-        match_result = evaluate_condition_against_request(condition, exchange_data)
+        match_result = evaluate_condition_against_request(condition, exchange_data, socket)
         Map.put(acc, key, match_result)
       else
         acc
@@ -3881,16 +3905,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           id="test_response_body"
           name="test[response_text_body]"
           class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
-          placeholder="Response body content. Use {{VARIABLE}} for dynamic values."
+          placeholder="Response body content, served exactly as stored."
           phx-hook="PrettifyJson"
         ><%= Map.get(@test, :response_text_body, "") %></textarea>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          Use
-          <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
-            {"{{VARIABLE}}"}
-          </code>
-          syntax for dynamic values from your environment.
-        </p>
 
         <.response_body_upload
           upload={@uploads.response_body_file}
@@ -4256,7 +4273,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
           {"{{VARIABLE}}"}
         </code>
-        syntax in URLs, headers, body, conditions, and assertions.
+        syntax in a probe's URL, headers and body, and in conditions and assertions.
+        Mock responses are served as stored.
       </p>
     </div>
 
