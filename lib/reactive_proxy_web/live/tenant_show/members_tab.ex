@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
@@ -404,8 +405,9 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
             {:error, error}
 
           {:error, error} ->
-            # Handle non-changeset errors
-            {:error, "Failed to create user: #{inspect(error)}"}
+            # Creating the account is a super-admin action (`User` create
+            # policy), so a plain tenant admin lands here with a Forbidden.
+            {:error, "Failed to create user: #{ErrorMessage.human(error)}"}
         end
 
       {:ok, [user | _]} ->
