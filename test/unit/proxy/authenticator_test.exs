@@ -25,9 +25,11 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
 
   describe "init_cache/0" do
     test "creates ETS tables for caching" do
-      # Tables should already exist from setup (uses dynamic names for async tests)
-      assert :ets.whereis(Authenticator.auth_table_name()) != :undefined
-      assert :ets.whereis(Authenticator.ip_table_name()) != :undefined
+      # The tables already exist, created by the setup's isolated instance.
+      # `:ets.info/2`, not `:ets.whereis/1`: an async test's tables are
+      # unnamed, so what the accessors return is a reference, not an atom.
+      assert :ets.info(Authenticator.auth_table_name(), :size) != :undefined
+      assert :ets.info(Authenticator.ip_table_name(), :size) != :undefined
     end
 
     test "handles multiple calls gracefully" do

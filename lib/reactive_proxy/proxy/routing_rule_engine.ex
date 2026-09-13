@@ -47,8 +47,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # Client API
 
   @doc """
-  Returns the current server name for this process.
-  Uses process dictionary for test isolation, falls back to default singleton.
+  How this process reaches its engine: the registered name of the
+  application-wide singleton, or — inside a test that called
+  `start_test_instance/1` — the pid of that test's own instance. Either is a
+  valid `GenServer` destination.
   """
   def server_name do
     Process.get(@pdict_server_key, @default_server)
@@ -58,7 +60,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   Starts a test-specific instance of the RoutingRuleEngine.
 
   This creates an isolated GenServer instance for async tests, using the shared
-  ETS tables (which use tenant-scoped keys) but with its own server name and state.
+  ETS tables (which use tenant-scoped keys) but with its own process and state.
 
   The caller's process dictionary is updated to use this instance for all
   subsequent calls to server_name/0.
@@ -72,20 +74,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       end
   """
   def start_test_instance(test_pid) when is_pid(test_pid) do
-    # Generate unique server name for this test
-    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
-    server_name = :"routing_rule_engine_test_#{unique_id}"
+    # Started WITHOUT a registered name — the pid is the identity. A hashed
+    # per-test name minted an atom per test and could collide with a live
+    # instance, failing the setup with `{:error, {:already_started, _}}`.
+    result = GenServer.start_link(__MODULE__, test_mode: true, test_pid: test_pid)
 
-    # Store server name in calling process's dictionary
-    Process.put(@pdict_server_key, server_name)
-
-    # Start the test instance with test-specific options
-    result =
-      GenServer.start_link(__MODULE__, [test_mode: true, test_pid: test_pid], name: server_name)
-
-    # After GenServer starts, allow it to access the test's sandbox
     case result do
       {:ok, gen_server_pid} ->
+        # Point the calling process at this instance for every later
+        # server_name/0, and let the instance reach the test's sandbox.
+        Process.put(@pdict_server_key, gen_server_pid)
+
         try do
           Sandbox.allow(ReactiveProxy.Repo, test_pid, gen_server_pid)
           Sandbox.allow(ReactiveProxy.TrafficRepo, test_pid, gen_server_pid)

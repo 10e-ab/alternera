@@ -211,7 +211,11 @@ defmodule ReactiveProxy.StreamBuffer do
   # Client API
 
   @doc """
-  Get the current server name (from process dictionary or default).
+  How this process reaches its StreamBuffer: the registered name of the
+  application-wide singleton, or — inside a test that called
+  `start_test_instance/2` — the pid of that test's own instance. Every call
+  site hands the result straight to `GenServer`, which takes a pid as happily
+  as a name.
   """
   def server_name do
     Process.get(@pdict_server_key, @default_server)
@@ -230,16 +234,19 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def start_test_instance(test_pid, opts \\ []) when is_pid(test_pid) do
-    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
-    server_name = :"stream_buffer_test_#{unique_id}"
-
-    # Store in process dictionary
-    Process.put(@pdict_server_key, server_name)
-
-    # Start the GenServer with custom name and test options
-    # Default to fast batch interval (10ms) for tests unless specified
+    # Deliberately started WITHOUT a registered name: the pid is the identity.
+    # Instances used to register `:"stream_buffer_test_#{phash2({pid, now})}"`,
+    # which minted an atom per test and, across a suite of thousands, collided
+    # often enough to fail a setup outright with `{:error, {:already_started,
+    # _}}` when the winner of the hash was still alive.
+    #
+    # Default to a fast batch interval (10ms) for tests unless specified.
     test_opts = Keyword.put_new(opts, :test_batch_interval, 10)
-    GenServer.start_link(__MODULE__, test_opts, name: server_name)
+
+    with {:ok, pid} <- GenServer.start_link(__MODULE__, test_opts) do
+      Process.put(@pdict_server_key, pid)
+      {:ok, pid}
+    end
   end
 
   @doc """
@@ -276,7 +283,9 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def add_message(stream_type, message, metadata \\ %{}) do
-    pid = Process.whereis(server_name())
+    # GenServer.whereis/1, not Process.whereis/1: a test instance resolves to a
+    # pid rather than a registered name (see server_name/0).
+    pid = GenServer.whereis(server_name())
 
     # TOCTOU: pid may exit between whereis and cast, or mailbox may grow between
     # the length check and the cast. Both are benign — cast to a dead pid is a

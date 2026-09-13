@@ -53,14 +53,17 @@ defmodule ReactiveProxy.SettingsCache do
   Sets up process dictionary so all calls from this process use the isolated instance.
   """
   def start_test_instance(test_pid, opts \\ []) when is_pid(test_pid) do
-    # Generate unique names for this test
-    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
-    server_name = :"settings_cache_test_#{unique_id}"
-    table_name = :"settings_cache_ets_test_#{unique_id}"
-
-    # Store in process dictionary so all calls use this instance
-    Process.put(@pdict_server_key, server_name)
-    Process.put(@pdict_table_key, table_name)
+    # Neither the server nor its table is registered under a name: the pid and
+    # the table reference ARE the identity. Both used to be atoms built from
+    # `phash2({test_pid, monotonic_time})`, which minted two atoms per test and,
+    # over a suite of thousands, collided often enough to fail a setup with
+    # `{:error, {:already_started, _}}` against a still-live instance.
+    #
+    # The table is created here rather than in `init/1` so the test process can
+    # record the reference before the server starts; it is owned by the test
+    # process and dies with it, as the instance does.
+    table = :ets.new(@default_table, [:set, :public, {:read_concurrency, true}])
+    Process.put(@pdict_table_key, table)
 
     # Start the GenServer with custom names, skip initial DB load for tests.
     #
@@ -80,8 +83,7 @@ defmodule ReactiveProxy.SettingsCache do
     # of cascading failures) — the same cross-process sandbox contention as the
     # Ash `after_action` incident.
     start_opts = [
-      name: server_name,
-      table_name: table_name,
+      table_name: table,
       skip_initial_load: true
     ]
 
@@ -99,18 +101,27 @@ defmodule ReactiveProxy.SettingsCache do
         Keyword.put(start_opts, :certificate_lookup, false)
       end
 
-    GenServer.start_link(__MODULE__, start_opts, name: server_name)
+    with {:ok, pid} <- GenServer.start_link(__MODULE__, start_opts) do
+      Process.put(@pdict_server_key, pid)
+      {:ok, pid}
+    end
   end
 
   @doc """
-  Get the current server name (from process dictionary or default).
+  How this process reaches its cache server: the registered name of the
+  application-wide singleton, or — inside a test that called
+  `start_test_instance/2` — the pid of that test's own instance. Either is a
+  valid `GenServer` destination.
   """
   def server_name do
     Process.get(@pdict_server_key, @default_server)
   end
 
   @doc """
-  Get the current ETS table name (from process dictionary or default).
+  The ETS table this process reads: the named application-wide table, or — in a
+  test — the reference of that test's own unnamed table. Either is a valid
+  first argument to the `:ets` functions; only `:ets.whereis/1` insists on a
+  name, so guard any such call with `is_atom/1`.
   """
   def table_name do
     Process.get(@pdict_table_key, @default_table)
@@ -369,9 +380,10 @@ defmodule ReactiveProxy.SettingsCache do
 
     # In the application tree the default table already exists (created by
     # init_cache/0 from Application.start, so cached settings survive a
-    # restart of this process). Create it here only for standalone starts
-    # (tests use custom table names).
-    if :ets.whereis(table) == :undefined do
+    # restart of this process). Create it here only for standalone starts.
+    # A test instance is handed its table ready-made — a reference, not a
+    # name, which is why this asks `is_atom/1` before `:ets.whereis/1`.
+    if is_atom(table) and :ets.whereis(table) == :undefined do
       :ets.new(table, [
         :set,
         :public,

@@ -74,7 +74,10 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   # Client API
 
   @doc """
-  Get the current server name (from process dictionary or default).
+  How this process reaches its manager: the registered name of the
+  application-wide singleton, or — inside a test that called
+  `start_test_instance/1` — the pid of that test's own instance. Either is a
+  valid `GenServer` destination.
   """
   def server_name do
     Process.get(@pdict_server_key, @default_server)
@@ -99,25 +102,32 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   Sets up process dictionary so all calls from this process use the isolated instance.
   """
   def start_test_instance(test_pid) when is_pid(test_pid) do
-    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
-    server_name = :"rate_limit_manager_test_#{unique_id}"
-    counter_table = :"rate_limit_counters_test_#{unique_id}"
-    mode_table = :"rate_limit_modes_test_#{unique_id}"
+    # Nothing here is registered under a name: the pid and the two table
+    # references ARE the identity. All three used to be atoms built from
+    # `phash2({test_pid, monotonic_time})`, which minted three atoms per test
+    # and, over a suite of thousands, collided often enough to fail a setup
+    # with `{:error, {:already_started, _}}` against a still-live instance.
+    #
+    # The tables are created here rather than in `init/1` so the test process
+    # can record the references before the server starts; they are owned by the
+    # test process and die with it, as the instance does.
+    counter_table = :ets.new(@default_counter_table, [:set, :public, read_concurrency: true])
+    mode_table = :ets.new(@default_mode_table, [:set, :public, read_concurrency: true])
 
-    # Store in process dictionary
-    Process.put(@pdict_server_key, server_name)
     Process.put(@pdict_counter_table_key, counter_table)
     Process.put(@pdict_mode_table_key, mode_table)
 
-    # Start the GenServer with custom names, skip initial DB load for tests
+    # Skip the initial DB load for tests.
     opts = [
-      name: server_name,
       counter_table: counter_table,
       mode_table: mode_table,
       skip_initial_load: true
     ]
 
-    GenServer.start_link(__MODULE__, opts, name: server_name)
+    with {:ok, pid} <- GenServer.start_link(__MODULE__, opts) do
+      Process.put(@pdict_server_key, pid)
+      {:ok, pid}
+    end
   end
 
   def start_link(opts \\ []) do
@@ -261,11 +271,15 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     mode_table = Keyword.get(opts, :mode_table, @default_mode_table)
     skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
 
-    # Create ETS tables
-    :ets.new(counter_table, [:named_table, :set, :public, read_concurrency: true])
-    :ets.new(mode_table, [:named_table, :set, :public, read_concurrency: true])
+    # Create the ETS tables, unless a test instance handed over ready-made ones
+    # (references rather than names — see start_test_instance/1).
+    ensure_table(counter_table)
+    ensure_table(mode_table)
 
-    Logger.info("[RateLimitManager] Started with ETS tables: #{counter_table}, #{mode_table}")
+    Logger.info(
+      "[RateLimitManager] Started with ETS tables: " <>
+        "#{inspect(counter_table)}, #{inspect(mode_table)}"
+    )
 
     state = %{counter_table: counter_table, mode_table: mode_table}
 
@@ -450,11 +464,20 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   # Private Helper Functions
 
-  defp table_exists?(table_name) do
-    :ets.whereis(table_name) != :undefined
-  rescue
-    _ -> false
+  # A name means "this table does not exist yet, register it under that name";
+  # a reference means a test instance created it already.
+  defp ensure_table(name) when is_atom(name) do
+    :ets.new(name, [:named_table, :set, :public, read_concurrency: true])
+    :ok
   end
+
+  defp ensure_table(_table), do: :ok
+
+  # Accepts both shapes a table value takes: the application-wide registered
+  # name and a test instance's reference (see start_test_instance/1).
+  # `:ets.whereis/1` raises on the latter, and this used to rescue that into
+  # `false` — which answered every counter and mode read with its default.
+  defp table_exists?(table), do: :ets.info(table, :size) != :undefined
 
   defp create_new_counter(tenant_id, traffic_type, window, now) do
     RateLimitCounter.new(tenant_id, traffic_type, window,

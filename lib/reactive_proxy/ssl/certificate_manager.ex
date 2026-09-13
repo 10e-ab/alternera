@@ -33,10 +33,18 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   @pubsub_topic "ssl:cert_cache"
   @subscribe_retry_ms 1_000
 
-  @doc "Registered name of the manager this process should talk to."
+  @doc """
+  How this process reaches its manager: the registered name of the
+  application-wide singleton, or a test instance's pid. Either is a valid
+  `GenServer` destination.
+  """
   def server_name, do: Process.get(@pdict_server_key, @default_server)
 
-  @doc "ETS table this process should use for cert-path lookups."
+  @doc """
+  The ETS table this process uses for cert-path lookups: the named
+  application-wide table, or a test instance's unnamed table reference. Both
+  work with every `:ets` function except `:ets.whereis/1`.
+  """
   def cache_table, do: Process.get(@pdict_table_key, @default_cert_cache_table)
 
   @doc "PubSub topic carrying leaf-cache invalidations between nodes."
@@ -116,21 +124,34 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   entire file to be serial.
   """
   def start_test_instance(storage_paths) when is_list(storage_paths) do
-    unique_id = :erlang.phash2({self(), System.monotonic_time()})
-    name = :"certificate_manager_test_#{unique_id}"
-    table_name = :"ssl_cert_path_cache_test_#{unique_id}"
+    # Neither the server nor its cache table is registered under a name: the pid
+    # and the table reference ARE the identity. Both used to be atoms built from
+    # `phash2({self(), monotonic_time})`, which minted two atoms per test and
+    # could collide with an instance a live test still owned, failing the start
+    # with `{:error, {:already_started, _}}`.
+    #
+    # The table is created here rather than in `init/1` so this process can
+    # record the reference before the server starts; it is owned by this process
+    # and dies with it, as the instance does.
+    table = :ets.new(@default_cert_cache_table, [:set, :public, {:read_concurrency, true}])
 
-    Process.put(@pdict_server_key, name)
-    Process.put(@pdict_table_key, table_name)
+    Process.put(@pdict_table_key, table)
     Process.put(@pdict_paths_key, storage_paths)
 
-    start_link(
-      name: name,
-      table_name: table_name,
-      storage_paths: storage_paths,
-      callers: [self() | Process.get(:"$callers", [])],
-      inherit_pdict: ReactiveProxy.SettingsCache.instance_pdict_entries()
-    )
+    result =
+      GenServer.start_link(__MODULE__,
+        table_name: table,
+        storage_paths: storage_paths,
+        callers: [self() | Process.get(:"$callers", [])],
+        inherit_pdict: ReactiveProxy.SettingsCache.instance_pdict_entries()
+      )
+
+    case result do
+      {:ok, pid} -> Process.put(@pdict_server_key, pid)
+      _ -> :ok
+    end
+
+    result
   end
 
   @doc """
@@ -164,15 +185,19 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       Process.put(key, value)
     end
 
-    # Create ETS table for concurrent cert path lookups
-    # Using :set for unique keys, :public for access from any process,
-    # :named_table for global access, :read_concurrency for fast concurrent reads
-    :ets.new(table_name, [
-      :set,
-      :public,
-      :named_table,
-      {:read_concurrency, true}
-    ])
+    # Create the ETS table for concurrent cert path lookups: :set for unique
+    # keys, :public for access from any process, :named_table for global
+    # access, :read_concurrency for fast concurrent reads. A test instance is
+    # handed its table ready-made — a reference rather than a name — and the
+    # guard leaves that one alone.
+    if is_atom(table_name) do
+      :ets.new(table_name, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true}
+      ])
+    end
 
     # Ensure the SSL base + leaf-cert directories exist (tenant CA/leaf dirs
     # live under the same base). No system CA is created here anymore.
@@ -274,16 +299,17 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   @spec invalidate_tenant(String.t()) :: :ok
   def invalidate_tenant(tenant_id) when is_binary(tenant_id) do
-    case :ets.whereis(cache_table()) do
-      :undefined ->
-        :ok
+    # `:ets.info/2` rather than `:ets.whereis/1`: the latter raises on a test
+    # instance's table, which is a reference rather than a registered name.
+    table = cache_table()
 
-      _ ->
-        # Keys are `{hostname, tenant_id}`; the tenant id is the string UUID
-        # that `build_tenant_cert_directory/2` puts in the leaf path.
-        :ets.match_delete(cache_table(), {{:_, normalize_tenant_id(tenant_id)}, :_, :_})
-        :ok
+    if :ets.info(table, :size) != :undefined do
+      # Keys are `{hostname, tenant_id}`; the tenant id is the string UUID
+      # that `build_tenant_cert_directory/2` puts in the leaf path.
+      :ets.match_delete(table, {{:_, normalize_tenant_id(tenant_id)}, :_, :_})
     end
+
+    :ok
   end
 
   @doc """
@@ -353,9 +379,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   @spec invalidate_cert_file(String.t()) :: :ok
   def invalidate_cert_file(cert_file) when is_binary(cert_file) do
-    case :ets.whereis(cache_table()) do
-      :undefined -> :ok
-      _ -> :ets.match_delete(cache_table(), {:_, cert_file, :_})
+    # `:ets.info/2` rather than `:ets.whereis/1`: the latter raises on a test
+    # instance's table, which is a reference rather than a registered name.
+    table = cache_table()
+
+    if :ets.info(table, :size) != :undefined do
+      :ets.match_delete(table, {:_, cert_file, :_})
     end
 
     :ok
