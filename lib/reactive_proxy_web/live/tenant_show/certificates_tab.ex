@@ -415,6 +415,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
             ca_key_pem_encrypted: encrypted_key,
             organization: params["organization"],
             common_name: gen_params.common_name,
+            validity_days: gen_params.validity_days,
+            key_size: gen_params.key_size,
+            subject_info: metadata.subject_info,
+            issuer_info: metadata.issuer_info,
+            fingerprint: metadata.fingerprint,
+            serial_number: metadata.serial_number,
             valid_from: metadata.valid_from,
             valid_until: metadata.valid_until
           },

@@ -355,12 +355,14 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   # Private helper functions
 
   defp parse_openssl_dn(output) do
-    # Parse output like "subject=C = US, ST = CA, O = Org, CN = Name"
+    # OpenSSL 1.1 prints "subject=C = US, ST = CA, O = Org, CN = Name";
+    # OpenSSL 3 prints "subject=C=US, ST=CA, O=Org, CN=Name". Splitting on
+    # " = " alone returned an empty map on every OpenSSL 3 host.
     output
     |> String.trim()
     |> String.replace(~r/^(subject|issuer)=/, "")
     |> String.split(", ")
-    |> Enum.map(&String.split(&1, " = "))
+    |> Enum.map(&String.split(&1, ~r/\s*=\s*/, parts: 2))
     |> Enum.filter(&(length(&1) == 2))
     |> Enum.map(fn [k, v] -> {k, v} end)
     |> Map.new()
