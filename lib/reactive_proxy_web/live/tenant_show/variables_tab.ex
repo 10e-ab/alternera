@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.Testing.{Environment, Variable}
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
@@ -550,19 +551,6 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     Pagination.assign_page(socket, :env_variables, socket.assigns.all_env_variables, page)
   end
 
-  defp format_ash_error(%Ash.Error.Invalid{} = error) do
-    Enum.map_join(error.errors, ", ", fn
-      %{field: field, message: message} when not is_nil(field) ->
-        "#{field}: #{message}"
-
-      %{message: message} ->
-        message
-
-      err ->
-        inspect(err)
-    end)
-  end
-
   defp format_ash_error(error) when is_binary(error), do: error
-  defp format_ash_error(error), do: inspect(error)
+  defp format_ash_error(error), do: ErrorMessage.human(error)
 end
