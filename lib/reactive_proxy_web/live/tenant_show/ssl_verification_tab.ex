@@ -153,7 +153,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
     current_user = socket.assigns.current_user
 
-    if extracted_cert && extracted_cert.cert_pem do
+    if extracted_cert && extracted_cert.pem do
       case save_extracted_certificate(name, description, extracted_cert, tenant.id, current_user) do
         {:ok, _cert} ->
           socket =
@@ -320,7 +320,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         tenant_id: tenant_id,
         name: name,
         description: description,
-        cert_pem: extracted_cert.cert_pem,
+        cert_pem: extracted_cert.pem,
         subject: extracted_cert.subject,
         issuer: extracted_cert.issuer,
         serial_number: extracted_cert.serial_number,
