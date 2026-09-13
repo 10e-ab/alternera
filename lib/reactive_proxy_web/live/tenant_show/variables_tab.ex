@@ -487,6 +487,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     query =
       Environment
       |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.Query.sort(name: :asc)
       |> Ash.Query.select([:id, :name, :description, :color])
 
     case Ash.read(query, tenant: tenant_id, actor: current_user) do
@@ -504,6 +505,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     query =
       Variable
       |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
+      |> Ash.Query.sort(key: :asc)
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, tenant: tenant_id, actor: current_user) do
@@ -524,6 +526,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     query =
       Variable
       |> Ash.Query.filter(environment_id == ^environment_id)
+      |> Ash.Query.sort(key: :asc)
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, tenant: tenant_id, actor: current_user) do
