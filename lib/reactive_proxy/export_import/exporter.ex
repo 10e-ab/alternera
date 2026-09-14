@@ -461,6 +461,9 @@ defmodule ReactiveProxy.ExportImport.Exporter do
 
     probe = Map.put(probe, "schedule_enabled", test.schedule_enabled || false)
 
+    # Off is a deliberate bad-auth probe; it must not come back on.
+    probe = Map.put(probe, "use_host_auth", test.use_host_auth != false)
+
     if map_size(probe) > 0, do: Map.put(map, "probe", probe), else: map
   end
 

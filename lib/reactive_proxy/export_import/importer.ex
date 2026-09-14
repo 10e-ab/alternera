@@ -299,7 +299,19 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"description", :description},
       {"conditions", :conditions},
       {"assertions", :assertions},
-      {"labels", :labels}
+      {"labels", :labels},
+      {"similarity_config", :similarity_config},
+      {"url_pattern_config", :url_pattern_config},
+      {"ignored_diff_patterns", :ignored_diff_patterns}
+    ]
+
+    probe_mappings = [
+      {["probe", "target_url"], :target_url},
+      {["probe", "target_method"], :target_method},
+      {["probe", "timeout_ms"], :timeout_ms},
+      {["probe", "cron_schedule"], :cron_schedule},
+      {["probe", "schedule_enabled"], :schedule_enabled},
+      {["probe", "use_host_auth"], :use_host_auth}
     ]
 
     response_mappings = [
@@ -323,7 +335,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
     ]
 
     diff =
-      Enum.reduce(response_mappings, diff, fn {import_path, existing_key}, acc ->
+      Enum.reduce(response_mappings ++ probe_mappings, diff, fn {import_path, existing_key},
+                                                                acc ->
         imported_val = get_in(imported_data, import_path)
         compare_field(acc, List.last(import_path), imported_val, Map.get(existing, existing_key))
       end)
@@ -708,11 +721,18 @@ defmodule ReactiveProxy.ExportImport.Importer do
     conditions: %{},
     assertions: %{},
     labels: %{},
+    similarity_config: %{},
+    url_pattern_config: %{},
+    ignored_diff_patterns: %{},
     status_code: 200,
     response_delay_ms: 0,
     response_headers: %{},
     request_headers: %{},
-    query_params: %{}
+    query_params: %{},
+    target_method: "GET",
+    timeout_ms: 30_000,
+    schedule_enabled: false,
+    use_host_auth: true
   }
 
   @rule_defaults %{
@@ -829,6 +849,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
       conditions: data["conditions"],
       assertions: data["assertions"],
       labels: data["labels"],
+      similarity_config: data["similarity_config"],
+      url_pattern_config: data["url_pattern_config"],
+      ignored_diff_patterns: data["ignored_diff_patterns"],
       status_code: get_in(data, ["response", "status_code"]),
       response_delay_ms: get_in(data, ["response", "delay_ms"]),
       response_content_type: get_in(data, ["response", "content_type"]),
@@ -836,7 +859,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
       response_headers: get_in(data, ["response", "headers"]),
       request_content_type: get_in(data, ["request", "content_type"]),
       request_headers: get_in(data, ["request", "headers"]),
-      query_params: get_in(data, ["request", "query_params"])
+      query_params: get_in(data, ["request", "query_params"]),
+      # The probe block: what a probe runs against and when. Without these a
+      # probe imports as a record the resource refuses to run (no target).
+      target_url: get_in(data, ["probe", "target_url"]),
+      target_method: get_in(data, ["probe", "target_method"]),
+      timeout_ms: get_in(data, ["probe", "timeout_ms"]),
+      cron_schedule: get_in(data, ["probe", "cron_schedule"]),
+      schedule_enabled: get_in(data, ["probe", "schedule_enabled"]),
+      use_host_auth: get_in(data, ["probe", "use_host_auth"])
     }
   end
 

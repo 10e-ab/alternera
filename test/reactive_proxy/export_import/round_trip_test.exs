@@ -51,6 +51,111 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     end
   end
 
+  describe "test configuration and probe round-trip" do
+    test "export → import carries the matching and diff configuration", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      similarity = %{"threshold" => 0.8, "weights" => %{"body" => 2}}
+      url_pattern = %{"ignore_query_params" => ["ts"], "wildcards" => ["/users/*"]}
+      ignored = %{"paths" => ["$.timestamp"], "headers" => ["date"]}
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Configured Mock",
+          similarity_config: similarity,
+          url_pattern_config: url_pattern,
+          ignored_diff_patterns: ignored
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      # Re-import onto the source is a no-op: the preview must see no drift
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert preview.summary.tests.skip == 1
+
+      assert {:ok, %{tests: %{created: 1}}} = Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Configured Mock"))
+
+      assert imported.similarity_config == similarity
+      assert imported.url_pattern_config == url_pattern
+      assert imported.ignored_diff_patterns == ignored
+    end
+
+    test "export → import brings a probe back runnable", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Health Probe",
+          type: :probe,
+          target_url: "https://api.example.com/health",
+          target_method: "HEAD",
+          timeout_ms: 5_000,
+          cron_schedule: "*/5 * * * *",
+          schedule_enabled: true,
+          use_host_auth: false,
+          assertions: %{"status_code" => 204}
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert preview.summary.tests.skip == 1
+
+      assert {:ok, %{tests: %{created: 1, failed: 0}}} =
+               Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Health Probe"))
+
+      assert imported.type == :probe
+      assert imported.target_url == "https://api.example.com/health"
+      assert imported.target_method == "HEAD"
+      assert imported.timeout_ms == 5_000
+      assert imported.cron_schedule == "*/5 * * * *"
+      assert imported.schedule_enabled == true
+      assert imported.use_host_auth == false
+      assert imported.assertions == %{"status_code" => 204}
+    end
+
+    test "a probe target change shows in the preview and lands on merge", %{
+      source: source,
+      user: user
+    } do
+      {:ok, probe} =
+        create_test_resource(source, user, %{
+          name: "Moving Probe",
+          type: :probe,
+          target_url: "https://old.example.com/ping"
+        })
+
+      exported = Exporter.export_test(probe)
+      moved = put_in(exported, ["probe", "target_url"], "https://new.example.com/ping")
+      yaml = Exporter.to_yaml(moved)
+
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+
+      assert [%{diff: %{"target_url" => %{to: "https://new.example.com/ping"}}}] =
+               preview.changes
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(yaml, source.id, :update_existing)
+
+      assert Ash.get!(TestResource, probe.id, authorize?: false, tenant: source.id).target_url ==
+               "https://new.example.com/ping"
+    end
+  end
+
   describe "single rule round-trip" do
     test "export → import preserves rule fields", %{source: source, target: target, user: user} do
       conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
