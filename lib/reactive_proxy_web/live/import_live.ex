@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
   alias ReactiveProxy.ExportImport.Importer
   alias ReactiveProxyWeb.Components.VersionDiff
+  alias ReactiveProxyWeb.LiveUserAuth
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -47,21 +48,9 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
     user = socket.assigns.current_user
 
-    # Verify the user has an ENABLED membership to the target tenant
-    membership_query =
-      ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
-        user_id: user.id,
-        tenant_id: tenant_id
-      })
-
-    has_membership =
-      case Ash.read(membership_query, actor: user) do
-        {:ok, [_ | _]} -> true
-        _ -> false
-      end
-
-    if has_membership do
+    # The same rule as the tenant page whose Import button links here: an
+    # enabled membership, or a super admin with the super_admin_bypass gate.
+    if LiveUserAuth.has_tenant_access?(user, tenant_id) do
       tenant_name =
         case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: user) do
           {:ok, tenant} -> tenant.name
@@ -73,7 +62,7 @@ defmodule ReactiveProxyWeb.ImportLive do
        |> assign(:import_tenant_id, tenant_id)
        |> assign(:import_tenant_name, tenant_name)}
     else
-      Logger.warning("User #{user.id} attempted import to tenant #{tenant_id} without membership")
+      Logger.warning("User #{user.id} attempted import to tenant #{tenant_id} without access")
 
       {:noreply,
        socket
