@@ -97,6 +97,12 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidationTest do
         not_after: ~c"210101000000Z"
       )
 
+    {future_cert_pem, _future_der} =
+      self_signed_cert("future.test.local", ["future.test.local"], key,
+        not_before: ~c"350101000000Z",
+        not_after: ~c"360101000000Z"
+      )
+
     # A second, independent self-signed cert usable as a parseable chain element.
     {chain_cert_pem, _chain_der} =
       self_signed_cert("chain-ca.test.local", ["chain-ca.test.local"], other_ec_key,
@@ -112,6 +118,7 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidationTest do
       valid_cert_pem: valid_cert_pem,
       valid_der: valid_der,
       expired_cert_pem: expired_cert_pem,
+      future_cert_pem: future_cert_pem,
       chain_cert_pem: chain_cert_pem
     }
   end
@@ -223,6 +230,11 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidationTest do
     test "a cert whose not_after has passed is :certificate_expired", ctx do
       assert {:error, :certificate_expired} =
                ServerCertificateValidation.validate(ctx.expired_cert_pem, nil, ctx.key_pem)
+    end
+
+    test "a cert whose not_before is still ahead is :certificate_not_yet_valid", ctx do
+      assert {:error, {:certificate_not_yet_valid, ~U[2035-01-01 00:00:00Z]}} =
+               ServerCertificateValidation.validate(ctx.future_cert_pem, nil, ctx.key_pem)
     end
   end
 

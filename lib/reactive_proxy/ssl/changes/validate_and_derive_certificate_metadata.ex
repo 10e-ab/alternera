@@ -10,14 +10,17 @@ defmodule ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata do
 
   On failure, adds the specific `ReactiveProxy.SSL.Errors.*` exception so
   the JSON:API layer renders the exact FR-013 error code (`invalid_pem`,
-  `key_mismatch`, `certificate_expired`) instead of a generic validation
-  error.
+  `key_mismatch`, `certificate_expired`, `certificate_not_yet_valid`)
+  instead of a generic validation error.
   """
   use Ash.Resource.Change
 
   require Logger
 
-  alias ReactiveProxy.SSL.Errors.{CertificateExpired, InvalidPem, KeyMismatch}
+  alias ReactiveProxy.SSL.Errors.CertificateExpired
+  alias ReactiveProxy.SSL.Errors.CertificateNotYetValid
+  alias ReactiveProxy.SSL.Errors.InvalidPem
+  alias ReactiveProxy.SSL.Errors.KeyMismatch
   alias ReactiveProxy.SSL.ServerCertificateValidation
 
   @impl true
@@ -56,4 +59,7 @@ defmodule ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata do
   defp error_for(:invalid_pem), do: InvalidPem.exception([])
   defp error_for(:key_mismatch), do: KeyMismatch.exception([])
   defp error_for(:certificate_expired), do: CertificateExpired.exception([])
+
+  defp error_for({:certificate_not_yet_valid, valid_from}),
+    do: CertificateNotYetValid.exception(valid_from: valid_from)
 end
