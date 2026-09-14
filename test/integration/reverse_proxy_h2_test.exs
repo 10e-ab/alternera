@@ -165,6 +165,68 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  describe "forwarded headers (forward_headers: true)" do
+    # The H2 door carries its own forwarded-header injection
+    # (`inject_reverse_forwarded_headers/4` in H2HolderCodec), separate from
+    # H1PoolForwarder's line-based copy. It had no coverage, so a divergence
+    # between the two would go unnoticed. These pin it against the same
+    # contract the H1 door's tests pin.
+    test "appends the client IP to a client-supplied X-Forwarded-For chain", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-fwd-chain"},
+          {"x-forwarded-for", "203.0.113.7"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+
+      chain =
+        head
+        |> raw_head_value("x-forwarded-for")
+        |> String.split(",")
+        |> Enum.map(&String.trim/1)
+
+      assert chain == ["203.0.113.7", "127.0.0.1"],
+             "H2 door must append, not replace, the forwarded chain. Head:\n#{head}"
+
+      :ssl.close(sock)
+    end
+
+    test "injects the forwarded trio when the client sent none", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-fwd-trio"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+
+      assert raw_head_value(head, "x-forwarded-for") == "127.0.0.1"
+      # Inbound leg is TLS here, so the asserted proto is the LISTENER's.
+      assert raw_head_value(head, "x-forwarded-proto") == "https"
+      assert raw_head_value(head, "x-forwarded-host") == ctx.host_a
+
+      :ssl.close(sock)
+    end
+  end
+
   describe ":authority routing and per-stream mismatch refusal" do
     test "stream naming a different site than the SNI is refused; the connection survives",
          ctx do
@@ -243,17 +305,33 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
 
   # ── raw HTTP/1.1-only upstream (bridge target + connect spy) ─────────────
 
+  # Value of a header in a RAW request head (the upstream's bytes), by
+  # lowercased name. `header_value/2` takes decoded H2 header lists instead.
+  defp raw_head_value(head, lname) do
+    head
+    |> String.split("\r\n")
+    |> Enum.find_value(fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] -> if String.downcase(String.trim(k)) == lname, do: String.trim(v)
+        _ -> nil
+      end
+    end)
+  end
+
   defp start_h1_upstream(body) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
     hits = :counters.new(1, [])
+    # Each request head is reported to the test so forwarded-header injection
+    # can be asserted on the bytes the upstream actually received.
+    parent = self()
 
-    spawn(fn -> h1_accept_loop(listener, hits, body) end)
+    spawn(fn -> h1_accept_loop(listener, hits, body, parent) end)
 
     %{listener: listener, port: port, hits: hits, body: body}
   end
 
-  defp h1_accept_loop(listener, hits, body) do
+  defp h1_accept_loop(listener, hits, body, parent) do
     case :gen_tcp.accept(listener) do
       {:ok, sock} ->
         :counters.add(hits, 1, 1)
@@ -261,7 +339,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
         handler =
           spawn(fn ->
             receive do
-              {:go, s} -> h1_serve_loop(s, body)
+              {:go, s} -> h1_serve_loop(s, body, parent)
             end
           end)
 
@@ -270,19 +348,21 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
           {:error, _} -> :gen_tcp.close(sock)
         end
 
-        h1_accept_loop(listener, hits, body)
+        h1_accept_loop(listener, hits, body, parent)
 
       {:error, _} ->
         :ok
     end
   end
 
-  defp h1_serve_loop(sock, body) do
+  defp h1_serve_loop(sock, body, parent) do
     case read_h1_request(sock, <<>>) do
       :closed ->
         :ok
 
-      {:ok, _head} ->
+      {:ok, head} ->
+        send(parent, {:upstream_h1_head, head})
+
         resp =
           "HTTP/1.1 200 OK\r\n" <>
             "Content-Type: text/plain\r\n" <>
@@ -290,7 +370,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
             "Connection: keep-alive\r\n\r\n" <> body
 
         _ = :gen_tcp.send(sock, resp)
-        h1_serve_loop(sock, body)
+        h1_serve_loop(sock, body, parent)
     end
   end
 

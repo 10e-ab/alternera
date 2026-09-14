@@ -67,6 +67,34 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
     }
   end
 
+  describe "forwarded headers (forward_headers: true)" do
+    # The WebSocket door carries its own verbatim copy of `reverse_chain_xff/2`
+    # and friends (websocket_upgrade.ex), separate from H1PoolForwarder's. It
+    # had no coverage at all, so a divergence between the two copies would go
+    # unnoticed. These pin the WS copy against the same contract the H1 door's
+    # tests pin: append our observed address, never replace the client's chain.
+    test "appends the client IP to a client-supplied X-Forwarded-For chain", ctx do
+      head = ws_upgrade_head(ctx, [{"X-Forwarded-For", "203.0.113.7"}])
+
+      chain =
+        head
+        |> raw_head_value("x-forwarded-for")
+        |> String.split(",")
+        |> Enum.map(&String.trim/1)
+
+      assert chain == ["203.0.113.7", "127.0.0.1"],
+             "WS door must append, not replace, the forwarded chain. Head:\n#{head}"
+    end
+
+    test "injects the forwarded trio when the client sent none", ctx do
+      head = ws_upgrade_head(ctx, [])
+
+      assert raw_head_value(head, "x-forwarded-for") == "127.0.0.1"
+      assert raw_head_value(head, "x-forwarded-proto") == "http"
+      assert raw_head_value(head, "x-forwarded-host") == ctx.host
+    end
+  end
+
   describe "WebSocket upgrade through the reverse listener" do
     test "upgrade is relayed, frames flow both ways, session + messages recorded", ctx do
       {:ok, sock} =
@@ -173,6 +201,43 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
 
   # ── recording query helper ───────────────────────────────────────────────
 
+  # Drives an upgrade through the reverse listener and returns the head the
+  # UPSTREAM received — which is where forwarded-header injection is visible.
+  defp ws_upgrade_head(ctx, extra_headers) do
+    {:ok, sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+    extra = Enum.map_join(extra_headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+
+    upgrade =
+      "GET /ws/fwd HTTP/1.1\r\n" <>
+        "Host: #{ctx.host}\r\n" <>
+        "Upgrade: websocket\r\n" <>
+        "Connection: Upgrade\r\n" <>
+        "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+        "Sec-WebSocket-Version: 13\r\n" <> extra <> "\r\n"
+
+    :ok = :gen_tcp.send(sock, upgrade)
+
+    assert_receive {:upstream_ws_head, head}, 10_000
+
+    :gen_tcp.close(sock)
+    head
+  end
+
+  # Value of a header in a RAW request head (the upstream's bytes), by
+  # lowercased name. The suites' other helpers take decoded header lists.
+  defp raw_head_value(head, lname) do
+    head
+    |> String.split("\r\n")
+    |> Enum.find_value(fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] -> if String.downcase(String.trim(k)) == lname, do: String.trim(v)
+        _ -> nil
+      end
+    end)
+  end
+
   defp ws_query(sql, params) do
     case TrafficRepo.query(sql, params) do
       {:ok, %{rows: rows}} ->
@@ -195,13 +260,16 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
     hits = :counters.new(1, [])
+    # The handshake head is reported to the test so forwarded-header
+    # injection can be asserted on the bytes the upstream actually saw.
+    parent = self()
 
-    spawn(fn -> ws_accept_loop(listener, hits) end)
+    spawn(fn -> ws_accept_loop(listener, hits, parent) end)
 
     %{listener: listener, port: port, hits: hits}
   end
 
-  defp ws_accept_loop(listener, hits) do
+  defp ws_accept_loop(listener, hits, parent) do
     case :gen_tcp.accept(listener) do
       {:ok, sock} ->
         :counters.add(hits, 1, 1)
@@ -209,7 +277,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
         handler =
           spawn(fn ->
             receive do
-              {:go, s} -> ws_handle(s)
+              {:go, s} -> ws_handle(s, parent)
             end
           end)
 
@@ -218,15 +286,16 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
           {:error, _} -> :gen_tcp.close(sock)
         end
 
-        ws_accept_loop(listener, hits)
+        ws_accept_loop(listener, hits, parent)
 
       {:error, _} ->
         :ok
     end
   end
 
-  defp ws_handle(sock) do
+  defp ws_handle(sock, parent) do
     with {:ok, head} <- read_until_double_crlf(sock, 10_000),
+         _ = send(parent, {:upstream_ws_head, head}),
          {:ok, key} <- ws_key_of(head) do
       accept = Base.encode64(:crypto.hash(:sha, key <> @ws_guid))
 
