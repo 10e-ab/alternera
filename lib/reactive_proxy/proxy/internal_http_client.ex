@@ -1,0 +1,309 @@
+defmodule ReactiveProxy.Proxy.InternalHttpClient do
+  @moduledoc """
+  Sends an HTTP request from this node back through the local proxy, attributed
+  to a tenant by a single-use `Proxy-Authorization: Internal <token>` minted by
+  `ReactiveProxy.Proxy.InternalAuth`.
+
+  Loopback IP auth would attribute the request to whoever owns `127.0.0.1`
+  rather than the calling tenant, so the token is the only attribution
+  mechanism. It rides Mint's `:proxy_headers`, which puts it on the `CONNECT`
+  for https and merges it into the absolute-form request line for http; the
+  proxy consumes it and never forwards it upstream.
+
+  ## Why Mint and not Req
+
+  `mode: :passive`. Mint 1.10.0 fixed a bug where target options leaked into
+  the proxy connection in forward-proxy mode — and Finch had been relying on
+  that leak to make its forward-proxy connections passive. Since 1.10.0 a
+  plain-`http://` request through a proxy leaves the inner `Mint.HTTP1`
+  connection in `:active` mode, and Finch's first `recv/3` raises
+
+      ** (ArgumentError) can't use recv/3 to synchronously receive data when
+         the mode is :active
+
+  `Finch.HTTP1.Pool.handle_checkout/4` only calls `set_mode(:passive)` on a
+  *reused* connection, so every freshly-dialed proxy connection fails. Dialing
+  with Mint directly and setting the mode ourselves sidesteps it entirely.
+
+  ## TLS
+
+  The inner TLS of an https request terminates at the proxy's forged MITM leaf,
+  which can never verify against public roots, so `verify: :verify_none` is set
+  for the inner connection. That is only safe because the proxy FORCES
+  interception of internal traffic (`Connect.should_intercept_connect?/3`
+  returns true for `method: "internal"` regardless of the tenant's
+  `ignored_hosts`/`record_selected` config), so such a request can never fall
+  through to a raw passthrough tunnel where `verify_none` would apply to the
+  real upstream and expose injected credentials. The real upstream certificate
+  is verified on the proxy→upstream leg per the tenant's
+  `ssl_verification_mode`. TLS-only options would error on a plain-TCP
+  transport, so they are added only for https.
+  """
+
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.InternalAuth
+
+  @proxy_host "127.0.0.1"
+  @default_timeout 30_000
+
+  @type header :: {String.t(), String.t()}
+  @type response :: %{status: pos_integer(), headers: [header()], body: binary()}
+  @type error ::
+          {:unreachable, term()}
+          | {:request_rejected, term()}
+          | {:response_failed, term()}
+          | :timeout
+
+  @doc """
+  Sends `method` `url` through the local proxy.
+
+  Options:
+
+    * `:tenant_id` - REQUIRED. The tenant the request is attributed to.
+    * `:record_exchange` - persist the request as an exchange (default `true`).
+    * `:timeout` - total deadline in ms for connect + response (default
+      #{@default_timeout}).
+
+  Returns `{:ok, %{status:, headers:, body:}}` or `{:error, reason}`. Use
+  `format_error/1` for a human-readable, secret-free description.
+  """
+  @callback request(String.t(), String.t(), [header()], binary() | nil, keyword()) ::
+              {:ok, response()} | {:error, error()}
+
+  @doc """
+  Sends `method` `url` through the local proxy.
+
+  Unit tests that care about request *shape* rather than transport may set
+  `config :reactive_proxy, :internal_http_client, SomeModule` to substitute an
+  implementation of this module's behaviour. The setting is global (not
+  process-scoped) on purpose: `AuthTokenCache` refreshes run in a task under
+  its GenServer, so a process-dictionary seam would be invisible there. It is
+  unset in every non-test environment, so the real proxy dial below is always
+  what runs in production. The proxy path itself is covered end-to-end by
+  `system_test/probe_host_auth_test.exs`.
+  """
+  @spec request(String.t(), String.t(), [header()], binary() | nil, keyword()) ::
+          {:ok, response()} | {:error, error()}
+  def request(method, url, headers, body, opts \\ []) do
+    case Application.get_env(:reactive_proxy, :internal_http_client) do
+      nil -> send_through_proxy(method, url, headers, body, opts)
+      module -> module.request(method, url, headers, body, opts)
+    end
+  end
+
+  defp send_through_proxy(method, url, headers, body, opts) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    uri = URI.parse(url)
+
+    with {:ok, scheme} <- scheme_atom(uri.scheme),
+         {:ok, host} <- require_host(uri.host),
+         {:ok, proxy_headers} <- proxy_headers(opts) do
+      port = uri.port || URI.default_port(uri.scheme)
+      path = path_with_query(uri)
+      connect_opts = connect_opts(scheme, proxy_headers, timeout)
+
+      connect_and_run(
+        scheme,
+        host,
+        port,
+        connect_opts,
+        normalize_method(method),
+        path,
+        headers,
+        normalize_body(body),
+        timeout
+      )
+    end
+  end
+
+  @doc """
+  Renders an error from `request/5` as a human-readable string.
+
+  Never contains secret or token material: only the transport-level reason is
+  interpolated, never the request body or headers.
+  """
+  @spec format_error(error()) :: String.t()
+  def format_error(:timeout), do: "Request timed out"
+  def format_error({:unreachable, reason}), do: "Could not reach proxy: #{reason_text(reason)}"
+
+  def format_error({:request_rejected, reason}),
+    do: "Request rejected: #{reason_text(reason)}"
+
+  def format_error({:response_failed, reason}),
+    do: "Connection error: #{reason_text(reason)}"
+
+  def format_error(other), do: reason_text(other)
+
+  ## ── connection ───────────────────────────────────────────────────────────
+
+  # A single-use token bound to the tenant + record preference. Minted here so
+  # every caller gets the same attribution semantics.
+  defp proxy_headers(opts) do
+    case Keyword.get(opts, :tenant_id) do
+      tenant_id when is_binary(tenant_id) and tenant_id != "" ->
+        token =
+          InternalAuth.issue(tenant_id,
+            record_exchange: Keyword.get(opts, :record_exchange, true)
+          )
+
+        {:ok, [{"proxy-authorization", "Internal " <> token}]}
+
+      _ ->
+        {:error, {:request_rejected, :missing_tenant_id}}
+    end
+  end
+
+  # `protocols: [:http1]` matches what this path has always negotiated (Finch
+  # forced HTTP/1 too). Keeping it pinned means the proxy sees the same request
+  # framing it saw before the move off Req.
+  # `mode: :passive` MUST live in the proxy tuple's opts, not the top-level
+  # ones. `Mint.HTTP.connect/4` splits them (`http.ex:485`) and
+  # `UnsafeProxy.connect/2` builds the only real socket from `proxy_opts`
+  # alone, discarding the target opts (`unsafe_proxy.ex:28`) — which is the
+  # "target options leaked into the proxy connection" bug Mint 1.10.0 fixed.
+  # `Mint.HTTP1` defaults mode to `:active` (`http1.ex:216`), so putting it in
+  # the wrong bag silently yields an active conn and `recv/3` raises.
+  defp connect_opts(scheme, proxy_headers, timeout) do
+    base = [
+      protocols: [:http1],
+      proxy:
+        {:http, @proxy_host, HttpProxyServer.bound_port(), [timeout: timeout, mode: :passive]},
+      proxy_headers: proxy_headers
+    ]
+
+    if scheme == :https do
+      Keyword.put(base, :transport_opts, verify: :verify_none)
+    else
+      base
+    end
+  end
+
+  defp connect_and_run(scheme, host, port, connect_opts, method, path, headers, body, timeout) do
+    case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+      {:ok, conn} ->
+        try do
+          # Belt and braces: the connect opts above should already have made
+          # this passive, but `set_mode/2` delegates through `UnsafeProxy` to
+          # the inner conn (`unsafe_proxy.ex:138`) and is the only guarantee
+          # that does not depend on which option bag Mint reads.
+          case Mint.HTTP.set_mode(conn, :passive) do
+            {:ok, conn} -> send_and_receive(conn, method, path, headers, body, timeout)
+            {:error, reason} -> {:error, {:unreachable, reason}}
+          end
+        after
+          safe_close(conn)
+        end
+
+      {:error, reason} ->
+        {:error, {:unreachable, reason}}
+    end
+  end
+
+  defp send_and_receive(conn, method, path, headers, body, timeout) do
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} ->
+        deadline = System.monotonic_time(:millisecond) + timeout
+        recv_loop(conn, ref, deadline, %{status: nil, headers: [], body: []})
+
+      {:error, _conn, reason} ->
+        {:error, {:request_rejected, reason}}
+    end
+  end
+
+  defp recv_loop(conn, ref, deadline, acc) do
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    if timeout == 0 do
+      {:error, :timeout}
+    else
+      case Mint.HTTP.recv(conn, 0, timeout) do
+        {:ok, conn, responses} ->
+          case apply_responses(responses, ref, acc) do
+            {:done, acc} -> {:ok, finalize(acc)}
+            {:cont, acc} -> recv_loop(conn, ref, deadline, acc)
+            {:error, reason} -> {:error, {:response_failed, reason}}
+          end
+
+        {:error, _conn, %Mint.TransportError{reason: :timeout}, _responses} ->
+          {:error, :timeout}
+
+        {:error, _conn, reason, _responses} ->
+          {:error, {:response_failed, reason}}
+      end
+    end
+  end
+
+  defp apply_responses([], _ref, acc), do: {:cont, acc}
+
+  defp apply_responses([resp | rest], ref, acc) do
+    case resp do
+      {:status, ^ref, status} ->
+        apply_responses(rest, ref, %{acc | status: status})
+
+      {:headers, ^ref, headers} ->
+        apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
+
+      {:data, ^ref, data} ->
+        # O(1) iodata APPEND that preserves chunk order: `[acc.body | data]`
+        # nests the existing iodata as the head with the new binary as the
+        # (improper) tail — valid iodata, flattened once in `finalize/1`.
+        # NOT `[data | acc.body]`, which would yield the body reversed.
+        apply_responses(rest, ref, %{acc | body: [acc.body | data]})
+
+      {:done, ^ref} ->
+        {:done, acc}
+
+      {:error, ^ref, reason} ->
+        {:error, reason}
+
+      _other ->
+        # Responses for another ref: impossible on a fresh single-request conn.
+        apply_responses(rest, ref, acc)
+    end
+  end
+
+  defp finalize(acc) do
+    %{status: acc.status, headers: acc.headers, body: IO.iodata_to_binary(acc.body)}
+  end
+
+  defp safe_close(conn) do
+    Mint.HTTP.close(conn)
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
+
+  ## ── request shaping ──────────────────────────────────────────────────────
+
+  defp scheme_atom("http"), do: {:ok, :http}
+  defp scheme_atom("https"), do: {:ok, :https}
+  defp scheme_atom(_), do: {:error, {:request_rejected, :unsupported_scheme}}
+
+  defp require_host(host) when is_binary(host) and host != "", do: {:ok, host}
+  defp require_host(_), do: {:error, {:request_rejected, :missing_host}}
+
+  defp path_with_query(%URI{path: path, query: nil}), do: path || "/"
+  defp path_with_query(%URI{path: path, query: query}), do: "#{path || "/"}?#{query}"
+
+  defp normalize_method(method) when is_atom(method),
+    do: method |> Atom.to_string() |> String.upcase()
+
+  defp normalize_method(method) when is_binary(method), do: String.upcase(method)
+
+  defp normalize_body(nil), do: nil
+  defp normalize_body(""), do: nil
+  defp normalize_body(body) when is_binary(body), do: body
+
+  defp reason_text(%{__struct__: mod} = error) do
+    if function_exported?(mod, :message, 1) do
+      Exception.message(error)
+    else
+      inspect(error)
+    end
+  rescue
+    _ -> inspect(error)
+  end
+
+  defp reason_text(reason), do: inspect(reason)
+end

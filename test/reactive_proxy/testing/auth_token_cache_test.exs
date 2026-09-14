@@ -2,23 +2,20 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheTest do
   @moduledoc """
   Contract tests for `AuthTokenCache` (025 FR-010/011/013/015).
 
-  The token endpoint is stubbed via `Req.Test`. Refreshes run inside the cache
-  GenServer, so the stub is `allow/3`-ed to that process and an Agent counts
-  actual endpoint hits (to prove single-flight and cache reuse).
+  The proxy dial is substituted by `ReactiveProxy.Test.StubInternalHttpClient`
+  and an Agent counts endpoint hits (to prove single-flight and cache reuse).
+  Refreshes run in a task under the cache GenServer, which the stub reaches
+  because its handler lives in a named Agent rather than the process
+  dictionary — no per-process allowance needed.
   """
   use ReactiveProxy.DataCase, async: false
 
+  alias ReactiveProxy.Test.StubInternalHttpClient, as: Stub
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
 
-  @cache ReactiveProxy.Testing.AuthTokenCache
-
   setup do
-    Application.put_env(:reactive_proxy, :auth_token_fetcher_req_options,
-      plug: {Req.Test, AuthTokenCacheTest}
-    )
-
-    on_exit(fn -> Application.delete_env(:reactive_proxy, :auth_token_fetcher_req_options) end)
+    Stub.install()
 
     tenant = ReactiveProxy.TestHelpers.create_tenant()
     {:ok, hits} = Agent.start_link(fn -> 0 end)
@@ -44,19 +41,16 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheTest do
     {:ok, tenant_id: tenant.id, profile: profile, hits: hits}
   end
 
-  # Install a stub that counts endpoint hits, and grant the cache GenServer
-  # access to it (refreshes run in that process, not the test process).
+  # Install a handler that counts endpoint hits before delegating.
   defp install_stub(hits, fun) do
-    Req.Test.stub(AuthTokenCacheTest, fn conn ->
+    Stub.stub(fn req ->
       Agent.update(hits, &(&1 + 1))
-      fun.(conn)
+      fun.(req)
     end)
-
-    Req.Test.allow(AuthTokenCacheTest, self(), Process.whereis(@cache))
   end
 
   defp ok_response(expires_in) do
-    fn conn -> Req.Test.json(conn, %{"access_token" => "tok", "expires_in" => expires_in}) end
+    fn _req -> Stub.json(%{"access_token" => "tok", "expires_in" => expires_in}) end
   end
 
   test "cache hit returns without a second fetch", %{
@@ -91,10 +85,10 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheTest do
     profile: profile,
     hits: hits
   } do
-    install_stub(hits, fn conn ->
+    install_stub(hits, fn _req ->
       # Hold the refresh so concurrent callers queue behind it.
       Process.sleep(50)
-      Req.Test.json(conn, %{"access_token" => "tok", "expires_in" => 3600})
+      Stub.json(%{"access_token" => "tok", "expires_in" => 3600})
     end)
 
     results =
@@ -113,7 +107,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheTest do
     profile: profile,
     hits: hits
   } do
-    install_stub(hits, fn conn -> Plug.Conn.send_resp(conn, 500, "boom") end)
+    install_stub(hits, fn _req -> Stub.text(500, "boom") end)
 
     assert {:error, %{type: :auth_token_fetch_failed}} =
              AuthTokenCache.ensure_token(tenant_id, profile, nil)

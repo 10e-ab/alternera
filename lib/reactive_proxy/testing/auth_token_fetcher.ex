@@ -22,22 +22,20 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   detail: String.t()}}`. The detail is human-readable and never contains
   secret or token material.
 
-  ## Test seam
+  ## Testing
 
-  In production the request rides the proxy via `connect_options`. Tests may
-  set `config :reactive_proxy, :auth_token_fetcher_req_options, plug: {Req.Test,
-  name}` to stub the token endpoint in-process; the option is empty in prod so
-  the proxy path is always taken there.
+  The request always rides the proxy, in every environment — there is no
+  in-process stub seam. Tests point a profile's `token_url` at a real
+  ephemeral-port server (`ReactiveProxy.Test.H2TestClient.start_bandit/1`) and
+  assert on the bytes that actually cross the wire.
   """
 
   require Logger
 
-  alias ReactiveProxy.Proxy.HttpProxyServer
-  alias ReactiveProxy.Proxy.InternalAuth
+  alias ReactiveProxy.Proxy.InternalHttpClient
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.VariableSubstitutor
 
-  @proxy_host "127.0.0.1"
   @default_lifetime_s 300
   @error_type :auth_token_fetch_failed
   @telemetry [:reactive_proxy, :auth_profile, :token_fetch]
@@ -191,30 +189,21 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
   ## ── HTTP egress (through the proxy) ──────────────────────────────────────
 
+  # `Req`'s `form:` option did two things this has to do by hand: percent-encode
+  # the params AND set the content type. Omitting either makes the token
+  # endpoint see a bodyless or unparseable POST.
   defp post(token_url, body_params, extra_headers, tenant_id) do
-    token = InternalAuth.issue(tenant_id, record_exchange: true)
+    headers = [{"content-type", "application/x-www-form-urlencoded"} | extra_headers]
+    body = URI.encode_query(body_params)
 
-    req_opts =
-      [
-        method: :post,
-        url: token_url,
-        headers: extra_headers,
-        form: body_params,
-        connect_options:
-          [
-            proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
-            proxy_headers: [{"proxy-authorization", "Internal " <> token}]
-          ] ++ inner_tls_opts(token_url),
-        retry: false,
-        decode_body: false
-      ]
-      |> Keyword.merge(extra_req_options())
-
-    case Req.request(req_opts) do
+    case InternalHttpClient.request("POST", token_url, headers, body,
+           tenant_id: tenant_id,
+           record_exchange: true
+         ) do
       {:ok, response} ->
         {:ok, response}
 
-      {:error, %Req.TransportError{reason: reason}} ->
+      {:error, {:unreachable, reason}} ->
         Logger.warning(
           "[AuthTokenFetcher] Token endpoint unreachable for tenant #{tenant_id}: " <>
             "#{inspect(reason)}"
@@ -222,37 +211,24 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
         {:error, "token endpoint unreachable (#{inspect(reason)})"}
 
-      {:error, error} ->
+      {:error, reason} ->
         Logger.warning(
-          "[AuthTokenFetcher] Token request failed for tenant #{tenant_id}: #{inspect(error)}"
+          "[AuthTokenFetcher] Token request failed for tenant #{tenant_id}: #{inspect(reason)}"
         )
 
-        {:error, "token request failed (#{inspect(error)})"}
+        {:error, "token request failed (#{InternalHttpClient.format_error(reason)})"}
     end
   rescue
     error ->
+      # The stacktrace is the whole diagnosis here: a bare `inspect(error)` is
+      # what made a Mint/Finch forward-proxy regression read as an unattributable
+      # one-line ArgumentError for two days.
       Logger.error(
-        "[AuthTokenFetcher] Token request crashed for tenant #{tenant_id}: #{inspect(error)}"
+        "[AuthTokenFetcher] Token request crashed for tenant #{tenant_id}: #{inspect(error)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
       )
 
       {:error, "token request crashed (#{inspect(error)})"}
-  end
-
-  # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
-  # MITM leaf, which can never verify against public roots — skip verification.
-  # This is only safe because the proxy FORCES interception of internal traffic
-  # (`Connect.should_intercept_connect?/3` returns true for `method: "internal"`
-  # regardless of the tenant's ignored_hosts/record_selected config), so this
-  # token request can never fall through to a raw passthrough tunnel where
-  # verify_none would apply to the real upstream and expose the client
-  # credentials. The real upstream certificate is verified on the
-  # proxy→upstream leg per the tenant's `ssl_verification_mode`. TLS-only
-  # options would error on the plain-TCP transport, so add them only for https.
-  defp inner_tls_opts("https://" <> _rest), do: [transport_opts: [verify: :verify_none]]
-  defp inner_tls_opts(_token_url), do: []
-
-  defp extra_req_options do
-    Application.get_env(:reactive_proxy, :auth_token_fetcher_req_options, [])
   end
 
   ## ── response parsing ─────────────────────────────────────────────────────
