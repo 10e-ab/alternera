@@ -204,38 +204,19 @@
 
             <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
               <div>
-                <label
-                  for="edit_api_key_tenant"
-                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-                >
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
                   Tenant
                 </label>
-                <select
+                <p
                   id="edit_api_key_tenant"
-                  name="edit_api_key[tenant_id]"
-                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="mt-1 block w-full px-3 py-2 text-sm bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300"
                 >
-                  <%= if @current_user.is_super_admin do %>
-                    <option value="" selected={is_nil(@edit_form_selected_tenant_id)}>
-                      — No tenant (Super Admin key) —
-                    </option>
-                  <% end %>
-                  <%= for membership <- @user_memberships do %>
-                    <option
-                      value={membership.tenant_id}
-                      selected={@edit_form_selected_tenant_id == membership.tenant_id}
-                    >
-                      {membership.tenant.name}
-                    </option>
-                  <% end %>
-                </select>
+                  {edit_tenant_label(@edit_api_key, @user_memberships)}
+                </p>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                  A key's tenant cannot change; create a new key for another tenant.
+                </p>
               </div>
-            <% else %>
-              <input
-                type="hidden"
-                name="edit_api_key[tenant_id]"
-                value={@current_user.current_tenant_id}
-              />
             <% end %>
 
             <div>

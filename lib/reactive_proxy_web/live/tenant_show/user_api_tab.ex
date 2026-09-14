@@ -200,12 +200,9 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
   end
 
   def handle_event("edit_form_change", %{"edit_api_key" => params}, socket) do
-    selected_tenant_id = params["tenant_id"]
-
-    selected_tenant_id =
-      if selected_tenant_id == "" or is_nil(selected_tenant_id),
-        do: nil,
-        else: selected_tenant_id
+    # The tenant is fixed for the key's lifetime (the update action does not
+    # accept it), so the role list is always computed for the key's own tenant.
+    selected_tenant_id = socket.assigns.edit_api_key.tenant_id
 
     available_roles =
       compute_available_roles(
@@ -325,7 +322,6 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
     update_params = %{
       name: params["name"],
       role: role,
-      tenant_id: nilify_blank(params["tenant_id"]),
       default_tenant_id: nilify_blank(params["default_tenant_id"])
     }
 
@@ -455,6 +451,14 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
   defp paginate_api_keys(socket, page) do
     Pagination.assign_page(socket, :api_keys, socket.assigns.all_api_keys, page)
+  end
+
+  defp edit_tenant_label(api_key, memberships) do
+    case Enum.find(memberships, &(&1.tenant_id == api_key.tenant_id)) do
+      %{tenant: %{name: name}} -> name
+      nil when is_nil(api_key.tenant_id) -> "— No tenant (Super Admin key) —"
+      nil -> api_key.tenant_id
+    end
   end
 
   # Default roles shown when no tenant is selected and user is not super admin
