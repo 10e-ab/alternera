@@ -51,6 +51,107 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     end
   end
 
+  describe "single-file body round-trip" do
+    test "a binary body survives a single-file export → import", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      binary_body = :binary.copy(<<0, 255, 42, 159>>, 100)
+      refute String.valid?(binary_body)
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Single Binary",
+          request_binary_body: <<7, 0, 250>>,
+          response_binary_body: binary_body,
+          response_content_type: "application/octet-stream"
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      # Re-import onto the source: the decoded body diffs clean
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert preview.valid
+      assert preview.summary.tests.skip == 1
+
+      assert {:ok, %{tests: %{created: 1}}} = Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Single Binary"))
+
+      assert imported.response_binary_body == binary_body
+      assert imported.response_storage_type == :inline_binary
+      assert imported.request_binary_body == <<7, 0, 250>>
+      assert imported.request_storage_type == :inline_binary
+    end
+
+    test "a large text body survives a single-file export → import", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      large_body = String.duplicate("payload-", 10_000)
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Single Large",
+          response_text_body: large_body
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      assert {:ok, %{tests: %{created: 1}}} = Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Single Large"))
+
+      assert Exporter.effective_response_body(imported) == large_body
+    end
+
+    test "a body the file cannot deliver is a preview error, not a silent drop", %{
+      source: source
+    } do
+      # An old single-file export carrying a sidecar reference it has no sidecar for
+      referenced =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Orphan Ref",
+          "type" => "mock",
+          "response" => %{"status_code" => 200, "body" => %{"body_ref" => "sha256:abc"}}
+        })
+
+      assert {:ok, preview} = Importer.validate(referenced, source.id)
+      refute preview.valid
+      assert [error] = preview.errors
+      assert error =~ "Orphan Ref"
+      assert error =~ "response body"
+
+      corrupt =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Corrupt Base64",
+          "type" => "mock",
+          "response" => %{
+            "status_code" => 200,
+            "body" => "not base64!!",
+            "body_encoding" => "base64"
+          }
+        })
+
+      assert {:ok, preview} = Importer.validate(corrupt, source.id)
+      refute preview.valid
+      assert [error] = preview.errors
+      assert error =~ "Corrupt Base64"
+    end
+  end
+
   describe "test configuration and probe round-trip" do
     test "export → import carries the matching and diff configuration", %{
       source: source,

@@ -89,7 +89,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     # Resolve body_ref references in tests using the bodies map from the archive
     resolved_tests =
       (tests || [])
-      |> Enum.map(fn test -> resolve_body_refs(test, bodies) end)
+      |> Enum.map(fn test -> test |> resolve_body_refs(bodies) |> decode_inline_bodies() end)
 
     %{
       format_version: (meta && meta["format_version"]) || 1,
@@ -127,8 +127,44 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
+  # A single-file export inlines a binary body base64-encoded (there is no
+  # sidecar to reference). Decode it here so every later step — the preview's
+  # body comparison, the param builders — sees the same raw bytes an archive
+  # delivers, marked "binary". A body that is not valid base64 is replaced by
+  # an unresolved marker: the preview reports it and the import leaves the
+  # record's body alone, like an archive whose bodies/ entry is missing.
+  defp decode_inline_bodies(test) when is_map(test) do
+    Enum.reduce(["response", "request"], test, fn section, acc ->
+      case acc do
+        %{^section => %{"body_encoding" => "base64", "body" => encoded} = section_map}
+        when is_binary(encoded) ->
+          case Base.decode64(encoded, ignore: :whitespace) do
+            {:ok, body} ->
+              Map.put(acc, section, %{section_map | "body" => body, "body_encoding" => "binary"})
+
+            :error ->
+              Logger.warning(
+                "Invalid base64 #{section} body for test #{inspect(test["name"])} — importing without it"
+              )
+
+              Map.put(acc, section, %{section_map | "body" => %{"body_ref" => "invalid base64"}})
+          end
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp decode_inline_bodies(test), do: test
+
   defp normalize_single(%{"resource_type" => "test"} = data) do
-    %{format_version: data["format_version"] || 1, settings: nil, rules: [], tests: [data]}
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      rules: [],
+      tests: [decode_inline_bodies(data)]
+    }
   end
 
   defp normalize_single(%{"resource_type" => "routing_rule"} = data) do
@@ -211,6 +247,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
         name = test_data["name"]
         existing = find_existing(test_data, existing_by_id, existing_by_name)
 
+        errs = unresolved_body_errors(test_data, errs)
+
         cond do
           name == nil ->
             {sum, ch, ["Test missing required field: name" | errs]}
@@ -239,6 +277,26 @@ defmodule ReactiveProxy.ExportImport.Importer do
       end)
 
     {summary, Enum.reverse(changes), Enum.reverse(errors)}
+  end
+
+  # A body that is still a reference map after resolution cannot be imported:
+  # the archive's bodies/ entry is missing, a single-file export carries a
+  # body_ref it has no sidecar for, or the base64 did not decode. Say so in
+  # the preview instead of landing the test without its body.
+  defp unresolved_body_errors(test_data, errs) do
+    Enum.reduce(["response", "request"], errs, fn section, acc ->
+      case get_in(test_data, [section, "body"]) do
+        %{"body_ref" => ref} ->
+          [
+            "Test #{inspect(test_data["name"])}: #{section} body #{inspect(ref)} cannot be resolved " <>
+              "(use the ZIP export for bodies stored outside the file)"
+            | acc
+          ]
+
+        _ ->
+          acc
+      end
+    end)
   end
 
   defp preview_rules(rules, tenant_id) do

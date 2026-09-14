@@ -9,8 +9,24 @@ defmodule ReactiveProxy.ExportImport.Exporter do
 
   @inline_threshold 64 * 1024
 
-  @doc "Export a Test resource to a YAML-ready map."
-  def export_test(%{} = test) do
+  @doc """
+  Export a Test resource to a YAML-ready map.
+
+  `bodies:` decides how a body that cannot sit in YAML as plain text travels:
+
+  - `:inline` (the default, for a single-file export) — text bodies of any
+    size stay inline, a binary body is inlined base64-encoded and marked
+    `"body_encoding" => "base64"`. The file is self-contained.
+  - `:ref` (the archive) — a text body over #{div(@inline_threshold, 1024)} KB
+    and every binary body become a `body_ref` to a `bodies/<sha256>.bin`
+    sidecar the archive carries (see `extract_body/2`).
+
+  A single-file export must never carry a `body_ref`: there is no sidecar to
+  resolve it against, and the importer would land the test without its body.
+  """
+  def export_test(%{} = test, opts \\ []) do
+    bodies = Keyword.get(opts, :bodies, :inline)
+
     base = %{
       "format_version" => Format.current_version(),
       "resource_type" => "test",
@@ -29,8 +45,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     }
 
     base
-    |> maybe_add_request(test)
-    |> maybe_add_response(test)
+    |> maybe_add_request(test, bodies)
+    |> maybe_add_response(test, bodies)
     |> maybe_add_probe_fields(test)
   end
 
@@ -371,7 +387,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   defp atoms_to_strings(nil), do: nil
   defp atoms_to_strings(atoms) when is_list(atoms), do: Enum.map(atoms, &atom_to_string/1)
 
-  defp maybe_add_request(map, test) do
+  defp maybe_add_request(map, test, bodies) do
     request = %{}
 
     request =
@@ -379,7 +395,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(request, "content_type", test.request_content_type),
         else: request
 
-    request = put_exported_body(request, test, :request)
+    request = put_exported_body(request, test, :request, bodies)
 
     request =
       if test.request_headers && map_size(test.request_headers) > 0,
@@ -394,7 +410,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     if map_size(request) > 0, do: Map.put(map, "request", request), else: map
   end
 
-  defp maybe_add_response(map, test) do
+  defp maybe_add_response(map, test, bodies) do
     response = %{
       "status_code" => test.status_code,
       "delay_ms" => test.response_delay_ms || 0
@@ -415,24 +431,37 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(response, "headers", test.response_headers),
         else: response
 
-    response = put_exported_body(response, test, :response)
+    response = put_exported_body(response, test, :response, bodies)
 
     Map.put(map, "response", response)
   end
 
-  # Text bodies inline (or body_ref above the threshold); binary bodies always
-  # go via body_ref — raw bytes cannot be embedded in YAML — and are marked
-  # with "body_encoding" so the importer targets the binary attribute.
-  defp put_exported_body(section_map, test, side) do
-    case effective_body(test, side) do
-      nil ->
+  # Raw bytes cannot be embedded in YAML, so a binary body is either
+  # base64-encoded in place (single file) or referenced (archive); the
+  # "body_encoding" mark tells the importer which, and that the binary
+  # attribute is the target. Text bodies inline, except that the archive
+  # references them above the threshold to keep its YAML readable.
+  defp put_exported_body(section_map, test, side, bodies) do
+    case {effective_body(test, side), bodies} do
+      {nil, _} ->
         section_map
 
-      {:text, body} ->
+      {{:text, ""}, _} ->
+        section_map
+
+      {{:text, body}, :inline} ->
+        Map.put(section_map, "body", body)
+
+      {{:text, body}, :ref} ->
         {body_value, _bodies} = extract_body(body, :text)
         if body_value, do: Map.put(section_map, "body", body_value), else: section_map
 
-      {:binary, body} ->
+      {{:binary, body}, :inline} ->
+        section_map
+        |> Map.put("body", Base.encode64(body))
+        |> Map.put("body_encoding", "base64")
+
+      {{:binary, body}, :ref} ->
         {body_value, _bodies} = extract_body(body, :binary)
 
         section_map

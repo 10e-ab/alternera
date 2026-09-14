@@ -43,7 +43,9 @@ defmodule ReactiveProxy.ExportImport.Archive do
     # Tests (organized by type)
     {files, bodies} =
       Enum.reduce(tests, {files, %{}}, fn test, {acc_files, acc_bodies} ->
-        test_map = Exporter.export_test(test)
+        # The archive carries a bodies/ sidecar, so large and binary bodies
+        # travel as references rather than inline
+        test_map = Exporter.export_test(test, bodies: :ref)
         type_dir = to_string(test.type) <> "s"
         filename = "tests/#{type_dir}/#{sanitize_filename(test.name || test.id)}.yaml"
 
