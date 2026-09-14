@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.ImportSettingsOnlyTest do
 
     view |> element("button[phx-click='apply_import']") |> render_click()
 
-    assert view |> element("#import-results-settings") |> render() =~ "Updated: 1"
+    assert view |> element("#import-results-settings") |> render() =~ ~r/Updated: [1-9]/
+    assert render(view) =~ "Failed: 0"
   end
 end

@@ -6,6 +6,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.RoutingRules.{Overrides, RoutingRule}
   alias ReactiveProxy.Testing.Test, as: TestResource
@@ -43,7 +44,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0},
         rules: %{created: 0, updated: 0, skipped: 0, failed: 0},
-        settings: %{updated: 0}
+        settings: %{updated: 0, failed: 0, errors: []}
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
@@ -618,76 +619,75 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
+  # Every group goes through the action the tenant page uses. A group the
+  # action refuses (a value out of range, a licensed field on a free
+  # installation, an importer without the role) is reported by name in the
+  # results instead of being logged and counted as updated; the other groups
+  # still land.
   defp do_import_settings(settings, tenant, actor, results) do
-    # Apply recording settings
-    recording = settings["recording"] || %{}
+    # The export's "storage" section mixes the storage CAPS
+    # (max_*_storage_mb, cleanup_interval_hours, compiled_versions_to_keep —
+    # accepted only by :update_retention) with the body-buffer tuning that
+    # :update_storage_settings accepts. Sent as one block, Ash rejects the
+    # whole thing with NoSuchInput and every storage setting is lost on
+    # import; split it by the action that owns each key.
+    {storage_caps, storage_tuning} = split_storage_settings(settings["storage"])
 
-    case apply_settings_update(tenant, :update_recording, recording, actor) do
-      {:ok, tenant} ->
-        # Apply more settings categories
-        # The export splits the protocol action's fields into "protocol" and
-        # "ssl" blocks for readability; both are owned by :update_protocol.
-        tenant =
-          try_update_settings(
-            tenant,
-            :update_protocol,
-            merge_settings(settings["protocol"], settings["ssl"] || %{}),
-            actor
-          )
+    groups = [
+      {:update_recording, settings["recording"]},
+      # The export splits the protocol action's fields into "protocol" and
+      # "ssl" blocks for readability; both are owned by :update_protocol.
+      {:update_protocol, merge_settings(settings["protocol"], settings["ssl"] || %{})},
+      {:update_rate_limits, settings["rate_limits"]},
+      {:update_pool_settings, settings["pool"]},
+      # Same split for masking: the "redaction" block carries the permanent
+      # redaction rules, which the resource keeps in the masking group. An
+      # export written before the block existed has no "redaction" key and
+      # imports the mask lists alone, exactly as before.
+      {:update_masking, merge_settings(settings["masking"], settings["redaction"] || %{})},
+      {:update_retention, merge_settings(settings["retention"], storage_caps)},
+      {:update_storage_settings, storage_tuning},
+      {:update_connection_quota, settings["connection_quota"]},
+      {:update_monitor, settings["monitor"]},
+      {:update_testing, settings["testing"]},
+      {:update_reverse_proxy, settings["reverse_proxy"]}
+    ]
 
-        tenant = try_update_settings(tenant, :update_rate_limits, settings["rate_limits"], actor)
-        tenant = try_update_settings(tenant, :update_pool_settings, settings["pool"], actor)
+    {_tenant, updated, errors} =
+      Enum.reduce(groups, {tenant, 0, []}, fn
+        {_action, params}, acc when not is_map(params) ->
+          acc
 
-        # Same split for masking: the "redaction" block carries the permanent
-        # redaction rules, which the resource keeps in the masking group. An
-        # export written before the block existed has no "redaction" key and
-        # imports the mask lists alone, exactly as before.
-        tenant =
-          try_update_settings(
-            tenant,
-            :update_masking,
-            merge_settings(settings["masking"], settings["redaction"] || %{}),
-            actor
-          )
+        {action, params}, {tenant, updated, errors} ->
+          case apply_settings_update(tenant, action, params, actor) do
+            {:ok, tenant} ->
+              {tenant, updated + 1, errors}
 
-        # The export's "storage" section mixes the storage CAPS
-        # (max_*_storage_mb, cleanup_interval_hours, compiled_versions_to_keep —
-        # accepted only by :update_retention) with the body-buffer tuning that
-        # :update_storage_settings accepts. Sent as one block, Ash rejects the
-        # whole thing with NoSuchInput and every storage setting is lost on
-        # import; split it by the action that owns each key.
-        {storage_caps, storage_tuning} = split_storage_settings(settings["storage"])
+            {:error, error} ->
+              Logger.error("Failed to apply #{action} settings: #{inspect(error)}")
+              {tenant, updated, ["#{group_name(action)}: #{one_line(error)}" | errors]}
+          end
+      end)
 
-        tenant =
-          try_update_settings(
-            tenant,
-            :update_retention,
-            merge_settings(settings["retention"], storage_caps),
-            actor
-          )
+    errors = Enum.reverse(errors)
 
-        tenant = try_update_settings(tenant, :update_storage_settings, storage_tuning, actor)
+    results
+    |> put_in([:settings, :updated], updated)
+    |> put_in([:settings, :failed], length(errors))
+    |> put_in([:settings, :errors], errors)
+  end
 
-        tenant =
-          try_update_settings(
-            tenant,
-            :update_connection_quota,
-            settings["connection_quota"],
-            actor
-          )
+  # The human rendering of an Ash error spans several lines ("Value: 0" on
+  # its own); the results list one line per group.
+  defp one_line(error) do
+    error |> ErrorMessage.human() |> String.replace(~r/\s+/, " ") |> String.trim()
+  end
 
-        tenant = try_update_settings(tenant, :update_monitor, settings["monitor"], actor)
-        tenant = try_update_settings(tenant, :update_testing, settings["testing"], actor)
-
-        _tenant =
-          try_update_settings(tenant, :update_reverse_proxy, settings["reverse_proxy"], actor)
-
-        update_in(results, [:settings, :updated], &(&1 + 1))
-
-      {:error, error} ->
-        Logger.error("Failed to import settings: #{inspect(error)}")
-        results
-    end
+  defp group_name(action) do
+    action
+    |> Atom.to_string()
+    |> String.replace_prefix("update_", "")
+    |> String.replace("_", " ")
   end
 
   defp apply_settings_update(tenant, action, params, actor) when is_map(params) do
@@ -736,21 +736,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
     |> Ash.Changeset.for_update(action, atom_params, opts)
     |> Ash.update()
   end
-
-  defp apply_settings_update(tenant, _action, _params, _actor), do: {:ok, tenant}
-
-  defp try_update_settings(tenant, action, params, actor) when is_map(params) do
-    case apply_settings_update(tenant, action, params, actor) do
-      {:ok, updated} ->
-        updated
-
-      {:error, error} ->
-        Logger.error("Failed to apply #{action} settings: #{inspect(error)}")
-        tenant
-    end
-  end
-
-  defp try_update_settings(tenant, _action, _params, _actor), do: tenant
 
   defp split_storage_settings(storage) when is_map(storage) do
     retention_keys = Enum.map(Tenant.retention_fields(), &Atom.to_string/1)

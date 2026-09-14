@@ -408,7 +408,15 @@ defmodule ReactiveProxyWeb.ImportLive do
                   <p id="import-results-settings">
                     Updated: {Map.get(@results[:settings] || %{}, :updated, 0)}
                   </p>
+                  <p>Failed: {Map.get(@results[:settings] || %{}, :failed, 0)}</p>
                 </div>
+                <ul
+                  :if={Map.get(@results[:settings] || %{}, :errors, []) != []}
+                  id="import-results-settings-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- @results.settings.errors}>{error}</li>
+                </ul>
               </div>
             </div>
 
