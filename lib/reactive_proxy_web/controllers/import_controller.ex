@@ -22,7 +22,21 @@ defmodule ReactiveProxyWeb.ImportController do
     end
   end
 
-  @doc "Apply an import with the specified mode."
+  @doc """
+  Apply an import with the specified mode.
+
+  `import_mode` decides what happens to a test or rule the file matches (by
+  exported id, then by name); a record the tenant does not have yet is
+  created in every mode:
+
+  - `create_only` — matching records are skipped.
+  - `update_existing` — the file is merged into matching records: only the
+    fields the file states are written, everything else keeps its current
+    value.
+  - `overwrite_all` — matching records are replaced by the file's version: a
+    field the file does not state is reset to its default or cleared, bodies
+    and probe settings included.
+  """
   def apply_import(conn, %{"tenant_id" => tenant_id, "import_mode" => mode_str} = params) do
     mode =
       case mode_str do

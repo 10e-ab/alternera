@@ -336,6 +336,9 @@ defmodule ReactiveProxyWeb.ImportLive do
                   {"Overwrite all", "overwrite_all"}
                 ]}
               />
+              <p id="import-mode-help" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                {import_mode_help(@import_mode)}
+              </p>
             </div>
 
             <%!-- Actions --%>
@@ -504,6 +507,24 @@ defmodule ReactiveProxyWeb.ImportLive do
         {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
     end
   end
+
+  # The three modes differ only for a test or rule the file matches (by id,
+  # then by name); a record the tenant does not have yet is created in all
+  # of them. Keep this wording in step with `Importer` and the API docs.
+  defp import_mode_help("create_only"),
+    do: "Adds tests and rules the tenant does not have yet. Matching ones are left untouched."
+
+  defp import_mode_help("update_existing"),
+    do:
+      "Adds new tests and rules and merges the file into matching ones: " <>
+        "only the fields the file states are written, everything else keeps its current value."
+
+  defp import_mode_help("overwrite_all"),
+    do:
+      "Adds new tests and rules and replaces matching ones with the file's version: " <>
+        "a field the file does not state is reset to its default or cleared, bodies and probe settings included."
+
+  defp import_mode_help(_mode), do: ""
 
   defp step_class(current, step) do
     if current == step do

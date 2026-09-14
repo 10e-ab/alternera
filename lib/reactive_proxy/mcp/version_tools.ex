@@ -256,7 +256,9 @@ defmodule ReactiveProxy.Mcp.VersionTools do
 
       argument :mode, :string do
         allow_nil? false
-        description "Import mode: 'create_only', 'update_existing', or 'overwrite_all'"
+
+        description "What to do with a test or rule the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies and probe settings included)"
+
         default "create_only"
       end
 

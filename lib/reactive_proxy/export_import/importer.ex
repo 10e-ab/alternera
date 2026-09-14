@@ -467,15 +467,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
         {_existing, :create_only} ->
           update_in(acc, [:tests, :skipped], &(&1 + 1))
 
-        {existing, mode} when mode in [:update_existing, :overwrite_all] ->
-          case update_test_from_import(existing, test_data, tenant_id, actor) do
-            {:ok, _} ->
-              update_in(acc, [:tests, :updated], &(&1 + 1))
+        {existing, :update_existing} ->
+          existing
+          |> update_test_from_import(test_data, tenant_id, actor)
+          |> count_write(acc, :tests, name)
 
-            {:error, error} ->
-              Logger.error("Failed to update test '#{name}': #{inspect(error)}")
-              update_in(acc, [:tests, :failed], &(&1 + 1))
-          end
+        {existing, :overwrite_all} ->
+          existing
+          |> overwrite_test_from_import(test_data, tenant_id, actor)
+          |> count_write(acc, :tests, name)
       end
     end)
   end
@@ -512,17 +512,25 @@ defmodule ReactiveProxy.ExportImport.Importer do
         {_existing, :create_only} ->
           update_in(acc, [:rules, :skipped], &(&1 + 1))
 
-        {existing, mode} when mode in [:update_existing, :overwrite_all] ->
-          case update_rule_from_import(existing, rule_data, tenant_id, actor) do
-            {:ok, _} ->
-              update_in(acc, [:rules, :updated], &(&1 + 1))
+        {existing, :update_existing} ->
+          existing
+          |> update_rule_from_import(rule_data, tenant_id, actor)
+          |> count_write(acc, :rules, name)
 
-            {:error, error} ->
-              Logger.error("Failed to update rule '#{name}': #{inspect(error)}")
-              update_in(acc, [:rules, :failed], &(&1 + 1))
-          end
+        {existing, :overwrite_all} ->
+          existing
+          |> overwrite_rule_from_import(rule_data, tenant_id, actor)
+          |> count_write(acc, :rules, name)
       end
     end)
+  end
+
+  defp count_write({:ok, _}, acc, group, _name),
+    do: update_in(acc, [group, :updated], &(&1 + 1))
+
+  defp count_write({:error, error}, acc, group, name) do
+    Logger.error("Failed to update #{group} entry '#{name}': #{inspect(error)}")
+    update_in(acc, [group, :failed], &(&1 + 1))
   end
 
   defp import_settings(%{settings: nil}, _tenant_id, _actor, results), do: results
@@ -683,13 +691,48 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp merge_settings(base, extra), do: Map.merge(base || %{}, extra)
 
   # Resource creation from import data
+  #
+  # `test_params/1` and `rule_params/1` read the document as stated: nil for
+  # every field it does not mention. What happens to those nils is the mode's
+  # decision. A create and an overwrite (`:overwrite_all`) fill them from the
+  # defaults below, so the record becomes the document; a merge
+  # (`:update_existing`) drops them, so the record keeps its own value for
+  # anything the document is silent about. The defaults mirror the resource's
+  # attribute defaults (which Ash applies on create only) plus the importer's
+  # own 200 for a missing status code.
+
+  @test_defaults %{
+    type: :mock,
+    priority: 100,
+    enabled: true,
+    conditions: %{},
+    assertions: %{},
+    labels: %{},
+    status_code: 200,
+    response_delay_ms: 0,
+    response_headers: %{},
+    request_headers: %{},
+    query_params: %{}
+  }
+
+  @rule_defaults %{
+    host_pattern: ".*",
+    priority: 100,
+    enabled: true,
+    continue: false,
+    conditions: [],
+    request_transformations: [],
+    response_transformations: [],
+    metadata: %{}
+  }
 
   defp create_test_from_import(data, tenant_id, actor) do
     params =
-      build_test_base_params(data)
+      data
+      |> test_params()
+      |> with_defaults(@test_defaults)
+      |> Map.merge(test_body_params(data, :replace))
       |> Map.put(:tenant_id, tenant_id)
-      |> Map.merge(build_test_response_params(data))
-      |> Map.merge(build_test_request_params(data))
 
     opts = build_ash_opts(tenant_id, actor)
 
@@ -698,13 +741,34 @@ defmodule ReactiveProxy.ExportImport.Importer do
     |> Ash.create(Keyword.take(opts, [:tenant]))
   end
 
+  # Merge: only the fields the document states are written. A missing
+  # "request" section, a missing body, a missing priority all leave the
+  # record's current value in place.
   defp update_test_from_import(existing, data, tenant_id, actor) do
     params =
-      build_test_base_params(data)
-      |> Map.merge(build_test_response_params(data))
-      |> maybe_merge_request_params(data)
+      data
+      |> test_params()
+      |> Map.merge(test_body_params(data, :merge))
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
+    write_test(existing, params, tenant_id, actor)
+  end
+
+  # Replace: the record becomes the document. A field the document does not
+  # state goes back to its default (or nil), and a body the document does not
+  # carry is cleared on both sides — the file-backed one included, whose file
+  # the resource's after-transaction hook then reclaims.
+  defp overwrite_test_from_import(existing, data, tenant_id, actor) do
+    params =
+      data
+      |> test_params()
+      |> with_defaults(@test_defaults)
+      |> Map.merge(test_body_params(data, :replace))
+
+    write_test(existing, params, tenant_id, actor)
+  end
+
+  defp write_test(existing, params, tenant_id, actor) do
     opts = build_ash_opts(tenant_id, actor)
 
     existing
@@ -712,18 +776,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
     |> Ash.update(Keyword.take(opts, [:tenant]))
   end
 
-  # A doc without a "request" section makes no statement about the request
-  # side — merging the builder's %{} defaults would wipe existing
-  # request_headers/query_params on update.
-  defp maybe_merge_request_params(params, %{"request" => request} = data) when is_map(request) do
-    Map.merge(params, build_test_request_params(data))
-  end
-
-  defp maybe_merge_request_params(params, _data), do: params
-
   defp create_rule_from_import(data, tenant_id, actor) do
     params =
-      build_rule_params(data)
+      data
+      |> rule_params()
+      |> with_defaults(@rule_defaults)
       |> Map.put(:tenant_id, tenant_id)
 
     opts = build_ash_opts(tenant_id, actor)
@@ -734,10 +791,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp update_rule_from_import(existing, data, tenant_id, actor) do
-    params =
-      build_rule_params(data)
-      |> Map.reject(fn {_k, v} -> is_nil(v) end)
+    params = data |> rule_params() |> Map.reject(fn {_k, v} -> is_nil(v) end)
+    write_rule(existing, params, tenant_id, actor)
+  end
 
+  defp overwrite_rule_from_import(existing, data, tenant_id, actor) do
+    params = data |> rule_params() |> with_defaults(@rule_defaults)
+    write_rule(existing, params, tenant_id, actor)
+  end
+
+  defp write_rule(existing, params, tenant_id, actor) do
     opts = build_ash_opts(tenant_id, actor)
 
     existing
@@ -745,99 +808,121 @@ defmodule ReactiveProxy.ExportImport.Importer do
     |> Ash.update(Keyword.take(opts, [:tenant]))
   end
 
+  # nil means "the document does not say"; a default fills it where there is
+  # one, and a stated value (false and %{} included) wins over the default.
+  # A nil with no default stays nil — that is what clears the field.
+  defp with_defaults(params, defaults) do
+    Map.merge(params, defaults, fn _key, stated, default ->
+      if is_nil(stated), do: default, else: stated
+    end)
+  end
+
   # Param builders
 
-  defp build_test_base_params(data) do
+  defp test_params(data) do
     %{
       name: data["name"],
-      type: safe_to_existing_atom(data["type"], :mock),
+      type: test_type(data["type"]),
       description: data["description"],
-      priority: data["priority"] || 100,
-      enabled: data["enabled"] != false,
-      conditions: data["conditions"] || %{},
-      assertions: data["assertions"] || %{},
-      labels: data["labels"] || %{}
-    }
-  end
-
-  defp build_test_response_params(data) do
-    %{
-      status_code: get_in(data, ["response", "status_code"]) || 200,
-      response_delay_ms: get_in(data, ["response", "delay_ms"]) || 0,
+      priority: data["priority"],
+      enabled: data["enabled"],
+      conditions: data["conditions"],
+      assertions: data["assertions"],
+      labels: data["labels"],
+      status_code: get_in(data, ["response", "status_code"]),
+      response_delay_ms: get_in(data, ["response", "delay_ms"]),
       response_content_type: get_in(data, ["response", "content_type"]),
       response_content_encoding: get_in(data, ["response", "content_encoding"]),
-      response_headers: get_in(data, ["response", "headers"]) || %{}
-    }
-    # The resource's create/update hooks derive response_storage_type from
-    # whichever body attribute changes, so no explicit storage type here
-    |> Map.merge(
-      body_params(data, "response", %{
-        text: :response_text_body,
-        binary: :response_binary_body,
-        storage: nil
-      })
-    )
-  end
-
-  defp build_test_request_params(data) do
-    %{
+      response_headers: get_in(data, ["response", "headers"]),
       request_content_type: get_in(data, ["request", "content_type"]),
-      request_headers: get_in(data, ["request", "headers"]) || %{},
-      query_params: get_in(data, ["request", "query_params"]) || %{}
+      request_headers: get_in(data, ["request", "headers"]),
+      query_params: get_in(data, ["request", "query_params"])
     }
-    # No resource hook derives request_storage_type, so set it explicitly —
-    # otherwise an update onto a previously file-stored request body would
-    # leave readers pointed at the stale file
-    |> Map.merge(
-      body_params(data, "request", %{
-        text: :request_text_body,
-        binary: :request_binary_body,
-        storage: :request_storage_type
-      })
+  end
+
+  defp test_type(nil), do: nil
+  defp test_type(type), do: safe_to_existing_atom(type, :mock)
+
+  # The resource's create/update hooks derive response_storage_type from
+  # whichever response body attribute changes, so a present response body
+  # carries no storage type. No hook does that for the request side, so it
+  # is stamped explicitly — otherwise an update onto a previously file-stored
+  # request body would leave readers pointed at the stale file.
+  @response_body_keys %{
+    text: :response_text_body,
+    binary: :response_binary_body,
+    file: :response_body_file_path,
+    storage: :response_storage_type,
+    stamp: false
+  }
+
+  @request_body_keys %{
+    text: :request_text_body,
+    binary: :request_binary_body,
+    file: :request_body_file_path,
+    storage: :request_storage_type,
+    stamp: true
+  }
+
+  defp test_body_params(data, mode) do
+    Map.merge(
+      body_params(data, "response", mode, @response_body_keys),
+      body_params(data, "request", mode, @request_body_keys)
     )
   end
 
-  # An unresolved body_ref map means the archive's bodies/ entry was missing (or
-  # a single-file YAML referenced an external body) — never cast it into a body
-  # attribute. Bodies marked "body_encoding": "binary" target the binary
-  # attribute; everything else is text.
-  defp body_params(data, section, keys) do
+  # A merge states only the body the document carries; a replace also clears
+  # the body it does not (all three storage attributes and the storage type),
+  # so an overwrite drops a body the document lost. An unresolved body_ref map
+  # — the archive's bodies/ entry was missing — is never cast into a body
+  # attribute and never clears one either: the document claims a body it
+  # cannot deliver, so the record keeps whatever it has. Bodies marked
+  # "body_encoding": "binary" target the binary attribute; everything else is
+  # text.
+  defp body_params(data, section, mode, keys) do
     case get_in(data, [section, "body"]) do
       nil ->
-        %{keys.text => nil}
+        absent_body_params(mode, keys)
 
       %{"body_ref" => ref} ->
         Logger.warning(
           "Unresolved body reference #{inspect(ref)} for test #{inspect(data["name"])} — importing without #{section} body"
         )
 
-        %{keys.text => nil}
+        %{}
 
       body ->
-        if get_in(data, [section, "body_encoding"]) == "binary" do
-          %{keys.binary => body}
-          |> maybe_put_storage(keys.storage, :inline_binary)
-        else
-          %{keys.text => body}
-          |> maybe_put_storage(keys.storage, :inline_text)
+        {attribute, storage} =
+          if get_in(data, [section, "body_encoding"]) == "binary",
+            do: {keys.binary, :inline_binary},
+            else: {keys.text, :inline_text}
+
+        present = %{attribute => body}
+        present = if keys.stamp, do: Map.put(present, keys.storage, storage), else: present
+
+        case mode do
+          :merge -> present
+          :replace -> Map.merge(absent_body_params(:replace, keys), present)
         end
     end
   end
 
-  defp maybe_put_storage(params, nil, _value), do: params
-  defp maybe_put_storage(params, key, value), do: Map.put(params, key, value)
+  defp absent_body_params(:merge, _keys), do: %{}
 
-  defp build_rule_params(data) do
+  defp absent_body_params(:replace, keys),
+    do: %{keys.text => nil, keys.binary => nil, keys.file => nil, keys.storage => nil}
+
+  defp rule_params(data) do
     %{
       name: data["name"],
       description: data["description"],
-      host_pattern: data["host_pattern"] || ".*",
-      priority: data["priority"] || 100,
-      enabled: data["enabled"] != false,
-      continue: data["continue"] || false,
-      conditions: data["conditions"] || [],
-      request_transformations: data["request_transformations"] || [],
-      response_transformations: data["response_transformations"] || [],
+      host_pattern: data["host_pattern"],
+      priority: data["priority"],
+      enabled: data["enabled"],
+      continue: data["continue"],
+      conditions: data["conditions"],
+      request_transformations: data["request_transformations"],
+      response_transformations: data["response_transformations"],
       metadata: import_rule_metadata(data)
     }
   end
@@ -849,9 +934,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # same treatment `Tenant.strip_unlicensed_settings/1` gives the licensed
   # tenant settings above. A value that cannot be read is dropped the same
   # way rather than failing the import; both are logged.
-  defp import_rule_metadata(data) do
-    metadata = data["metadata"] || %{}
-
+  defp import_rule_metadata(%{"metadata" => metadata} = data) when is_map(metadata) do
     readable =
       case Overrides.normalize_metadata(metadata) do
         {:ok, normalized} ->
@@ -884,13 +967,14 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
+  # No metadata block: the document makes no statement about the overrides.
+  defp import_rule_metadata(_data), do: nil
+
   defp build_ash_opts(tenant_id, actor) do
     if actor,
       do: [tenant: tenant_id, actor: actor],
       else: [tenant: tenant_id, authorize?: false]
   end
-
-  defp safe_to_existing_atom(nil, fallback), do: fallback
 
   defp safe_to_existing_atom(value, fallback) when is_binary(value) do
     String.to_existing_atom(value)
