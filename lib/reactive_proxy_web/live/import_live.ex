@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.ImportLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  @accepted_extensions ~w(.yaml .yml .zip)
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -478,27 +480,20 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = socket.assigns.import_tenant_id
     actor = socket.assigns.current_user
 
-    consume_uploaded_entries(socket, :import_file, fn %{path: path}, _entry ->
+    # `allow_upload` cannot filter on .yaml/.yml (MIME does not know them),
+    # so the type is checked here, by extension, once the file is read.
+    consume_uploaded_entries(socket, :import_file, fn %{path: path}, entry ->
       case File.read(path) do
-        {:ok, data} -> {:ok, data}
+        {:ok, data} -> {:ok, {entry.client_name, data}}
         {:error, reason} -> {:postpone, {:file_error, reason}}
       end
     end)
     |> case do
-      [data | _] ->
-        case Importer.validate(data, tenant_id, actor: actor) do
-          {:ok, preview} ->
-            # Store the data for apply step
-            {:noreply,
-             socket
-             |> assign(:step, :preview)
-             |> assign(:preview, preview)
-             |> assign(:import_data, data)
-             |> assign(:error, nil)}
-
-          {:error, errors} ->
-            Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
-            {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+      [{client_name, data} | _] ->
+        if accepted_file?(client_name) do
+          validate_data(socket, data, tenant_id, actor)
+        else
+          {:noreply, assign(socket, :error, upload_error_to_string(:not_accepted))}
         end
 
       [] ->
@@ -567,6 +562,27 @@ defmodule ReactiveProxyWeb.ImportLive do
 
       {:error, errors} ->
         Logger.error("Import apply failed for tenant #{tenant_id}: #{inspect(errors)}")
+        {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+    end
+  end
+
+  defp accepted_file?(client_name) do
+    (client_name |> Path.extname() |> String.downcase()) in @accepted_extensions
+  end
+
+  defp validate_data(socket, data, tenant_id, actor) do
+    case Importer.validate(data, tenant_id, actor: actor) do
+      {:ok, preview} ->
+        # Store the data for apply step
+        {:noreply,
+         socket
+         |> assign(:step, :preview)
+         |> assign(:preview, preview)
+         |> assign(:import_data, data)
+         |> assign(:error, nil)}
+
+      {:error, errors} ->
+        Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
         {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
     end
   end
