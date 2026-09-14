@@ -35,7 +35,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabCopyTest do
     |> render_click()
 
     html = render(view)
-    assert html =~ "Existing pools keep their settings"
+    assert html =~ "Saving recreates the tenant"
     refute html =~ "graceful pool recreation"
   end
 end

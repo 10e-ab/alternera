@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.Layouts do
     default: nil,
     doc: """
     Which nav item to highlight — :monitor, :search, :tests, :rules,
-    :observatory, :settings or :admin; nil highlights none.
+    :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
@@ -262,7 +262,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <.nav_link
           navigate={~p"/docs"}
-          active={String.starts_with?(@current_path, "/docs")}
+          active={@active_section == :docs}
           icon="hero-book-open"
           label="Docs"
           label_class="hidden lg:inline"

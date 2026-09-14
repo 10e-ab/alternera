@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
 
   setup %{conn: conn} do
@@ -237,11 +238,11 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       |> render_click()
 
       view
-      |> form("#edit-pool-tuning-form", %{"form" => %{"http1_pool_size" => "25"}})
+      |> form("#edit-pool-tuning-form", %{"form" => %{"streaming_h1_pool_size" => "25"}})
       |> render_submit()
 
       reloaded = Ash.get!(Tenant, tenant.id, authorize?: false)
-      assert reloaded.http1_pool_size == 25
+      assert reloaded.streaming_h1_pool_size == 25
       assert reloaded.inbound_http2_max_concurrent_streams == 64
     end
   end

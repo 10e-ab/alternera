@@ -38,11 +38,11 @@ decrypted, recorded or matched against rules, and the passthrough is
 counted on the monitor's [Passthrough tab](monitor-tabs.md#passthrough)
 with the reason `no_active_ca`. The tenant page shows an amber banner on
 every tab — "No active CA — HTTPS is 100% passthrough" — and the same
-text is raised as a **Security** warning notification. Hosts the proxy
-has already intercepted on a node are the exception: their leaf
-certificates stay in that node's cache and keep being served under the
-old CA until the node restarts or the leaf is deleted under **Domain
-Certificates**.
+text is raised as a **Security** warning notification. Deactivating,
+switching or deleting a CA also drops the leaf certificates every node
+has cached for the tenant, so a host the proxy was already intercepting
+falls to passthrough, or is re-signed under the new CA, on its next
+connection.
 
 The **Certificates** tab (`?tenants_tab=certificates`) lists the
 tenant's CAs under **SSL Certificates** with **Name** (and description),
@@ -98,9 +98,10 @@ The MCP tools cover listing, reading, activating, deactivating and
 deleting a CA (`list_tenant_certificates`, `get_tenant_certificate`,
 `activate_tenant_certificate`, `deactivate_tenant_certificate`,
 `delete_tenant_certificate`); the JSON:API offers the same. Neither can
-generate or upload one, and `delete_tenant_certificate` removes the
-database row only, leaving the files on disk, and will delete the
-active CA that the UI refuses to.
+generate or upload one. Deleting the active CA is refused everywhere
+with "deactivate the certificate before deleting it", and a delete
+removes the CA's files on disk and clears its notification the same
+way the tab does.
 
 Generating and uploading store the certificate's fingerprint, serial
 number and subject alongside the key size and validity you chose;

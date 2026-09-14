@@ -264,26 +264,33 @@ always lost on restart and the longer windows always kept. Fields:
 
 **Connection Pool Tuning** overrides the installation's upstream
 defaults for this tenant; an empty box uses the global default, and the
-read-only list marks such rows "(global default)". The fields the proxy
-reads per tenant are the four timeouts (**Pool Timeout**, **Idle
-Timeout**, **Read Timeout**, **Upstream Connect Timeout**), **Streaming
-H1 Pool Size** (1–32, applied when a pool is next created for a host)
-and **Min Request Body Rate** (bytes per second, `0` disables; an upload
-below it while the proxy is waiting on the client is answered 408
-"Request timeout - request body arrived below the minimum rate"). The
-HTTP/1.1 pool size and the HTTP/2 connection limit, busy threshold,
-call and queue timeouts, retries, back-off, fallback and idle timeout are
-stored and shown but not read per tenant in this build; the streaming
-paths use the installation's values. **Inbound Max Concurrent Streams**
-is rendered disabled with a "Planned" note; per-tenant enforcement is set
-installation-wide by `REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`.
+read-only list marks such rows "(global default)". For HTTP/1.1 the
+proxy reads **Streaming H1 Pool Size** (1–32 connections per upstream
+host), **Pool Timeout** and **Idle Timeout**; for HTTP/2 **Max
+Connections Per Host** (1–50, default 20 — at the limit new streams
+share the least-loaded connection), **Busy Threshold** (0.1–1.0, default
+0.8 — the share of a connection's advertised stream limit at which the
+proxy opens another connection), **Fallback to HTTP/1.1** (on by
+default: with every connection at the limit and full, the request is
+served over HTTP/1.1 instead of refused) and the HTTP/2 **Idle Timeout**
+(10 s to 15 min, default 30 s); for both, **Read Timeout**, **Upstream
+Connect Timeout** and **Min Request Body Rate** (bytes per second, `0`
+disables; an upload below it while the proxy is waiting on the client is
+answered 408 "Request timeout - request body arrived below the minimum
+rate"). **Inbound Max Concurrent Streams** is rendered disabled with a
+"Planned" note; per-tenant enforcement is set installation-wide by
+`REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`. The legacy
+HTTP/1.1 pool size and the HTTP/2 call and queue timeouts, retries and
+back-off were retired: the columns remain for stored rows, but they are
+no longer shown, exported or read.
 
-Saving does not touch existing pools, as the card's note says: new values
-apply to pools created afterwards. **Force Apply Pools**
-below the read-only list is the one control that clears the tenant's
-pools, and it does so immediately — requests in flight on those
-connections fail. Change these only with a measured reason. Fields:
-[Connection pool](reference-settings.md#connection-pool).
+Saving changes what the card's amber note says: requests arriving after
+the save use pools created with the new values, the existing pools
+finish the requests they carry and close once idle, and a pool still
+busy after 30 seconds is closed anyway, failing the requests in flight
+on it. **Force Apply Pools** below the read-only list closes every pool
+at once, without the wait. Change these only with a measured reason.
+Fields: [Connection pool](reference-settings.md#connection-pool).
 
 ## Storage
 
