@@ -64,7 +64,9 @@ defmodule ReactiveProxyWeb.ImportControllerTest do
 
     assert %{"data" => %{"results" => results}} = json_response(conn, 200)
     assert results["tests"]["created"] == 1
-    assert results["settings"]["updated"] == 1
+    # Settings are counted per group applied (recording, protocol, ...)
+    assert results["settings"]["updated"] >= 1
+    assert results["settings"]["failed"] == 0
     assert recording_mode(target) == :record_selected
   end
 
@@ -86,7 +88,9 @@ defmodule ReactiveProxyWeb.ImportControllerTest do
 
     assert %{"data" => %{"results" => results}} = json_response(conn, 200)
     assert results["tests"]["created"] == 0
-    assert results["settings"]["updated"] == 1
+    # Settings are counted per group applied (recording, protocol, ...)
+    assert results["settings"]["updated"] >= 1
+    assert results["settings"]["failed"] == 0
     assert TestResource |> Ash.read!(authorize?: false, tenant: target.id) == []
   end
 

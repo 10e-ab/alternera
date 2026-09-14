@@ -157,7 +157,10 @@ when the file is valid and 422, preview included, when it is not; an
 unparseable file or an unsupported version answers 422 with `errors`
 alone, and so does apply for a file the preview would refuse. Apply
 returns the same counts as Results, settings included with its `errors`
-list, and has no Include toggles: everything in the file is applied.
+list. The Include checkboxes are the `include_tests`, `include_rules` and
+`include_settings` fields, `true` or `false`, each `true` when omitted so
+the default applies everything in the file; any other value answers
+`400`.
 
 ## Screenshots
 
