@@ -240,7 +240,33 @@ defmodule ReactiveProxyWeb.ImportLive do
               </div>
             </div>
 
-            <%= if total_create == 0 and total_update == 0 and total_settings == 0 do %>
+            <%= if @preview.errors != [] do %>
+              <div
+                id="import-preview-errors"
+                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6"
+              >
+                <p class="text-sm font-semibold text-red-800 dark:text-red-300 mb-1">
+                  This file cannot be imported
+                </p>
+                <ul class="list-disc pl-5 text-sm text-red-700 dark:text-red-300 space-y-1">
+                  <li :for={error <- @preview.errors}>{error}</li>
+                </ul>
+              </div>
+            <% end %>
+
+            <%= if @preview.warnings != [] do %>
+              <div
+                id="import-preview-warnings"
+                class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-6"
+              >
+                <ul class="list-disc pl-5 text-sm text-yellow-800 dark:text-yellow-300 space-y-1">
+                  <li :for={warning <- @preview.warnings}>{warning}</li>
+                </ul>
+              </div>
+            <% end %>
+
+            <%= if @preview.valid and total_create == 0 and total_update == 0 and
+                     total_settings == 0 do %>
               <div class="text-center py-6 mb-6">
                 <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
                 <p class="text-sm text-gray-600 dark:text-gray-300">
@@ -366,7 +392,9 @@ defmodule ReactiveProxyWeb.ImportLive do
               <button
                 type="button"
                 phx-click="apply_import"
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+                disabled={!@preview.valid}
+                title={if @preview.valid, do: nil, else: "Fix the errors above first"}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Apply Import
               </button>
@@ -512,6 +540,10 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   @impl true
+  def handle_event("apply_import", _params, %{assigns: %{preview: %{valid: false}}} = socket) do
+    {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
+  end
+
   def handle_event("apply_import", _params, socket) do
     tenant_id = socket.assigns.import_tenant_id
     data = socket.assigns[:import_data]

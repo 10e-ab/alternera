@@ -10,8 +10,12 @@ defmodule ReactiveProxyWeb.ImportController do
     case read_upload(params) do
       {:ok, data} ->
         case Importer.validate(data, tenant_id, actor: conn.assigns[:current_user]) do
-          {:ok, preview} ->
+          {:ok, %{valid: true} = preview} ->
             json(conn, %{data: preview})
+
+          # The preview is still returned so the caller sees what is wrong.
+          {:ok, preview} ->
+            conn |> put_status(422) |> json(%{data: preview})
 
           {:error, errors} ->
             conn |> put_status(422) |> json(%{errors: errors})
