@@ -35,9 +35,12 @@ member of the tenant may take one:
 | Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/rules/<id>` | no button                    | One resource as `test-<name>.yaml` or `rule-<name>.yaml` |
 
-Every URL takes `?tenant_id=` to export another tenant you belong to;
-without it the export is of the tenant you are switched to. The ZIP is
-laid out for reading and for version control:
+Every URL takes `?tenant_id=` to export another tenant you belong to
+(or any tenant, for a super admin with the `super_admin_bypass` gate);
+without it the export is of the tenant you are switched to. A tenant you
+may not act in sends you back to the Tests page with "You do not have
+access to this tenant". The ZIP is laid out for reading and for version
+control:
 
 ```
 meta.yaml              format version, export time, source tenant, counts
@@ -47,11 +50,11 @@ tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
 ```
 
-Names are lower-cased with punctuation replaced for the file names, so
-two resources whose names differ only there share one file, and the
-second overwrites the first. `settings.yaml` is in every ZIP, the
-tests-only and rules-only ones included, and importing such a ZIP applies
-those settings unless you untick them.
+Names are lower-cased with punctuation replaced for the file names; when
+two resources land on the same name the second gets a numbered suffix
+(`foo_bar-2.yaml`). `settings.yaml` is in every ZIP, the tests-only and
+rules-only ones included, and importing such a ZIP applies those
+settings unless you untick them.
 
 Bodies keep their bytes. A text body up to 64 KiB is inlined in the test's
 YAML; a larger text body, and every binary body, is written to
@@ -71,20 +74,23 @@ out of masking — and rejoined on import.
 The same exports are available to API keys under
 `/api/tenants/:tenant_id/export`, `/tests/export`, `/tests/:id/export`,
 `/rules/export`, `/rules/:id/export` and `/settings/export`
-([API keys](api.md#api-keys)).
+([API keys](api.md#api-keys)); a tenant the key's owner may not act in
+answers `403` "You do not have access to this tenant".
 
 ## Importing
 
 **Import** on the Test Management and Rules page headers opens `/import`,
 a three-step page: **1. Upload**, **2. Preview**, **3. Results**. It
 imports into your current tenant; the tenant page's **Import** button
-links to it with `?tenant_id=` for another tenant. The page opens for an
-enabled member of that tenant, any role — a super admin without a
-membership is refused with "You do not have access to this tenant" — but
-the writes need the roles the resources demand, and a member who lacks
-them sees the results as **Failed** counts. Drop a `.yaml` or `.zip` file,
-up to 50 MB; a ZIP may hold at most 10,000 entries and 100 MB
-uncompressed.
+links to it with `?tenant_id=` for another tenant. The page opens for
+whoever may open that tenant's page — an enabled member of any role, or a
+super admin with the `super_admin_bypass` gate; anyone else is sent to
+the Tests page with "You do not have access to this tenant" — but the
+writes need the roles the resources demand, and a member who lacks them
+sees the results as **Failed** counts. Drop a `.yaml`, `.yml` or `.zip`
+file, up to 50 MB; any other extension is refused with "Invalid file
+type. Use .yaml, .yml, or .zip" when you validate it. A ZIP may hold at
+most 10,000 entries and 100 MB uncompressed.
 
 **Validate & Preview** parses the file and shows four tiles — **New**,
 **Changed** and **Unchanged** for tests and rules together, and
@@ -92,9 +98,14 @@ uncompressed.
 **Changes** list showing the field-level diff of every update; an update
 whose diff is empty counts as unchanged. Settings are never diffed:
 a settings block is applied whole. When nothing would change the
-preview says "Everything is up to date. No changes needed." **Include:**
-checkboxes for **Tests**, **Rules** and **Settings** let you leave a group
-out. Nothing is written until you apply.
+preview says "Everything is up to date. No changes needed." A file that
+cannot be imported — a test or rule without a `name`, a single-file
+export whose `resource_type` is not `test`, `routing_rule` or
+`tenant_settings`, or a document that is not a mapping at all — lists
+its errors under "This file cannot be imported" and keeps **Apply
+Import** disabled. **Include:** checkboxes for **Tests**, **Rules** and
+**Settings** let you leave a group out. Nothing is written until you
+apply.
 
 A resource in the file is matched to an existing one first by **id**, then
 by **name**. Ids survive a round trip between installations, so a test
@@ -122,11 +133,14 @@ makes no statement about those fields, so an export written before a
 settings group existed still imports unchanged. A settings group the
 actions refuse — a value out of range, a licensed field on a free
 installation, or an importer without the tenant-admin role — is skipped
-and only logged, and the settings still count as updated.
+while the other groups still land.
 
 **Results** shows **Created**, **Updated**, **Skipped** and **Failed** for
-tests and for rules, and **Updated** for settings; a resource that fails
-validation is counted and logged without stopping the rest. Imported
+tests and for rules, and for settings **Updated** and **Failed** counted
+in groups (recording, protocol, rate limits and so on), with each refused
+group's reason listed underneath, such as "connection quota: … must be
+greater than or equal to 1". A resource that fails validation is counted
+and logged without stopping the rest. Imported
 tests and rules are ordinary tests and rules afterwards — a rule still
 has to be compiled where compiled matching is in use, and a mock whose
 body arrived as a reference is stored like any other body.
@@ -134,14 +148,16 @@ body arrived as a reference is stored like any other body.
 Over the API the same two steps are `POST
 /api/tenants/:tenant_id/import/validate` and `POST
 /api/tenants/:tenant_id/import/apply`, taking the file as a multipart
-`file` field or its bytes in a JSON `data` field, and, for apply, a
-required `import_mode` of `create_only`, `update_existing` or
-`overwrite_all` — any other value is treated as `create_only`. The
-validate response carries the same summary and changes as the preview
-plus `valid` and `errors`, and answers 200 even when `valid` is false;
-an unparseable file or an unsupported version answers 422. Apply returns
-the same counts as Results, settings included, and has no Include
-toggles: everything in the file is applied.
+`file` field or its bytes in a JSON `data` field, and, for apply, an
+`import_mode` of `create_only` (the default when omitted),
+`update_existing` or `overwrite_all` — any other value answers `400`
+"Unknown import_mode". The validate response carries the same summary
+and changes as the preview plus `valid` and `errors`, with status 200
+when the file is valid and 422, preview included, when it is not; an
+unparseable file or an unsupported version answers 422 with `errors`
+alone, and so does apply for a file the preview would refuse. Apply
+returns the same counts as Results, settings included with its `errors`
+list, and has no Include toggles: everything in the file is applied.
 
 ## Screenshots
 
