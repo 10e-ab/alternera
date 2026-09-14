@@ -27,7 +27,8 @@ defmodule ReactiveProxyWeb.ImportController do
   end
 
   @doc """
-  Apply an import with the specified mode.
+  Apply an import with the specified mode (`create_only` when omitted; an
+  unrecognised `import_mode` is a 400).
 
   `import_mode` decides what happens to a test or rule the file matches (by
   exported id, then by name); a record the tenant does not have yet is
@@ -46,16 +47,9 @@ defmodule ReactiveProxyWeb.ImportController do
   default applies whatever the file contains — a tests-only archive carries
   no `settings.yaml`, so it changes no tenant setting either way.
   """
-  def apply_import(conn, %{"tenant_id" => tenant_id, "import_mode" => mode_str} = params) do
-    mode =
-      case mode_str do
-        "create_only" -> :create_only
-        "update_existing" -> :update_existing
-        "overwrite_all" -> :overwrite_all
-        _ -> :create_only
-      end
-
-    with {:ok, data} <- read_upload(params),
+  def apply_import(conn, %{"tenant_id" => tenant_id} = params) do
+    with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
+         {:ok, data} <- read_upload(params),
          {:ok, includes} <- include_opts(params) do
       opts = [actor: conn.assigns[:current_user]] ++ includes
 
@@ -69,6 +63,23 @@ defmodule ReactiveProxyWeb.ImportController do
     else
       {:error, reason} ->
         conn |> put_status(400) |> json(%{error: reason})
+    end
+  end
+
+  @modes %{
+    "create_only" => :create_only,
+    "update_existing" => :update_existing,
+    "overwrite_all" => :overwrite_all
+  }
+
+  defp parse_mode(mode_str) do
+    case Map.fetch(@modes, mode_str) do
+      {:ok, mode} ->
+        {:ok, mode}
+
+      :error ->
+        {:error,
+         "Unknown import_mode #{inspect(mode_str)}: expected create_only, update_existing or overwrite_all"}
     end
   end
 
