@@ -67,16 +67,19 @@ defmodule ReactiveProxyWeb.UserDocs do
   # static tree gets a copy at compile time (gitignored; digested with the
   # rest of priv/static). A changed image recompiles this module.
   @images_src Path.join(@docs_dir, "images")
-  @images_dest Path.expand("../../priv/static" <> Builder.image_url_prefix(), __DIR__)
   @image_paths Path.wildcard(Path.join(@images_src, "*"))
 
   for path <- @image_paths, do: @external_resource(path)
 
+  # The destination is a local, not an attribute: without images (they are
+  # gitignored, so CI has none) the compiler drops this block and would
+  # report an attribute that is set but never used.
   if @image_paths != [] do
-    File.mkdir_p!(@images_dest)
+    images_dest = Path.expand("../../priv/static" <> Builder.image_url_prefix(), __DIR__)
+    File.mkdir_p!(images_dest)
 
     for path <- @image_paths do
-      File.cp!(path, Path.join(@images_dest, Path.basename(path)))
+      File.cp!(path, Path.join(images_dest, Path.basename(path)))
     end
   end
 

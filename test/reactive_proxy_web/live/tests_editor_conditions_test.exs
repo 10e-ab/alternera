@@ -10,7 +10,6 @@ defmodule ReactiveProxyWeb.TestsEditorConditionsTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  require Ash.Query
   alias ReactiveProxy.Testing.Test
 
   setup %{conn: conn} do
@@ -70,12 +69,6 @@ defmodule ReactiveProxyWeb.TestsEditorConditionsTest do
       authorize?: false
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
-  end
-
-  defp find_by_name(tenant, name) do
-    Test
-    |> Ash.Query.filter(name == ^name)
-    |> Ash.read_one!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
   end
 
   test "the first click on a fresh condition's checkbox disables it", %{conn: conn} do
