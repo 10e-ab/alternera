@@ -40,7 +40,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
     actor = opts[:actor]
 
     with {:ok, parsed} <- parse_input(data),
-         {:ok, _version} <- validate_format_version(parsed) do
+         {:ok, _version} <- validate_format_version(parsed),
+         :ok <- refuse_unrecognised(parsed) do
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0},
         rules: %{created: 0, updated: 0, skipped: 0, failed: 0},
@@ -96,7 +97,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       format_version: (meta && meta["format_version"]) || 1,
       settings: settings,
       rules: rules || [],
-      tests: resolved_tests
+      tests: resolved_tests,
+      errors: []
     }
   end
 
@@ -164,25 +166,56 @@ defmodule ReactiveProxy.ExportImport.Importer do
       format_version: data["format_version"] || 1,
       settings: nil,
       rules: [],
-      tests: [decode_inline_bodies(data)]
+      tests: [decode_inline_bodies(data)],
+      errors: []
     }
   end
 
   defp normalize_single(%{"resource_type" => "routing_rule"} = data) do
-    %{format_version: data["format_version"] || 1, settings: nil, rules: [data], tests: []}
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      rules: [data],
+      tests: [],
+      errors: []
+    }
   end
 
   defp normalize_single(%{"resource_type" => "tenant_settings"} = data) do
-    %{format_version: data["format_version"] || 1, settings: data, rules: [], tests: []}
+    %{
+      format_version: data["format_version"] || 1,
+      settings: data,
+      rules: [],
+      tests: [],
+      errors: []
+    }
   end
 
+  # A single-file import with no recognised resource_type used to import as
+  # nothing at all and preview as "everything is up to date"; it is an error
+  # the preview shows and apply refuses.
   defp normalize_single(data) when is_map(data) do
-    %{format_version: data["format_version"] || 1, settings: nil, rules: [], tests: []}
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      rules: [],
+      tests: [],
+      errors: [unrecognised_error(data["resource_type"])]
+    }
   end
 
   defp normalize_single(_data) do
-    %{format_version: 1, settings: nil, rules: [], tests: []}
+    %{format_version: 1, settings: nil, rules: [], tests: [], errors: [unrecognised_error(nil)]}
   end
+
+  defp unrecognised_error(nil),
+    do: "Unrecognised file: expected a test, routing_rule or tenant_settings export"
+
+  defp unrecognised_error(type),
+    do: "Unknown resource_type #{inspect(type)}: expected test, routing_rule or tenant_settings"
+
+  defp refuse_unrecognised(%{errors: []}), do: :ok
+  defp refuse_unrecognised(%{errors: errors}), do: {:error, errors}
 
   # Validation
 
@@ -204,7 +237,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
 
-    errors = errors ++ test_errors ++ rule_errors
+    errors = errors ++ parsed.errors ++ test_errors ++ rule_errors
     changes = test_changes ++ rule_changes
 
     preview = %{
