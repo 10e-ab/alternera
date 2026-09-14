@@ -24,9 +24,9 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   trusted by clients that already trust that CA, so public hostnames still
   need an upload; the generate form states this inline.
 
-  License gating (FR-030): the section is always visible; when the
-  `:reverse_proxy` licensed feature is off, write controls are disabled and
-  the tab's "requires license" notice is shown.
+  License gating (FR-030): the parent renders this section only while the
+  `:reverse_proxy` licensed feature is on; every write handler still checks
+  the gate itself, so a stale page cannot write after the licence lapses.
   """
 
   use ReactiveProxyWeb, :live_component

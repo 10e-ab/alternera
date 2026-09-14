@@ -1,13 +1,4 @@
 <div class="space-y-6">
-  <div :if={!@licensed} id="reverse-proxy-license-notice">
-    <.reactive_alert_box
-      variant="warning"
-      icon="hero-lock-closed"
-      border
-      message="Reverse proxy requires a license. The configuration below is read-only until the reverse_proxy licensed feature is enabled for this installation."
-    />
-  </div>
-
   <.reactive_section
     title="Reverse Proxy"
     description="Tenant-level master switch for serving reverse-proxy sites. Individual sites below are only served while this is enabled."
@@ -43,7 +34,6 @@
         variant={if @rp_enabled, do: "secondary", else: "primary"}
         phx-click="toggle_reverse_proxy"
         phx-target={@myself}
-        disabled={!@licensed && !@rp_enabled}
       >
         {if @rp_enabled, do: "Disable Reverse Proxy", else: "Enable Reverse Proxy"}
       </.reactive_button>
@@ -61,7 +51,6 @@
         variant="primary"
         phx-click="show_create_site_modal"
         phx-target={@myself}
-        disabled={!@licensed}
         data-palette-section="Actions"
         data-palette-action
       >
@@ -119,7 +108,6 @@
             phx-click="toggle_site"
             phx-value-id={site.id}
             phx-target={@myself}
-            disabled={!@licensed}
             class="text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-300 disabled:opacity-50"
             title={if site.enabled, do: "Disable", else: "Enable"}
           >
@@ -131,7 +119,6 @@
             phx-click="edit_site"
             phx-value-id={site.id}
             phx-target={@myself}
-            disabled={!@licensed}
             class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 disabled:opacity-50"
             title="Edit"
           >
@@ -143,7 +130,6 @@
             phx-click="delete_site"
             phx-value-id={site.id}
             phx-target={@myself}
-            disabled={!@licensed}
             data-confirm={"Are you sure you want to delete the reverse site \"#{site.name}\"?"}
             class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50"
             title="Delete"

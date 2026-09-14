@@ -5,10 +5,9 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   single upstream target, toggle serving per site, and control the
   tenant-level reverse-proxy master switch (`:update_reverse_proxy`).
 
-  License gating (FR-030): the tab is always visible, but when the
-  `:reverse_proxy` licensed feature is off every write control is disabled
-  and a "requires license" notice is shown. Reads stay available so existing
-  configuration remains inspectable.
+  License gating (FR-030): the parent hides the tab and its body while the
+  `:reverse_proxy` licensed feature is off; every write handler still checks
+  the gate itself, so a stale page cannot write after the licence lapses.
   """
 
   use ReactiveProxyWeb, :live_component

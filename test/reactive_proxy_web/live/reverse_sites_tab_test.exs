@@ -105,9 +105,6 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
       # Master switch + usage counter (site count of max_reverse_sites).
       assert has_element?(view, "#toggle-reverse-proxy")
       assert has_element?(view, "#reverse-sites-usage", "1 of #{tenant.max_reverse_sites}")
-
-      # The license notice is absent when licensed.
-      refute has_element?(view, "#reverse-proxy-license-notice")
     end
 
     test "master switch enables reverse proxy for the tenant", %{
