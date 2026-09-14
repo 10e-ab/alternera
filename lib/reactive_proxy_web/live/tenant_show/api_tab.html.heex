@@ -91,8 +91,9 @@
     </:col>
     <:col :let={api_key} label="Actions" class="w-32">
       <div class="flex items-center gap-2">
-        <%!-- Edit and regenerate: tenant-scoped keys always; super admin keys only if viewer is super admin --%>
-        <%= if !is_nil(api_key.tenant_id) or (is_nil(api_key.tenant_id) and @current_user.is_super_admin) do %>
+        <%!-- Edit and regenerate: tenant-scoped keys always; super admin keys only
+             for a super admin with the super_admin_bypass gate --%>
+        <%= if !is_nil(api_key.tenant_id) or @can_manage_super_admin_keys do %>
           <button
             type="button"
             phx-click="edit_api_key_role"
@@ -127,9 +128,9 @@
             <.icon name="hero-no-symbol" class="w-4 h-4" />
           </button>
         <% end %>
-        <%!-- Delete: super admin keys require is_super_admin; tenant-scoped keys always shown --%>
+        <%!-- Delete: super admin keys need the same gate; tenant-scoped keys always shown --%>
         <%= if is_nil(api_key.tenant_id) and api_key.role == :super_admin do %>
-          <%= if @current_user.is_super_admin do %>
+          <%= if @can_manage_super_admin_keys do %>
             <button
               type="button"
               phx-click="delete_api_key"

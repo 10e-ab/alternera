@@ -44,6 +44,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:can_manage_super_admin_keys, can_manage_super_admin_keys?(current_user))
 
     # Load API keys if not already loaded or if tenant changed
     socket =
@@ -73,8 +74,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       can_delete =
         if is_nil(api_key.tenant_id) and api_key.role == :super_admin do
           # Super admin keys can only be deleted by super admins
-          current_user.is_super_admin == true and
-            ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
+          can_manage_super_admin_keys?(current_user)
         else
           # Tenant-scoped keys can be deleted by any tenant admin (policy enforced by Ash)
           true
@@ -107,9 +107,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
     can_edit =
       api_key &&
-        (!is_nil(api_key.tenant_id) ||
-           (is_nil(api_key.tenant_id) && current_user.is_super_admin &&
-              ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)))
+        (!is_nil(api_key.tenant_id) || can_manage_super_admin_keys?(current_user))
 
     if can_edit do
       socket =
@@ -228,6 +226,13 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
   end
 
   # Private helpers
+
+  # Tenant-less super-admin keys can only be changed or deleted by a super
+  # admin whose bypass is licensed; the buttons follow the same rule.
+  defp can_manage_super_admin_keys?(current_user) do
+    current_user.is_super_admin == true and
+      ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
+  end
 
   defp perform_regenerate(old_key, expires_at, current_user, socket) do
     case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
