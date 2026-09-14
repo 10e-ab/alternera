@@ -234,6 +234,57 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       refute File.exists?(spilled.response_body_file_path)
     end
 
+    test "overwrite with a new body stamps the storage type", %{
+      tenant: tenant,
+      existing: existing
+    } do
+      with_text =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Replace Me",
+          "type" => "mock",
+          "response" => %{"status_code" => 200, "body" => "new body"}
+        })
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(with_text, tenant.id, :overwrite_all)
+
+      replaced = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert replaced.response_text_body == "new body"
+      assert replaced.response_storage_type == :inline_text
+
+      # Text to binary: the hook would have seen the text attribute clearing
+      # first and stamped :inline_text; the replace stamps the real type.
+      binary = <<0, 255, 7, 9>>
+
+      with_binary =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Replace Me",
+          "type" => "mock",
+          "request" => %{"body" => Base.encode64(<<1, 2, 0>>), "body_encoding" => "base64"},
+          "response" => %{
+            "status_code" => 200,
+            "body" => Base.encode64(binary),
+            "body_encoding" => "base64"
+          }
+        })
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(with_binary, tenant.id, :overwrite_all)
+
+      replaced = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert replaced.response_binary_body == binary
+      assert replaced.response_text_body == nil
+      assert replaced.response_storage_type == :inline_binary
+      assert replaced.request_binary_body == <<1, 2, 0>>
+      assert replaced.request_storage_type == :inline_binary
+    end
+
     test "overwrite replaces a rule, merge patches it", %{tenant: tenant, user: user} do
       {:ok, rule} =
         create_rule_resource(tenant, user, %{

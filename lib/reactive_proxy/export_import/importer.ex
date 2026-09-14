@@ -989,11 +989,23 @@ defmodule ReactiveProxy.ExportImport.Importer do
             else: {keys.text, :inline_text}
 
         present = %{attribute => body}
-        present = if keys.stamp, do: Map.put(present, keys.storage, storage), else: present
 
         case mode do
-          :merge -> present
-          :replace -> Map.merge(absent_body_params(:replace, keys), present)
+          # The response hook derives the storage type from the changing body
+          # attribute and drops a stale file path with it; the request side
+          # has no hook, so it is stamped here.
+          :merge ->
+            if keys.stamp, do: Map.put(present, keys.storage, storage), else: present
+
+          # Every storage attribute is stated, the type included — the hook
+          # sees the type being set and skips its derivation, so an unstamped
+          # replace would land the body with a nil type. Stamp both sides; a
+          # response body over the inline threshold still spills to a file,
+          # which re-stamps :file.
+          :replace ->
+            absent_body_params(:replace, keys)
+            |> Map.merge(present)
+            |> Map.put(keys.storage, storage)
         end
     end
   end
