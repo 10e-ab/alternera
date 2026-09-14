@@ -59,13 +59,19 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       |> assign(:current_user, current_user)
       |> assign(:licensed, ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy))
 
+    # The switch and the cap follow whatever tenant the parent holds, so a
+    # save on the Configuration tab shows here without a remount; the lists
+    # reload only on a tenant change.
+    socket =
+      socket
+      |> assign(:tenant_record, tenant)
+      |> assign(:rp_enabled, tenant.reverse_proxy_enabled)
+      |> assign(:rp_max_sites, tenant.max_reverse_sites)
+
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
-        |> assign(:tenant_record, tenant)
-        |> assign(:rp_enabled, tenant.reverse_proxy_enabled)
-        |> assign(:rp_max_sites, tenant.max_reverse_sites)
         |> reload_certificates()
         |> reload_sites()
       else
@@ -104,6 +110,9 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
           |> assign(:master_switch_error, nil)
 
         state = if updated_tenant.reverse_proxy_enabled, do: "enabled", else: "disabled"
+        # The parent re-sends its tenant on every render; hand it the fresh
+        # row or the next render would put the old switch state back.
+        notify_parent({:tenant_updated, updated_tenant})
         notify_parent({:success, "Reverse proxy #{state} for this tenant"})
         {:noreply, socket}
 
