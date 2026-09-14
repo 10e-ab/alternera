@@ -200,7 +200,7 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
              actor: socket.assigns.current_user
            )
            |> Ash.create() do
-        {:ok, _cert} ->
+        {:ok, cert} ->
           socket =
             socket
             |> assign(:show_generate_modal, false)
@@ -208,7 +208,14 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
             |> assign(:generate_form_error, nil)
             |> reload_certificates()
 
-          notify_parent({:success, "Server certificate generated from the tenant CA"})
+          # The requested validity is capped at 398 days and at the CA's
+          # remaining lifetime, so say what was actually minted.
+          notify_parent(
+            {:success,
+             "Server certificate generated from the tenant CA, valid until " <>
+               Calendar.strftime(cert.not_after, "%Y-%m-%d")}
+          )
+
           {:noreply, socket}
 
         {:error, error} ->

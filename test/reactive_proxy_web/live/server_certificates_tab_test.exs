@@ -300,6 +300,10 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.find(&(&1.name == "Generated Cert"))
 
+      # The requested validity can be capped, so the toast names the real expiry.
+      assert_push_event(view, "notification", %{type: "success", message: message})
+      assert message =~ "valid until " <> Calendar.strftime(cert.not_after, "%Y-%m-%d")
+
       assert cert.source == :tenant_ca
       assert "internal.acme.example" in cert.subjects
       assert has_element?(view, "#source-badge-#{cert.id}", "Tenant CA")
