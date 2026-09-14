@@ -34,12 +34,6 @@ defmodule ReactiveProxy.Proxy.TransportError do
   defp format_reason({:tls_alert, {alert, _}}), do: "SSL error: #{alert}"
 
   # Wrapped errors - unwrap and format the inner reason directly
-  defp format_reason({:connection_failed, %Mint.TransportError{reason: reason}}),
-    do: format_reason(reason)
-
-  defp format_reason({:connection_failed, reason}),
-    do: format_reason(reason)
-
   defp format_reason(%Mint.TransportError{reason: reason}),
     do: format_reason(reason)
 
