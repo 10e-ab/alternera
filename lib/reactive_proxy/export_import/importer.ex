@@ -473,7 +473,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"conditions", :conditions},
       {"request_transformations", :request_transformations},
       {"response_transformations", :response_transformations},
-      {"metadata", :metadata}
+      {"metadata", :metadata},
+      {"labels", :labels}
     ]
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
@@ -801,7 +802,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
     conditions: [],
     request_transformations: [],
     response_transformations: [],
-    metadata: %{}
+    metadata: %{},
+    labels: %{}
   }
 
   defp create_test_from_import(data, tenant_id, actor) do
@@ -1012,7 +1014,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       conditions: data["conditions"],
       request_transformations: data["request_transformations"],
       response_transformations: data["response_transformations"],
-      metadata: import_rule_metadata(data)
+      metadata: import_rule_metadata(data),
+      labels: data["labels"]
     }
   end
 

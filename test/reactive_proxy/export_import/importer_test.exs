@@ -240,7 +240,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           name: "Replace Rule",
           description: "old",
           continue: true,
-          conditions: [%{"type" => "path", "value" => "/old"}]
+          conditions: [%{"type" => "path", "value" => "/old"}],
+          labels: %{"env" => "staging"}
         })
 
       yaml =
@@ -260,6 +261,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert merged.description == "old"
       assert merged.continue == true
       assert merged.conditions == [%{"type" => "path", "value" => "/old"}]
+      assert merged.labels == %{"env" => "staging"}
 
       assert {:ok, %{rules: %{updated: 1}}} =
                Importer.apply_import(yaml, tenant.id, :overwrite_all)
@@ -268,6 +270,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert replaced.description == nil
       assert replaced.continue == false
       assert replaced.conditions == []
+      assert replaced.labels == %{}
     end
   end
 

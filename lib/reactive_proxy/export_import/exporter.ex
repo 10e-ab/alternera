@@ -65,7 +65,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "conditions" => rule.conditions || [],
       "request_transformations" => rule.request_transformations || [],
       "response_transformations" => rule.response_transformations || [],
-      "metadata" => export_map(rule.metadata)
+      "metadata" => export_map(rule.metadata),
+      "labels" => export_map(rule.labels)
     }
   end
 

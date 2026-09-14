@@ -269,7 +269,8 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
           conditions: conditions,
           request_transformations: [
             %{"type" => "header_add", "name" => "X-Via", "value" => "proxy"}
-          ]
+          ],
+          labels: %{"env" => "staging", "team" => "edge"}
         })
 
       # Export
@@ -287,6 +288,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert imported.host_pattern == "api\\.example\\.com"
       assert imported.priority == 25
       assert imported.conditions == conditions
+      assert imported.labels == %{"env" => "staging", "team" => "edge"}
     end
   end
 

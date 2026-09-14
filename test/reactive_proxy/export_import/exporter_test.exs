@@ -153,6 +153,11 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert result["request_transformations"] == transforms
     end
 
+    test "exports rule labels", %{tenant: tenant, user: user} do
+      {:ok, rule} = create_rule_resource(tenant, user, %{labels: %{"env" => "staging"}})
+      assert Exporter.export_rule(rule)["labels"] == %{"env" => "staging"}
+    end
+
     test "exported rule YAML is parseable", %{tenant: tenant, user: user} do
       {:ok, rule} = create_rule_resource(tenant, user)
       yaml = rule |> Exporter.export_rule() |> Exporter.to_yaml()
