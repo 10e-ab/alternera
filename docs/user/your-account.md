@@ -57,8 +57,9 @@ from the [SSL Certificates](#ssl-certificates) tab.
 the creation date, **Client ID** (the key's id, with a copy button),
 **Tenant** (with the `multi_tenant` feature; a **Super Admin** badge for
 a tenant-less key), **Role**, **Expires** and **Status** (**Valid**,
-**Expired** or **Revoked**), ten per page. Each row can be regenerated,
-revoked or deleted; the **Edit** dialog currently fails on save.
+**Expired** or **Disabled**), ten per page. Each row can be edited
+(name, role and a super-admin key's default tenant — never the tenant),
+regenerated, revoked or deleted; see [the API](api.md#api-keys).
 
 **Generate API Key** asks for:
 

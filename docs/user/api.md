@@ -35,30 +35,29 @@ super-admin key cannot be scoped to a tenant. A key belongs to the user
 who created it and stops working the moment that user is disabled.
 
 A key's expiry cannot be changed: **Regenerate** is the way to extend
-one. It asks "The old key will be immediately invalidated", takes a new
+one. It asks "The old key is deleted immediately", takes a new
 **Expires In** (30 days by default), and replaces the key with a new
 one — same name, role, tenant and default tenant, a new secret shown
 once and a new client id; the old record is deleted, not kept.
-**Revoke** disables a key and keeps the record, shown as **Revoked** on
-your own list and **Disabled** on the tenant page; **Delete** removes
-it. On the account page the **Edit** dialog currently fails on save,
-because it submits the tenant, which a key cannot change; change a key's
-name or role from the tenant page instead.
+**Revoke** disables a key and keeps the record, shown as **Disabled**
+on both lists; **Delete** removes it. On the account page **Edit**
+changes the **Key Name**, the **Role** (again limited by your
+membership) and, for a super-admin key, the **Default Tenant**; the
+tenant is shown but cannot change — create a new key for another
+tenant.
 
 The tenant page's **API & Integration** tab (`?tenants_tab=api`, shown
 with the `multi_user` feature) lists every key bound to the tenant with
 its **Name** (with the creation date and the creator's email),
 **Client ID** with a copy button, **Tenant** (with the `multi_tenant`
-feature), **Expires**, **Role** (**Super Admin**, **Admin**, **Test
-Admin**, **Log Viewer**), **Default Tenant** and **Status** (**Valid**,
-**Expired**, **Disabled**), newest first, ten per page. A super admin
-with the `super_admin_bypass` gate also sees the tenant-less super-admin
-keys of the tenant's members here. The actions are **Change Role**
-(the role only; a super-admin key's role cannot change), **Regenerate**,
-**Revoke** and **Delete**; only super admins with that gate can change
-or delete super-admin keys, and for a super admin without it the Edit
-button does nothing and Delete answers "Only super admins can delete
-super admin API keys". An installation can also mint a key from a
+feature), **Expires**, **Role** (**Super Admin**, **Administrator**,
+**Test Admin**, **Log Viewer**), **Default Tenant** and **Status**
+(**Valid**, **Expired**, **Disabled**), newest first, ten per page. A
+super admin with the `super_admin_bypass` gate also sees the tenant-less
+super-admin keys of the tenant's members here, with the same actions;
+without the gate those keys are not listed at all. The actions are
+**Change Role** (the role only; a super-admin key's role cannot change),
+**Regenerate**, **Revoke** and **Delete**. An installation can also mint a key from a
 shell: `mix run scripts/create_mcp_api_key.exs <email> [name]` creates a
 tenant-less **Log Viewer** key valid for a year, prints it once and
 writes it to `mcp_api_key.txt` in the current directory.

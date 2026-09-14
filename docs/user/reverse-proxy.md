@@ -34,8 +34,9 @@ sites** against the tenant's `max_reverse_sites` (default 10), and
 `reverse_proxy_enabled`, the third gate. The cap is checked only when a
 site is created, so lowering it under the current count keeps every
 existing site serving and the line reads, say, **Using 12 of 5 sites**.
-The switch and the count are read when the tab opens; a change made on
-the Configuration tab or over the API shows after a reload. Below it,
+The switch and the cap follow the tenant record the page holds, so a
+save on the Configuration tab shows here at once; a change made over
+the API or by another user shows after a reload. Below it,
 **Reverse Sites** lists the sites with **Name**, **Hostnames**,
 **Upstream** (`scheme://host:port`), **Certificate** (**None**, the
 certificate's name, or **Unknown certificate**) and **Enabled**, oldest
@@ -150,22 +151,25 @@ a copy button, oldest first, ten per page.
 - **Upload Certificate** takes a **Name**, the **Certificate (PEM)**,
   an optional **Intermediate Chain (PEM, optional)** and the **Private
   Key (PEM)**. The key must match the leaf ("the provided key does not
-  match the certificate's public key") and the leaf must not have
-  expired ("certificate has already expired"); a certificate whose
-  validity has not started is accepted and fails every handshake until
-  it does. The chain only has to parse: it is sent to clients exactly as
-  pasted, so put the intermediates in order, leaf's issuer first. The
-  key is encrypted at rest and never shown again.
+  match the certificate's public key"), the leaf must not have expired
+  ("certificate has already expired") and its validity must have
+  started ("the certificate is not valid until <date> — upload it once
+  it becomes valid"), since a stored certificate can be attached to a
+  site at once. The chain only has to parse: it is sent to clients
+  exactly as pasted, so put the intermediates in order, leaf's issuer
+  first. The key is encrypted at rest and never shown again.
 - **Generate from tenant CA** mints a P-256 certificate signed by the
   tenant's active CA for the **Subjects (DNS names)** you list, one per
-  line, the first also becoming the common name; valid for **Validity
-  (days)** — 365 by default, silently capped at 398 (the longest
+  line, the first also becoming the common name (an empty list is
+  refused with "at least one certificate subject is required"); valid
+  for **Validity (days)** — 365 by default, capped at 398 (the longest
   lifetime Apple's platforms accept for a server certificate) and at
-  the CA's remaining lifetime. Without an active CA the button's
-  tooltip says so and the dialog refuses with "tenant has no active
-  certificate authority". Only clients that already trust the tenant CA
-  accept the result, which makes it a fit for internal consumers and
-  test rigs, not for the public internet.
+  the CA's remaining lifetime, and the confirmation names the expiry
+  date that resulted. Without an active CA the button's tooltip says so
+  and the dialog refuses with "tenant has no active certificate
+  authority". Only clients that already trust the tenant CA accept the
+  result, which makes it a fit for internal consumers and test rigs,
+  not for the public internet.
 
 Certificate material is immutable and a certificate in use by a site
 cannot be deleted ("certificate is still referenced by a reverse site"):
@@ -175,7 +179,8 @@ expiry does not stop serving; the badge and an expiry notification,
 which links to this tab, are the warning. MCP:
 `list_server_certificates`, `get_server_certificate`,
 `upload_server_certificate`, `generate_server_certificate` (returns the
-certificate's metadata, never key material), `delete_server_certificate`;
+certificate's metadata, never key material), `delete_server_certificate`,
+every one refused with `feature_not_licensed` while the feature is off;
 JSON:API under `/tenants/:tenant_id/server-certificates`, with
 `POST …/generate`.
 
