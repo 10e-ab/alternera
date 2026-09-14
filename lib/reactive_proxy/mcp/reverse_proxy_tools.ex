@@ -258,7 +258,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
     end
 
     action :delete_reverse_site, :map do
-      description "Delete a reverse-proxy site (recordings keep a nilified site reference)."
+      description "Delete a reverse-proxy site. Recorded exchanges keep the deleted site's id, which no longer resolves."
 
       argument :reverse_site_id, :string do
         description "UUID of the reverse site to delete"
