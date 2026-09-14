@@ -70,7 +70,7 @@
       >
         {case api_key.role do
           :super_admin -> "Super Admin"
-          :tenant_admin -> "Admin"
+          :tenant_admin -> "Administrator"
           :test_admin -> "Test Admin"
           _ -> "Log Viewer"
         end}
@@ -80,7 +80,7 @@
     <:col :let={api_key} label="Status" class="w-24">
       <%= cond do %>
         <% api_key.disabled -> %>
-          <.reactive_badge color="yellow" variant="small">Revoked</.reactive_badge>
+          <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
         <% DateTime.compare(api_key.expires_at, DateTime.utc_now()) != :gt -> %>
           <.reactive_badge color="red" variant="small">Expired</.reactive_badge>
         <% true -> %>
