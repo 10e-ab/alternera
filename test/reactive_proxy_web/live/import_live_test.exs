@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.ExportImport.Exporter
+
   setup do
     tenant = create_tenant()
 
@@ -58,6 +60,49 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
 
       assert has_element?(view, "#import-upload-form")
       assert has_element?(view, "button", "Validate & Preview")
+    end
+  end
+
+  describe "import mode" do
+    test "the preview explains the selected mode", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/import")
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Mode Help Test",
+          "type" => "mock",
+          "response" => %{"status_code" => 200}
+        })
+
+      upload =
+        file_input(view, "#import-upload-form", :import_file, [
+          %{name: "test.yaml", content: yaml, type: "application/x-yaml"}
+        ])
+
+      render_upload(upload, "test.yaml")
+
+      view
+      |> element("#import-upload-form")
+      |> render_submit()
+
+      # Starts on create-only: matching records are skipped
+      assert has_element?(view, "#import-mode-help", "left untouched")
+
+      view
+      |> element("#filter-mode")
+      |> render_change(%{"mode" => "overwrite_all"})
+
+      assert has_element?(view, "#import-mode-help", "replaces matching ones")
+      assert has_element?(view, "#import-mode-help", "reset to its default or cleared")
+
+      view
+      |> element("#filter-mode")
+      |> render_change(%{"mode" => "update_existing"})
+
+      assert has_element?(view, "#import-mode-help", "only the fields the file states")
     end
   end
 end

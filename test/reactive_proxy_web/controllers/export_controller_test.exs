@@ -1,0 +1,79 @@
+defmodule ReactiveProxyWeb.ExportControllerTest do
+  @moduledoc """
+  What each API export archive carries.
+  """
+  use ReactiveProxyWeb.ConnCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.ExportImport.Archive
+  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Testing.Test, as: TestResource
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+    user = create_user(%{})
+    create_membership(user, tenant, "tenant_admin")
+    key = create_api_key(user, tenant)
+
+    conn =
+      conn
+      |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+      |> put_req_header("accept", "application/json")
+
+    {:ok, _test} =
+      TestResource
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: tenant.id, name: "Exported Test", type: :mock, status_code: 200},
+        tenant: tenant.id,
+        authorize?: false
+      )
+      |> Ash.create(tenant: tenant.id)
+
+    {:ok, _rule} =
+      RoutingRule
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: tenant.id, name: "Exported Rule", host_pattern: "example\\.com"},
+        tenant: tenant.id,
+        authorize?: false
+      )
+      |> Ash.create(tenant: tenant.id)
+
+    %{conn: conn, tenant: tenant}
+  end
+
+  defp extract(conn) do
+    assert response_content_type(conn, :zip)
+    {:ok, contents} = Archive.extract_archive(response(conn, 200))
+    contents
+  end
+
+  test "the full export carries tests, rules and settings", %{conn: conn, tenant: tenant} do
+    contents = conn |> get("/api/tenants/#{tenant.id}/export") |> extract()
+
+    assert length(contents.tests) == 1
+    assert length(contents.rules) == 1
+    assert contents.settings["resource_type"] == "tenant_settings"
+    assert contents.meta["resource_counts"] == %{"tests" => 1, "rules" => 1, "settings" => 1}
+  end
+
+  test "the tests export carries no settings", %{conn: conn, tenant: tenant} do
+    contents = conn |> get("/api/tenants/#{tenant.id}/tests/export") |> extract()
+
+    assert length(contents.tests) == 1
+    assert contents.rules == []
+    assert contents.settings == nil
+    assert contents.meta["resource_counts"] == %{"tests" => 1, "rules" => 0, "settings" => 0}
+  end
+
+  test "the rules export carries no settings", %{conn: conn, tenant: tenant} do
+    contents = conn |> get("/api/tenants/#{tenant.id}/rules/export") |> extract()
+
+    assert contents.tests == []
+    assert length(contents.rules) == 1
+    assert contents.settings == nil
+    assert contents.meta["resource_counts"] == %{"tests" => 0, "rules" => 1, "settings" => 0}
+  end
+end

@@ -22,7 +22,26 @@ defmodule ReactiveProxyWeb.ImportController do
     end
   end
 
-  @doc "Apply an import with the specified mode."
+  @doc """
+  Apply an import with the specified mode.
+
+  `import_mode` decides what happens to a test or rule the file matches (by
+  exported id, then by name); a record the tenant does not have yet is
+  created in every mode:
+
+  - `create_only` — matching records are skipped.
+  - `update_existing` — the file is merged into matching records: only the
+    fields the file states are written, everything else keeps its current
+    value.
+  - `overwrite_all` — matching records are replaced by the file's version: a
+    field the file does not state is reset to its default or cleared, bodies
+    and probe settings included.
+
+  `include_tests`, `include_rules` and `include_settings` (`true`/`false`,
+  each defaulting to `true`) pick which parts of the file are applied. The
+  default applies whatever the file contains — a tests-only archive carries
+  no `settings.yaml`, so it changes no tenant setting either way.
+  """
   def apply_import(conn, %{"tenant_id" => tenant_id, "import_mode" => mode_str} = params) do
     mode =
       case mode_str do
@@ -32,19 +51,45 @@ defmodule ReactiveProxyWeb.ImportController do
         _ -> :create_only
       end
 
-    case read_upload(params) do
-      {:ok, data} ->
-        case Importer.apply_import(data, tenant_id, mode, actor: conn.assigns[:current_user]) do
-          {:ok, results} ->
-            json(conn, %{data: %{results: results, errors: []}})
+    with {:ok, data} <- read_upload(params),
+         {:ok, includes} <- include_opts(params) do
+      opts = [actor: conn.assigns[:current_user]] ++ includes
 
-          {:error, errors} ->
-            conn |> put_status(422) |> json(%{errors: errors})
-        end
+      case Importer.apply_import(data, tenant_id, mode, opts) do
+        {:ok, results} ->
+          json(conn, %{data: %{results: results, errors: []}})
 
+        {:error, errors} ->
+          conn |> put_status(422) |> json(%{errors: errors})
+      end
+    else
       {:error, reason} ->
         conn |> put_status(400) |> json(%{error: reason})
     end
+  end
+
+  @include_params [
+    {"include_tests", :include_tests},
+    {"include_rules", :include_rules},
+    {"include_settings", :include_settings}
+  ]
+
+  # Absent means yes: the endpoint applies what the file contains, which is
+  # where the import page's Include row starts too. Anything but a boolean
+  # (or its string form, for multipart) is a 400 rather than a guess.
+  defp include_opts(params) do
+    Enum.reduce_while(@include_params, {:ok, []}, fn {param, key}, {:ok, acc} ->
+      case Map.get(params, param, true) do
+        value when value in [true, "true"] ->
+          {:cont, {:ok, [{key, true} | acc]}}
+
+        value when value in [false, "false"] ->
+          {:cont, {:ok, [{key, false} | acc]}}
+
+        other ->
+          {:halt, {:error, "Invalid #{param}: expected true or false, got #{inspect(other)}"}}
+      end
+    end)
   end
 
   defp read_upload(%{"file" => %Plug.Upload{} = upload}) do

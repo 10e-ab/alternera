@@ -140,6 +140,191 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     end
   end
 
+  describe "apply_import/4 - overwrite_all mode" do
+    # The same file, two modes: a merge writes only what the file states, an
+    # overwrite makes the record the file.
+    setup %{tenant: tenant, user: user} do
+      {:ok, existing} =
+        create_test_resource(tenant, user, %{
+          name: "Replace Me",
+          description: "kept by a merge, dropped by an overwrite",
+          priority: 5,
+          labels: %{"team" => "backend"},
+          request_headers: %{"x-req" => "1"},
+          response_text_body: "old body",
+          response_content_type: "text/plain",
+          status_code: 200
+        })
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Replace Me",
+          "type" => "mock",
+          "response" => %{"status_code" => 404}
+        })
+
+      %{existing: existing, yaml: yaml}
+    end
+
+    test "overwrite resets every field the file does not state", %{
+      tenant: tenant,
+      existing: existing,
+      yaml: yaml
+    } do
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :overwrite_all)
+      assert results.tests.updated == 1
+
+      replaced = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert replaced.status_code == 404
+      assert replaced.description == nil
+      assert replaced.priority == 100
+      assert replaced.labels == %{}
+      assert replaced.request_headers == %{}
+      assert replaced.response_content_type == nil
+      assert Exporter.effective_response_body(replaced) == nil
+    end
+
+    test "merge keeps every field the file does not state", %{
+      tenant: tenant,
+      existing: existing,
+      yaml: yaml
+    } do
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
+      assert results.tests.updated == 1
+
+      merged = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert merged.status_code == 404
+      assert merged.description == "kept by a merge, dropped by an overwrite"
+      assert merged.priority == 5
+      assert merged.labels == %{"team" => "backend"}
+      assert merged.request_headers == %{"x-req" => "1"}
+      assert merged.response_content_type == "text/plain"
+      assert Exporter.effective_response_body(merged) == "old body"
+    end
+
+    test "overwrite clears a file-backed body the file does not carry", %{
+      tenant: tenant,
+      existing: existing,
+      yaml: yaml
+    } do
+      # Over the inline threshold: the resource spills it to disk on update
+      large = String.duplicate("spill-", 20_000)
+
+      spilled =
+        existing
+        |> Ash.Changeset.for_update(:update, %{response_text_body: large},
+          tenant: tenant.id,
+          authorize?: false
+        )
+        |> Ash.update!(tenant: tenant.id)
+
+      assert spilled.response_storage_type == :file
+      assert File.exists?(spilled.response_body_file_path)
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(yaml, tenant.id, :overwrite_all)
+
+      replaced = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert replaced.response_body_file_path == nil
+      assert replaced.response_storage_type == nil
+      assert Exporter.effective_response_body(replaced) == nil
+      refute File.exists?(spilled.response_body_file_path)
+    end
+
+    test "overwrite with a new body stamps the storage type", %{
+      tenant: tenant,
+      existing: existing
+    } do
+      with_text =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Replace Me",
+          "type" => "mock",
+          "response" => %{"status_code" => 200, "body" => "new body"}
+        })
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(with_text, tenant.id, :overwrite_all)
+
+      replaced = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert replaced.response_text_body == "new body"
+      assert replaced.response_storage_type == :inline_text
+
+      # Text to binary: the hook would have seen the text attribute clearing
+      # first and stamped :inline_text; the replace stamps the real type.
+      binary = <<0, 255, 7, 9>>
+
+      with_binary =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Replace Me",
+          "type" => "mock",
+          "request" => %{"body" => Base.encode64(<<1, 2, 0>>), "body_encoding" => "base64"},
+          "response" => %{
+            "status_code" => 200,
+            "body" => Base.encode64(binary),
+            "body_encoding" => "base64"
+          }
+        })
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(with_binary, tenant.id, :overwrite_all)
+
+      replaced = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert replaced.response_binary_body == binary
+      assert replaced.response_text_body == nil
+      assert replaced.response_storage_type == :inline_binary
+      assert replaced.request_binary_body == <<1, 2, 0>>
+      assert replaced.request_storage_type == :inline_binary
+    end
+
+    test "overwrite replaces a rule, merge patches it", %{tenant: tenant, user: user} do
+      {:ok, rule} =
+        create_rule_resource(tenant, user, %{
+          name: "Replace Rule",
+          description: "old",
+          continue: true,
+          conditions: [%{"type" => "path", "value" => "/old"}],
+          labels: %{"env" => "staging"}
+        })
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "routing_rule",
+          "id" => rule.id,
+          "name" => "Replace Rule",
+          "host_pattern" => "new\\.example\\.com"
+        })
+
+      assert {:ok, %{rules: %{updated: 1}}} =
+               Importer.apply_import(yaml, tenant.id, :update_existing)
+
+      merged = Ash.get!(RoutingRule, rule.id, authorize?: false, tenant: tenant.id)
+      assert merged.host_pattern == "new\\.example\\.com"
+      assert merged.description == "old"
+      assert merged.continue == true
+      assert merged.conditions == [%{"type" => "path", "value" => "/old"}]
+      assert merged.labels == %{"env" => "staging"}
+
+      assert {:ok, %{rules: %{updated: 1}}} =
+               Importer.apply_import(yaml, tenant.id, :overwrite_all)
+
+      replaced = Ash.get!(RoutingRule, rule.id, authorize?: false, tenant: tenant.id)
+      assert replaced.description == nil
+      assert replaced.continue == false
+      assert replaced.conditions == []
+      assert replaced.labels == %{}
+    end
+  end
+
   describe "id-based matching" do
     test "updates the id-matched record when names collide", %{tenant: tenant, user: user} do
       {:ok, test_a} = create_test_resource(tenant, user, %{name: "Same Name", status_code: 200})

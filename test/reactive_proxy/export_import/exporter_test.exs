@@ -67,6 +67,54 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert result["labels"] == %{"area" => "auth", "team" => "backend"}
     end
 
+    test "single-file export inlines a binary body as base64", %{tenant: tenant, user: user} do
+      binary_body = :binary.copy(<<0, 255, 42, 159>>, 100)
+
+      {:ok, test} =
+        create_test_resource(tenant, user, %{
+          response_binary_body: binary_body,
+          response_content_type: "application/octet-stream"
+        })
+
+      result = Exporter.export_test(test)
+      assert result["response"]["body_encoding"] == "base64"
+      assert result["response"]["body"] == Base.encode64(binary_body)
+
+      # and the file is still plain, parseable YAML carrying it
+      assert {:ok, parsed} = result |> Exporter.to_yaml() |> YamlElixir.read_from_string()
+      assert Base.decode64!(parsed["response"]["body"]) == binary_body
+    end
+
+    test "single-file export keeps a large text body inline", %{tenant: tenant, user: user} do
+      large_body = String.duplicate("payload-", 10_000)
+
+      {:ok, test} =
+        create_test_resource(tenant, user, %{
+          response_text_body: large_body,
+          response_content_type: "text/plain"
+        })
+
+      result = Exporter.export_test(test)
+      assert result["response"]["body"] == large_body
+      refute Map.has_key?(result["response"], "body_encoding")
+    end
+
+    test "the archive form references large and binary bodies instead", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, test} =
+        create_test_resource(tenant, user, %{
+          request_binary_body: <<0, 1, 2>>,
+          response_text_body: String.duplicate("payload-", 10_000)
+        })
+
+      result = Exporter.export_test(test, bodies: :ref)
+      assert %{"body_ref" => "sha256:" <> _} = result["response"]["body"]
+      assert %{"body_ref" => "sha256:" <> _} = result["request"]["body"]
+      assert result["request"]["body_encoding"] == "binary"
+    end
+
     test "exported YAML is parseable", %{tenant: tenant, user: user} do
       {:ok, test} = create_test_resource(tenant, user)
       yaml = test |> Exporter.export_test() |> Exporter.to_yaml()
@@ -103,6 +151,11 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       result = Exporter.export_rule(rule)
       assert result["conditions"] == conditions
       assert result["request_transformations"] == transforms
+    end
+
+    test "exports rule labels", %{tenant: tenant, user: user} do
+      {:ok, rule} = create_rule_resource(tenant, user, %{labels: %{"env" => "staging"}})
+      assert Exporter.export_rule(rule)["labels"] == %{"env" => "staging"}
     end
 
     test "exported rule YAML is parseable", %{tenant: tenant, user: user} do

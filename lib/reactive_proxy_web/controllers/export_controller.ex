@@ -23,13 +23,13 @@ defmodule ReactiveProxyWeb.ExportController do
     end
   end
 
-  @doc "Export all tests as ZIP."
+  @doc "Export all tests as ZIP (no settings.yaml: importing it leaves tenant settings alone)."
   def export_tests(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: actor) do
-      case Archive.create_archive(tests, [], tenant) do
+      case Archive.create_archive(tests, [], tenant, include_settings: false) do
         {:ok, zip} -> send_zip(conn, zip, "tests-export.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end
@@ -54,13 +54,13 @@ defmodule ReactiveProxyWeb.ExportController do
     end
   end
 
-  @doc "Export all rules as ZIP."
+  @doc "Export all rules as ZIP (no settings.yaml: importing it leaves tenant settings alone)."
   def export_rules(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, rules} <- Ash.read(RoutingRule, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: actor) do
-      case Archive.create_archive([], rules, tenant) do
+      case Archive.create_archive([], rules, tenant, include_settings: false) do
         {:ok, zip} -> send_zip(conn, zip, "rules-export.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end

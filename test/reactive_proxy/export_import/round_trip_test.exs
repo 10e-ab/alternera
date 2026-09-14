@@ -51,6 +51,212 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     end
   end
 
+  describe "single-file body round-trip" do
+    test "a binary body survives a single-file export → import", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      binary_body = :binary.copy(<<0, 255, 42, 159>>, 100)
+      refute String.valid?(binary_body)
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Single Binary",
+          request_binary_body: <<7, 0, 250>>,
+          response_binary_body: binary_body,
+          response_content_type: "application/octet-stream"
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      # Re-import onto the source: the decoded body diffs clean
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert preview.valid
+      assert preview.summary.tests.skip == 1
+
+      assert {:ok, %{tests: %{created: 1}}} = Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Single Binary"))
+
+      assert imported.response_binary_body == binary_body
+      assert imported.response_storage_type == :inline_binary
+      assert imported.request_binary_body == <<7, 0, 250>>
+      assert imported.request_storage_type == :inline_binary
+    end
+
+    test "a large text body survives a single-file export → import", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      large_body = String.duplicate("payload-", 10_000)
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Single Large",
+          response_text_body: large_body
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      assert {:ok, %{tests: %{created: 1}}} = Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Single Large"))
+
+      assert Exporter.effective_response_body(imported) == large_body
+    end
+
+    test "a body the file cannot deliver is a preview error, not a silent drop", %{
+      source: source
+    } do
+      # An old single-file export carrying a sidecar reference it has no sidecar for
+      referenced =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Orphan Ref",
+          "type" => "mock",
+          "response" => %{"status_code" => 200, "body" => %{"body_ref" => "sha256:abc"}}
+        })
+
+      assert {:ok, preview} = Importer.validate(referenced, source.id)
+      refute preview.valid
+      assert [error] = preview.errors
+      assert error =~ "Orphan Ref"
+      assert error =~ "response body"
+
+      corrupt =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Corrupt Base64",
+          "type" => "mock",
+          "response" => %{
+            "status_code" => 200,
+            "body" => "not base64!!",
+            "body_encoding" => "base64"
+          }
+        })
+
+      assert {:ok, preview} = Importer.validate(corrupt, source.id)
+      refute preview.valid
+      assert [error] = preview.errors
+      assert error =~ "Corrupt Base64"
+    end
+  end
+
+  describe "test configuration and probe round-trip" do
+    test "export → import carries the matching and diff configuration", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      similarity = %{"threshold" => 0.8, "weights" => %{"body" => 2}}
+      url_pattern = %{"ignore_query_params" => ["ts"], "wildcards" => ["/users/*"]}
+      ignored = %{"paths" => ["$.timestamp"], "headers" => ["date"]}
+
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Configured Mock",
+          similarity_config: similarity,
+          url_pattern_config: url_pattern,
+          ignored_diff_patterns: ignored
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      # Re-import onto the source is a no-op: the preview must see no drift
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert preview.summary.tests.skip == 1
+
+      assert {:ok, %{tests: %{created: 1}}} = Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Configured Mock"))
+
+      assert imported.similarity_config == similarity
+      assert imported.url_pattern_config == url_pattern
+      assert imported.ignored_diff_patterns == ignored
+    end
+
+    test "export → import brings a probe back runnable", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Health Probe",
+          type: :probe,
+          target_url: "https://api.example.com/health",
+          target_method: "HEAD",
+          timeout_ms: 5_000,
+          cron_schedule: "*/5 * * * *",
+          schedule_enabled: true,
+          use_host_auth: false,
+          assertions: %{"status_code" => 204}
+        })
+
+      yaml = original |> Exporter.export_test() |> Exporter.to_yaml()
+
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert preview.summary.tests.skip == 1
+
+      assert {:ok, %{tests: %{created: 1, failed: 0}}} =
+               Importer.apply_import(yaml, target.id, :create_only)
+
+      imported =
+        TestResource
+        |> Ash.read!(authorize?: false, tenant: target.id)
+        |> Enum.find(&(&1.name == "Health Probe"))
+
+      assert imported.type == :probe
+      assert imported.target_url == "https://api.example.com/health"
+      assert imported.target_method == "HEAD"
+      assert imported.timeout_ms == 5_000
+      assert imported.cron_schedule == "*/5 * * * *"
+      assert imported.schedule_enabled == true
+      assert imported.use_host_auth == false
+      assert imported.assertions == %{"status_code" => 204}
+    end
+
+    test "a probe target change shows in the preview and lands on merge", %{
+      source: source,
+      user: user
+    } do
+      {:ok, probe} =
+        create_test_resource(source, user, %{
+          name: "Moving Probe",
+          type: :probe,
+          target_url: "https://old.example.com/ping"
+        })
+
+      exported = Exporter.export_test(probe)
+      moved = put_in(exported, ["probe", "target_url"], "https://new.example.com/ping")
+      yaml = Exporter.to_yaml(moved)
+
+      assert {:ok, preview} = Importer.validate(yaml, source.id)
+
+      assert [%{diff: %{"target_url" => %{to: "https://new.example.com/ping"}}}] =
+               preview.changes
+
+      assert {:ok, %{tests: %{updated: 1}}} =
+               Importer.apply_import(yaml, source.id, :update_existing)
+
+      assert Ash.get!(TestResource, probe.id, authorize?: false, tenant: source.id).target_url ==
+               "https://new.example.com/ping"
+    end
+  end
+
   describe "single rule round-trip" do
     test "export → import preserves rule fields", %{source: source, target: target, user: user} do
       conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
@@ -63,7 +269,8 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
           conditions: conditions,
           request_transformations: [
             %{"type" => "header_add", "name" => "X-Via", "value" => "proxy"}
-          ]
+          ],
+          labels: %{"env" => "staging", "team" => "edge"}
         })
 
       # Export
@@ -81,6 +288,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert imported.host_pattern == "api\\.example\\.com"
       assert imported.priority == 25
       assert imported.conditions == conditions
+      assert imported.labels == %{"env" => "staging", "team" => "edge"}
     end
   end
 
