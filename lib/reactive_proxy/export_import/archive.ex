@@ -10,10 +10,16 @@ defmodule ReactiveProxy.ExportImport.Archive do
   @doc """
   Creates a ZIP archive containing all exported resources.
 
+  `include_settings: false` leaves `settings.yaml` out — the tests-only and
+  rules-only exports use it, so importing one of those archives cannot touch
+  the destination's tenant settings. `meta.yaml`'s `resource_counts` say what
+  the archive actually carries, `settings` included (1 or 0).
+
   Returns `{:ok, zip_binary}` or `{:error, reason}`.
   """
   def create_archive(tests, rules, tenant, opts \\ []) do
     tenant_name = opts[:tenant_name] || tenant.name
+    include_settings = Keyword.get(opts, :include_settings, true)
 
     meta = %{
       "format_version" => Format.current_version(),
@@ -22,15 +28,20 @@ defmodule ReactiveProxy.ExportImport.Archive do
       "resource_counts" => %{
         "tests" => length(tests),
         "rules" => length(rules),
-        "settings" => 1
+        "settings" => if(include_settings, do: 1, else: 0)
       }
     }
 
     files = [{"meta.yaml", Exporter.to_yaml(meta)}]
 
     # Settings
-    settings_yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
-    files = [{"settings.yaml", settings_yaml} | files]
+    files =
+      if include_settings do
+        settings_yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
+        [{"settings.yaml", settings_yaml} | files]
+      else
+        files
+      end
 
     # Rules
     files =

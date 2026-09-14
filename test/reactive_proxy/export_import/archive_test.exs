@@ -58,6 +58,21 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert is_map(contents.settings["protocol"])
     end
 
+    test "leaves settings.yaml out on request and counts it as absent", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, test} = create_test_resource(tenant, user)
+
+      {:ok, zip_binary} = Archive.create_archive([test], [], tenant, include_settings: false)
+      {:ok, contents} = Archive.extract_archive(zip_binary)
+
+      assert contents.settings == nil
+      assert contents.meta["resource_counts"]["settings"] == 0
+      assert contents.meta["resource_counts"]["tests"] == 1
+      assert length(contents.tests) == 1
+    end
+
     test "handles empty tests and rules", %{tenant: tenant} do
       assert {:ok, zip_binary} = Archive.create_archive([], [], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)

@@ -262,6 +262,22 @@ defmodule ReactiveProxy.Mcp.VersionTools do
         default "create_only"
       end
 
+      # Absent means yes: apply whatever the file contains.
+      argument :include_tests, :boolean do
+        default true
+        description "Apply the tests the file contains (default true)"
+      end
+
+      argument :include_rules, :boolean do
+        default true
+        description "Apply the routing rules the file contains (default true)"
+      end
+
+      argument :include_settings, :boolean do
+        default true
+        description "Apply the tenant settings the file contains (default true)"
+      end
+
       run fn input, context ->
         tenant_id = context.tenant
 
@@ -277,7 +293,12 @@ defmodule ReactiveProxy.Mcp.VersionTools do
 
         case Base.decode64(input.arguments.data) do
           {:ok, data} ->
-            Importer.apply_import(data, tenant_id, mode, actor: actor)
+            Importer.apply_import(data, tenant_id, mode,
+              actor: actor,
+              include_tests: input.arguments.include_tests,
+              include_rules: input.arguments.include_rules,
+              include_settings: input.arguments.include_settings
+            )
 
           :error ->
             {:error, "Invalid base64-encoded data"}
