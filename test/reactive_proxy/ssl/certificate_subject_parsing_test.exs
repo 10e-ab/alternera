@@ -67,6 +67,18 @@ defmodule ReactiveProxy.SSL.CertificateSubjectParsingTest do
     assert is_binary(metadata.fingerprint)
   end
 
+  test "a trailing space in a value survives", %{dir: dir} do
+    # RFC 2253 writes this as `O=Acme\ ` — a backslash and a real space —
+    # precisely so the space survives a trim. Trimming the value before
+    # unescaping ate the space and left the backslash: "Acme\\", not "Acme ".
+    pem = self_signed(dir, "/O=Acme /CN=sp.example.com")
+
+    metadata = CertificateHelper.extract_certificate_metadata(pem)
+
+    assert metadata.subject_info["O"] == "Acme "
+    assert metadata.subject_info["CN"] == "sp.example.com"
+  end
+
   test "an equals sign inside a value is kept whole", %{dir: dir} do
     pem = self_signed(dir, "/O=Team a=b/CN=odd.example.com")
 

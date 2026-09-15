@@ -367,10 +367,18 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   # the wrong organisation was stored against the certificate. RFC 2253 is one
   # format everywhere and escapes its own separators, so this parses what the
   # certificate actually says.
+  # Whitespace is stripped narrowly and never from a value. RFC 2253 escapes a
+  # leading or trailing space as `\ ` precisely so it survives a trim, so
+  # trimming the line (or the value) would eat the space and leave the
+  # backslash dangling: `O=Acme\ ` came back as `Acme\` rather than `Acme `.
+  # Only the line ending goes, plus whatever sits between the label and the
+  # first RDN — LibreSSL prints `subject= CN=…` with a space there, OpenSSL
+  # does not.
   defp parse_openssl_dn(output) do
     output
-    |> String.trim()
-    |> String.replace(~r/^(subject|issuer)=/, "")
+    |> String.trim_trailing("\n")
+    |> String.trim_trailing("\r")
+    |> String.replace(~r/\A\s*(subject|issuer)=[ \t]*/, "")
     |> split_rdns()
     |> Enum.map(&split_attribute/1)
     |> Enum.reject(&is_nil/1)
@@ -383,7 +391,6 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
     dn
     |> do_split_rdns("", [])
     |> Enum.reverse()
-    |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
   end
 
@@ -398,9 +405,11 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   defp do_split_rdns(<<char, rest::binary>>, current, parts),
     do: do_split_rdns(rest, current <> <<char>>, parts)
 
+  # The attribute type is unescaped by construction, so it may be trimmed; the
+  # value may not be (see `parse_openssl_dn/1`).
   defp split_attribute(rdn) do
     case String.split(rdn, "=", parts: 2) do
-      [key, value] -> {String.trim(key), value |> String.trim() |> unescape_rfc2253()}
+      [key, value] -> {String.trim(key), unescape_rfc2253(value)}
       _ -> nil
     end
   end
