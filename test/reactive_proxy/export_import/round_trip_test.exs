@@ -244,7 +244,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       moved = put_in(exported, ["probe", "target_url"], "https://new.example.com/ping")
       yaml = Exporter.to_yaml(moved)
 
-      assert {:ok, preview} = Importer.validate(yaml, source.id)
+      assert {:ok, preview} = Importer.validate(yaml, source.id, mode: :update_existing)
 
       assert [%{diff: %{"target_url" => %{to: "https://new.example.com/ping"}}}] =
                preview.changes
@@ -444,7 +444,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       )
       |> Ash.update!(tenant: source.id)
 
-      assert {:ok, preview} = Importer.validate(zip, source.id)
+      assert {:ok, preview} = Importer.validate(zip, source.id, mode: :update_existing)
       assert preview.summary.tests.update == 1
 
       assert [%{diff: %{"body" => %{from: from, to: to}}}] = preview.changes

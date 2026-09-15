@@ -226,11 +226,19 @@ defmodule ReactiveProxy.Mcp.VersionTools do
     end
 
     action :import_validate, :map do
-      description "Validate an import and return a preview of changes."
+      description "Validate an import and return a preview of the changes that mode would make. The same file previews differently per mode (create_only skips a record the tenant already has, overwrite_all resets what the file leaves unstated), so pass the mode you intend to apply."
 
       argument :data, :string do
         allow_nil? false
         description "Base64-encoded YAML or ZIP content to import"
+      end
+
+      argument :mode, :string do
+        allow_nil? false
+
+        description "What to do with a test or rule the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies and probe settings included)"
+
+        default "create_only"
       end
 
       run fn input, context ->
@@ -238,7 +246,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
 
         case Base.decode64(input.arguments.data) do
           {:ok, data} ->
-            Importer.validate(data, tenant_id)
+            Importer.validate(data, tenant_id, mode: import_mode(input.arguments.mode))
 
           :error ->
             {:error, "Invalid base64-encoded data"}
@@ -281,14 +289,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       run fn input, context ->
         tenant_id = context.tenant
 
-        mode =
-          case input.arguments.mode do
-            "create_only" -> :create_only
-            "update_existing" -> :update_existing
-            "overwrite_all" -> :overwrite_all
-            _ -> :create_only
-          end
-
+        mode = import_mode(input.arguments.mode)
         actor = Map.get(context, :actor)
 
         case Base.decode64(input.arguments.data) do
@@ -406,6 +407,13 @@ defmodule ReactiveProxy.Mcp.VersionTools do
         {:error, "Version not found"}
     end
   end
+
+  # Unknown text falls back to the safest mode rather than refusing: the
+  # argument carries a default, so this only sees a caller that invented a
+  # name, and create_only never overwrites anything.
+  defp import_mode("update_existing"), do: :update_existing
+  defp import_mode("overwrite_all"), do: :overwrite_all
+  defp import_mode(_mode), do: :create_only
 
   defp validate_same_source(version_a, version_b) do
     if version_a.version_source_id == version_b.version_source_id do

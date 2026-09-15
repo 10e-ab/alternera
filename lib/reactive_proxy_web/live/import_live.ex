@@ -490,9 +490,26 @@ defmodule ReactiveProxyWeb.ImportLive do
     end
   end
 
+  # The preview answers for one mode. Changing the selector below it changes
+  # what Apply will do — a record that is skipped under Create only is
+  # rewritten under Overwrite all — so the preview is recomputed rather than
+  # left describing the mode the page happened to start in.
   @impl true
   def handle_event("set_import_mode", %{"mode" => mode}, socket) do
-    {:noreply, assign(socket, :import_mode, mode)}
+    socket = assign(socket, :import_mode, mode)
+
+    case socket.assigns[:import_data] do
+      nil ->
+        {:noreply, socket}
+
+      data ->
+        validate_data(
+          socket,
+          data,
+          socket.assigns.import_tenant_id,
+          socket.assigns.current_user
+        )
+    end
   end
 
   @impl true
@@ -560,7 +577,9 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   defp validate_data(socket, data, tenant_id, actor) do
-    case Importer.validate(data, tenant_id, actor: actor) do
+    opts = [actor: actor, mode: String.to_existing_atom(socket.assigns.import_mode)]
+
+    case Importer.validate(data, tenant_id, opts) do
       {:ok, preview} ->
         # Store the data for apply step
         {:noreply,

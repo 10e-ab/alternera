@@ -96,7 +96,12 @@ most 10,000 entries and 100 MB uncompressed.
 **Changed** and **Unchanged** for tests and rules together, and
 **Settings**, 1 when the file carries a settings block — with a
 **Changes** list showing the field-level diff of every update; an update
-whose diff is empty counts as unchanged. Settings are never diffed:
+whose diff is empty counts as unchanged. The preview answers for the
+**Import Mode** below it and is recomputed when you change it, because
+the same file does different things per mode: under Create only every
+matching record is unchanged, while under Overwrite all the fields the
+file leaves unstated show as changes to their default or to empty.
+Settings are never diffed:
 a settings block is applied whole. When nothing would change the
 preview says "Everything is up to date. No changes needed." A file that
 cannot be imported — a test or rule without a `name`, a single-file
@@ -121,13 +126,13 @@ decides what a match means:
 | **Update existing**               | Updated from the file | Created            |
 | **Overwrite all**                 | Updated from the file | Created            |
 
-**Overwrite all** and **Update existing** take the same path: nothing is
-deleted or reset. An update writes the fields the file carries; a field
-the file leaves empty is left as it is, so a value cannot be cleared by
-import, and the preview does not list it as a change either. The
-similarity and URL-pattern configuration and a probe's target, method,
-timeout and schedule are exported but not read back, so a probe imports
-without a target. Settings have no mode: a section present in the file is
+The two update modes differ in what they do with a field the file does
+not mention. **Update existing** merges: only the fields the file states
+are written, everything else keeps its current value, so a value cannot
+be cleared this way. **Overwrite all** replaces: the record becomes the
+file, so an unstated field goes back to its default or is cleared,
+bodies and probe settings included, and the file behind a cleared body
+is reclaimed. Settings have no mode: a section present in the file is
 applied through the same actions the tenant page uses, a missing section
 makes no statement about those fields, so an export written before a
 settings group existed still imports unchanged. A settings group the
@@ -151,8 +156,11 @@ Over the API the same two steps are `POST
 `file` field or its bytes in a JSON `data` field, and, for apply, an
 `import_mode` of `create_only` (the default when omitted),
 `update_existing` or `overwrite_all` — any other value answers `400`
-"Unknown import_mode". The validate response carries the same summary
-and changes as the preview plus `valid` and `errors`, with status 200
+"Unknown import_mode". Validate takes the same `import_mode`, and for
+the same reason as the page: pass the mode you intend to apply, or the
+preview describes `create_only`. The validate response carries the same
+summary and changes as the preview plus `valid`, `mode` and `errors`,
+with status 200
 when the file is valid and 422, preview included, when it is not; an
 unparseable file or an unsupported version answers 422 with `errors`
 alone, and so does apply for a file the preview would refuse. Apply

@@ -21,8 +21,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
   - `:valid` - boolean
   - `:errors` - list of validation errors
   - `:warnings` - list of warnings
+  - `:mode` - the mode the preview was computed for
   - `:summary` - counts of creates/updates/skips per resource type
   - `:changes` - list of change details with diffs for updates
+
+  Pass `:mode` (an `t:import_mode/0`, default `:create_only`) — the preview
+  answers for THAT mode. A preview computed for one mode does not describe
+  another: `:create_only` skips every record the tenant already has, and
+  `:overwrite_all` resets what the document leaves unstated, so the same file
+  produces three different sets of changes.
   """
   def validate(data, tenant_id, opts \\ []) do
     with {:ok, parsed} <- parse_input(data),
@@ -73,12 +80,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
     # Try ZIP first, then YAML
     case Archive.extract_archive(data) do
       {:ok, contents} ->
-        {:ok, normalize_archive(contents)}
+        {:ok, contents |> normalize_archive() |> check_documents()}
 
       {:error, _} ->
         case YamlElixir.read_from_string(data) do
-          {:ok, parsed} -> {:ok, normalize_single(parsed)}
-          {:error, reason} -> {:error, ["Failed to parse input: #{inspect(reason)}"]}
+          {:ok, parsed} ->
+            {:ok, parsed |> normalize_single() |> check_documents()}
+
+          {:error, reason} ->
+            Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
+            {:error, ["Failed to parse input: #{inspect(reason)}"]}
         end
     end
   end
@@ -88,19 +99,70 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp normalize_archive(%{meta: meta, settings: settings, rules: rules, tests: tests} = archive) do
     bodies = Map.get(archive, :bodies, %{})
 
+    {tests, test_errors} = documents(tests, "test")
+    {rules, rule_errors} = documents(rules, "routing rule")
+    {settings, settings_errors} = settings_document(settings)
+
     # Resolve body_ref references in tests using the bodies map from the archive
     resolved_tests =
-      (tests || [])
-      |> Enum.map(fn test -> test |> resolve_body_refs(bodies) |> decode_inline_bodies() end)
+      Enum.map(tests, fn test -> test |> resolve_body_refs(bodies) |> decode_inline_bodies() end)
 
     %{
-      format_version: (meta && meta["format_version"]) || 1,
+      format_version: format_version(meta),
       settings: settings,
-      rules: rules || [],
+      rules: rules,
       tests: resolved_tests,
-      errors: []
+      errors: test_errors ++ rule_errors ++ settings_errors
     }
   end
+
+  # YAML carries whatever the author wrote. An archive entry that parses to a
+  # scalar or a list is not a document, and indexing it with a string key
+  # raised straight out of the preview — a 500 on the API, a dead LiveView on
+  # the page, for a file the user could have been told about. The same goes
+  # for a `meta.yaml` or `settings.yaml` that is not an object.
+  defp documents(nil, _kind), do: {[], []}
+
+  defp documents(entries, kind) when is_list(entries) do
+    {kept, errors} =
+      Enum.reduce(entries, {[], []}, fn entry, {kept, errors} ->
+        if is_map(entry) do
+          {[entry | kept], errors}
+        else
+          {kept, [malformed_error(kind, entry) | errors]}
+        end
+      end)
+
+    {Enum.reverse(kept), Enum.reverse(errors)}
+  end
+
+  defp documents(entries, kind), do: {[], [malformed_error("#{kind} list", entries)]}
+
+  defp settings_document(nil), do: {nil, []}
+  defp settings_document(settings) when is_map(settings), do: {settings, []}
+  defp settings_document(other), do: {nil, [malformed_error("tenant settings", other)]}
+
+  defp format_version(meta) when is_map(meta), do: meta["format_version"] || 1
+  defp format_version(_meta), do: 1
+
+  defp malformed_error(kind, entry),
+    do: "Malformed #{kind} entry: expected an object, got #{describe(entry)}"
+
+  defp describe(value), do: inspect(value, limit: 3, printable_limit: 60)
+
+  # A field the resource reads as an atom must arrive as a string:
+  # `type: 1` reached `String.to_existing_atom/1`, which has no clause for it,
+  # and raised rather than answering. Both parse paths end here.
+  defp check_documents(%{tests: tests} = parsed) do
+    %{parsed | errors: parsed.errors ++ Enum.flat_map(tests, &test_document_errors/1)}
+  end
+
+  defp test_document_errors(%{"type" => type} = data)
+       when not is_nil(type) and not is_binary(type) do
+    ["Test #{inspect(data["name"])}: type must be a string, got #{describe(type)}"]
+  end
+
+  defp test_document_errors(_data), do: []
 
   defp resolve_body_refs(test, bodies) when is_map(test) and map_size(bodies) > 0 do
     test
@@ -226,13 +288,14 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp build_preview(parsed, tenant_id, _opts) do
+  defp build_preview(parsed, tenant_id, opts) do
+    mode = Keyword.get(opts, :mode, :create_only)
     errors = []
     warnings = []
 
     # Check tests
-    {test_summary, test_changes, test_errors} = preview_tests(parsed.tests, tenant_id)
-    {rule_summary, rule_changes, rule_errors} = preview_rules(parsed.rules, tenant_id)
+    {test_summary, test_changes, test_errors} = preview_tests(parsed.tests, tenant_id, mode)
+    {rule_summary, rule_changes, rule_errors} = preview_rules(parsed.rules, tenant_id, mode)
 
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
@@ -245,6 +308,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       valid: errors == [],
       errors: errors,
       warnings: warnings,
+      mode: mode,
       summary: %{
         tests: test_summary,
         rules: rule_summary,
@@ -256,7 +320,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {:ok, preview}
   end
 
-  defp preview_tests(tests, tenant_id) do
+  defp preview_tests(tests, tenant_id, mode) do
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
@@ -287,8 +351,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
           name == nil ->
             {sum, ch, ["Test missing required field: name" | errs]}
 
+          # `:create_only` leaves a record the tenant already has exactly as
+          # it is, so there is nothing to show a diff of.
+          existing != nil and mode == :create_only ->
+            {%{sum | skip: sum.skip + 1}, ch, errs}
+
           existing != nil ->
-            diff = compute_test_diff(test_data, existing)
+            diff = compute_test_diff(test_data, existing, mode)
 
             if map_size(diff) == 0 do
               # No actual changes — skip
@@ -333,7 +402,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end)
   end
 
-  defp preview_rules(rules, tenant_id) do
+  defp preview_rules(rules, tenant_id, mode) do
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
@@ -362,8 +431,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
           name == nil ->
             {sum, ch, ["Rule missing required field: name" | errs]}
 
+          existing != nil and mode == :create_only ->
+            {%{sum | skip: sum.skip + 1}, ch, errs}
+
           existing != nil ->
-            diff = compute_rule_diff(rule_data, existing)
+            diff = compute_rule_diff(rule_data, existing, mode)
 
             if map_size(diff) == 0 do
               {%{sum | skip: sum.skip + 1}, ch, errs}
@@ -381,7 +453,52 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {summary, Enum.reverse(changes), Enum.reverse(errors)}
   end
 
-  defp compute_test_diff(imported_data, existing) do
+  # `test_params/1` and `rule_params/1` read the document as stated: nil for
+  # every field it does not mention. What happens to those nils is the mode's
+  # decision. A create and an overwrite (`:overwrite_all`) fill them from the
+  # defaults below, so the record becomes the document; a merge
+  # (`:update_existing`) drops them, so the record keeps its own value for
+  # anything the document is silent about. The defaults mirror the resource's
+  # attribute defaults (which Ash applies on create only) plus the importer's
+  # own 200 for a missing status code.
+  #
+  # The preview reads the same two maps, so that what it shows and what Apply
+  # writes come from one place.
+
+  @test_defaults %{
+    type: :mock,
+    priority: 100,
+    enabled: true,
+    conditions: %{},
+    assertions: %{},
+    labels: %{},
+    similarity_config: %{},
+    url_pattern_config: %{},
+    ignored_diff_patterns: %{},
+    status_code: 200,
+    response_delay_ms: 0,
+    response_headers: %{},
+    request_headers: %{},
+    query_params: %{},
+    target_method: "GET",
+    timeout_ms: 30_000,
+    schedule_enabled: false,
+    use_host_auth: true
+  }
+
+  @rule_defaults %{
+    host_pattern: ".*",
+    priority: 100,
+    enabled: true,
+    continue: false,
+    conditions: [],
+    request_transformations: [],
+    response_transformations: [],
+    metadata: %{},
+    labels: %{}
+  }
+
+  defp compute_test_diff(imported_data, existing, mode) do
     # "name" matters for id-matched records: they can carry a rename,
     # which update mode will apply — the preview must show it
     field_mappings = [
@@ -414,9 +531,17 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {["response", "headers"], :response_headers}
     ]
 
+    unstated = unstated_for(mode, @test_defaults)
+
     diff =
       Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
-        compare_field(acc, import_key, imported_data[import_key], Map.get(existing, existing_key))
+        compare_field(
+          acc,
+          import_key,
+          imported_data[import_key],
+          Map.get(existing, existing_key),
+          unstated.(existing_key)
+        )
       end)
 
     # Distinct keys from the response side ("content_type" vs "request_content_type")
@@ -430,7 +555,14 @@ defmodule ReactiveProxy.ExportImport.Importer do
       Enum.reduce(response_mappings ++ probe_mappings, diff, fn {import_path, existing_key},
                                                                 acc ->
         imported_val = get_in(imported_data, import_path)
-        compare_field(acc, List.last(import_path), imported_val, Map.get(existing, existing_key))
+
+        compare_field(
+          acc,
+          List.last(import_path),
+          imported_val,
+          Map.get(existing, existing_key),
+          unstated.(existing_key)
+        )
       end)
 
     diff =
@@ -439,33 +571,33 @@ defmodule ReactiveProxy.ExportImport.Importer do
           acc,
           key,
           get_in(imported_data, import_path),
-          Map.get(existing, existing_key)
+          Map.get(existing, existing_key),
+          unstated.(existing_key)
         )
       end)
 
     diff
-    |> compare_body_field(imported_data, existing, "response")
-    |> compare_body_field(imported_data, existing, "request")
+    |> compare_body_field(imported_data, existing, "response", mode)
+    |> compare_body_field(imported_data, existing, "request", mode)
   end
 
   # Bodies need the storage-aware read (file-stored content lives on disk, not
   # in the *_text_body attribute). Text bodies get a content diff; binary
   # bodies are only compared for equality and summarized (size + hash) —
   # rendering raw bytes as a diff is useless.
-  defp compare_body_field(diff, imported_data, existing, section) do
+  defp compare_body_field(diff, imported_data, existing, section, mode) do
+    key = if section == "response", do: "body", else: "request_body"
+    side = if section == "response", do: :response, else: :request
+
     case get_in(imported_data, [section, "body"]) do
+      # An overwrite clears a body the document does not carry, and deletes
+      # the file behind it. Saying "unchanged" here was the preview's worst
+      # lie: the row it marked green was the one about to lose its body.
       nil ->
-        diff
+        compare_field(diff, key, nil, existing_body(existing, side), unstated_body(mode))
 
       imported_body ->
-        key = if section == "response", do: "body", else: "request_body"
-        side = if section == "response", do: :response, else: :request
-
-        existing_body =
-          case Exporter.effective_body(existing, side) do
-            {_kind, body} -> body
-            nil -> nil
-          end
+        existing_body = existing_body(existing, side)
 
         if binary_body?(imported_data, section, imported_body, existing_body) do
           if imported_body == existing_body do
@@ -477,10 +609,28 @@ defmodule ReactiveProxy.ExportImport.Importer do
             })
           end
         else
-          compare_field(diff, key, imported_body, existing_body)
+          compare_field(diff, key, imported_body, existing_body, :keep)
         end
     end
   end
+
+  defp existing_body(existing, side) do
+    case Exporter.effective_body(existing, side) do
+      {_kind, body} -> body
+      nil -> nil
+    end
+  end
+
+  # What an unstated field means, per mode: kept as it is, or reset to the
+  # value `with_defaults/2` will write when Apply runs. Bodies have no entry
+  # in the defaults maps — an overwrite clears them outright.
+  defp unstated_for(:overwrite_all, defaults),
+    do: fn existing_key -> {:reset_to, Map.get(defaults, existing_key)} end
+
+  defp unstated_for(_mode, _defaults), do: fn _existing_key -> :keep end
+
+  defp unstated_body(:overwrite_all), do: {:reset_to, nil}
+  defp unstated_body(_mode), do: :keep
 
   defp binary_body?(imported_data, section, imported_body, existing_body) do
     get_in(imported_data, [section, "body_encoding"]) == "binary" or
@@ -496,7 +646,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     "binary body (#{byte_size(body)} bytes, sha256:#{hash}…)"
   end
 
-  defp compute_rule_diff(imported_data, existing) do
+  defp compute_rule_diff(imported_data, existing, mode) do
     field_mappings = [
       {"name", :name},
       {"host_pattern", :host_pattern},
@@ -511,8 +661,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"labels", :labels}
     ]
 
+    unstated = unstated_for(mode, @rule_defaults)
+
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
-      compare_field(acc, import_key, imported_data[import_key], Map.get(existing, existing_key))
+      compare_field(
+        acc,
+        import_key,
+        imported_data[import_key],
+        Map.get(existing, existing_key),
+        unstated.(existing_key)
+      )
     end)
   end
 
@@ -526,9 +684,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp compare_field(acc, _key, nil, _existing), do: acc
+  defp compare_field(acc, _key, nil, _existing, :keep), do: acc
 
-  defp compare_field(acc, key, imported, existing) do
+  defp compare_field(acc, key, nil, existing, {:reset_to, value}),
+    do: put_change(acc, key, value, existing)
+
+  defp compare_field(acc, key, imported, existing, _unstated),
+    do: put_change(acc, key, imported, existing)
+
+  defp put_change(acc, key, imported, existing) do
     if normalize_value(imported) == normalize_value(existing) do
       acc
     else
@@ -648,7 +812,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
       {:error, error} ->
         Logger.error("Failed to load tenant #{tenant_id} for settings import: #{inspect(error)}")
+
+        # Returning the accumulator untouched reported `updated: 0, failed: 0,
+        # errors: []` — "there was nothing to do" — for a settings block the
+        # import never even attempted. Every other failure here is counted.
         results
+        |> put_in([:settings, :failed], 1)
+        |> put_in([:settings, :errors], ["settings: #{one_line(error)}"])
     end
   end
 
@@ -688,8 +858,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
     {_tenant, updated, errors} =
       Enum.reduce(groups, {tenant, 0, []}, fn
-        {_action, params}, acc when not is_map(params) ->
+        {_action, nil}, acc ->
           acc
+
+        {action, params}, {tenant, updated, errors} when not is_map(params) ->
+          {tenant, updated,
+           ["#{group_name(action)}: expected an object, got #{describe(params)}" | errors]}
 
         {action, params}, {tenant, updated, errors} ->
           case apply_settings_update(tenant, action, params, actor) do
@@ -777,52 +951,28 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   defp split_storage_settings(_storage), do: {%{}, nil}
 
-  defp merge_settings(nil, extra) when map_size(extra) == 0, do: nil
-  defp merge_settings(base, extra), do: Map.merge(base || %{}, extra)
+  # A section the file states as something other than an object (`ssl: foo`)
+  # used to reach `Map.merge/2` and raise. A malformed base is passed through
+  # unchanged, so the group loop above names it in the results; a malformed
+  # merge partner has no group of its own to be named under, so it is logged
+  # and dropped rather than taking the section it belongs to down with it.
+  defp merge_settings(base, extra) when is_map(base) and is_map(extra),
+    do: Map.merge(base, extra)
+
+  defp merge_settings(nil, extra) when is_map(extra) and map_size(extra) > 0, do: extra
+  defp merge_settings(nil, nil), do: nil
+
+  defp merge_settings(base, extra) do
+    unless is_map(extra) or is_nil(extra) do
+      Logger.warning(
+        "Import: ignoring a settings block that is not an object: #{describe(extra)}"
+      )
+    end
+
+    base
+  end
 
   # Resource creation from import data
-  #
-  # `test_params/1` and `rule_params/1` read the document as stated: nil for
-  # every field it does not mention. What happens to those nils is the mode's
-  # decision. A create and an overwrite (`:overwrite_all`) fill them from the
-  # defaults below, so the record becomes the document; a merge
-  # (`:update_existing`) drops them, so the record keeps its own value for
-  # anything the document is silent about. The defaults mirror the resource's
-  # attribute defaults (which Ash applies on create only) plus the importer's
-  # own 200 for a missing status code.
-
-  @test_defaults %{
-    type: :mock,
-    priority: 100,
-    enabled: true,
-    conditions: %{},
-    assertions: %{},
-    labels: %{},
-    similarity_config: %{},
-    url_pattern_config: %{},
-    ignored_diff_patterns: %{},
-    status_code: 200,
-    response_delay_ms: 0,
-    response_headers: %{},
-    request_headers: %{},
-    query_params: %{},
-    target_method: "GET",
-    timeout_ms: 30_000,
-    schedule_enabled: false,
-    use_host_auth: true
-  }
-
-  @rule_defaults %{
-    host_pattern: ".*",
-    priority: 100,
-    enabled: true,
-    continue: false,
-    conditions: [],
-    request_transformations: [],
-    response_transformations: [],
-    metadata: %{},
-    labels: %{}
-  }
 
   defp create_test_from_import(data, tenant_id, actor) do
     params =
