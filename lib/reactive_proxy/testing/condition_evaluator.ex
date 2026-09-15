@@ -106,6 +106,24 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   def host_pattern(_condition), do: ""
 
   @doc """
+  An empty expected value is no value.
+
+  The tests editor builds a header or query condition with `"value" => ""`
+  and lets the author fill in the field name alone, which means "the header
+  is present". Comparing against `""` instead asked for a header whose value
+  is the empty string, which real traffic never sends, so a name-only
+  condition matched nothing. `RoutingRuleMatcher` reads a blank the same way
+  for the rules engine.
+
+  Exactly `""`, not whitespace: `TestsCompiler.map_equals_head/2` bakes any
+  other binary into a clause head, so treating `" "` as absent here would
+  make a compiled tenant and an interpreted one disagree.
+  """
+  @spec blank_to_nil(term()) :: term()
+  def blank_to_nil(""), do: nil
+  def blank_to_nil(value), do: value
+
+  @doc """
   Evaluates a list of (already enabled-filtered) conditions against a request.
   All conditions must match. `var_scope` is `nil` (no variable substitution
   needed) or `{tenant_id, environment_id}` — variables are then loaded via
@@ -261,7 +279,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     actual_value = Map.get(request_headers, normalized_name)
 
     matched =
-      case expected_value do
+      case blank_to_nil(expected_value) do
         nil -> Map.has_key?(request_headers, normalized_name)
         value -> match_pattern?(actual_value || "", value, operator)
       end
@@ -283,7 +301,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     actual_value = Map.get(query_params, param_name)
 
     matched =
-      case expected_value do
+      case blank_to_nil(expected_value) do
         nil -> Map.has_key?(query_params, param_name)
         value -> match_pattern?(actual_value || "", value, operator)
       end

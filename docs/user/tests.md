@@ -265,7 +265,7 @@ may not.
 |-----------|--------------------------|
 | **URL Pattern** | **Equals (exact match)**, **Equals without query params**, **Starts with**, **Contains**, **Wildcard (use \*)** or **Regex**; both sides are normalised first (default ports dropped, a missing path becomes `/`) |
 | **Host Pattern**, **Path Pattern** | A wildcard pattern, anchored and case-insensitive: `*` matches any run of characters, a pattern without `*` must match the whole value. The host is compared without its port |
-| **Header**, **Query Parameter** | A name (case-insensitive for headers, with autocomplete from the linked exchange) plus **equals**, **contains** or **matches regex** on the value, compared case-sensitively |
+| **Header**, **Query Parameter** | A name (case-insensitive for headers, with autocomplete from the linked exchange) plus **equals**, **contains** or **matches regex** on the value, compared case-sensitively. Leave the value empty and the condition asks only that the header or parameter is there, whatever it holds |
 | **Method** | One of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS |
 | **Protocol** | **HTTP** or **HTTPS** |
 | **Port** | Exact |
