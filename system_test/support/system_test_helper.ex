@@ -2844,7 +2844,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   to ensure a clean slate.
   """
   def reset_rate_limit_counters(tenant_id) do
-    api_key = get_system_test_api_key()
+    api_key = api_key_for_tenant(tenant_id)
 
     body = Jason.encode!(%{"tenant_id" => tenant_id, "reset_mode" => true})
 
