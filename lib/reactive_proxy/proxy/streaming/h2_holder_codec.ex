@@ -1387,6 +1387,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # `dispatch_after_rules/4` spy branch. Without this clause the
             # `{:spy, _}` return hits no `case` clause and crashes the codec,
             # tearing down the whole inbound H2 connection.
+            #
+            # The seq stamp mirrors it too: both branches end up in
+            # `finalize_response_headers/5`, which echoes the request's
+            # REACTIVE-PROXY-TEST-SEQ off `spy_info`. Without it here a
+            # body-matched spy over H2 silently dropped that header from its
+            # verdict.
+            spy_info =
+              Map.put(
+                spy_info,
+                :request_seq,
+                h2_header_value(headers, "reactive-proxy-test-seq")
+              )
+
             state = put_spy_info(state, sid, spy_info)
             flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
 
