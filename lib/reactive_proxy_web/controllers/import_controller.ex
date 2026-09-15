@@ -5,24 +5,41 @@ defmodule ReactiveProxyWeb.ImportController do
 
   alias ReactiveProxy.ExportImport.Importer
 
-  @doc "Validate an import file and return a preview."
+  # The pipeline authenticates the API key but says nothing about WHICH tenant
+  # it may act in, and the importer reads and writes the path's tenant with
+  # `authorize?: false`. Without this the preview of any tenant was one request
+  # away for any key holder, and apply wrote tests into it.
+  plug ReactiveProxyWeb.Plugs.AuthorizeTenant
+
+  @doc """
+  Validate an import file and return a preview of what `import_mode` would do.
+
+  The preview is mode-specific — `create_only` skips a record the tenant
+  already has, `overwrite_all` resets what the file leaves unstated — so pass
+  the same `import_mode` you intend to apply. It defaults to `create_only`,
+  like `apply_import/2`.
+
+  Answers 200 when the file is valid, 422 with the preview when it is not.
+  """
   def validate(conn, %{"tenant_id" => tenant_id} = params) do
-    case read_upload(params) do
-      {:ok, data} ->
-        case Importer.validate(data, tenant_id, actor: conn.assigns[:current_user]) do
-          {:ok, %{valid: true} = preview} ->
-            json(conn, %{data: preview})
+    with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
+         {:ok, data} <- read_upload(params) do
+      opts = [actor: conn.assigns[:current_user], mode: mode]
 
-          # The preview is still returned so the caller sees what is wrong.
-          {:ok, preview} ->
-            conn |> put_status(422) |> json(%{data: preview})
+      case Importer.validate(data, tenant_id, opts) do
+        {:ok, %{valid: true} = preview} ->
+          json(conn, %{data: preview})
 
-          {:error, errors} ->
-            conn |> put_status(422) |> json(%{errors: errors})
-        end
+        # The preview is still returned so the caller sees what is wrong.
+        {:ok, preview} ->
+          conn |> put_status(422) |> json(%{data: preview})
 
+        {:error, errors} ->
+          refuse(conn, tenant_id, 422, %{errors: errors})
+      end
+    else
       {:error, reason} ->
-        conn |> put_status(400) |> json(%{error: reason})
+        refuse(conn, tenant_id, 400, %{error: reason})
     end
   end
 
@@ -58,12 +75,23 @@ defmodule ReactiveProxyWeb.ImportController do
           json(conn, %{data: %{results: results, errors: []}})
 
         {:error, errors} ->
-          conn |> put_status(422) |> json(%{errors: errors})
+          refuse(conn, tenant_id, 422, %{errors: errors})
       end
     else
       {:error, reason} ->
-        conn |> put_status(400) |> json(%{error: reason})
+        refuse(conn, tenant_id, 400, %{error: reason})
     end
+  end
+
+  # A refused import left no trace at all: neither the controller nor
+  # `Importer.parse_input/1` logged, so an unparsable or unrecognised upload
+  # was invisible to whoever went looking in `logs/error.log` afterwards.
+  defp refuse(conn, tenant_id, status, body) do
+    Logger.warning(
+      "Import refused for tenant #{tenant_id} (#{conn.request_path}): #{inspect(body)}"
+    )
+
+    conn |> put_status(status) |> json(body)
   end
 
   @modes %{

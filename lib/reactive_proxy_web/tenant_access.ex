@@ -29,7 +29,7 @@ defmodule ReactiveProxyWeb.TenantAccess do
 
   require Logger
 
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Accounts.{TenantCache, UserTenantMembership}
 
   @doc """
   `:ok` when `actor` may act in `tenant_id`, `{:error, :forbidden}` otherwise.
@@ -55,6 +55,58 @@ defmodule ReactiveProxyWeb.TenantAccess do
         user_allows?(actor, tenant_id)
     end
   end
+
+  @doc """
+  `:ok` when `tenant_id` names a tenant that is not disabled.
+
+  Separate from `allows?/2` because the two questions have different answers
+  on the wire and in the log: "you may not act here" against "nobody may act
+  here right now". `where` describes the request for the log line.
+
+  A tenant that cannot be read still refuses (fail closed), but an unknown id
+  and an unreadable one are not the same thing to whoever reads the log: a
+  super-admin-bypass actor skips the membership check in `allows?/2`, so a
+  deleted or mistyped tenant id lands straight here, and telling that operator
+  "this tenant is disabled" sends them looking for a tenant that was never
+  there.
+  """
+  @spec tenant_enabled(String.t(), String.t()) ::
+          :ok | {:error, :tenant_disabled | :tenant_not_found | :tenant_unreadable}
+  def tenant_enabled(tenant_id, where) when is_binary(tenant_id) do
+    case TenantCache.fetch(tenant_id) do
+      {:ok, %{disabled: true}} ->
+        Logger.warning("[TenantAccess] Refused #{where}: tenant #{tenant_id} is disabled")
+
+        {:error, :tenant_disabled}
+
+      {:ok, _tenant} ->
+        :ok
+
+      {:error, error} ->
+        refuse_unreadable_tenant(tenant_id, where, error)
+    end
+  end
+
+  defp refuse_unreadable_tenant(tenant_id, where, error) do
+    if tenant_not_found?(error) do
+      Logger.warning("[TenantAccess] Refused #{where}: unknown tenant #{tenant_id}")
+
+      {:error, :tenant_not_found}
+    else
+      Logger.error(
+        "[TenantAccess] Could not check the disabled state of tenant #{tenant_id} " <>
+          "for #{where}: #{inspect(error)}"
+      )
+
+      {:error, :tenant_unreadable}
+    end
+  end
+
+  defp tenant_not_found?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &tenant_not_found?/1)
+
+  defp tenant_not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp tenant_not_found?(_error), do: false
 
   defp user_allows?(%{is_super_admin: true} = actor, tenant_id) do
     if ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do

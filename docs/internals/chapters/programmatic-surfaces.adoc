@@ -223,7 +223,19 @@ behind a load balancer an MCP session must stick to one node.
   `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions
   the file format and migrates older exports forward. The exporter covers
   tests, rules and settings only; certificate material is deliberately
-  excluded.
+  excluded. Both mount `Plugs.AuthorizeTenant`, which answers through
+  `TenantAccess` like the webhook above and then refuses a disabled
+  tenant: the `:tenant_api` pipeline authenticates the key but says
+  nothing about which tenant it may act in, and the importer reads and
+  writes the path's tenant with `authorize?: false`. A membership check
+  is not enough here — it is the key's binding that confines it, whatever
+  its owner's other memberships say.
+  The importer's preview is computed for one `import_mode` and carries
+  it back as `mode`: `create_only` previews a matching record as
+  unchanged, `update_existing` diffs only the fields the file states, and
+  `overwrite_all` diffs the unstated ones against the defaults it will
+  write, bodies included. The import page recomputes the preview when
+  the selector changes, so what it shows is what Apply does.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate.
 * `HealthController` at `/health` and `UpController` at `/up` are the

@@ -6,12 +6,8 @@ defmodule ReactiveProxyWeb.ExportController do
   alias ReactiveProxy.ExportImport.{Archive, Exporter}
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.Testing.Test, as: TestResource
-  alias ReactiveProxyWeb.LiveUserAuth
 
-  # Both pipelines put the signed-in user (or the API key's owner) in
-  # `current_user`; there is no system-actor fallback for a request without one.
-  plug :require_actor
-  plug :authorize_tenant
+  plug ReactiveProxyWeb.Plugs.AuthorizeTenant, browser_redirect: "/tests"
 
   # API-authenticated actions (tenant API key auth handled by pipeline)
 
@@ -140,48 +136,6 @@ defmodule ReactiveProxyWeb.ExportController do
 
   defp get_tenant_id(conn) do
     conn.params["tenant_id"] || conn.assigns.current_user.current_tenant_id
-  end
-
-  defp require_actor(conn, _opts) do
-    if conn.assigns[:current_user] do
-      conn
-    else
-      Logger.warning("Export refused: no authenticated user on #{conn.request_path}")
-      conn |> put_status(401) |> json(%{error: "Unauthorized"}) |> halt()
-    end
-  end
-
-  # The tenant comes from the path on the API routes and from `?tenant_id=`
-  # (or the current tenant) on the browser routes; either way the caller needs
-  # an enabled membership or the super_admin_bypass gate, the same rule the
-  # tenant page applies. A denial used to surface as a 500 from the policies.
-  defp authorize_tenant(conn, _opts) do
-    user = conn.assigns.current_user
-    tenant_id = get_tenant_id(conn)
-
-    cond do
-      is_nil(tenant_id) ->
-        deny(conn, "No tenant selected")
-
-      LiveUserAuth.has_tenant_access?(user, tenant_id) ->
-        conn
-
-      true ->
-        Logger.warning("User #{user.id} attempted export of tenant #{tenant_id} without access")
-        deny(conn, "You do not have access to this tenant")
-    end
-  end
-
-  defp deny(conn, message) do
-    if browser_action?(conn) do
-      conn |> put_flash(:error, message) |> redirect(to: ~p"/tests") |> halt()
-    else
-      conn |> put_status(403) |> json(%{error: message}) |> halt()
-    end
-  end
-
-  defp browser_action?(conn) do
-    conn |> action_name() |> Atom.to_string() |> String.ends_with?("_browser")
   end
 
   defp send_yaml(conn, yaml, filename) do
