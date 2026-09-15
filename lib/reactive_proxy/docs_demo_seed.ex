@@ -184,8 +184,9 @@ defmodule ReactiveProxy.DocsDemoSeed do
                 setup_pending: false
               })
 
-            ensure_membership(user, tenant, :tenant_admin)
-            {:ok, user}
+            with {:ok, _membership} <- ensure_membership(user, tenant, :tenant_admin) do
+              {:ok, user}
+            end
           rescue
             error -> log_and_error(error, "seed admin user #{@admin_email}")
           end
@@ -213,8 +214,9 @@ defmodule ReactiveProxy.DocsDemoSeed do
                 setup_pending: false
               })
 
-            ensure_membership(user, tenant, :log_viewer)
-            {:ok, user}
+            with {:ok, _membership} <- ensure_membership(user, tenant, :log_viewer) do
+              {:ok, user}
+            end
           rescue
             error -> log_and_error(error, "seed viewer user #{@viewer_email}")
           end
@@ -286,8 +288,8 @@ defmodule ReactiveProxy.DocsDemoSeed do
                  auth_match: :any
                })
                |> Ash.create(authorize?: false)
-               |> log_on_error("create IP proxy user") do
-          ensure_ip_address(tenant, proxy_user)
+               |> log_on_error("create IP proxy user"),
+             {:ok, _ip} <- ensure_ip_address(tenant, proxy_user) do
           {:ok, proxy_user}
         end
 
