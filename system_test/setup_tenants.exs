@@ -424,6 +424,19 @@ SetupHelper.get_or_create_role_api_key(
   Path.join(project_root, ".system_test_api_key_log_viewer")
 )
 
+# The isolation tests (connection pooling, redaction, certificate errors)
+# configure BOTH tenants, and an API key carries a single tenant_id — so the
+# tenant-1 key is correctly refused when it targets tenant 2. Hence a second
+# key scoped to tenant 2 rather than one privileged key spanning both: a test
+# harness has no business holding super_admin.
+SetupHelper.get_or_create_role_api_key(
+  system_test_2_tenant_id,
+  user.id,
+  :tenant_admin,
+  "System Test 2 Runner API Key",
+  Path.join(project_root, ".system_test_2_api_key")
+)
+
 # These are always recreated since their state (disabled/expired) matters
 IO.puts("  Creating revoked and expired keys (always recreated)...")
 
