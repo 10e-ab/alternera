@@ -45,6 +45,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
+  # One definition of "this tenant's partitions in pg_class", shared by the two
+  # estimates below: the Storage tab wants a row per partition with its size,
+  # the header stat card only the total, so the projections differ and the
+  # predicate must not. `$1` is the partition-name pattern.
+  @tenant_partitions """
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relname LIKE $1
+    AND c.relkind = 'r'
+    AND n.nspname = 'public'
+  """
+
   @impl true
   def mount(%{"id" => tenant_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
@@ -371,11 +383,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     SELECT c.relname,
            GREATEST(c.reltuples, 0)::bigint AS estimated_rows,
            pg_total_relation_size(c.oid) AS total_bytes
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relname LIKE $1
-      AND c.relkind = 'r'
-      AND n.nspname = 'public'
+    #{@tenant_partitions}
     """
 
     partition_data =
@@ -484,11 +492,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     sql = """
     SELECT COALESCE(SUM(GREATEST(c.reltuples, 0)), 0)::bigint
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relname LIKE $1
-      AND c.relkind = 'r'
-      AND n.nspname = 'public'
+    #{@tenant_partitions}
     """
 
     case ReactiveProxy.Repo.query(sql, [pattern]) do
