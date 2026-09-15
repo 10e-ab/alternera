@@ -238,6 +238,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "id", operator, value, negate),
     do: apply_uuid_field(query, :id, operator, value, negate)
 
+  # "exchange_id" was a second name for "id" and the builder offered both, so
+  # it is in saved searches and bookmarked queries out there. It is gone from
+  # `supported_fields/0` — the picker offers "id" alone — but a stored
+  # structure that names it must still run rather than fail validation.
+  defp apply_field_condition(query, "exchange_id", operator, value, negate),
+    do: apply_uuid_field(query, :id, operator, value, negate)
+
   defp apply_field_condition(query, "proxy_user_id", operator, value, negate),
     do: apply_uuid_field(query, :proxy_user_id, operator, value, negate)
 
@@ -277,7 +284,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # microseconds; convert the same way apply_response_time_filter/3 does for
   # the simple filter, so 500 means 500 ms on both paths.
   defp apply_field_condition(query, "response_time_us", operator, value, _negate),
-    do: apply_numeric_comparison(query, :response_time_us, operator, parse_integer(value) * 1000)
+    do: apply_numeric_comparison(query, :response_time_us, operator, milliseconds_to_us(value))
 
   defp apply_field_condition(query, "request_body_size", operator, value, _negate),
     do: apply_numeric_comparison(query, :request_body_size, operator, value)
@@ -315,7 +322,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     query
   end
 
-  # UUID field handler (id, proxy_user_id)
+  # UUID field handler (id, exchange_id, proxy_user_id)
   defp apply_uuid_field(query, field, operator, value, negate) do
     escaped_value = escape_like_pattern(value)
 
@@ -877,6 +884,20 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     end
   end
 
+  # The field is entered in milliseconds and stored in microseconds. A
+  # fraction is meaningful at this scale and the "(ms)" label invites one, so
+  # "1.5" is 1500 µs rather than the ArgumentError an integer-only parse
+  # raised, which surfaced as "Failed to build query".
+  defp milliseconds_to_us(value) when is_integer(value), do: value * 1000
+  defp milliseconds_to_us(value) when is_float(value), do: round(value * 1000)
+
+  defp milliseconds_to_us(value) when is_binary(value) do
+    case Float.parse(value) do
+      {ms, ""} -> round(ms * 1000)
+      _ -> raise ArgumentError, "expected a number of milliseconds, got: #{inspect(value)}"
+    end
+  end
+
   # Validate a single condition
   defp validate_condition(condition) do
     errors = []
@@ -902,10 +923,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     errors
   end
 
-  # Check if a field is valid
+  # Check if a field is valid. `supported_fields/0` is what the picker offers;
+  # this list is what a query may CONTAIN, so it keeps the retired
+  # "exchange_id" alias that saved searches still carry.
   defp valid_field?(field) do
     field in [
       "id",
+      "exchange_id",
       "url",
       "method",
       "status_code",
