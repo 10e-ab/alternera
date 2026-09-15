@@ -9,9 +9,22 @@ defmodule ReactiveProxy.RoutingRules.Changes.ValidateConditions do
 
   alias ReactiveProxy.RoutingRules.Condition
 
+  # Validates only what this changeset WRITES. `get_attribute/2` falls back to
+  # the stored value, so an update that touches nothing but `enabled` re-ran
+  # every rule's stored conditions through today's rules — and a rule holding
+  # a condition written before one of those rules existed (`case_sensitive`,
+  # a retired transformation) could then never be disabled, renamed or
+  # re-prioritised again, because the refusal had nothing to do with the
+  # change being made. What is already stored is the previous write's
+  # business; this action answers for its own.
   def change(changeset, _opts, _context) do
-    conditions = Ash.Changeset.get_attribute(changeset, :conditions) || []
+    case Ash.Changeset.fetch_change(changeset, :conditions) do
+      {:ok, conditions} -> validate(changeset, conditions)
+      :error -> changeset
+    end
+  end
 
+  defp validate(changeset, conditions) do
     case validate_conditions_format(conditions) do
       :ok ->
         changeset
@@ -21,14 +34,22 @@ defmodule ReactiveProxy.RoutingRules.Changes.ValidateConditions do
     end
   end
 
+  defp validate_conditions_format(nil), do: :ok
+
   defp validate_conditions_format(conditions) when is_list(conditions) do
     Enum.reduce_while(conditions, :ok, fn condition, _acc ->
-      case Condition.changeset(%Condition{}, condition) do
-        %{valid?: true} ->
-          {:cont, :ok}
+      # `Condition.changeset/2` casts, so a non-map entry would raise out of
+      # here instead of answering.
+      if is_map(condition) do
+        case Condition.changeset(%Condition{}, condition) do
+          %{valid?: true} ->
+            {:cont, :ok}
 
-        changeset ->
-          {:halt, {:error, "Invalid condition: #{format_changeset_errors(changeset)}"}}
+          changeset ->
+            {:halt, {:error, "Invalid condition: #{format_changeset_errors(changeset)}"}}
+        end
+      else
+        {:halt, {:error, "Invalid condition: expected an object, got #{inspect(condition)}"}}
       end
     end)
   end
