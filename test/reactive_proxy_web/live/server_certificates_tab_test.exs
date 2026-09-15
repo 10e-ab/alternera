@@ -456,7 +456,12 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   defp generate_cert_suite(opts) do
     today = Date.utc_today()
     days = Keyword.fetch!(opts, :days)
-    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, days))}
+    # Start YESTERDAY, not today: `pkix_test_data` stamps a bare date tuple at
+    # 13:00:00 UTC, so a window opening "today" leaves the certificate
+    # not-yet-valid for every run before 13:00 UTC — and the create action
+    # refuses one of those. Same trap `MtlsFixtures.stranger_client/0`
+    # documents.
+    validity = {Date.to_erl(Date.add(today, -1)), Date.to_erl(Date.add(today, days))}
     hostnames = Keyword.fetch!(opts, :hostnames)
 
     san = Enum.map(hostnames, fn hostname -> {:dNSName, String.to_charlist(hostname)} end)
