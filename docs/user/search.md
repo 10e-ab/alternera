@@ -111,7 +111,7 @@ is ignored.
 | **Status Code**                         | equals, not equals, greater/less than (or equal), in, not in — in and not in take a comma-separated list |
 | **Headers**, **Query Parameters**       | contains and does not contain search the text of the request and response headers, or the query string; equals and not equals take a **Key** and a **Value**: both for an exact pair (header names case-insensitive), the key alone for presence, the value alone for a substring anywhere |
 | **Request Body**, **Response Body**     | contains, does not contain, over bodies stored inline |
-| **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal); whole milliseconds or bytes |
+| **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal). Response time is in milliseconds, whole or fractional (1.5 is 1500 microseconds), and is compared against the stored microsecond value; sizes are whole bytes |
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
 | **Test Executed**, **Rules Applied**    | equals true or false                                 |
