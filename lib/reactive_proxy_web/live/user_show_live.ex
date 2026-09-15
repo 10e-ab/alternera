@@ -204,13 +204,12 @@ defmodule ReactiveProxyWeb.UserShowLive do
       )
 
       {:noreply,
-       push_event(socket, "notification", %{
-         type: "error",
-         message:
-           "Email-based password reset is off on this installation. " <>
-             "Reset the admin password from the server console instead " <>
-             "(mix reactive_proxy.reset_admin_password)."
-       })}
+       notify_error(
+         socket,
+         "Email-based password reset is off on this installation. " <>
+           "Reset the admin password from the server console instead " <>
+           "(mix reactive_proxy.reset_admin_password)."
+       )}
     end
   end
 

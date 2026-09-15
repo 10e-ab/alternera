@@ -62,8 +62,12 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeTenant do
 
   defp fetch_tenant_id(conn, actor) do
     case conn.params["tenant_id"] || Map.get(actor, :current_tenant_id) do
-      tenant_id when is_binary(tenant_id) -> {:ok, tenant_id}
-      _ -> {:error, :no_tenant}
+      tenant_id when is_binary(tenant_id) ->
+        {:ok, tenant_id}
+
+      _ ->
+        Logger.warning("Refused #{request(conn)}: no tenant in the path and none current")
+        {:error, :no_tenant}
     end
   end
 
