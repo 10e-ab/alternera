@@ -439,12 +439,15 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     cert_pem = params["cert_pem"]
     key_pem = params["key_pem"]
 
-    # `extract_certificate_metadata/1` shells out to openssl and returns a
-    # map of nils for input that is not a certificate, so the PEM has to be
-    # checked here or garbage is stored as a CA with no validity dates.
-    if certificate_pem?(cert_pem) do
-      metadata = CertificateHelper.extract_certificate_metadata(cert_pem)
-
+    # `extract_certificate_metadata/1` shells out to openssl and answers with
+    # a map of nils for anything it cannot read, so both ends are checked
+    # here: the PEM before, to tell the user their paste is not a
+    # certificate, and the metadata after, because openssl can also fail for
+    # reasons that have nothing to do with the file (not on PATH, no writable
+    # temp dir) and a CA stored with no validity dates and no fingerprint is
+    # one the expiry checker cannot warn about and the tab cannot render.
+    with true <- certificate_pem?(cert_pem),
+         {:ok, metadata} <- readable_metadata(cert_pem) do
       # The subject map is keyed by the DN attribute names openssl prints.
       organization = get_in(metadata, [:subject_info, "O"])
       common_name = get_in(metadata, [:subject_info, "CN"])
@@ -471,11 +474,36 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
         tenant: tenant_id
       )
     else
-      Logger.error("Failed to parse uploaded certificate")
-      {:error, "Invalid certificate format"}
+      false ->
+        Logger.error("Failed to parse uploaded certificate")
+        {:error, "Invalid certificate format"}
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 
+  # A certificate whose dates or fingerprint could not be read is refused
+  # rather than stored half-known. The PEM decoded, so this is the host's
+  # openssl failing, and saying so is more use than a CA row showing "—".
+  defp readable_metadata(cert_pem) do
+    metadata = CertificateHelper.extract_certificate_metadata(cert_pem)
+
+    if metadata[:valid_until] && metadata[:fingerprint] do
+      {:ok, metadata}
+    else
+      Logger.error(
+        "Certificate metadata could not be read (openssl on PATH? temp dir writable?): " <>
+          inspect(Map.take(metadata, [:valid_from, :valid_until, :fingerprint]))
+      )
+
+      {:error, "Could not read this certificate's details. Check the server's openssl setup."}
+    end
+  end
+
+  # Deliberately not `SSL.CertificateExtractor.extract_from_pem/1`, which
+  # accepts exactly one certificate: a CA paste that carries its chain is
+  # valid here, and only the first certificate is what we store.
   defp certificate_pem?(pem) when is_binary(pem) do
     Enum.any?(:public_key.pem_decode(pem), &match?({:Certificate, _, :not_encrypted}, &1))
   rescue
