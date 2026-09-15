@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HTTPError
+  alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Settings
 
   # Helper to get inbound timeout configuration (client -> proxy)
@@ -518,6 +519,19 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
 
   def format_error_reason({:timeout, _}),
     do: "Request timeout - The upstream server took too long to respond"
+
+  # A TLS handshake failure carries the concrete certificate reason. Without
+  # this clause the alert tuple fell through to the catch-all and every real
+  # TLS failure rendered as "An unexpected error occurred", hiding an expired
+  # cert, a hostname mismatch and an unknown CA behind one useless string.
+  # `UpstreamFailure` owns the classification; it also unwraps the dial
+  # wrappers, so a reason that arrives still wrapped is described too.
+  def format_error_reason({:tls_alert, _} = reason), do: UpstreamFailure.describe(reason)
+
+  def format_error_reason({:tls_connect_failed, _} = reason),
+    do: UpstreamFailure.describe(reason)
+
+  def format_error_reason({:connect_failed, _} = reason), do: UpstreamFailure.describe(reason)
 
   def format_error_reason(:connection_failed) do
     """
