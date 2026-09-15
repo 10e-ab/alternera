@@ -512,8 +512,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp tenant_env(%Target{system_tenant_id: id}, :system) when is_binary(id),
-    do: [{"TEST_TENANT_ID", id}]
+  defp tenant_env(%Target{system_tenant_id: id} = target, :system) when is_binary(id),
+    do: [{"TEST_TENANT_ID", id}] ++ system_tenant_2_env(target)
 
   defp tenant_env(%Target{system_tenant_id: id}, :conformance) when is_binary(id),
     do: [{"TEST_TENANT_ID", id}]
@@ -525,6 +525,23 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     do: [{"LOAD_TEST_TENANT_ID", id}]
 
   defp tenant_env(_target, _test_type), do: []
+
+  # The system suite's isolation tests need a SECOND tenant and its own
+  # tenant-scoped key (an API key carries one tenant_id, so the primary key is
+  # correctly refused against this tenant). Both are optional: a target without
+  # them behaves exactly as before, and those tests fail loudly rather than
+  # silently configuring the wrong tenant.
+  defp system_tenant_2_env(%Target{system_tenant_2_id: id} = target) when is_binary(id) do
+    case Target.get_decrypted_system_api_key_2(target) do
+      {:ok, key} when is_binary(key) ->
+        [{"TEST_TENANT_2_ID", id}, {"TEST_API_KEY_2", key}]
+
+      _ ->
+        [{"TEST_TENANT_2_ID", id}]
+    end
+  end
+
+  defp system_tenant_2_env(_target), do: []
 
   # PROXY_NODE lets the suites RPC into the TARGET's BEAM for server
   # telemetry. Explicit telemetry_node wins; a local target without one falls
