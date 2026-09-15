@@ -62,12 +62,7 @@
         }
         variant="small"
       >
-        {case api_key.role do
-          :super_admin -> "Super Admin"
-          :tenant_admin -> "Administrator"
-          :test_admin -> "Test Admin"
-          _ -> "Log Viewer"
-        end}
+        {Layouts.format_role(api_key.role)}
       </.reactive_badge>
     </:col>
     <:col :let={api_key} label="Default Tenant" class="w-36 hidden xl:block">

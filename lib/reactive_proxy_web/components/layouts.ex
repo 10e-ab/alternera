@@ -676,7 +676,13 @@ defmodule ReactiveProxyWeb.Layouts do
   @doc "How many pending notifications the banner shows at once; the rest wait behind an overflow line."
   def persistent_banner_cap, do: 3
 
-  @doc "The label a membership role is shown under everywhere in the UI."
+  @doc """
+  The label a membership role is shown under everywhere in the UI.
+
+  `:super_admin` is not a membership role — no `UserTenantMembership` carries
+  it — but an API key's role may be, and the key lists render through here.
+  """
+  def format_role(:super_admin), do: "Super Admin"
   def format_role(:tenant_admin), do: "Administrator"
   def format_role(:test_admin), do: "Test Admin"
   def format_role(:log_viewer), do: "Log Viewer"

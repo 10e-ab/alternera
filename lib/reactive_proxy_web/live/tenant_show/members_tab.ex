@@ -473,8 +473,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
   defp format_changeset_errors(error), do: inspect(error)
 
-  defp format_role(:tenant_admin), do: "Administrator"
-  defp format_role(:test_admin), do: "Test Admin"
-  defp format_role(:log_viewer), do: "Log Viewer"
-  defp format_role(role), do: Phoenix.Naming.humanize(to_string(role))
+  # The template's label comes from the one formatter the rest of the UI uses;
+  # a copy here is how the same role ends up under two names on two tabs.
+  defp format_role(role), do: ReactiveProxyWeb.Layouts.format_role(role)
 end

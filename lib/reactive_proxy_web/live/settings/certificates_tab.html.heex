@@ -1132,9 +1132,7 @@ systemProp.https.proxyPort=8888</pre>
                     Type: {cert.cert_type}
                   </div>
                   <div>
-                    Valid: {format_cert_date(cert.valid_from)} - {format_cert_date(
-                      cert.valid_until
-                    )}
+                    Valid: {format_date(cert.valid_from)} - {format_date(cert.valid_until)}
                   </div>
                   <div class="font-mono break-all">
                     Fingerprint: {if cert.fingerprint,

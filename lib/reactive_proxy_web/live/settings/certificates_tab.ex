@@ -8,6 +8,11 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   """
   use ReactiveProxyWeb, :live_component
   require Logger
+
+  # `format_date/1` is the certificate tabs' shared date rendering; this tab
+  # had its own byte-identical copy, which is what that module exists to stop.
+  import ReactiveProxyWeb.Live.TenantShow.CertificateTabHelpers, only: [format_date: 1]
+
   alias ReactiveProxy.SSL.{CertificateManager, TenantCertificate}
 
   @impl true
@@ -113,9 +118,6 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   # The name the install guide tells the user to look for in a keystore.
   defp ca_display_name(nil), do: "the tenant CA"
   defp ca_display_name(active_ca), do: active_ca.name
-
-  defp format_cert_date(nil), do: "—"
-  defp format_cert_date(date), do: Calendar.strftime(date, "%Y-%m-%d")
 
   # Private helpers
 

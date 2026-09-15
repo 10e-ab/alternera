@@ -68,12 +68,7 @@
         }
         variant="small"
       >
-        {case api_key.role do
-          :super_admin -> "Super Admin"
-          :tenant_admin -> "Administrator"
-          :test_admin -> "Test Admin"
-          _ -> "Log Viewer"
-        end}
+        {Layouts.format_role(api_key.role)}
       </.reactive_badge>
     </:col>
     <:col label="Expires" class="w-40 hidden lg:block" type="datetime" field={:expires_at}></:col>
