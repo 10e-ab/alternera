@@ -419,46 +419,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   def format_error_reason(%HTTPError{reason: reason}),
     do: "HTTP protocol error - #{inspect(reason)}"
 
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :nxdomain}),
-    do: "DNS resolution failed - Could not resolve the upstream server hostname"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :econnrefused}),
-    do: "Connection refused - The upstream server is not accepting connections"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
-    timeout_ms = get_outbound_timeout(:read_timeout_ms, 600_000)
-    timeout_seconds = div(timeout_ms, 1000)
-
-    """
-    Gateway Timeout - The upstream server did not respond within the timeout period.
-
-    Timeout: #{timeout_seconds} seconds (#{div(timeout_seconds, 60)} minutes)
-
-    Possible causes:
-    - Upstream server is overloaded or unresponsive
-    - Network issues between proxy and upstream server
-    - Long-running operation on upstream server
-    - Deadlock or infinite loop in upstream application
-
-    Consider:
-    - Retrying the request
-    - Checking upstream server health
-    - Breaking down long operations into smaller chunks
-    """
-  end
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :ehostunreach}),
-    do: "Host unreachable - Cannot reach the upstream server"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :enotconn}),
-    do: "Not connected - The connection to the upstream server was lost"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :closed}),
-    do: "Connection closed - The upstream server closed the connection unexpectedly"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: reason}),
-    do: format_error_reason(reason)
-
   def format_error_reason(%RuntimeError{message: message}) when is_binary(message) do
     cond do
       String.contains?(message, "Finch was unable to provide a connection") ->
@@ -532,20 +492,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
     do: UpstreamFailure.describe(reason)
 
   def format_error_reason({:connect_failed, _} = reason), do: UpstreamFailure.describe(reason)
-
-  def format_error_reason(:connection_failed) do
-    """
-    Connection Failed - Could not establish connection to the upstream server.
-
-    This may be due to:
-    - SSL/TLS certificate verification failure
-    - Network connectivity issues
-    - Firewall blocking the connection
-    - Invalid proxy configuration
-
-    Check the proxy logs for more details.
-    """
-  end
 
   def format_error_reason(reason) when is_atom(reason), do: "Network error - #{reason}"
   def format_error_reason(reason) when is_binary(reason), do: "Error - #{reason}"
@@ -623,15 +569,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
             details: %{
               max_size: "100MB",
               hint: "Compress or split the request into smaller chunks"
-            }
-          })
-
-        %ReactiveProxy.Proxy.TransportError{reason: :timeout} ->
-          Map.merge(base_error, %{
-            reason: "Gateway Timeout",
-            details: %{
-              timeout: "600 seconds",
-              hint: "The upstream server took too long to respond"
             }
           })
 
