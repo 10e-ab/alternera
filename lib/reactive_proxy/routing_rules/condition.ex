@@ -85,6 +85,30 @@ defmodule ReactiveProxy.RoutingRules.Condition do
       :case_sensitive, _ ->
         []
     end)
+    |> validate_readable_negate(attrs)
+  end
+
+  # This changeset validates; it does not write. What reaches the engines is
+  # the raw map, and `RoutingRuleMatcher.negated?/1` — the one predicate the
+  # interpreted matcher and the compiler both ask — reads only `true` and
+  # `"true"`. Ecto's boolean cast is wider than that, so `"negate": "1"`
+  # validated here and then matched the opposite of what its author asked
+  # for, with nothing to show for it. Refuse the forms the engines will not
+  # read rather than accept them and quietly ignore them.
+  @readable_negate [nil, true, false, "true", "false"]
+
+  defp validate_readable_negate(changeset, attrs) do
+    raw = Map.get(attrs, "negate", Map.get(attrs, :negate))
+
+    if raw in @readable_negate do
+      changeset
+    else
+      add_error(
+        changeset,
+        :negate,
+        "must be true or false (got #{inspect(raw)}): the matchers read the stored value literally"
+      )
+    end
   end
 
   # Convert integer/float values to strings for value and pattern fields
