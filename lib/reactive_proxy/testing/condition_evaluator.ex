@@ -79,6 +79,33 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   def canonical_operator(_type, operator), do: operator
 
   @doc """
+  The host a condition matches on, always as a string.
+
+  The API writes it under `"value"`, the test editor under `"pattern"`. Four
+  readers asked that question — this evaluator, `TestMatcher`'s per-request
+  host pre-filter, and `TestsCompiler`'s fingerprint and clause head — each
+  with its own copy of the key order and its own fallback, kept in step by a
+  comment. A test's `conditions` is an unvalidated `:map`, so a JSON write can
+  put a number or a list there, and whichever copy reached it first raised:
+  the pre-filter runs over every test on every request, so one such test
+  stopped mocks and spies matching for the whole tenant.
+
+  One accessor, one answer, and never anything but a binary.
+  """
+  @spec host_pattern(map()) :: String.t()
+  def host_pattern(condition) when is_map(condition) do
+    case Map.get(condition, "value") || Map.get(condition, "pattern") do
+      value when is_binary(value) -> value
+      value when is_number(value) -> to_string(value)
+      # Neither a host nor a pattern: matches nothing, which is what the
+      # comparison did before it was asked to do anything cleverer.
+      _other -> ""
+    end
+  end
+
+  def host_pattern(_condition), do: ""
+
+  @doc """
   Evaluates a list of (already enabled-filtered) conditions against a request.
   All conditions must match. `var_scope` is `nil` (no variable substitution
   needed) or `{tenant_id, environment_id}` — variables are then loaded via
@@ -188,9 +215,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
   def evaluate_condition(%{"type" => "host"} = condition, request) do
     operator = canonical_operator("host", Map.get(condition, "operator", "equals"))
-    # "value" is the API's key; the editor writes the host under "pattern",
-    # like it does for path. TestsCompiler mirrors this order.
-    value = Map.get(condition, "value") || Map.get(condition, "pattern", "")
+    value = host_pattern(condition)
     request_host = HttpUtils.get_host_from_request(request)
 
     if match_pattern?(request_host, value, operator) do

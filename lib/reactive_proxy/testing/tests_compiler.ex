@@ -476,7 +476,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   defp condition_fingerprint(%{"type" => "host"} = c) do
     {:host, ConditionEvaluator.canonical_operator("host", operator(c, "equals")),
-     Map.get(c, "value") || Map.get(c, "pattern", "")}
+     ConditionEvaluator.host_pattern(c)}
   end
 
   defp condition_fingerprint(%{"type" => "path"} = c) do
@@ -786,10 +786,9 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         operator =
           ConditionEvaluator.canonical_operator("host", Map.get(condition, "operator", "equals"))
 
-        # Same key order as the evaluator's host clause.
-        value = Map.get(condition, "value") || Map.get(condition, "pattern")
+        value = ConditionEvaluator.host_pattern(condition)
 
-        if operator == "equals" and is_binary(value) do
+        if operator == "equals" and value != "" do
           {value, index}
         end
       end)

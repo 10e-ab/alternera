@@ -689,16 +689,27 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end)
   end
 
-  # The API writes the host under "value" with operator "equals"; the editor
-  # writes it under "pattern" with "matches", a wildcard. Ask the evaluator
-  # the same question the full match asks, so this pre-check can never drop
-  # a test the evaluation would accept. A pattern still carrying a `{{VAR}}`
-  # is substituted only during the full match, so it may match here.
+  # Ask the evaluator the same question the full match asks, so this
+  # pre-check can never drop a test the evaluation would accept. A pattern
+  # still carrying a `{{VAR}}` is substituted only during the full match, so
+  # it may match here.
   defp host_condition_could_match?(host_cond, host) do
-    pattern = Map.get(host_cond, "value") || Map.get(host_cond, "pattern") || ""
+    pattern = ConditionEvaluator.host_pattern(host_cond)
 
     String.contains?(pattern, "{{") or
       ConditionEvaluator.evaluate_condition(host_cond, %{host: host}) != :no_match
+  rescue
+    error ->
+      # This runs over every test on every request. A condition the evaluator
+      # cannot read must cost that one test its pre-filter, not the tenant its
+      # matching: say "could match" and let the full match, which skips a
+      # single unreadable test, decide.
+      Logger.warning(
+        "Host pre-filter could not read a condition (#{inspect(error)}); " <>
+          "leaving the test to the full match"
+      )
+
+      true
   end
 
   defp extract_host_from_pattern(pattern) when is_binary(pattern) do
@@ -836,8 +847,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp dispatch_extract_details("host", condition, request) do
-    expected = Map.get(condition, "value") || Map.get(condition, "pattern")
-    %{type: "host", expected: expected, actual: request.host}
+    %{
+      type: "host",
+      expected: ConditionEvaluator.host_pattern(condition),
+      actual: request.host
+    }
   end
 
   defp dispatch_extract_details("path", condition, request) do
@@ -1084,6 +1098,19 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       :no_match ->
         find_first_match(rest, request)
     end
+  rescue
+    error ->
+      # `Test.conditions` is an unvalidated `:map`, so a JSON write can store
+      # a value no operator can read. That used to reach the rescue around
+      # the whole listing and answer `:list_failed` for the request, which
+      # stopped every mock and spy in the tenant from matching until someone
+      # found the offending test. Skip it; the rest of the list still runs.
+      Logger.error(
+        "Skipping test #{inspect(Map.get(test, :id))} (#{inspect(Map.get(test, :name))}): " <>
+          "its conditions could not be evaluated: #{inspect(error)}"
+      )
+
+      find_first_match(rest, request)
   end
 
   # Evaluates a test's conditions against a request via the shared
