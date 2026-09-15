@@ -44,13 +44,16 @@ defmodule ReactiveProxyWeb.UserDocs.Search do
         []
 
       tokens ->
+        # Compiled once per query, not once per result.
+        matchers = Enum.map(tokens, &token_regex/1)
+
         index
         |> Enum.with_index()
         |> Enum.map(fn {entry, position} -> {score(entry, tokens), position, entry} end)
         |> Enum.reject(fn {score, _position, _entry} -> score == 0 end)
         |> Enum.sort_by(fn {score, position, _entry} -> {-score, position} end)
         |> Enum.take(limit)
-        |> Enum.map(fn {score, _position, entry} -> result(entry, tokens, score) end)
+        |> Enum.map(fn {score, _position, entry} -> result(entry, matchers, score) end)
     end
   end
 
@@ -89,13 +92,13 @@ defmodule ReactiveProxyWeb.UserDocs.Search do
 
   defp prefix_of_any?(token, words), do: Enum.any?(words, &String.starts_with?(&1, token))
 
-  defp result(entry, tokens, score) do
+  defp result(entry, matchers, score) do
     %{
       slug: entry.slug,
       anchor: entry.anchor,
       title: entry.title,
       heading: entry.heading,
-      snippet: snippet(entry.text, tokens),
+      snippet: snippet(entry.text, matchers),
       score: score,
       pro?: entry.pro?
     }
@@ -103,27 +106,31 @@ defmodule ReactiveProxyWeb.UserDocs.Search do
 
   # 120 characters around the first body hit; the section's opening when
   # the hit was in the title or heading only.
-  defp snippet(text, tokens) do
-    downcased = String.downcase(text)
-
+  defp snippet(text, matchers) do
     position =
-      tokens
-      |> Enum.map(fn token ->
-        case :binary.match(downcased, token) do
-          {pos, _len} -> pos
-          :nomatch -> nil
-        end
-      end)
+      matchers
+      |> Enum.map(&match_position(text, &1))
       |> Enum.reject(&is_nil/1)
       |> Enum.min(fn -> nil end)
 
     case position do
-      nil ->
-        clip(text, 0)
+      nil -> clip(text, 0)
+      char_pos -> clip(text, max(char_pos - div(@snippet_chars, 3), 0))
+    end
+  end
 
-      byte_pos ->
-        char_pos = text |> binary_part(0, byte_pos) |> String.length()
-        clip(text, max(char_pos - div(@snippet_chars, 3), 0))
+  # Caseless and Unicode-aware, and matched against the ORIGINAL text so the
+  # offset belongs to the string that gets sliced. Finding the hit in a
+  # downcased copy and slicing the original only lines up while downcasing
+  # preserves every character's byte length, which Unicode does not promise:
+  # `İ` is two bytes and downcases to three, so a hit after one sliced
+  # mid-codepoint and raised `ArgumentError` out of the search event.
+  defp token_regex(token), do: Regex.compile!(Regex.escape(token), "iu")
+
+  defp match_position(text, regex) do
+    case Regex.run(regex, text, return: :index) do
+      [{byte_pos, _len} | _] -> text |> binary_part(0, byte_pos) |> String.length()
+      _ -> nil
     end
   end
 

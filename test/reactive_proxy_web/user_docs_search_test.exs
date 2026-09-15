@@ -102,6 +102,27 @@ defmodule ReactiveProxyWeb.UserDocsSearchTest do
     assert hit.score == 5
   end
 
+  test "a hit after a character that grows when downcased still builds a snippet" do
+    # `\u0130` is two UTF-8 bytes and downcases to three (`i` + a combining
+    # dot), so an offset found in a downcased copy no longer lines up with the
+    # original. Slicing the original at it cut mid-codepoint and raised out of
+    # the search event.
+    text = "\u0130stanbul " <> String.duplicate("filler ", 30) <> "needle at the end"
+    index = [%{slug: "a", anchor: nil, title: "A", heading: nil, pro?: false, text: text}]
+
+    assert [hit] = Search.search("needle", index: index)
+    assert hit.snippet =~ "needle"
+    assert String.valid?(hit.snippet)
+  end
+
+  test "a snippet match is case-insensitive" do
+    text = "The " <> String.duplicate("filler ", 30) <> "NEEDLE sits here"
+    index = [%{slug: "a", anchor: nil, title: "A", heading: nil, pro?: false, text: text}]
+
+    assert [hit] = Search.search("needle", index: index)
+    assert hit.snippet =~ "NEEDLE"
+  end
+
   test "limit caps the result list" do
     assert length(search("the", limit: 1)) == 1
     assert length(search("the")) > 1
