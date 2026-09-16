@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.SystemController do
               :invalidate_settings_cache,
               :invalidate_routing_rules_cache,
               :invalidate_tests_cache,
+              :invalidate_all_caches,
               :reset_rate_limits,
               :reset_connection_count,
               :tenant_connection_stats
@@ -42,7 +43,17 @@ defmodule ReactiveProxyWeb.SystemController do
 
   defp verify_tenant_access(conn, _opts) do
     {key_tenant_id, role} = actor_tenant_and_role(conn)
-    requested_tenant_id = conn.params["id"] || conn.params["tenant_id"]
+
+    # EVERY tenant identifier in the request must match, not the first one
+    # found: `update_tenant` takes the tenant as `id` while the cache and reset
+    # actions take it as `tenant_id`, so checking `id || tenant_id` let a
+    # request carry a decoy — `{"id": "<own>", "tenant_id": "<victim>"}` passed
+    # the gate on `id` and then acted on `tenant_id`. Query params are merged
+    # into `conn.params`, so the same trick worked on the path-param actions.
+    requested_tenant_ids =
+      [conn.params["id"], conn.params["tenant_id"]]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
 
     cond do
       is_nil(role) ->
@@ -64,13 +75,14 @@ defmodule ReactiveProxyWeb.SystemController do
 
       # No tenant id in the request: let the action return its own
       # missing-parameter error rather than masking it as an access failure.
-      is_nil(requested_tenant_id) ->
+      requested_tenant_ids == [] ->
         conn
 
-      is_nil(key_tenant_id) or key_tenant_id != requested_tenant_id ->
+      is_nil(key_tenant_id) or Enum.any?(requested_tenant_ids, &(&1 != key_tenant_id)) ->
         Logger.warning(
           "System API tenant access denied: API key belongs to tenant " <>
-            "#{inspect(key_tenant_id)}, but request targets tenant #{requested_tenant_id}"
+            "#{inspect(key_tenant_id)}, but request targets " <>
+            "#{Enum.join(requested_tenant_ids, ", ")}"
         )
 
         forbid(conn, "Tenant access denied", "API key does not have access to this tenant")
