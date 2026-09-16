@@ -321,8 +321,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
-      # It falls through to the generic branch: the type, and a delete button.
-      assert html =~ "Configuration needed"
+      # It falls through to the generic branch with a delete button, and says
+      # it is retired: "Configuration needed" invited the author to configure
+      # something the changeset refuses on every save.
+      assert html =~ "Retired: body transformations can no longer be saved"
+      refute html =~ "Configuration needed"
       assert html =~ ~s(phx-click="remove_transformation")
       refute html =~ ~s(phx-change="update_body_action")
     end

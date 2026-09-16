@@ -164,6 +164,23 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
 
   defp body_mutation_error(_type, _action), do: nil
 
+  @doc """
+  Whether a stored transformation is one of the retired body-mutating kinds
+  the changeset refuses.
+
+  Rules written before feature 024 can still hold one — the retirement was
+  audited, never migrated — so a UI that renders stored transformations needs
+  the same answer the changeset gives, not a copy of the lists.
+  """
+  @spec retired?(map()) :: boolean()
+  def retired?(transformation) when is_map(transformation) do
+    type = Map.get(transformation, "type") || Map.get(transformation, :type)
+    action = Map.get(transformation, "action") || Map.get(transformation, :action)
+    body_mutation_error(type, action) != nil
+  end
+
+  def retired?(_transformation), do: false
+
   # Validates that XML element/attribute names follow XML naming rules.
   # This prevents atom table exhaustion since these names are converted to atoms
   # by xmerl at runtime.

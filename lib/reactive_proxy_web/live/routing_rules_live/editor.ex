@@ -3,7 +3,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   require Logger
 
   alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.Overrides
+  alias ReactiveProxy.RoutingRules.{Overrides, Transformation}
 
   # Convert list to map for UI editing
   defp list_to_map_for_ui(nil), do: %{}
@@ -768,6 +768,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   defp format_error(error) when is_binary(error), do: error
   defp format_error(error), do: inspect(error)
 
+  # A rule written before feature 024 can still carry a body transformation,
+  # which renders here with the generic fallback. "Configuration needed"
+  # invited the author to configure something the changeset refuses on every
+  # save, so a retired one says what it is and what to do instead.
+  defp unconfigured_transformation_note(transformation) do
+    if Transformation.retired?(transformation) do
+      "Retired: body transformations can no longer be saved. " <>
+        "Remove this one to save the rule."
+    else
+      "Configuration needed"
+    end
+  end
+
   defp transformation_types do
     [
       {"Protocol Rewrite", "protocol"},
@@ -1472,7 +1485,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         </div>
                       </div>
                     <% _ -> %>
-                      <div class="text-xs text-gray-500">Configuration needed</div>
+                      <div class="text-xs text-gray-500">
+                        {unconfigured_transformation_note(transformation)}
+                      </div>
                   <% end %>
                 </div>
               </div>
@@ -1572,7 +1587,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         </div>
                       </div>
                     <% _ -> %>
-                      <div class="text-xs text-gray-500">Configuration needed</div>
+                      <div class="text-xs text-gray-500">
+                        {unconfigured_transformation_note(transformation)}
+                      </div>
                   <% end %>
                 </div>
               </div>

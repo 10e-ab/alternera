@@ -94,4 +94,33 @@ defmodule ReactiveProxy.RoutingRules.TransformationBodyMutationTest do
       assert cs.valid?
     end
   end
+
+  describe "retired?/1" do
+    # The editor renders stored transformations and needs the changeset's
+    # answer for a rule written before the retirement, not a copy of the lists.
+    test "agrees with the changeset on every retired form" do
+      for t <- [
+            %{"type" => "body", "action" => "replace"},
+            %{"type" => "body.json_set"},
+            %{"type" => "xml_set"}
+          ] do
+        assert Transformation.retired?(t)
+        refute build(t).valid?
+      end
+    end
+
+    test "agrees with the changeset on the kinds still allowed" do
+      for t <- [
+            %{"type" => "headers", "add" => %{"x" => "1"}},
+            %{"type" => "path", "action" => "replace", "value" => "/new"}
+          ] do
+        refute Transformation.retired?(t)
+        assert build(t).valid?
+      end
+    end
+
+    test "answers false for anything that is not a transformation" do
+      refute Transformation.retired?("not a map")
+    end
+  end
 end
