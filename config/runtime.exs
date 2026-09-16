@@ -124,18 +124,44 @@ retired_cloak_key =
 # catch. Never change a key in place; add a tag.
 #
 # Drop the retired entry once nothing in the database decrypts as V1.
+# The tags are configurable so a SECOND rotation is possible without a code
+# change. Rotating with `RETIRED_CLOAK_KEY` alone is only safe the first time:
+# every write since this config landed carries `AES.GCM.V2`, so pointing V2 at
+# a new key would select the V2 cipher for those existing rows and then fail
+# the AEAD check — every secret in the database unreadable at once. A rotation
+# is therefore always "new key, NEW tag":
+#
+#   CLOAK_KEY=<new>  CLOAK_TAG=AES.GCM.V3
+#   RETIRED_CLOAK_KEY=<old>  RETIRED_CLOAK_TAG=AES.GCM.V2
+cloak_tag = System.get_env("CLOAK_TAG") || "AES.GCM.V2"
+retired_cloak_tag = System.get_env("RETIRED_CLOAK_TAG") || "AES.GCM.V1"
+
+if retired_cloak_key && cloak_tag == retired_cloak_tag do
+  raise """
+  CLOAK_TAG and RETIRED_CLOAK_TAG are both "#{cloak_tag}".
+
+  Two ciphers cannot share a tag: decryption is selected BY the tag, so the
+  active key would be chosen for ciphertexts written under the retired one and
+  fail authentication — every encrypted column unreadable.
+
+  When rotating, give the new key a new tag (e.g. CLOAK_TAG=AES.GCM.V3) and set
+  RETIRED_CLOAK_TAG to the tag the existing rows carry. See
+  docs/CLOAK_KEY_MIGRATION_RUNBOOK.md.
+  """
+end
+
 vault_ciphers =
   [
     default: {
       Cloak.Ciphers.AES.GCM,
-      tag: "AES.GCM.V2", key: Base.decode64!(cloak_key), iv_length: 12
+      tag: cloak_tag, key: Base.decode64!(cloak_key), iv_length: 12
     }
   ] ++
     if retired_cloak_key do
       [
-        retired_v1: {
+        retired: {
           Cloak.Ciphers.AES.GCM,
-          tag: "AES.GCM.V1", key: Base.decode64!(retired_cloak_key), iv_length: 12
+          tag: retired_cloak_tag, key: Base.decode64!(retired_cloak_key), iv_length: 12
         }
       ]
     else
