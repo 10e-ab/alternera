@@ -268,19 +268,32 @@ select col, v1_count, v2_count from (
 
 Any row with `v1_count > 0` is a column the script does not migrate. That is
 **safe** — the retired cipher still reads it — but it means the migration is not
-complete and `retired_v1` cannot be dropped.
+complete and the `retired` cipher cannot be dropped.
 
-### ⚠️ The script's scope is narrower than the schema
+### The script covers every plain-Cloak column
 
-`scripts/reencrypt_vault_rows.exs` migrates only:
+`scripts/reencrypt_vault_rows.exs` migrates all eleven:
 
+- `auth_profiles.encrypted_client_secret`, `.encrypted_password`,
+  `.encrypted_refresh_token`, `.encrypted_static_token`
 - `endpoint_certificates.key_pem_encrypted`
-- `observatory_targets.encrypted_system_api_key`
-- `observatory_targets.encrypted_load_api_key`
+- `observatory_targets.encrypted_system_api_key`, `.encrypted_load_api_key`,
+  `.encrypted_system_api_key_2`
+- `server_certificates.key_pem_encrypted`
+- `upstream_client_certificates.key_pem_encrypted`
+- `variables.encrypted_value`
 
-An instance with real auth profiles, test variables, or upstream client
-certificates will have V1 rows left after step 6. Extend the script's `targets`
-list before running, or accept keeping the retired cipher.
+It previously covered three of them, which made the stopping condition below
+(and runtime.exs's "drop the retired entry once nothing decrypts as V1")
+wrong: auth-profile tokens, test variables and client-certificate keys kept
+their V1 ciphertexts and would have become unreadable the moment the retired
+cipher was removed. If a future migration adds an encrypted column, add it to
+`targets` — the list is the whole of the guarantee. Cross-check with:
+
+```sql
+select table_name, column_name from information_schema.columns
+where column_name like 'encrypted%' or column_name like '%_encrypted';
+```
 
 `tenant_certificates.ca_key_pem_encrypted` **is** now covered, by a second pass
 at the bottom of the script. Those rows may carry either envelope, so they go
@@ -311,7 +324,7 @@ decrypt is reported and left untouched. If `--apply` fails partway, the script
 aborts on the first anomaly rather than continuing.
 
 To recover: restore the step-1 dump. **The backup contains `V1` ciphertexts**, so
-the `retired_v1` cipher must still be configured to read it.
+the `retired` cipher must still be configured to read it.
 
 ---
 
@@ -323,6 +336,36 @@ It is inert before then — with no V1 ciphertexts the cipher is never selected 
 so there is no security reason to hurry. Note that removing it makes any earlier
 backup undecryptable, since those dumps hold V1 values. Keep the cipher, or
 delete the backups at the same time.
+
+---
+
+## Rotating again later: new key, NEW tag
+
+Rotating a second time by setting `RETIRED_CLOAK_KEY` alone is **not** safe, and
+it is the one mistake that loses everything at once.
+
+Every write since the V2 cipher landed carries the tag `AES.GCM.V2`. Decryption
+selects a cipher *by* that tag. So pointing `CLOAK_KEY` at a new key while the
+active tag stays `AES.GCM.V2` selects the new key for rows written under the
+old one, fails the AEAD check, and returns `:error` for every encrypted column
+in the database — TLS private keys included.
+
+A rotation is therefore always a new key under a **new tag**, with the old key
+kept under the tag the stored rows actually carry:
+
+```bash
+CLOAK_KEY=<new>          CLOAK_TAG=AES.GCM.V3
+RETIRED_CLOAK_KEY=<old>  RETIRED_CLOAK_TAG=AES.GCM.V2
+```
+
+Then run `scripts/reencrypt_vault_rows.exs` to move the rows onto V3, and drop
+the retired entry once the tag scan is clean — the same sequence as the first
+migration, one tag further along. Note the script asserts the *current* tag when
+it verifies each rewrite, so bump the `"AES.GCM.V2"` literals in it to match
+`CLOAK_TAG` before an apply run.
+
+`config/runtime.exs` refuses to boot when the two tags are equal, so the fatal
+case fails loudly at deploy rather than silently at the first read.
 
 ---
 

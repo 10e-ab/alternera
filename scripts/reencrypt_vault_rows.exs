@@ -22,10 +22,29 @@ apply? = "--apply" in System.argv()
 
 IO.puts(if apply?, do: "=== APPLY MODE (writes) ===", else: "=== DRY RUN (no writes) ===")
 
+# EVERY plain-Cloak column in the schema. The stopping condition in the runbook
+# ("only once every row reports AES.GCM.V2") and runtime.exs's "drop the retired
+# entry once nothing decrypts as V1" are only true if this list is complete —
+# a column missing here is a column that silently keeps V1 ciphertexts and
+# becomes unreadable the moment the retired cipher is removed. Cross-check with:
+#
+#   select table_name, column_name from information_schema.columns
+#   where column_name like 'encrypted%' or column_name like '%_encrypted';
+#
+# `tenant_certificates.ca_key_pem_encrypted` is deliberately absent: it may hold
+# the legacy envelope and gets its own pass at the bottom of this script.
 targets = [
+  {"auth_profiles", "encrypted_client_secret"},
+  {"auth_profiles", "encrypted_password"},
+  {"auth_profiles", "encrypted_refresh_token"},
+  {"auth_profiles", "encrypted_static_token"},
   {"endpoint_certificates", "key_pem_encrypted"},
+  {"observatory_targets", "encrypted_load_api_key"},
   {"observatory_targets", "encrypted_system_api_key"},
-  {"observatory_targets", "encrypted_load_api_key"}
+  {"observatory_targets", "encrypted_system_api_key_2"},
+  {"server_certificates", "key_pem_encrypted"},
+  {"upstream_client_certificates", "key_pem_encrypted"},
+  {"variables", "encrypted_value"}
 ]
 
 cipher_tag = fn ciphertext ->
