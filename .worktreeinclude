@@ -1,0 +1,15 @@
+# Gitignored paths carried into a new git worktree.
+# Directory entries are cloned copy-on-write by the herdr worktree-clone
+# plugin; Claude Code's own worktree support reads the same file.
+
+# build + dependency trees: skips deps.get and recompiling ~100 deps
+_build/
+deps/
+assets/node_modules/
+
+# local secrets and API keys the test suites need
+.env
+.dev_secrets/
+.system_test_api_key
+.download_test_api_key
+.load_test_api_key
