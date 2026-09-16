@@ -203,7 +203,11 @@ reacts to change notifications; evaluation never queues behind it. Rules
 are cached per tenant in ETS by `RoutingRules.Cache`, and a write hook on
 the rule resource broadcasts on `routing_rules:changes` after the
 transaction commits, which drops that cache, the compiled host patterns
-and the per-host "any rule matches" verdicts. It does *not* touch the
+and the per-host "any rule matches" verdicts. The rules page subscribes to
+the same topic to raise its "Rules changed" badge for its own tenant: a
+write that just committed is newer than any compile, so the page needs no
+query to know the answer, and a deletion — which leaves no `updated_at` to
+compare — shows up too. The broadcast does *not* touch the
 compiled module or the cached evaluation mode: a tenant running a compiled
 version keeps serving that version's rules until it recompiles and
 activates the new one. Only a compilation-status write or

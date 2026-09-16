@@ -345,10 +345,12 @@ Badges describe the selected version: **Active**, **Metrics** (rule
 executions recorded), **Recording**, **Debug** or **No Recording**. Two
 warnings show whichever version is selected: **Last compile failed**
 (hover for the error; the **Last compiled** time keeps showing the last
-success) and **Rules changed**, meaning a rule was saved after the active
-version was compiled — that version keeps serving the old rules until you
-recompile. Without an active version the badge compares against the
-latest compile. On a multi-instance installation another node picks up
+success) and **Rules changed**, meaning a rule was saved or deleted after
+the active version was compiled — that version keeps serving the old rules
+until you recompile. Without an active version the badge compares against
+the latest compile. The badge appears as soon as a rule changes, including
+a change made in another browser tab, over the API or through an import,
+without reloading the page. On a multi-instance installation another node picks up
 an activation within five minutes, through its own cache, rather than at
 once.
 

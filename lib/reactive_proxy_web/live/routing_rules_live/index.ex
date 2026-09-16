@@ -60,6 +60,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Attach visibility hook and start timers if connected
     socket =
       if connected?(socket) do
+        # Every committed rule write, from any surface, for every tenant —
+        # ClearCacheAfterChange broadcasts it after the transaction. It is what
+        # keeps the "Rules changed" badge honest; see handle_info below. Global,
+        # so a tenant switch needs no resubscribe.
+        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:changes")
+
         # Subscribe to routing rule updates
         if tenant_id do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
@@ -405,6 +411,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             socket
             |> notify_success("Rule deleted successfully")
             |> maybe_load_view()
+            |> mark_rules_changed()
 
           {:noreply, socket}
 
@@ -456,13 +463,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             if socket.assigns.view_mode == :labels do
               socket
               |> assign(:enabled_rules_count, enabled_count)
-              |> assign(:rules_changed_since_compilation, true)
+              |> mark_rules_changed()
               |> maybe_load_view()
             else
               socket
               |> stream_insert(:rules, updated_rule)
               |> assign(:enabled_rules_count, enabled_count)
-              |> assign(:rules_changed_since_compilation, true)
+              |> mark_rules_changed()
             end
 
           {:noreply, socket}
@@ -1297,6 +1304,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
       |> maybe_load_view()
+      |> mark_rules_changed()
       |> push_navigate(to: return_path)
 
     {:noreply, socket}
@@ -1371,13 +1379,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       RoutingRules.clear_cache(socket.assigns.tenant_id)
     end
 
-    # maybe_load_view refreshes enabled_rules_count and recomputes
-    # rules_changed_since_compilation from updated_at; deletions leave no
-    # updated_at trace, so force the flag afterwards — rules did change.
+    # maybe_load_view refreshes enabled_rules_count; the rules did change,
+    # deletions included, which updated_at could never show.
     socket =
       socket
       |> maybe_load_view()
-      |> assign(:rules_changed_since_compilation, true)
+      |> mark_rules_changed()
 
     socket =
       if errors > 0 do
@@ -1453,6 +1460,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       FrozenWindow.put_param(existing_params, if(paused, do: FrozenWindow.anchor_now()))
 
     {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
+  end
+
+  # A rule written anywhere — another tab, MCP, the JSON:API, an import — after
+  # the commit. Other tenants' writes arrive on the same topic and are ignored.
+  def handle_info({event, tenant_id}, socket)
+      when event in [:rule_changed, :rules_deleted] do
+    if tenant_id == socket.assigns[:tenant_id] do
+      {:noreply, mark_rules_changed(socket)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_info({:version_restored, _resource_id}, socket) do
@@ -1592,14 +1610,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         end
 
       enabled_count = fetch_enabled_count(tenant_id, current_user)
-      rules_changed = rules_changed_since_compilation?(socket)
 
       socket
       |> assign(:labels_view_rules, rules)
       |> assign(:total_count, length(rules))
       |> assign(:displayed_count, length(rules))
       |> assign(:enabled_rules_count, enabled_count)
-      |> assign(:rules_changed_since_compilation, rules_changed)
     end
   end
 
@@ -2504,8 +2520,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     enabled_count = fetch_enabled_count(tenant_id, current_user)
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
-    rules_changed = rules_changed_since_compilation?(socket)
-
     socket = prune_expanded_ids(socket, paginated_rules)
 
     socket
@@ -2514,7 +2528,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
     |> assign(:enabled_rules_count, enabled_count)
-    |> assign(:rules_changed_since_compilation, rules_changed)
   end
 
   # Table-row expansion is kept to rows on the current page, so the URL mirrors
@@ -2802,6 +2815,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
     {moved_rule, remaining} = List.pop_at(rules, from_index)
     List.insert_at(remaining, to_index, moved_rule)
+  end
+
+  # The "Rules changed" badge has two inputs, and each has one place that
+  # updates it. A compile, activate or version delete moves the reference, so a
+  # status reload re-derives the flag from the database. A rule write moves the
+  # other side, and it does not need the database to know the answer: a write
+  # that just committed is newer than any compile that exists. The view loaders
+  # used to re-derive it too, which cost two queries on every filter, sort and
+  # page change for an answer none of them could change — and could never see a
+  # deletion, which leaves no updated_at behind.
+  defp mark_rules_changed(socket) do
+    compiled? = not is_nil(Map.get(socket.assigns[:compilation_status] || %{}, :compiled_at))
+    assign(socket, :rules_changed_since_compilation, compiled?)
   end
 
   # The "Rules changed" reference follows the active version, so every

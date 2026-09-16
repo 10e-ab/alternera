@@ -114,4 +114,42 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileStatusBadgesTest do
     html = view |> element("button[phx-click='set_active_version']") |> render_click()
     refute html =~ "Rules changed"
   end
+
+  # The badge used to be re-derived by every list reload — two queries per
+  # filter, sort and page change — and still could not see a deletion, which
+  # leaves no updated_at behind. It is now set by the write itself: the page's
+  # own writes directly, everyone else's through the post-commit broadcast.
+  describe "rule writes set the badge without a list reload" do
+    setup %{tenant: tenant} do
+      rule = create_rule(tenant, "before v1")
+      compile_version(tenant, 1)
+      {:ok, _} = Storage.set_active_version(tenant.id, 1)
+      %{rule: rule}
+    end
+
+    test "a rule written elsewhere while the page is open", %{conn: conn, tenant: tenant} do
+      {:ok, view, html} = live(conn, "/routing-rules")
+      refute html =~ "Rules changed"
+
+      create_rule(tenant, "written by another client")
+
+      assert render(view) =~ "Rules changed"
+    end
+
+    test "another tenant's write leaves the badge alone", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/routing-rules")
+
+      other = create_tenant(%{name: "Other #{System.unique_integer([:positive])}"})
+      create_rule(other, "not ours")
+
+      refute render(view) =~ "Rules changed"
+    end
+
+    test "a deletion, which updated_at cannot show", %{conn: conn, rule: rule} do
+      {:ok, view, html} = live(conn, "/routing-rules")
+      refute html =~ "Rules changed"
+
+      assert render_click(view, "delete", %{"id" => rule.id}) =~ "Rules changed"
+    end
+  end
 end
