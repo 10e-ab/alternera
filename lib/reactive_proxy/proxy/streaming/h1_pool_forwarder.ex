@@ -3097,6 +3097,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp reverse_apply_host_policy(lines, _reverse, _fixed), do: lines
 
   defp reverse_host_value(%{scheme: scheme, host: host, port: port}) do
+    host = bracket_ipv6(host)
     if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
   end
 
@@ -3198,7 +3199,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp reconcile_absolute_form_host(state, parsed) do
     original_target = Map.get(parsed, :original_target) || parsed.target
 
-    if absolute_target_scheme(original_target) do
+    # Forward door only. RFC 9112 §3.2.2's replace clause addresses the proxy
+    # role, where the request-target IS the dial target. In reverse mode the
+    # dial target comes from the site's fixed upstream and the Host the origin
+    # sees is the site's `host_header_policy` — an explicit operator choice.
+    # Reconciling here ran BEFORE `reverse_upstream_headers_block/2` and wrote
+    # straight into `headers_block`, so a site configured `:preserve` had the
+    # client's Host replaced anyway, silently overriding its own policy.
+    if is_nil(Map.get(state, :reverse)) and absolute_target_scheme(original_target) do
       authority =
         authority_header_value(
           upstream_scheme_for(state, parsed),
@@ -3218,9 +3226,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Port elided when it is the scheme default, matching both what clients send
   # and `reverse_host_value/1` on the reverse path.
+  #
+  # An IPv6 literal is re-bracketed: `URI.parse/1` returns the address without
+  # its brackets, so interpolating it directly produced `::1:8080`, which is
+  # invalid per RFC 3986 §3.2.2 and which `host_from_value/2` on the next hop
+  # re-reads as an empty host. `host_from_value/2` already handles the
+  # bracketed form on the way in; this is the matching half on the way out.
   defp authority_header_value(scheme, host, port) do
+    host = bracket_ipv6(host)
     if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
   end
+
+  defp bracket_ipv6(host) when is_binary(host) do
+    if String.contains?(host, ":") and not String.starts_with?(host, "["),
+      do: "[" <> host <> "]",
+      else: host
+  end
+
+  defp bracket_ipv6(host), do: host
 
   # Parsed-list names are lowercased by `parse_headers/1`, and a duplicate Host
   # was already rejected at parse (`duplicate_host?/1`), so at most one matches.
