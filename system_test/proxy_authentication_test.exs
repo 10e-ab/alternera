@@ -627,9 +627,9 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
         SystemTestHelper.create_test_proxy_user(tenant, auth_methods: [:ip])
 
       # Other describes here send failing auth attempts from 127.0.0.99 and
-      # test order is seed-randomized: clear the per-IP blocks so this
+      # test order is seed-randomized: clear that address's block so this
       # request is evaluated on its allowlist entry.
-      SystemTestHelper.reset_rate_limit_counters(tenant.id)
+      :ok = SystemTestHelper.clear_auth_rate_limit("127.0.0.99")
 
       SystemTestHelper.add_test_ip_address(proxy_user, "127.0.0.99")
 

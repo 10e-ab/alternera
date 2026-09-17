@@ -1,0 +1,76 @@
+defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
+  @moduledoc """
+  Puts `ReactiveProxyWeb.OperationalApiAccess` in front of a route that names
+  a tenant, for both operational controllers — `SystemController` under
+  `/api/system` and `TestController` under `/api/test`.
+
+  `OperationalApiAccess` answers who may act where; this is the glue that
+  reads the tenant out of the request and turns a refusal into a response. It
+  lived in both controllers, identical apart from the JSON envelope, which is
+  two places to remember when a refusal reason or a parameter rule changes.
+
+  Options:
+
+    * `:role` — the effective role the route requires.
+    * `:param` — the parameter naming the tenant (`"id"` on a `/tenants/:id`
+      route, `"tenant_id"` elsewhere). Declared per route rather than guessed,
+      so a route cannot be authorized on one parameter and act on another.
+    * `:optional?` — `false` by default: a request that names no tenant is
+      refused, because a route in this list has a tenant to be judged in.
+      `true` where the absent tenant means something else the route defines,
+      as on `force-refresh-ip-cache`, whose reset is installation-wide.
+    * `:envelope` — `:error` for `/api/test`'s `%{error:, message:}`,
+      `:status` for `/api/system`'s `%{status: "error", message:}`. Each
+      controller answers everything else in its own shape, so a refusal
+      follows the shape around it.
+  """
+
+  @behaviour Plug
+
+  import Phoenix.Controller, only: [json: 2]
+  import Plug.Conn, only: [halt: 1, put_status: 2]
+
+  alias ReactiveProxyWeb.OperationalApiAccess
+
+  @impl Plug
+  def init(opts), do: opts
+
+  @impl Plug
+  def call(conn, opts) do
+    param = Keyword.fetch!(opts, :param)
+
+    case {conn.params[param], Keyword.get(opts, :optional?, false)} do
+      {nil, true} -> conn
+      {nil, false} -> refuse(conn, :tenant_id_missing, opts[:envelope])
+      {tenant_id, _optional?} -> authorize(conn, tenant_id, opts)
+    end
+  end
+
+  @doc """
+  Answers a refusal in `envelope`'s shape and halts. Public because the
+  exchange reads resolve their tenant inside the action — where the tenant
+  defaults to the key's own — and answer through here.
+  """
+  @spec refuse(Plug.Conn.t(), OperationalApiAccess.refusal(), :error | :status) :: Plug.Conn.t()
+  def refuse(conn, reason, envelope) do
+    {status, error, message} = OperationalApiAccess.refusal_response(reason)
+
+    conn
+    |> put_status(status)
+    |> json(body(envelope, error, message))
+    |> halt()
+  end
+
+  defp authorize(conn, tenant_id, opts) do
+    conn
+    |> Ash.PlugHelpers.get_actor()
+    |> OperationalApiAccess.authorize(tenant_id, Keyword.fetch!(opts, :role))
+    |> case do
+      {:ok, _tenant_id} -> conn
+      {:error, reason} -> refuse(conn, reason, opts[:envelope])
+    end
+  end
+
+  defp body(:status, _error, message), do: %{status: "error", message: message}
+  defp body(:error, error, message), do: %{error: error, message: message}
+end

@@ -30,12 +30,16 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxyWeb.OperationalApiAccess
+  alias ReactiveProxyWeb.Plugs.AuthorizeApiTenant
 
-  # {required role, the parameter naming the tenant}.
-  plug :authorize_tenant, {:tenant_admin, "id"} when action in [:update_tenant]
+  @envelope :status
 
-  plug :authorize_tenant,
-       {:tenant_admin, "tenant_id"}
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "id", envelope: @envelope]
+       when action in [:update_tenant]
+
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "tenant_id", envelope: @envelope]
        when action in [
               :invalidate_routing_rules_cache,
               :invalidate_tests_cache,
@@ -45,50 +49,23 @@ defmodule ReactiveProxyWeb.SystemController do
               :reset_connection_count
             ]
 
-  plug :authorize_tenant, {:log_viewer, "tenant_id"} when action in [:tenant_connection_stats]
+  plug AuthorizeApiTenant,
+       [role: :log_viewer, param: "tenant_id", envelope: @envelope]
+       when action in [:tenant_connection_stats]
+
   plug :authorize_installation, :tenant_admin when action in [:refresh_settings]
   plug :authorize_installation, :log_viewer when action in [:pool_stats]
 
-  # The parameter is declared per route, never "whichever is set":
-  # authorising one parameter while the action reads the other would let a
-  # caller pass its own tenant for the check and another for the work.
-  defp authorize_tenant(conn, {required_role, param}) do
-    case conn.params[param] do
-      # Refused here rather than left to the action: a route in this list
-      # names a tenant, and passing the request on without one would make any
-      # future action that tolerates a missing tenant_id unauthorized.
-      nil -> refuse(conn, :tenant_id_missing)
-      tenant_id -> authorize_named_tenant(conn, tenant_id, required_role)
-    end
-  end
-
-  defp authorize_named_tenant(conn, tenant_id, required_role) do
-    conn
-    |> Ash.PlugHelpers.get_actor()
-    |> OperationalApiAccess.authorize(tenant_id, required_role)
-    |> case do
-      {:ok, _tenant_id} -> conn
-      {:error, reason} -> refuse(conn, reason)
-    end
-  end
-
+  # Named no tenant, so there is nothing for `AuthorizeApiTenant` to read: the
+  # key's own tenant is the scope.
   defp authorize_installation(conn, required_role) do
     case OperationalApiAccess.authorize_installation(
            Ash.PlugHelpers.get_actor(conn),
            required_role
          ) do
       :ok -> conn
-      {:error, reason} -> refuse(conn, reason)
+      {:error, reason} -> AuthorizeApiTenant.refuse(conn, reason, @envelope)
     end
-  end
-
-  defp refuse(conn, reason) do
-    {status, _error, message} = OperationalApiAccess.refusal_response(reason)
-
-    conn
-    |> put_status(status)
-    |> json(%{status: "error", message: message})
-    |> halt()
   end
 
   @doc """

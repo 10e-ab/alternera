@@ -87,15 +87,18 @@ defmodule ReactiveProxyWeb.TestController do
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Testing.LoadTestSetup
   alias ReactiveProxyWeb.OperationalApiAccess
+  alias ReactiveProxyWeb.Plugs.AuthorizeApiTenant
+
+  @envelope :error
 
   # Plugs run in order: test mode check, tenant access, audit logging
   # API key authentication is handled by the :tenant_api pipeline in the router
   plug :verify_test_mode_enabled
 
-  # {required role, the parameter naming the tenant}. The exchange reads
-  # resolve their tenant in the action, since it defaults to the key's own.
-  plug :authorize_tenant,
-       {:tenant_admin, "id"}
+  # The exchange reads resolve their tenant in the action, since it defaults
+  # to the key's own.
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "id", envelope: @envelope]
        when action in [
               :configure_tenant,
               :reset_tenant,
@@ -103,12 +106,12 @@ defmodule ReactiveProxyWeb.TestController do
               :clear_passthrough
             ]
 
-  plug :authorize_tenant,
-       {:test_admin, "id"}
+  plug AuthorizeApiTenant,
+       [role: :test_admin, param: "id", envelope: @envelope]
        when action in [:mint_test_identities, :mint_test_client_cert, :tenant_ca]
 
-  plug :authorize_tenant,
-       {:tenant_admin, "tenant_id"}
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "tenant_id", envelope: @envelope]
        when action in [
               :compile_and_activate,
               :deactivate_compiled,
@@ -118,14 +121,14 @@ defmodule ReactiveProxyWeb.TestController do
 
   # force-refresh-ip-cache takes a tenant only to seed one entry; without one
   # it resets the IP cache for every tenant, which is the installation-wide
-  # tier the routes below it sit in. Its own plug, so the tenant-scoped group
-  # above can refuse a request that names no tenant.
-  plug :authorize_optional_tenant,
-       {:tenant_admin, "tenant_id"}
+  # tier the routes below it sit in — hence `optional?`, while the routes
+  # above refuse a request that names no tenant.
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "tenant_id", envelope: @envelope, optional?: true]
        when action in [:force_refresh_ip_cache]
 
-  plug :authorize_tenant,
-       {:log_viewer, "tenant_id"}
+  plug AuthorizeApiTenant,
+       [role: :log_viewer, param: "tenant_id", envelope: @envelope]
        when action in [
               :get_evaluation_mode,
               :get_compilation_status,
@@ -151,42 +154,6 @@ defmodule ReactiveProxyWeb.TestController do
       })
       |> halt()
     end
-  end
-
-  defp authorize_tenant(conn, {required_role, param}) do
-    case conn.params[param] do
-      # A route in this list names a tenant; without one there is nothing to
-      # authorize against, so it is refused here instead of being passed on.
-      nil -> conn |> refuse(:tenant_id_missing) |> halt()
-      tenant_id -> authorize_named_tenant(conn, tenant_id, required_role)
-    end
-  end
-
-  # For a route where the tenant is optional and its absence means
-  # installation-wide, which needs only a valid key.
-  defp authorize_optional_tenant(conn, {required_role, param}) do
-    case conn.params[param] do
-      nil -> conn
-      tenant_id -> authorize_named_tenant(conn, tenant_id, required_role)
-    end
-  end
-
-  defp authorize_named_tenant(conn, tenant_id, required_role) do
-    conn
-    |> Ash.PlugHelpers.get_actor()
-    |> OperationalApiAccess.authorize(tenant_id, required_role)
-    |> case do
-      {:ok, _tenant_id} -> conn
-      {:error, reason} -> conn |> refuse(reason) |> halt()
-    end
-  end
-
-  defp refuse(conn, reason) do
-    {status, error, message} = OperationalApiAccess.refusal_response(reason)
-
-    conn
-    |> put_status(status)
-    |> json(%{error: error, message: message})
   end
 
   defp audit_log_request(conn, _opts) do
@@ -867,7 +834,7 @@ defmodule ReactiveProxyWeb.TestController do
   def list_exchanges(conn, params) do
     case resolve_exchange_tenant(conn, params) do
       {:ok, tenant_id} -> do_list_exchanges(conn, params, tenant_id)
-      {:error, reason} -> refuse(conn, reason)
+      {:error, reason} -> AuthorizeApiTenant.refuse(conn, reason, @envelope)
     end
   end
 
@@ -1059,7 +1026,7 @@ defmodule ReactiveProxyWeb.TestController do
     # Same tenant resolution as list_exchanges.
     case resolve_exchange_tenant(conn, params) do
       {:ok, tenant_id} -> do_get_exchange(conn, id, tenant_id)
-      {:error, reason} -> refuse(conn, reason)
+      {:error, reason} -> AuthorizeApiTenant.refuse(conn, reason, @envelope)
     end
   end
 

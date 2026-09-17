@@ -9,7 +9,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Accounts
-  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Partition.Naming, as: PartitionNaming
   alias ReactiveProxy.Proxy.HttpExchange
@@ -587,9 +587,51 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
     ResourceTracker.track_tenant(tenant.id)
+    grant_runner_memberships(tenant.id)
     Logger.info("Created test tenant: #{tenant_name} (#{tenant.id})")
 
     tenant
+  end
+
+  # The runner's API key may act only in tenants its user holds a role in
+  # (`ReactiveProxyWeb.OperationalApiAccess`), and nobody is a member of a
+  # tenant this function just made — so every `/api/system` and `/api/test`
+  # call against it would be refused, the seeding ones fatally. The new tenant
+  # therefore gets the same admins the seeded System Test tenant has, whichever
+  # user the run's key belongs to. The rows go with the tenant in
+  # `cleanup_test_tenant/1`.
+  defp grant_runner_memberships(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.for_read(:by_tenant, %{tenant_id: @system_test_tenant_id})
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        memberships
+        |> Enum.filter(&(&1.role == :tenant_admin and not &1.disabled))
+        |> Enum.each(&grant_runner_membership(&1.user_id, tenant_id))
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not read the System Test admins to mirror onto tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp grant_runner_membership(user_id, tenant_id) do
+    case UserTenantMembership.create(
+           %{user_id: user_id, tenant_id: tenant_id, role: :tenant_admin},
+           authorize?: false
+         ) do
+      {:ok, _membership} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not give user #{user_id} a membership in test tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+    end
   end
 
   @doc """
@@ -2338,8 +2380,13 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           )
         end
 
-      # Already gone, typically with its tenant.
+      # Already gone, typically with its tenant. Ash wraps NotFound in an
+      # Invalid, but not always — both shapes are benign here (same
+      # double-match as `TestController.tenant_ca/2`).
       {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        :ok
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
         :ok
 
       {:error, error} ->
@@ -2362,6 +2409,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         cleanup_test_tenant(tenant)
 
       {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        :ok
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
         :ok
 
       {:error, error} ->
