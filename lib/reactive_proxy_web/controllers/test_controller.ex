@@ -1433,7 +1433,10 @@ defmodule ReactiveProxyWeb.TestController do
         json(conn, %{success: true, message: "Proxy user cache invalidated"})
 
       other ->
-        Logger.error("[TestController] Invalid proxy_user_id: #{inspect(other)}")
+        # A bad parameter type is the caller's mistake, not an operational
+        # failure: warning, like the invalid-tenant_id path above. Logger.error
+        # below is for the exception case.
+        Logger.warning("[TestController] Invalid proxy_user_id: #{inspect(other)}")
 
         conn
         |> put_status(:bad_request)
