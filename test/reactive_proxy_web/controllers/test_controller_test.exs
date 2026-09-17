@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   use ReactiveProxyWeb.ConnCase, async: false
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.Authenticator
+
   # All test API routes grouped by HTTP method
   @post_routes [
     {"/api/test/tenants/:id/configure", %{"protocol" => "http"}},
@@ -353,5 +355,112 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert response.status == 400
       assert Jason.decode!(response.resp_body)["error"] =~ "Invalid traffic_type"
     end
+  end
+
+  describe "POST /api/test/auth/force-refresh-ip-cache" do
+    # These run against the application-wide `:proxy_ip_cache` (the controller
+    # reads the same table `Authenticator` does), so they leave it empty rather
+    # than populated from rows this test's sandbox rolled back.
+    setup do
+      on_exit(fn ->
+        if :ets.whereis(:proxy_ip_cache) != :undefined do
+          :ets.delete_all_objects(:proxy_ip_cache)
+        end
+      end)
+
+      :ok
+    end
+
+    test "a seeded address authenticates with the proxy user the database names",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_methods: [:ip],
+          auth_match: :any,
+          display_name: "Seeded IP User",
+          rule_version: 3
+        })
+
+      _ip = create_proxy_ip(proxy_user, tenant, "198.51.100.7")
+
+      response =
+        force_refresh_ip_cache(conn, raw_key, %{
+          "ip_address" => "198.51.100.7",
+          "proxy_user_id" => proxy_user.id,
+          "tenant_id" => tenant.id
+        })
+
+      assert response.status == 200
+
+      assert {:ok, user_id, auth_info} = Authenticator.authenticate(%{}, "198.51.100.7")
+      assert user_id == proxy_user.id
+      assert auth_info.method == "ip"
+      assert auth_info.tenant_id == tenant.id
+      assert auth_info.display_name == "Seeded IP User"
+      assert auth_info.rule_version == 3
+    end
+
+    test "the reset drops cached entries so the next lookup reloads from the database",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "198.51.100.8")
+
+      assert {:ok, _user_id, _auth_info} = Authenticator.authenticate(%{}, "198.51.100.8")
+
+      # Delete behind Ash's back: the resource's own write hook would clear the
+      # cache for us, and the endpoint is what this test is about.
+      ReactiveProxy.Repo.query!("DELETE FROM proxy_ip_addresses WHERE ip_address = $1", [
+        "198.51.100.8"
+      ])
+
+      response = force_refresh_ip_cache(conn, raw_key, %{})
+      assert response.status == 200
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "198.51.100.8")
+    end
+
+    test "seeding an address with no active allowlist row is refused",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+
+      response =
+        force_refresh_ip_cache(conn, raw_key, %{
+          "ip_address" => "198.51.100.9",
+          "proxy_user_id" => proxy_user.id,
+          "tenant_id" => tenant.id
+        })
+
+      assert response.status == 422
+      assert Jason.decode!(response.resp_body)["error"] =~ "198.51.100.9"
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "198.51.100.9")
+    end
+
+    test "seeding an address allowlisted for another proxy user is refused",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      owner = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      other = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(owner, tenant, "198.51.100.10")
+
+      response =
+        force_refresh_ip_cache(conn, raw_key, %{
+          "ip_address" => "198.51.100.10",
+          "proxy_user_id" => other.id,
+          "tenant_id" => tenant.id
+        })
+
+      assert response.status == 422
+
+      # The address still resolves to the user the database names.
+      assert {:ok, user_id, _auth_info} = Authenticator.authenticate(%{}, "198.51.100.10")
+      assert user_id == owner.id
+    end
+  end
+
+  defp force_refresh_ip_cache(conn, raw_key, body) do
+    conn
+    |> put_req_header("authorization", "Bearer #{raw_key}")
+    |> put_req_header("content-type", "application/json")
+    |> post("/api/test/auth/force-refresh-ip-cache", body)
   end
 end

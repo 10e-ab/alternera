@@ -598,6 +598,54 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
     end
   end
 
+  describe "IP allowlist row added mid-run" do
+    # An allowlist row written from THIS node is invisible to the proxy's IP
+    # cache until something tells it to reload — `add_test_ip_address/2` calls
+    # the test API's IP-cache reset for exactly that, and the entry it asks for
+    # is built by the proxy from the committed row. Until 2026-09-17 the API
+    # assembled the entry itself, four fields short of what `Authenticator`
+    # stores, and every lookup for the seeded address crashed with a
+    # CaseClauseError instead of authenticating.
+    #
+    # Ephemeral tenant on 127.0.0.99 (no seeded identity claims that address),
+    # so a crashed run cannot leave a seeded tenant holding an extra address.
+    @describetag :requires_loopback_alias_127_0_0_99
+    test "a freshly allowlisted address authenticates as its proxy user" do
+      tenant = SystemTestHelper.create_test_tenant("ip_seed_check")
+
+      on_exit(fn ->
+        SystemTestHelper.cleanup_test_tenant(tenant)
+        # The row is gone but the proxy's entry for it would survive the cache
+        # TTL (5 minutes), and the rest of this file expects 127.0.0.99 to
+        # authenticate nothing.
+        SystemTestHelper.force_clear_ip_cache()
+      end)
+
+      %{proxy_user: proxy_user} =
+        SystemTestHelper.create_test_proxy_user(tenant, auth_methods: [:ip])
+
+      # Other describes here send failing auth attempts from 127.0.0.99 and
+      # test order is seed-randomized: clear the per-IP blocks so this
+      # request is evaluated on its allowlist entry.
+      SystemTestHelper.reset_rate_limit_counters(tenant.id)
+
+      SystemTestHelper.add_test_ip_address(proxy_user, "127.0.0.99")
+
+      TestServer.add("/ip-seeded",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      {status, _body} =
+        make_raw_proxy_request(
+          to: TestServer.url("/ip-seeded"),
+          from_ip: {127, 0, 0, 99}
+        )
+
+      assert status == 200
+    end
+  end
+
   describe "Proxy user associated with exchange" do
     # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
     @describetag :requires_ip_auth

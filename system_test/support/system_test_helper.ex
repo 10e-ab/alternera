@@ -701,13 +701,21 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         tenant: proxy_user.tenant_id
       )
 
-    # Force clear the IP auth cache and insert the new IP directly
-    # This ensures the new IP is immediately recognized without waiting for cache refresh
-    force_clear_ip_cache(ip_address, proxy_user.id, proxy_user.tenant_id)
+    # Reset the proxy's IP auth cache and reload this address's entry from the
+    # row just written, so it is recognized without waiting for a cache refresh.
+    case force_clear_ip_cache(ip_address, proxy_user.id, proxy_user.tenant_id) do
+      :ok ->
+        Logger.info("Added IP address #{ip_address} to proxy user #{proxy_user.id}")
+        ip
 
-    Logger.info("Added IP address #{ip_address} to proxy user #{proxy_user.id}")
+      {:error, reason} ->
+        Logger.error(
+          "Failed to seed IP #{ip_address} for proxy user #{proxy_user.id} into the " <>
+            "proxy's IP cache: #{inspect(reason)}"
+        )
 
-    ip
+        raise "IP cache seeding failed for #{ip_address}: #{inspect(reason)}"
+    end
   end
 
   @doc """
@@ -721,45 +729,23 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Force clear the IP authentication cache and insert the specified IP entry directly.
-  Uses HTTP API to communicate with the running proxy server.
+  Force clear the IP authentication cache and reload the specified IP entry from
+  the database. Uses the HTTP API to reach the running proxy server.
+
+  Returns `:ok`, or `{:error, reason}` when the address has no active allowlist
+  row or resolves to a different proxy user or tenant than the caller expects.
   """
   def force_clear_ip_cache(ip_address, proxy_user_id, tenant_id) do
-    cache_name = :proxy_ip_cache
-
-    # Try local ETS first (for same-VM tests), then HTTP API
-    if :ets.whereis(cache_name) != :undefined do
-      # Local ETS table exists (same VM)
-      clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id)
-    else
-      # Use HTTP API to clear cache on remote server
-      force_refresh_ip_cache_via_api(
-        ip_address: ip_address,
-        proxy_user_id: proxy_user_id,
-        tenant_id: tenant_id
-      )
-    end
-  end
-
-  defp clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id) do
-    :ets.delete(cache_name, :refresh_lock)
-    :ets.delete(cache_name, :last_refresh)
-    :ets.match_delete(cache_name, {:_, :_, :_, :_, :_, :_})
-
-    if ip_address && proxy_user_id && tenant_id do
-      expiry = System.monotonic_time(:millisecond) + 300_000
-
-      :ets.insert(
-        cache_name,
-        {ip_address, proxy_user_id, :ip, tenant_id, "Test Proxy User", expiry}
-      )
-
-      Logger.debug(
-        "Cleared local IP cache and inserted #{ip_address} -> tenant #{String.slice(tenant_id, 0, 8)}"
-      )
-    else
-      Logger.debug("Cleared local IP authentication cache")
-    end
+    # Always over the test API. The cache that matters is the running proxy's,
+    # and that is never this VM: a test file that calls `Authenticator
+    # .init_cache/0` (proxy_authentication_test.exs does) creates a local
+    # `:proxy_ip_cache` that nothing reads, and the branch that preferred it
+    # sent every seed there instead of to the proxy.
+    force_refresh_ip_cache_via_api(
+      ip_address: ip_address,
+      proxy_user_id: proxy_user_id,
+      tenant_id: tenant_id
+    )
   end
 
   @doc """
@@ -2506,10 +2492,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @doc """
   Force refresh IP cache via API.
 
+  Without options this clears the proxy's whole IP cache, so the next lookup
+  reloads it from the database. With `:ip_address` the proxy reloads that
+  address's entry immediately from its allowlist row; `:proxy_user_id` and
+  `:tenant_id` are checked against that row and a mismatch is an error.
+
   ## Options
-    - `:ip_address` - IP address to seed (optional)
-    - `:proxy_user_id` - Proxy user ID to seed (optional)
-    - `:tenant_id` - Tenant ID to seed (optional)
+    - `:ip_address` - IP address to reload (optional)
+    - `:proxy_user_id` - the proxy user the address must resolve to (optional)
+    - `:tenant_id` - the tenant the address must belong to (optional)
 
   Returns `:ok` or `{:error, reason}`.
   """
