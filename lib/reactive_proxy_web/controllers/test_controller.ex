@@ -1394,61 +1394,112 @@ defmodule ReactiveProxyWeb.TestController do
   @doc """
   POST /api/test/auth/force-refresh-ip-cache
 
-  Force clear and optionally re-seed the IP authentication cache.
+  Reset the IP authentication cache, and optionally reload one address's entry
+  from the database straight away.
 
-  The reset is installation-wide: dropping `:last_refresh` makes the next
-  lookup reload every tenant's entries from the database. The entry wipe
-  itself matches a six-element tuple while `Proxy.Authenticator` now stores
-  nine-element entries, so it removes nothing, and an entry seeded here has
-  the old six-element shape too. With `tenant_id` (and `ip_address` and
-  `proxy_user_id`) the call seeds one entry for that tenant, which needs an
-  effective `tenant_admin` role there; without it any valid key may call
-  this, like the other installation-wide routes.
+  The reset is installation-wide: every cached entry and both refresh markers
+  go, so the next IP lookup reloads all of them — as a cold start, which also
+  clears the per-IP auth rate limits (`Authenticator.clear_ip_cache/0`).
+
+  With `ip_address`, that address's entry is reloaded before the call returns,
+  so an allowlist row written moments ago is recognised without waiting for a
+  lookup to miss. `Authenticator` builds the entry from the committed row; this
+  endpoint never assembles one itself, which is how its own copy of the tuple
+  came to be four fields short of what `Authenticator` stores — seeding an
+  address made every later lookup for it crash. `proxy_user_id` and `tenant_id`
+  are checked against the row the database actually holds; a mismatch, or an
+  address with no active allowlist row, answers 422.
+
+  With `tenant_id` the call needs an effective `tenant_admin` role in that
+  tenant; naming no tenant leaves the installation-wide reset, which any valid
+  key may ask for, like the other routes here that name no tenant.
 
   ## Request Body
   ```json
   {
-    "ip_address": "127.0.0.3",     // optional
-    "proxy_user_id": "uuid",        // optional
-    "tenant_id": "uuid"             // optional
+    "ip_address": "127.0.0.3",     // optional - reload this address now
+    "proxy_user_id": "uuid",        // optional - the owner it must resolve to
+    "tenant_id": "uuid"             // optional - the tenant it must belong to
   }
   ```
   """
   def force_refresh_ip_cache(conn, params) do
-    cache_name = :proxy_ip_cache
-    ip_address = params["ip_address"]
-    proxy_user_id = params["proxy_user_id"]
-    tenant_id = params["tenant_id"]
+    alias ReactiveProxy.Proxy.Authenticator
 
-    try do
-      if :ets.whereis(cache_name) != :undefined do
-        :ets.delete(cache_name, :refresh_lock)
-        :ets.delete(cache_name, :last_refresh)
-        :ets.match_delete(cache_name, {:_, :_, :_, :_, :_, :_})
+    case Authenticator.clear_ip_cache() do
+      :ok ->
+        reload_seeded_ip(
+          conn,
+          params["ip_address"],
+          params["proxy_user_id"],
+          params["tenant_id"]
+        )
 
-        if ip_address && proxy_user_id && tenant_id do
-          expiry = System.monotonic_time(:millisecond) + 300_000
+      {:error, :no_ip_cache} ->
+        Logger.error("[TestController] IP cache table not available")
 
-          :ets.insert(
-            cache_name,
-            {ip_address, proxy_user_id, :ip, tenant_id, "Test Proxy User", expiry}
-          )
-        end
-
-        json(conn, %{success: true, message: "IP cache refreshed"})
-      else
         conn
         |> put_status(:service_unavailable)
         |> json(%{error: "IP cache table not available"})
-      end
-    rescue
-      e ->
-        Logger.error("[TestController] Failed to refresh IP cache: #{inspect(e)}")
+    end
+  end
+
+  defp reload_seeded_ip(conn, nil, _expected_user_id, _expected_tenant_id) do
+    json(conn, %{success: true, message: "IP cache cleared"})
+  end
+
+  defp reload_seeded_ip(conn, ip_address, expected_user_id, expected_tenant_id) do
+    alias ReactiveProxy.Proxy.Authenticator
+
+    case Authenticator.reload_ip_entry(ip_address) do
+      {:ok, proxy_user_id, tenant_id} ->
+        cond do
+          expected_user_id && expected_user_id != proxy_user_id ->
+            seed_mismatch(conn, ip_address, "proxy user", expected_user_id, proxy_user_id)
+
+          expected_tenant_id && expected_tenant_id != tenant_id ->
+            seed_mismatch(conn, ip_address, "tenant", expected_tenant_id, tenant_id)
+
+          true ->
+            json(conn, %{
+              success: true,
+              message: "IP cache refreshed",
+              ip_address: ip_address,
+              proxy_user_id: proxy_user_id,
+              tenant_id: tenant_id
+            })
+        end
+
+      {:error, :not_allowlisted} ->
+        Logger.warning(
+          "[TestController] Cannot seed #{ip_address}: no active IP allowlist row for an " <>
+            "active proxy user with the :ip auth method in an enabled tenant"
+        )
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "No active IP allowlist row for #{ip_address}"})
+
+      {:error, reason} ->
+        Logger.error("[TestController] Failed to reload IP cache entry: #{inspect(reason)}")
 
         conn
         |> put_status(:internal_server_error)
         |> json(%{error: "Failed to refresh IP cache"})
     end
+  end
+
+  defp seed_mismatch(conn, ip_address, field, expected, actual) do
+    Logger.warning(
+      "[TestController] Cannot seed #{ip_address}: caller expected #{field} #{expected}, " <>
+        "the database names #{actual}"
+    )
+
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{
+      error: "#{ip_address} is allowlisted for #{field} #{actual}, not #{expected}"
+    })
   end
 
   @doc """

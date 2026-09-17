@@ -27,7 +27,7 @@ case-insensitively against the request host without its port:
 | `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex; one that does not compile is treated as a wildcard pattern |
 | `api.example.com:8443`    | The host, and only requests on port 8443; works with wildcard and regex patterns too |
 
-The editor offers seven condition types:
+The [editor](app:/routing-rules/new) offers seven condition types:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
@@ -122,9 +122,10 @@ allowed outbound protocols exclude, and the tenant's bridging control
 still applies. **Use Tenant Default** leaves the tenant setting in force.
 When several rules of a continue cascade set the same override, the first
 matched rule's value wins, key by key. A tenant running compiled rules
-must recompile before an override takes effect. The rule list shows each
-override as a badge, and the Executions tab lists the overrides a rule
-contributed to each request.
+must recompile before an override takes effect. The
+[rule list](app:/routing-rules?rules_tab=rules) shows each override as a
+badge, and the [Executions](app:/routing-rules?rules_tab=executions) tab
+lists the overrides a rule contributed to each request.
 
 ## A rule as the engine sees it
 
@@ -174,7 +175,8 @@ flowchart LR
 ```
 
 Every save records a version of the rule, and so does clicking the
-Enabled/Disabled toggle in the list. With the `version_history` feature
+Enabled/Disabled toggle in the [list](app:/routing-rules?rules_tab=rules).
+With the `version_history` feature
 licensed, the editor shows a **History** button for an existing rule. The
 **Rule History** panel lists one row per version with its action, the
 number of fields it changed and its time; expanding a row shows those
@@ -185,9 +187,10 @@ sets are versioned separately — see below.
 
 ## The rules list
 
-The **Rules** tab of the Routing Rules page lists the tenant's rules.
-**New Rule** opens the editor, **Export** downloads a ZIP with one YAML
-file per rule and **Import** leads to the
+The [**Rules**](app:/routing-rules?rules_tab=rules) tab of the
+[Routing Rules page](app:/routing-rules) lists the tenant's rules.
+[**New Rule**](app:/routing-rules/new) opens the editor, **Export**
+downloads a ZIP with one YAML file per rule and **Import** leads to the
 [import page](import-export.md#importing). The filter panel, which
 collapses to a bar showing how many filters are active, narrows the list
 by **Name/Description** (a substring of either), **Pattern** (a substring
@@ -221,7 +224,8 @@ parameter whose name looks like a credential — it contains `auth`,
 `token`, `secret`, `passw`, `api-key`/`api_key` or `cookie` — is shown as
 `•••` here. The expanded row also has the **Actions** menu:
 **Enable**/**Disable**, **Test Rule**, **Edit**, **Delete**. Deleting a
-rule also deletes its rows on the Executions tab.
+rule also deletes its rows on the
+[Executions](app:/routing-rules?rules_tab=executions) tab.
 
 The view, grouping, expanded rows and sort order are kept in the URL, so
 a bookmarked or shared link opens the list the same way. A disabled rule
@@ -249,8 +253,9 @@ even when its conditions held.
 
 ## The rule editor
 
-**New Rule** and **Edit** open the editor at `/routing-rules/new` and
-`/routing-rules/<id>/edit`. On the left: **Name** (unique within the
+[**New Rule**](app:/routing-rules/new) and **Edit** open the editor at
+`/routing-rules/new` and `/routing-rules/<id>/edit`. On the left:
+**Name** (unique within the
 tenant, up to 255 characters), **Description (Optional)** (up to 1000),
 **Host Pattern** (up to 255), **Priority (lower = higher priority)** from
 1 to 1000 (default 100), **Enabled**, **Continue Processing**, **Labels**
@@ -261,8 +266,9 @@ tenant, up to 255 characters), **Description (Optional)** (up to 1000),
 query manipulations take JSON such as `{"X-Env": "staging"}` for add and
 modify and a comma-separated list for remove; a value that is not a JSON
 object is stored as an empty one, without a warning, so check the
-expanded row in the list after saving. Picking **Host Rewrite** a second
-time is refused at once with "Only one host rewrite is allowed per rule".
+expanded row in the [list](app:/routing-rules?rules_tab=rules) after
+saving. Picking **Host Rewrite** a second time is refused at once with
+"Only one host rewrite is allowed per rule".
 
 **Create Rule** or **Update Rule** validates the rule — a duplicate name,
 a condition without a type, a retired body-mutating transformation — and
@@ -271,8 +277,9 @@ the tenant's rule cache.
 
 ## Executions
 
-The **Executions** tab lists one row per rule that fired on a request.
-In interpreted mode every firing is recorded, written in the background
+The [**Executions**](app:/routing-rules?rules_tab=executions) tab lists
+one row per rule that fired on a request. In interpreted mode every
+firing is recorded, written in the background
 after the request has gone on; a compiled version records them only when
 compiled with **Record rule execution**.
 
@@ -292,8 +299,9 @@ alternatives. Rows arrive live, twenty per page; **Pause** freezes the
 window and counts what arrives as **N pending**, **Resume** reloads. A
 banner offers **Go to Page 1** when new rows land while you are on a
 later page. With text filters set, the scan is capped to the most recent
-rows and a notice names the cap and points to Search for older history; a
-query that takes longer than five seconds is abandoned with a message.
+rows and a notice names the cap and points to [Search](app:/search) for
+older history; a query that takes longer than five seconds is abandoned
+with a message.
 
 An expanded row shows the **Original URL** and **Transformed URL**,
 **Transformations Applied** (collapsible), the match **Status**
@@ -304,12 +312,14 @@ copy buttons, the rule's priority, name and description, and any
 **Execution Error**. **View Exchange** opens the exchange in
 [search](search.md#simple-search) and **Edit Rule** opens the editor. A
 rule that has since been deleted shows as `Rule 1234abcd...`. The same
-details open from the monitor's HTTP tab and from Search.
+details open from the monitor's [HTTP](app:/monitor?monitor_tab=http) tab
+and from Search.
 
 ## Compilation status [pro]
 
 With the `compiled_rules` feature licensed, a tenant admin or super
-admin sees a compilation bar above the list; other members do not see it
+admin sees a compilation bar above the
+[list](app:/routing-rules?rules_tab=rules); other members do not see it
 at all. **Compile Rules** is disabled while a compile is running or while
 the tenant has no enabled rule. It opens **Compilation Options**:
 **Version Name** (optional), **Record rule execution** (on by default;
@@ -357,14 +367,3 @@ once.
 
 Which version a given client gets can also be pinned per proxy user — see
 [Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).
-
-## Screenshots
-
-![Rules list](images/rules-list-light.png#gh-light-mode-only)
-![Rules list](images/rules-list-dark.png#gh-dark-mode-only)
-
-![Rule editor](images/rule-editor-light.png#gh-light-mode-only)
-![Rule editor](images/rule-editor-dark.png#gh-dark-mode-only)
-
-![Rules executions](images/rules-executions-light.png#gh-light-mode-only)
-![Rules executions](images/rules-executions-dark.png#gh-dark-mode-only)

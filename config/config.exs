@@ -796,6 +796,11 @@ config :reactive_proxy, :log_rotation,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Parameters the request logger replaces with [FILTERED]. "token" covers the
+# one-time sign-in token posted to the token exchange and the password-reset
+# token; matching is by substring, so "_csrf_token" is filtered too.
+config :phoenix, :filter_parameters, ["password", "token"]
+
 # Configure Content-Security-Policy headers to protect against XSS attacks
 # LiveView requires websockets (connect-src), inline scripts (unsafe-inline), and eval (unsafe-eval)
 # For production, consider using nonces instead of 'unsafe-inline' and 'unsafe-eval'

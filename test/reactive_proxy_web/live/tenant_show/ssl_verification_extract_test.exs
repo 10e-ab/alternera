@@ -60,6 +60,13 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
   defp accept_loop(lsock) do
     with {:ok, tsock} <- :ssl.transport_accept(lsock),
          {:ok, ssock} <- :ssl.handshake(tsock, 5_000) do
+      # Hold the connection open and let the client hang up. The extractor
+      # reads the peer certificate AFTER :ssl.connect/4 has returned, so
+      # closing here races that read: once the client's connection process
+      # handles our close_notify it terminates, and :ssl.peercert/1 then
+      # answers {:error, :closed}. Five milliseconds of scheduling delay on
+      # the client loses that race every time, which is what CI produced.
+      _ = :ssl.recv(ssock, 0, 5_000)
       :ssl.close(ssock)
     end
 

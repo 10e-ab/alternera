@@ -7,8 +7,8 @@ verified: "0.1.0"
 ---
 
 A **test** is a stored request/response pair with matching conditions and
-assertions. The proxy keeps three kinds, all on the **Test Management**
-page (`/tests`):
+assertions. The proxy keeps three kinds, all on the
+[**Test Management**](app:/tests) page (`/tests`):
 
 | Type      | What it does                                                                 | Runs when                                   |
 |-----------|------------------------------------------------------------------------------|---------------------------------------------|
@@ -22,11 +22,14 @@ machinery they share.
 
 ## The tests list
 
-The page has up to four tabs: **Mocks & Spies**, **Probes** (only when
-the installation runs with `PROBES_ENABLED=true`), **Scenarios** (only
-with `SCENARIOS_ENABLED=true`) and **Executions**. The header carries
+The page has up to four tabs:
+[**Mocks & Spies**](app:/tests?tests_tab=mocks_spies), **Probes** (only
+when the installation runs with `PROBES_ENABLED=true`), **Scenarios**
+(only with `SCENARIOS_ENABLED=true`) and
+[**Executions**](app:/tests?tests_tab=executions). The header carries
 **Export** (a ZIP of every test in the tenant, all types) and
-**Import** — see [Import and export](import-export.md#exporting).
+[**Import**](app:/import) — see
+[Import and export](import-export.md#exporting).
 
 The filter panel narrows the list by **Search** (a substring of the
 name, the description, or a label key or value), **Status** (All,
@@ -34,7 +37,8 @@ Enabled, Disabled), **Priority** (High 1–50, Normal 51–150, Low >150)
 and, on the combined tab, **Type** (Mocks, Spies). The panel collapses
 to a bar that shows how many filters are active, with **Clear** and
 **Refresh** beside it. On the combined tab **New** opens a menu with
-**New Mock** and **New Spy**; the Probes tab has **New Probe**. Clicking
+[**New Mock**](app:/tests/new) and **New Spy**; the Probes tab has
+**New Probe**. Clicking
 a label on a test adds a `key: value` chip under **Labels:** that
 filters the list; **Clear all** removes the chips.
 
@@ -107,29 +111,33 @@ unreachable.
 
 The view, grouping, expanded nodes and filters are kept in the URL. An
 execution can be deep-linked as `/tests?execution_id=<id>`, which the
-monitor and Search use to open the **Execution Details** modal
+[monitor](app:/monitor?monitor_tab=http) and [Search](app:/search) use
+to open the **Execution Details** modal
 (**Timing**, **Failure Reason**, **Assertion Results** with a diff,
 **Request**, **Response**, and **Close** / **Edit Test** / **View
 Exchange**).
 
 ### Compiled matching [pro]
 
-With the `compiled_rules` gate on, two rows above the list compile the
-tenant's mocks and spies into generated matching modules — separately,
+With the `compiled_rules` gate on, two rows above the
+[list](app:/tests?tests_tab=mocks_spies) compile the tenant's mocks and
+spies into generated matching modules — separately,
 with a **Mock version** and a **Spy version** picker. Every member of
 the tenant sees them. The dialog, the version controls and what the
 compiler can bake into a clause are covered on
 [Compiled mocks and spies](mocks.md#compiled-mocks-and-spies). Without
 an active version the matcher evaluates conditions one by one; the
-**Mode** column on the Executions tab shows which path answered.
+**Mode** column on the [Executions](app:/tests?tests_tab=executions) tab
+shows which path answered.
 Toggling a test while a static version is active warns that the toggle
 does not affect compiled matching until you recompile.
 
 ## Creating a test from an exchange
 
 The quickest way to a test is a recorded exchange. Open one on the
-monitor's HTTP tab or in Search and use **Create Mock**, **Create Spy**
-or **Create Probe** (the last only when probes are enabled). An
+monitor's [HTTP](app:/monitor?monitor_tab=http) tab or in
+[Search](app:/search) and use **Create Mock**, **Create Spy** or
+**Create Probe** (the last only when probes are enabled). An
 exchange without a recorded response, or one that did not complete, is
 refused with a message saying there is nothing to build a test from.
 The editor opens pre-filled:
@@ -232,8 +240,9 @@ a delay is configured and, when its request assertions ran,
 
 ## The test editor
 
-The editor opens as a full-screen modal headed **Create New Mock**,
-**Edit Spy**, and so on, with **Cancel** and **Create Test** /
+The [editor](app:/tests/new) opens as a full-screen modal headed
+**Create New Mock**, **Edit Spy**, and so on, with **Cancel** and
+**Create Test** /
 **Update Test** at the bottom. Saving returns to the list you came
 from and shows a toast with an **Edit mock** / **Edit spy** link for
 ten seconds. A saved test shows a **History** button next to the
@@ -372,8 +381,9 @@ this.
 
 Every run of a test is recorded as an execution: a mock answering, a
 spy evaluating its assertions after the upstream replied, or a probe
-completing. The **Executions** tab lists them, fifty per page, with
-filters **Test Name**, **Result** (All Results, Success, Failure, Error,
+completing. The [**Executions**](app:/tests?tests_tab=executions) tab
+lists them, fifty per page, with filters **Test Name**, **Result** (All
+Results, Success, Failure, Error,
 Timeout), **Type** (All Types, Mock, Spy, and Probe when probes are
 enabled) and **Time Range** from **Last 5 minutes** to **Last 7 days**
 plus **Custom Range** with **From Date** / **To Date**; the default is
@@ -401,9 +411,9 @@ snapshots with headers and a body preview, and **Assertion Results**
 with expected and actual values and a diff. A failure whose two sides
 are identical apart from whitespace says so and offers **Enable JSON
 normalization**; a real difference offers **Update assertion to match
-actual**. **View Exchange** opens the exchange in Search and **Edit
-Test** opens the editor. The variables a probe substituted are stored
-with the execution but not shown.
+actual**. **View Exchange** opens the exchange in [Search](app:/search)
+and **Edit Test** opens the editor. The variables a probe substituted
+are stored with the execution but not shown.
 
 Executions are kept for the tenant's `test_executions_retention`
 number of partition periods, 0 meaning forever
@@ -416,8 +426,9 @@ Every save of a test is kept as a version; only the fields that changed
 are stored, and the bookkeeping the staleness checker writes creates
 none. With the `version_history` gate, **History** on a row (or
 `/tests/<id>/history`) opens the **Version History** modal — without
-the gate the address silently returns to the list — and the editor has
-the same panel behind its **History** button. Each entry shows the
+the gate the address silently returns to the
+[list](app:/tests?tests_tab=mocks_spies) — and the editor has the same
+panel behind its **History** button. Each entry shows the
 action, how many fields it changed and when; expanding it lists the
 fields. No user is shown. Tick two entries and **Compare Selected** to
 diff them oldest first; ticking a third drops one of the two, not
@@ -425,14 +436,3 @@ necessarily the older. **Restore this version** re-applies the fields
 that version recorded (never the id, tenant or type) as a new version,
 after a confirmation, so nothing is lost; a deletion entry has no
 Restore. **Load more...** fetches twenty more.
-
-## Screenshots
-
-![Tests list](images/tests-list-light.png#gh-light-mode-only)
-![Tests list](images/tests-list-dark.png#gh-dark-mode-only)
-
-![Test editor](images/test-editor-light.png#gh-light-mode-only)
-![Test editor](images/test-editor-dark.png#gh-dark-mode-only)
-
-![Test executions](images/test-executions-light.png#gh-light-mode-only)
-![Test executions](images/test-executions-dark.png#gh-dark-mode-only)

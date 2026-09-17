@@ -31,13 +31,13 @@ account can reach.
   warning. The X acknowledges the row for every super admin. It updates
   live: a notification raised or cleared by a monitor appears without a
   reload.
-- **Admin Panel → Notifications** — the **Installation-wide** list holds all
-  of them, including acknowledged and recovered ones, with the message, when
-  it was created, recovered and acknowledged (and by whom), and a link where
-  the producer offered one; pending rows come first, then the worst
-  severity. The counter next to the heading counts the pending rows.
-  Each row has an **Acknowledge** and a **Delete** button. **Nothing to
-  report** is the normal, healthy state.
+- [**Admin Panel → Notifications**](app:/admin?admin_tab=notifications) —
+  the **Installation-wide** list holds all of them, including acknowledged
+  and recovered ones, with the message, when it was created, recovered and
+  acknowledged (and by whom), and a link where the producer offered one;
+  pending rows come first, then the worst severity. The counter next to
+  the heading counts the pending rows. Each row has an **Acknowledge** and
+  a **Delete** button. **Nothing to report** is the normal, healthy state.
 
 ### Acknowledged, recovered, revived
 
@@ -203,8 +203,3 @@ reference, and the next check, run on a healthy node, resolves it. The
 treat a health notification as "at least one node saw this" and use
 `GET /health` per node to find out which. On a single node none of this
 applies.
-
-## Screenshots
-
-![System notifications](images/system-notifications-light.png#gh-light-mode-only)
-![System notifications](images/system-notifications-dark.png#gh-dark-mode-only)

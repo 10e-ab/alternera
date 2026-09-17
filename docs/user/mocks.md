@@ -9,15 +9,17 @@ verified: "0.1.0"
 A **mock** answers a matching request from a stored response without
 contacting the upstream. A **spy** lets the request through unchanged
 and records an execution, with assertions on what the client sent. Both
-are tests of type mock or spy and live on the **Mocks & Spies** tab of
-the Tests page.
+are tests of type mock or spy and live on the
+[**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab of the
+[Tests page](app:/tests).
 
 ## Mock responses
 
 ### The list
 
-The tab's filter panel takes a free-text **Search** (name, description
-or label), **Status** (Enabled or Disabled), **Priority** (High 1–50,
+The [tab's](app:/tests?tests_tab=mocks_spies) filter panel takes a
+free-text **Search** (name, description or label), **Status** (Enabled
+or Disabled), **Priority** (High 1–50,
 Normal 51–150, Low above 150) and **Type** (Mocks or Spies). The table
 shows **Name / Description**, **Type**, **Priority**, **Executions** (how
 often the test matched) and **Status**, which toggles the test when
@@ -32,9 +34,10 @@ Scenario** and **Check Staleness**.
 
 ### How a request is matched
 
-A mock matches on its conditions. The editor offers URL Pattern, Host
-Pattern, Path Pattern, Method, Protocol, Header, Query Parameter, Port,
-Client IP, Request Body, Request Body JSON and Request Body XML; every
+A mock matches on its conditions. The [editor](app:/tests/new) offers
+URL Pattern, Host Pattern, Path Pattern, Method, Protocol, Header, Query
+Parameter, Port, Client IP, Request Body, Request Body JSON and Request
+Body XML; every
 enabled condition must hold. Condition values may contain
 [variables](variables-and-auth-profiles.md#variables) written as
 `{{NAME}}`.
@@ -55,9 +58,9 @@ from live traffic with `REACTIVE-PROXY-TEST-CREATE`,
 
 ### What is served
 
-The **Mock Response** section of the editor holds the status code, the
-response headers and the **Response Body**. Two more fields shape the
-answer:
+The **Mock Response** section of the [editor](app:/tests/new) holds the
+status code, the response headers and the **Response Body**. Two more
+fields shape the answer:
 
 - **Response Delay (ms)** — 0 to 60000; the proxy waits this long before
   answering.
@@ -101,9 +104,10 @@ bytes and keeps its header; leave the field empty for it.
 
 ## Downloading and uploading bodies
 
-For a file-backed body the editor shows only the first part of the
-file, with a note of how much is shown, or **Binary content — no preview
-available** for a binary body. **Download** fetches the whole stored
+For a file-backed body the [editor](app:/tests/new) shows only the first
+part of the file, with a note of how much is shown, or **Binary content —
+no preview available** for a binary body. **Download** fetches the whole
+stored
 file; it is served from disk through `/tests/<id>/response-body` and
 needs your session, so the link works only while you are signed in to a
 tenant that owns the test.
@@ -156,10 +160,11 @@ it a tenant stays interpreted, which is the default and needs no setup.
 
 ### Compiling a version
 
-The bar above the list carries one row per type — **Compile Mocks** and
-**Compile Spies** — because the two compile independently: a mock version
-and a spy version are separate modules with separate selectors, and
-recompiling one leaves the other alone.
+The bar above the [list](app:/tests?tests_tab=mocks_spies) carries one
+row per type — **Compile Mocks** and **Compile Spies** — because the two
+compile independently: a mock version and a spy version are separate
+modules with separate selectors, and recompiling one leaves the other
+alone.
 
 Either button opens a dialog:
 
@@ -218,8 +223,3 @@ no later test could match the same request, no fallthrough is emitted at
 all. For the common auto-mock shape — one test per distinct URL — nothing
 overlaps, and with **Static version** on the bodies are empty too, leaving a
 module that is pure pattern matching.
-
-## Screenshots
-
-![Mocks spies](images/mocks-spies-light.png#gh-light-mode-only)
-![Mocks spies](images/mocks-spies-dark.png#gh-dark-mode-only)

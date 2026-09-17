@@ -33,13 +33,15 @@ notification names the certificate type and links to the tab that holds
 it with **View Certificates**. Both the certificate and the API-key
 checks run every four hours; the certificate one keeps a twenty-hour
 uniqueness window so the extra runs only fill in for a failed one. An
-API-key notification links to the tenant's **API & Integration** tab and
+API-key notification links to the tenant's
+[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab and
 says that an expired key's requests are being rejected. The no-CA
 warning is raised when a tenant has no active CA — on a deactivation or
 deletion, and re-checked on every certificate run — links to the
-tenant's Certificates tab, and is recovered the moment a CA becomes
-active again. Test staleness does not raise notifications; its findings live
-on the [staleness page](staleness.md#findings).
+tenant's [Certificates](app:/tenants/{tenant}?tenants_tab=certificates)
+tab, and is recovered the moment a CA becomes active again. Test
+staleness does not raise notifications; its findings live on the
+[staleness page](staleness.md#findings).
 
 A notification is identified by a reference — one row per certificate
 or key, one `no_active_ca` row per tenant — and re-raising it updates
@@ -58,14 +60,15 @@ worst first, three at a time with a line counting the rest, each with
 its title, message and link, and an **Acknowledge** button, which
 acknowledges the row for everyone. Every member sees the banner for the
 tenant they are switched to; a super admin also sees the
-installation-level rows, and a super admin on an installation without
-the `super_admin_bypass` gate sees only the `license` ones. It updates
-live: an acknowledgement in one browser removes the banner in the
-others.
+[installation-level rows](app:/admin?admin_tab=notifications), and a
+super admin on an installation without the `super_admin_bypass` gate
+sees only the `license` ones. It updates live: an acknowledgement in
+one browser removes the banner in the others.
 
-The **Notifications** tab on the tenant page (`?tenants_tab=notifications`,
-so open to the same people as the page) lists all notifications for the
-tenant, "including dismissed ones" — pending rows first, then the worst
+The [**Notifications**](app:/tenants/{tenant}?tenants_tab=notifications)
+tab on the tenant page (`?tenants_tab=notifications`, so open to the
+same people as the page) lists all notifications for the tenant,
+"including dismissed ones" — pending rows first, then the worst
 severity, then the newest — ten per page and without filters, with
 acknowledged and recovered rows shaded; the count beside the heading is
 the pending ones. Each row shows the severity icon and badge (**Error**,
@@ -90,8 +93,9 @@ after recovery revives it.
 
 Any member of the tenant can acknowledge from the banner — only
 notifications of the tenant they are switched to — and a tenant
-administrator also from the tab, which is part of the tenant page.
-Deleting a row on the tab removes it outright.
+administrator also from the
+[tab](app:/tenants/{tenant}?tenants_tab=notifications), which is part
+of the tenant page. Deleting a row on the tab removes it outright.
 
 Through MCP, `acknowledge_notification` takes the `notification_id` and
 needs a tenant-admin key; the JSON:API's `PATCH` on the notification
@@ -99,8 +103,3 @@ does the same. When the caller is an API key rather than a signed-in
 user the row is marked acknowledged with no user — the tab then shows
 the time without a name — and the open browser sessions drop the banner
 just the same.
-
-## Screenshots
-
-![Tenant notifications](images/tenant-notifications-light.png#gh-light-mode-only)
-![Tenant notifications](images/tenant-notifications-dark.png#gh-dark-mode-only)

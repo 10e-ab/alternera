@@ -25,7 +25,7 @@ defmodule ReactiveProxyWeb.SignInLive do
   alias AshPhoenix.Form
   alias ReactiveProxy.Accounts.User
 
-  import AshAuthentication.Phoenix.Components.Helpers, only: [auth_path: 5, auth_path: 6]
+  import AshAuthentication.Phoenix.Components.Helpers, only: [auth_path: 5]
 
   @impl true
   def mount(_params, session, socket) do
@@ -83,6 +83,11 @@ defmodule ReactiveProxyWeb.SignInLive do
     # auth_path only needs the socket when no auth_routes_prefix is
     # configured; the router always passes one, so nil is safe here.
     |> assign(:fallback_action, auth_path(nil, subject_name, prefix, strategy, :sign_in))
+    |> assign(
+      :sign_in_with_token_action,
+      auth_path(nil, subject_name, prefix, strategy, :sign_in_with_token)
+    )
+    |> assign(:sign_in_token, nil)
     |> assign_free_mode_form()
   end
 
@@ -111,18 +116,10 @@ defmodule ReactiveProxyWeb.SignInLive do
   @impl true
   def handle_event("submit", %{"user" => params}, socket) do
     case Form.submit(socket.assigns.form, params: params, read_one?: true) do
+      # The token goes to the exchange in a POST body, through the hidden
+      # form below, never in a URL (the strategy sets sign_in_token_via_post?).
       {:ok, user} when not is_nil(user) ->
-        path =
-          auth_path(
-            socket,
-            socket.assigns.subject_name,
-            socket.assigns.auth_routes_prefix,
-            socket.assigns.strategy,
-            :sign_in_with_token,
-            %{token: user.__metadata__.token}
-          )
-
-        {:noreply, redirect(socket, to: path)}
+        {:noreply, assign(socket, :sign_in_token, user.__metadata__.token)}
 
       {:ok, nil} ->
         {:noreply, fail_sign_in(socket, params)}
@@ -241,6 +238,17 @@ defmodule ReactiveProxyWeb.SignInLive do
                 >
                   Sign in
                 </button>
+              </.form>
+
+              <.form
+                for={%{}}
+                id="free-mode-sign-in-with-token-form"
+                action={@sign_in_with_token_action}
+                method="POST"
+                phx-trigger-action={@sign_in_token != nil}
+                class="hidden"
+              >
+                <input type="hidden" name="token" value={@sign_in_token} />
               </.form>
             </div>
 

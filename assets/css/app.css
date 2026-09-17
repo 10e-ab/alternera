@@ -570,16 +570,21 @@
 
 /* ── User guide (/docs, ReactiveProxyWeb.UserDocs) ─────────────────────
    The Markdown is rendered without Tailwind classes, so the typography
-   lives here, on DaisyUI's semantic tokens: both themes fall out of the
-   same rules. Code-token colours come from Makeup via UserDocs.stylesheet/0. */
+   lives here. The article sits in a card like the monitor's panels, so fills
+   and borders use the same gray scale as the cards (DaisyUI's base-200 is
+   nearly the card's own gray-800 in the dark theme, and vanished on it).
+   Code-token colours come from Makeup via UserDocs.stylesheet/0.
+   No max width here: the docs layout is centred at max-w-[108rem] in
+   docs_live.html.heex, which already bounds the article, and a cap of its
+   own left a gap before the "On this page" list. */
 .docs-prose {
-  @apply text-base-content leading-7 max-w-3xl;
+  @apply text-base-content leading-7;
 }
 .docs-prose h2 {
-  @apply text-xl font-semibold mt-10 mb-3 pb-1 border-b border-base-300 scroll-mt-20;
+  @apply text-xl font-semibold mt-10 mb-3 pb-1 border-b border-gray-200 dark:border-gray-700 scroll-mt-20 lg:scroll-mt-6;
 }
 .docs-prose h3 {
-  @apply text-lg font-semibold mt-8 mb-2 scroll-mt-20;
+  @apply text-lg font-semibold mt-8 mb-2 scroll-mt-20 lg:scroll-mt-6;
 }
 .docs-prose p, .docs-prose ul, .docs-prose ol, .docs-prose table, .docs-prose blockquote {
   @apply my-4;
@@ -588,6 +593,12 @@
 .docs-prose ol { @apply list-decimal pl-6; }
 .docs-prose li { @apply my-1; }
 .docs-prose a { @apply link link-primary; }
+/* An app: link (UserDocs.Builder) jumps into the application; a plain link
+   opens another page of the guide. The arrow is what tells them apart. */
+.docs-prose a.docs-app-link::after {
+  content: "";
+  @apply hero-arrow-top-right-on-square-mini inline-block w-3.5 h-3.5 ml-0.5 align-[-2px];
+}
 .docs-prose strong { @apply font-semibold; }
 /* The one place "Pro" appears: a gated page or section (UserDocs `licensed:` / `[pro]`). */
 .docs-pro-badge {
@@ -595,43 +606,35 @@
   @apply bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200;
 }
 .docs-prose blockquote {
-  @apply border-l-4 border-base-300 pl-4 italic opacity-80;
+  @apply border-l-4 border-gray-300 dark:border-gray-600 pl-4 italic opacity-80;
 }
 .docs-prose table {
   @apply w-full text-sm border-collapse;
 }
 .docs-prose th, .docs-prose td {
-  @apply border border-base-300 px-3 py-1.5 text-left align-top;
+  @apply border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-left align-top;
 }
-.docs-prose th { @apply bg-base-200 font-semibold; }
+.docs-prose th { @apply bg-gray-100 dark:bg-gray-700 font-semibold; }
 .docs-prose code {
   @apply font-mono text-[0.9em];
 }
 .docs-prose :not(pre) > code {
-  @apply bg-base-200 rounded px-1 py-0.5;
+  @apply bg-gray-100 dark:bg-gray-700 rounded px-1 py-0.5;
 }
 .docs-prose pre {
   @apply my-4 rounded-lg overflow-x-auto text-sm leading-6 p-4;
 }
 .docs-prose pre.plain {
-  @apply bg-base-200;
+  @apply bg-gray-100 dark:bg-gray-900;
 }
 /* Makeup sets the background per theme; keep our box model on top of it. */
 .docs-prose pre.highlight code {
   @apply bg-transparent p-0;
 }
 .docs-prose pre.mermaid {
-  @apply bg-base-200 flex justify-center whitespace-pre-wrap;
+  @apply bg-gray-100 dark:bg-gray-900 flex justify-center whitespace-pre-wrap;
 }
 .docs-prose pre.mermaid.mermaid-rendered {
   @apply bg-transparent whitespace-normal;
 }
 .docs-prose pre.mermaid svg { max-width: 100%; height: auto; }
-.docs-prose img {
-  @apply rounded-lg border border-base-300 my-4;
-}
-
-/* Theme-paired screenshots: UserDocs emits both images, CSS shows one. */
-.docs-shot img[data-shot="dark"] { display: none; }
-[data-theme="dark"] .docs-shot img[data-shot="light"] { display: none; }
-[data-theme="dark"] .docs-shot img[data-shot="dark"] { display: block; }

@@ -7,6 +7,14 @@ defmodule ReactiveProxyWeb.DocsLive do
   lays it out: search and section navigation on the left, the page in the
   middle, its headings on the right. `?q=` carries a search so a result
   list can be shared.
+
+  The one thing rendered per request is the page's links into the
+  application (`app:` links in the Markdown, see `UserDocs.Builder`): a
+  link to the tenant page carries a `{tenant}` placeholder that is filled
+  with the reader's current tenant here, or unlinked when there is none,
+  and a tenant chosen for this browser tab (`?tenant_id=`) is carried into
+  every app link so the target opens on the same tenant, as the navbar
+  does.
   """
   use ReactiveProxyWeb, :live_view
 
@@ -14,7 +22,7 @@ defmodule ReactiveProxyWeb.DocsLive do
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxyWeb.UserDocs
-  alias ReactiveProxyWeb.UserDocs.Search
+  alias ReactiveProxyWeb.UserDocs.{Builder, Search}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -92,11 +100,57 @@ defmodule ReactiveProxyWeb.DocsLive do
   end
 
   defp show_page(socket, page, path) do
+    tenant_id =
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+
+    from_url? = socket.assigns[:tenant_from_url] == true
+
     socket
     |> assign(:page, page)
+    |> assign(:page_html, resolve_app_links(page.html, tenant_id, from_url?))
     |> assign(:page_title, page.title)
     |> assign(:feature_enabled, page.licensed == nil or Licensing.feature_enabled?(page.licensed))
     |> assign(:current_uri, path)
+  end
+
+  # The builder emits every app link as `<a href="…" data-phx-link="redirect"
+  # …>`, in that attribute order, which is what the patterns below key on.
+  @app_link ~r/<a href="([^"]*)" data-phx-link="redirect"/
+  @tenant_link ~r|<a href="/tenants/\{tenant\}[^"]*" data-phx-link="redirect"[^>]*>(.*?)</a>|s
+
+  @doc """
+  Fills the `{tenant}` placeholder of the page's tenant links with
+  `tenant_id`, or unlinks them (keeping their text) when it is nil, and with
+  `from_url?` adds `tenant_id` to every app link's query so a per-tab tenant
+  follows the reader into the application.
+  """
+  @spec resolve_app_links(String.t(), String.t() | nil, boolean()) :: String.t()
+  def resolve_app_links(html, nil, _from_url?),
+    do: Regex.replace(@tenant_link, html, "\\1")
+
+  def resolve_app_links(html, tenant_id, from_url?) do
+    html =
+      String.replace(html, "/tenants/" <> Builder.tenant_placeholder(), "/tenants/#{tenant_id}")
+
+    if from_url? do
+      Regex.replace(@app_link, html, fn _, href ->
+        ~s(<a href="#{with_tenant_query(href, tenant_id)}" data-phx-link="redirect")
+      end)
+    else
+      html
+    end
+  end
+
+  # `href` is attribute-escaped in the compiled HTML (`&amp;` between query
+  # pairs), so it is unescaped for parsing and escaped again on the way out.
+  defp with_tenant_query(href, tenant_id) do
+    uri = href |> String.replace("&amp;", "&") |> URI.parse()
+    query = (uri.query && URI.decode_query(uri.query)) || %{}
+
+    %{uri | query: URI.encode_query(Map.put(query, "tenant_id", tenant_id))}
+    |> URI.to_string()
+    |> Phoenix.HTML.html_escape()
+    |> Phoenix.HTML.safe_to_string()
   end
 
   @doc "The in-app path of a search result."

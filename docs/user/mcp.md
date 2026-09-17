@@ -84,7 +84,8 @@ Which tenant a tool works in is resolved per request:
 The session tools **`list_my_tenants`**, **`get_current_tenant`** and
 **`switch_tenant`** let a super-admin key move between tenants; the choice
 is remembered per MCP session (the `mcp-session-id` header the client
-sends). Set **Default Tenant** when generating the key so the assistant
+sends). Set **Default Tenant** when
+[generating the key](app:/settings?settings_tab=api) so the assistant
 starts in the right place.
 
 Tools run as the key's user with the key's role, through the same

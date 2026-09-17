@@ -7,13 +7,14 @@ verified: "0.1.0"
 ---
 
 Four kinds of certificate belong to a tenant, on three tabs of the
-tenant page. The **tenant CA** signs the certificates the proxy shows
-to clients when it intercepts HTTPS. **Upstream CA certificates** are
-the authorities the proxy trusts when it verifies servers. **Upstream
-client certificates** are the identities the proxy presents to servers
-that demand mutual TLS. The **SSL Verification** tab holds the
-verification mode and the upstream CAs. A fifth kind, the access
-certificate a client presents to the proxy, is covered under
+[tenant page](app:/tenants/{tenant}). The **tenant CA** signs the
+certificates the proxy shows to clients when it intercepts HTTPS.
+**Upstream CA certificates** are the authorities the proxy trusts when
+it verifies servers. **Upstream client certificates** are the
+identities the proxy presents to servers that demand mutual TLS. The
+[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+tab holds the verification mode and the upstream CAs. A fifth kind, the
+access certificate a client presents to the proxy, is covered under
 [access certificates](members-and-proxy-users.md#access-certificates),
 and the server certificates of the reverse proxy under
 [server certificates](reverse-proxy.md#server-certificates). None of
@@ -44,18 +45,19 @@ has cached for the tenant, so a host the proxy was already intercepting
 falls to passthrough, or is re-signed under the new CA, on its next
 connection.
 
-The **Certificates** tab (`?tenants_tab=certificates`) lists the
-tenant's CAs under **SSL Certificates** with **Name** (and description),
-**Type** (**Generated** or **Uploaded**), **Valid Until** and
-**Status**, newest first, ten per page. Exactly one can be **Active**;
-activating another deactivates the current one in the same transaction
-and writes the CA to disk on that node. The row actions are
-**Details** (name, description, type, organisation, common name,
-validity and status), **Activate** or **Deactivate**, **Download** (the
-public certificate as PEM in `<name>_ca.crt`, lower-cased with spaces
-as underscores — the private key is never downloadable) and, on an
-inactive CA only, **Delete**, which asks for confirmation and removes
-the CA together with every domain certificate minted under it.
+The [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates)
+tab (`?tenants_tab=certificates`) lists the tenant's CAs under **SSL
+Certificates** with **Name** (and description), **Type** (**Generated**
+or **Uploaded**), **Valid Until** and **Status**, newest first, ten per
+page. Exactly one can be **Active**; activating another deactivates the
+current one in the same transaction and writes the CA to disk on that
+node. The row actions are **Details** (name, description, type,
+organisation, common name, validity and status), **Activate** or
+**Deactivate**, **Download** (the public certificate as PEM in
+`<name>_ca.crt`, lower-cased with spaces as underscores — the private
+key is never downloadable) and, on an inactive CA only, **Delete**,
+which asks for confirmation and removes the CA together with every
+domain certificate minted under it.
 
 - **Generate New** takes a **Name**, **Organization**, **Country** (two
   letters), **State** and **City**, all required, **Validity (days)** —
@@ -74,8 +76,8 @@ The private key is stored encrypted, with a key derived from the
 installation secret and the tenant id, and only ever used to sign.
 Clients trust the CA as described under
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca);
-the account page's download of the same certificate is named
-`<name>-CA.pem`.
+the [account page's](app:/settings?settings_tab=certificates) download
+of the same certificate is named `<name>-CA.pem`.
 
 **Domain Certificates**, shown once the tenant has a CA, lets you
 pre-generate the leaf certificate for a host so that it is ready before
@@ -115,24 +117,25 @@ system's CA bundle, which does not know your private authorities. An
 upstream CA certificate is a CA you add to the tenant's own trust list
 so that servers signed by it verify cleanly.
 
-They are managed under **Custom CA Certificates** on the **SSL
-Verification** tab. **Upload CA Certificate** opens a panel with
-**Name**, an optional description and the **Certificate (PEM format)**,
-a single certificate; the upload is refused with "No certificate found
-in PEM data" or "Invalid PEM format" otherwise. **Extract from Host**
-opens a panel with a **Hostname** and **Port** (443 by default),
-connects with a ten-second timeout, fetches the certificate the server
-presents — the leaf, not its issuer — and shows it for review with the
-name prefilled from the subject and the description "Extracted from
-host:port"; **Save Certificate** stores it. The monitor's
+They are managed under **Custom CA Certificates** on the
+[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+tab. **Upload CA Certificate** opens a panel with **Name**, an optional
+description and the **Certificate (PEM format)**, a single certificate;
+the upload is refused with "No certificate found in PEM data" or
+"Invalid PEM format" otherwise. **Extract from Host** opens a panel
+with a **Hostname** and **Port** (443 by default), connects with a
+ten-second timeout, fetches the certificate the server presents — the
+leaf, not its issuer — and shows it for review with the name prefilled
+from the subject and the description "Extracted from host:port";
+**Save Certificate** stores it. The monitor's
 [SSL errors tab](monitor-tabs.md#ssl-errors) offers the same two steps
-per failed upstream from its own rows, and the HTTP tab's
-**Extract cert from host** action opens this panel with the host
-filled in. The table lists **Name**, **Subject** and **Valid Until**,
-newest first, ten per page, with **View Details** (subject, issuer,
-validity, fingerprint, serial, key type and size), **Download**
-(`<name>_ca.crt`) and delete; nothing on a saved certificate can be
-edited.
+per failed upstream from its own rows, and the
+[HTTP](app:/monitor?monitor_tab=http) tab's **Extract cert from host**
+action opens this panel with the host filled in. The table lists
+**Name**, **Subject** and **Valid Until**, newest first, ten per page,
+with **View Details** (subject, issuer, validity, fingerprint, serial,
+key type and size), **Download** (`<name>_ca.crt`) and delete; nothing
+on a saved certificate can be edited.
 
 The list is used only in the **Verify with Custom CA Certificates**
 mode below; it replaces the system bundle rather than extending it. A
@@ -150,12 +153,13 @@ Some upstreams require the client to present a certificate. An
 upstream client certificate is such an identity — leaf, optional
 intermediate chain and private key — that the proxy presents when it
 dials a host matching one of the identity's **Host Patterns**. The
-**Client Certificates** tab (`?tenants_tab=client_certificates`) lists
-them under **Upstream Client Certificates** with **Name / Status**,
-**Subject** and key type (such as `RSA 2048`), **Host Patterns**,
-**Expires** with a badge (**Valid**, **Expires in N days** under 30
-days, **Expired**) and the first 16 characters of the fingerprint with
-a copy button, oldest first, ten per page.
+[**Client Certificates**](app:/tenants/{tenant}?tenants_tab=client_certificates)
+tab (`?tenants_tab=client_certificates`) lists them under **Upstream
+Client Certificates** with **Name / Status**, **Subject** and key type
+(such as `RSA 2048`), **Host Patterns**, **Expires** with a badge
+(**Valid**, **Expires in N days** under 30 days, **Expired**) and the
+first 16 characters of the fingerprint with a copy button, oldest first,
+ten per page.
 
 **Upload Certificate** takes a **Name**, an optional description, the
 **Certificate (PEM)**, an optional **Intermediate Chain (PEM,
@@ -199,8 +203,8 @@ identity; the upstream decides whether it still accepts it.
 An upstream that rejects the identity fails the exchange as
 `client_cert_rejected` with the host and fingerprint; it is not
 retried, and the exchange ends as **Upstream aborted** with the reason
-`upstream_tls_error` in the monitor. An upstream that demands a
-certificate when none matches fails the same way as
+`upstream_tls_error` in the [monitor](app:/monitor). An upstream that
+demands a certificate when none matches fails the same way as
 `client_cert_required`, and the log names the host and the missing
 pattern. Details are in the operator document `docs/UPSTREAM_MTLS.md`.
 MCP: `list_upstream_client_certs`, `create_upstream_client_cert`,
@@ -209,8 +213,9 @@ MCP: `list_upstream_client_certs`, `create_upstream_client_cert`,
 
 ## SSL verification
 
-**Certificate Verification Mode** on the **SSL Verification** tab
-(`?tenants_tab=ssl_verification`) decides how the proxy checks the
+**Certificate Verification Mode** on the
+[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+tab (`?tenants_tab=ssl_verification`) decides how the proxy checks the
 servers it connects to. Choosing a radio saves at once; there is no
 Save button:
 
@@ -260,11 +265,3 @@ holds it. The notification stays until the certificate is no longer
 in that state — replaced, deleted or deactivated — and is then
 resolved by the next run, acknowledged or not. See
 [notifications](notifications.md#tenant-notifications).
-
-## Screenshots
-
-![Tenant certificates](images/tenant-certificates-light.png#gh-light-mode-only)
-![Tenant certificates](images/tenant-certificates-dark.png#gh-dark-mode-only)
-
-![Upstream client certificates](images/upstream-client-certificates-light.png#gh-light-mode-only)
-![Upstream client certificates](images/upstream-client-certificates-dark.png#gh-dark-mode-only)

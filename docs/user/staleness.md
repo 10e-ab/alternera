@@ -94,9 +94,11 @@ and does nothing; checks still run whenever you press **Check Staleness**,
 and they use the default tuning — values stored while the tenant was
 licensed are not read.
 
-The five settings live in the **Staleness Detection** group of the tenant's
-Testing settings ([Testing](tenant-settings.md#testing)) and are hidden
-without the gate: **Sample Size** (1–100), **Similarity Threshold**
+The five settings live in the
+[**Staleness Detection**](app:/tenants/{tenant}?tenants_tab=settings)
+group of the tenant's Testing settings (tenant admins; see
+[Testing](tenant-settings.md#testing)) and are hidden without the gate:
+**Sample Size** (1–100), **Similarity Threshold**
 (0–1, in steps of 0.05), **Lookback Window (hours)** (1–720), **Check
 Interval (hours)** (1–168) and **Max Pending Candidates** (1–100). The
 read-only summary lists them with a "Staleness" prefix. Setting one back
@@ -147,7 +149,8 @@ and, when the body is still available, **Update mock from this response**
 behind a confirmation, because the response answered a different request.
 It updates the body, status and content type, leaves the headers alone,
 and closes the finding. A sample that has aged out of retention says so and
-offers nothing; **View a representative exchange** always links to Search.
+offers nothing; **View a representative exchange** always links to
+[Search](app:/search).
 The finding retires by itself once ignore rules cover every path it
 reported.
 
@@ -230,8 +233,9 @@ Ignore rules are the durable answer to noise. Whatever you ignore here
 lands in the mock's **Diff Ignore Rules** — the same panel the
 [editor](tests.md#the-test-editor) shows, with body, header and status-code
 sections — or, for the tenant-wide actions, on the tenant, where the
-**Ignored Diff Headers** setting shows the header names every mock in the
-tenant disregards. The system never writes a rule on its own.
+[**Ignored Diff Headers**](app:/tenants/{tenant}?tenants_tab=settings)
+setting shows the header names every mock in the tenant disregards. The
+system never writes a rule on its own.
 
 A rule written during review would leave earlier candidates behind, so a
 sweeper re-applies the current rules whenever a test's or the tenant's
@@ -240,8 +244,3 @@ candidates whose whole diff the rules now cover, candidates whose exchange
 turned out not to be a valid source (it never completed, or its status
 class differs from the mock's), and drift findings whose every path is
 covered. What is left in the list needs a decision from you.
-
-## Screenshots
-
-![Staleness findings](images/staleness-findings-light.png#gh-light-mode-only)
-![Staleness findings](images/staleness-findings-dark.png#gh-dark-mode-only)

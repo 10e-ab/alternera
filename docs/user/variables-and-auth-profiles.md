@@ -6,14 +6,16 @@ summary: Named values substituted into tests at run time, and stored credentials
 verified: "0.1.0"
 ---
 
-Both features live on the tenant page and are gated by licensing: the
-**Variables** and **Authorization** tabs (`?tenants_tab=variables` and
-`?tenants_tab=authorization`) appear only when the `variables` and
-`auth_profiles` features are enabled, and with the features off no
-token is attached. Variables already stored keep being substituted,
-since the runtime reads them as the system. The tenant page itself
-opens for tenant admins and for super admins with the
-`super_admin_bypass` gate; see
+Both features live on the [tenant page](app:/tenants/{tenant}) and are
+gated by licensing: the
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) and
+[**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
+tabs (`?tenants_tab=variables` and `?tenants_tab=authorization`) appear
+only when the `variables` and `auth_profiles` features are enabled, and
+with the features off no token is attached. Variables already stored
+keep being substituted, since the runtime reads them as the system. The
+tenant page itself opens for tenant admins and for super admins with
+the `super_admin_bypass` gate; see
 [the tenant page](tenant-settings.md#the-tenant-page).
 
 ## Variables [pro]
@@ -46,26 +48,30 @@ with an unresolved reference sends no token request and reports
 
 ### Environments
 
-The tab opens with **Environments**: named sets such as Development or
-Staging, each with a **Name** (unique per tenant, up to 100
-characters), an optional **Description** and a **Color** shown as a dot
-beside the name. **New Environment** and **Edit** open the same small
-dialog; **Delete** asks "All variables in this environment will be
-deleted." and means it. The rows are listed by name, ten per page. The
-API's `is_active` flag on an environment has no effect anywhere and no
-control in the tab. Environments follow the same write rules as
-variables: tenant admins and test admins, with the feature licensed.
+The tab opens with
+[**Environments**](app:/tenants/{tenant}?tenants_tab=variables): named
+sets such as Development or Staging, each with a **Name** (unique per
+tenant, up to 100 characters), an optional **Description** and a
+**Color** shown as a dot beside the name. **New Environment** and
+**Edit** open the same small dialog; **Delete** asks "All variables in
+this environment will be deleted." and means it. The rows are listed by
+name, ten per page. The API's `is_active` flag on an environment has no
+effect anywhere and no control in the tab. Environments follow the same
+write rules as variables: tenant admins and test admins, with the
+feature licensed.
 
 ### Global and environment variables
 
-Two lists follow. **Global Variables** apply everywhere. **Environment
-Variables** belong to the environment chosen in the **Environment**
-select above the list — one environment at a time, every environment
-listed — and override a global variable with the same key. The
-buttons are **New Variable** on the global list and **Add Variable** on
-the environment list; a variable's scope is fixed when it is created.
-Both lists show **Key**, **Value**, **Description** and **Actions**
-(**Edit**, **Delete**), by key, ten rows per page.
+Two lists follow.
+[**Global Variables**](app:/tenants/{tenant}?tenants_tab=variables)
+apply everywhere. **Environment Variables** belong to the environment
+chosen in the **Environment** select above the list — one environment
+at a time, every environment listed — and override a global variable
+with the same key. The buttons are **New Variable** on the global list
+and **Add Variable** on the environment list; a variable's scope is
+fixed when it is created. Both lists show **Key**, **Value**,
+**Description** and **Actions** (**Edit**, **Delete**), by key, ten
+rows per page.
 
 The dialog takes the **Key** (the browser and the server both enforce
 the uppercase rule; the message on save is "must contain only uppercase
@@ -79,11 +85,11 @@ test admins may write; a log viewer sees the lists.
 A test picks its environment in the editor's **Environment** field;
 **(Global variables only)** is the default. That choice is honoured
 when a mock or spy matches and asserts on proxied traffic, when a probe
-runs from the Tests page or by its schedule, and by the editor's
-condition preview. A scenario run overrides it: the scenario runs once
-per environment ticked under **Environments**, or once with global
-variables only when none is ticked, and passes that environment to its
-probes. Replay substitutes nothing.
+runs from the [Tests page](app:/tests) or by its schedule, and by the
+editor's condition preview. A scenario run overrides it: the scenario
+runs once per environment ticked under **Environments**, or once with
+global variables only when none is ticked, and passes that environment
+to its probes. Replay substitutes nothing.
 
 ### Secrets
 
@@ -134,20 +140,20 @@ header.
 
 ### The Authorization tab
 
-**Authorization Profiles** lists each profile with its **Name**, **Host
-Pattern**, **Grant Type**, an **Enabled** or **Disabled** badge and
-**Token Status**, sorted by host pattern, ten per page. The status is
-*no token*, *valid* (a token with no expiry), *valid until …* in UTC,
-*expired*, or *last fetch failed:* with the reason; it is read when the
-tab opens and after one of the tab's own actions, so a token that
-expires while you look at the page keeps reading *valid until*. The
-**Fetch token now** button acquires a token immediately — use it to
-check a new profile — and reports "Token fetched for <name>" or "Token
-fetch failed: <detail>". A second press within five seconds is not a
-new fetch: it answers with the token or error already in hand and says
-so. The
-pause, pencil and trash buttons disable, edit and delete; delete asks
-for confirmation and drops the profile's cached tokens.
+[**Authorization Profiles**](app:/tenants/{tenant}?tenants_tab=authorization)
+lists each profile with its **Name**, **Host Pattern**, **Grant Type**,
+an **Enabled** or **Disabled** badge and **Token Status**, sorted by
+host pattern, ten per page. The status is *no token*, *valid* (a token
+with no expiry), *valid until …* in UTC, *expired*, or *last fetch
+failed:* with the reason; it is read when the tab opens and after one
+of the tab's own actions, so a token that expires while you look at the
+page keeps reading *valid until*. The **Fetch token now** button
+acquires a token immediately — use it to check a new profile — and
+reports "Token fetched for <name>" or "Token fetch failed: <detail>". A
+second press within five seconds is not a new fetch: it answers with
+the token or error already in hand and says so. The pause, pencil and
+trash buttons disable, edit and delete; delete asks for confirmation
+and drops the profile's cached tokens.
 
 **New Profile**, editing, enabling and deleting need a `tenant_admin`
 membership of this tenant. A super admin who is not a member sees the
@@ -224,11 +230,11 @@ they are recorded like any other exchange, and the fresh
 it. The form body of a token request carries the client secret or
 password, or the `Authorization: Basic` header does under **Basic auth
 header**. A tenant's masking lists start empty: add the header names and
-body [masking patterns](recording.md#masking) — the Settings tab's
-defaults include `authorization`, `client_secret` and
-`(?i)client_secret=[^&\s]+` — if you keep that traffic. The proxy
-verifies the token endpoint's certificate on its own outbound leg
-according to the tenant's
+body [masking patterns](recording.md#masking) — the
+[Settings tab's](app:/tenants/{tenant}?tenants_tab=settings) defaults
+include `authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`
+— if you keep that traffic. The proxy verifies the token endpoint's
+certificate on its own outbound leg according to the tenant's
 [SSL verification](certificates.md#ssl-verification) mode.
 
 The MCP tools are `list_auth_profiles`, `get_auth_profile` (with the
@@ -237,11 +243,3 @@ token status, optionally per environment), `create_auth_profile`,
 (a new static token for a Static Token profile) and
 `fetch_auth_profile_token`, which reports success or the failure detail
 and never returns the token itself.
-
-## Screenshots
-
-![Variables](images/variables-light.png#gh-light-mode-only)
-![Variables](images/variables-dark.png#gh-dark-mode-only)
-
-![Auth profiles](images/auth-profiles-light.png#gh-light-mode-only)
-![Auth profiles](images/auth-profiles-dark.png#gh-dark-mode-only)

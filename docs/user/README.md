@@ -39,8 +39,11 @@ mechanism and reasons, no marketing.
 - Headings get GitHub's ids (lowercase, punctuation dropped, spaces to
   hyphens, runs not collapsed). Link across pages with
   `[text](other-page.md#heading-id)`; both GitHub and the app resolve it.
-- Code fences tagged `elixir`, `iex` or `json` are highlighted; others
-  render plain. At most one ```` ```mermaid ```` block per page, and only
+- Link to the screen the prose describes with an `app:` link; see
+  [Links into the application](#links-into-the-application). No images:
+  the builder refuses an `![…]`.
+- Code fences tagged `elixir`, `iex`, `json`, `bash`, `sh` or `shell` are
+  highlighted; others render plain. At most one ```` ```mermaid ```` block per page, and only
   `sequenceDiagram`, `flowchart`, `graph`, `stateDiagram` or
   `stateDiagram-v2` — the browser bundle is budgeted for those
   (`scripts/check_docs_bundle_size.sh`).
@@ -66,12 +69,8 @@ too. The Observatory (its page, run page, compare page and five tabs) and
 the Scenarios and Probes tabs are blacklisted — all off by default and
 aimed at whoever operates the proxy's own test infrastructure.
 
-A blacklisted feature must also be disabled on the instance the screenshots
-come from. Undocumented is not invisible: the Observatory adds a link to the
-navbar of every page, Scenarios and Probes add tabs to the Tests page, and a
-capture run with one of them on puts a surface the guide never explains into
-dozens of images. Blacklisting something therefore costs a full re-capture —
-see `scripts/docs_screenshots/README.md`.
+A blacklisted surface must not be linked from the guide either: the
+app-link test below refuses a link to it.
 
 ## Generated pages
 
@@ -81,23 +80,45 @@ emits their Markdown from the tenant resource, the MCP domain, the JSON:API
 routes and the licensing feature list. To change what they say, change the
 attribute, tool or feature description at the source.
 
-## Screenshots
+## Links into the application
 
-Images live in `images/` and are referenced relatively, in both themes:
+The reader of `/docs` is signed in, so where the prose names a screen, a
+tab or a panel it links there, and the link is always current. The guide
+carries no screenshots: they went stale with every UI change and sat in a
+gallery at the bottom of the page rather than next to the text.
 
 ```markdown
-![The filters panel](images/monitor-http-filters-light.png#gh-light-mode-only)
-![The filters panel](images/monitor-http-filters-dark.png#gh-dark-mode-only)
+Open the [**HTTP**](app:/monitor?monitor_tab=http) tab of the monitor.
+Proxy users are managed on the tenant's
+[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab.
 ```
 
-GitHub shows the one matching its theme; the app shows the one matching
-the toggle. Every image is an entry in `screenshots.json` (`used_by` lists
-the pages that reference it) and is captured by
-`scripts/docs_screenshots/capture.mjs` against a server seeded with
-`mix docs.seed_demo` — see `scripts/docs_screenshots/README.md`. CI only
-checks that the manifest, the files and the pages agree
-(`test/reactive_proxy_web/user_docs_screenshots_test.exs`); it never
-captures.
+- `app:/path?tab_param=id` becomes `/path?tab_param=id`, navigated live
+  (`data-phx-link`), so the target page opens without a reload, and it is
+  drawn with an "opens in the application" arrow after the text so the
+  reader can tell it from a link to another page of the guide. On GitHub
+  the `app:` scheme is unknown and the link renders as text.
+- `{tenant}` stands for the reader's current tenant: `DocsLive` fills it
+  in when it shows the page, or renders the link as plain text for a
+  reader with no tenant. A tenant chosen for the browser tab
+  (`?tenant_id=`) is added to every app link, as the navbar does.
+- Link where it helps the reader get there: the first mention of a screen
+  in a section, and every "open the X tab". Not every noun.
+- Only LiveView pages, with their own tab parameter: `/monitor`
+  (`monitor_tab`), `/search` (`search_tab`), `/tests` (`tests_tab`),
+  `/routing-rules` (`rules_tab`), `/settings` (`settings_tab`), `/admin`
+  (`admin_tab`), `/tenants/{tenant}` (`tenants_tab`), plus `/tests/new`,
+  `/routing-rules/new` and `/import`; a surface in
+  `Coverage.undocumented/0` (sign-in, setup, change-password, the
+  Observatory, Probes, Scenarios) is refused. A gated or
+  admin-only target is linked all the same; the prose says who can open
+  it, and the page itself refuses everyone else.
+- `test/reactive_proxy_web/user_docs_app_links_test.exs` resolves every
+  app link in every compiled page against the router and checks its tab
+  id against the `<:tab id="…">` literals of the target's template (or
+  `SettingsLive.tabs/0`), refuses a blacklisted surface, and requires
+  every written page to carry at least one. A renamed route or tab
+  therefore fails CI, the way a renamed heading fails `UserDocs.Help`.
 
 ## Search and the palette
 

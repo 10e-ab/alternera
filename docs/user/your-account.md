@@ -6,22 +6,25 @@ summary: Personal preferences, your password, your API keys and the tenant CA do
 verified: "0.1.0"
 ---
 
-The **Settings** page (`/settings`) holds what belongs to you rather
-than to a tenant: display preferences, your password, the API keys you
-own and the CA to install on your machines. It has four tabs —
-**Personal Settings**, **Security**, **API & Integration** and **SSL
-Certificates** — and the active tab is part of the URL
-(`settings_tab`, ids `user`, `security`, `api`, `certificates`), so a
-link can open a particular one. Your name and email are not editable
-here: only an installation administrator changes them, from
+The [**Settings**](app:/settings) page (`/settings`) holds what belongs
+to you rather than to a tenant: display preferences, your password, the
+API keys you own and the CA to install on your machines. It has four
+tabs — [**Personal Settings**](app:/settings?settings_tab=user),
+[**Security**](app:/settings?settings_tab=security),
+[**API & Integration**](app:/settings?settings_tab=api) and
+[**SSL Certificates**](app:/settings?settings_tab=certificates) — and
+the active tab is part of the URL (`settings_tab`, ids `user`,
+`security`, `api`, `certificates`), so a link can open a particular one.
+Your name and email are not editable here: only an installation
+administrator changes them, from
 [the user's page](admin-users-and-tenants.md#a-users-page). Tenant-wide
 settings live on the tenant's own page; see
 [tenant settings](tenant-settings.md).
 
 ## Personal settings
 
-The **Personal Preferences** card has three settings saved together with
-**Save Preferences**:
+The [**Personal Preferences**](app:/settings?settings_tab=user) card has
+three settings saved together with **Save Preferences**:
 
 | Setting | Effect |
 |---|---|
@@ -39,27 +42,29 @@ change it.
 
 ## Security
 
-**Change Password** takes your **Current Password**, a **New Password**
-of at least 8 characters and its confirmation. A wrong current password
-answers "Current password is incorrect". The change applies to the web
-application login only: proxy users have their own passwords, managed
-under the tenant's Proxy Users tab, and API keys are separate
-credentials. Saving signs you out of every session, this one included,
-and lands you on the sign-in page with "Password changed — sign in with
-your new password".
+[**Change Password**](app:/settings?settings_tab=security) takes your
+**Current Password**, a **New Password** of at least 8 characters and
+its confirmation. A wrong current password answers "Current password is
+incorrect". The change applies to the web application login only: proxy
+users have their own passwords, managed by a tenant admin under the
+tenant's [Proxy Users](app:/tenants/{tenant}?tenants_tab=proxy) tab, and
+API keys are separate credentials. Saving signs you out of every
+session, this one included, and lands you on the sign-in page with
+"Password changed — sign in with your new password".
 
 Certificates are not on this tab: the current tenant's CA is downloaded
 from the [SSL Certificates](#ssl-certificates) tab.
 
 ## API keys and integrations
 
-**My API Keys** lists the keys you own across your tenants: **Name** with
-the creation date, **Client ID** (the key's id, with a copy button),
-**Tenant** (with the `multi_tenant` feature; a **Super Admin** badge for
-a tenant-less key), **Role**, **Expires** and **Status** (**Valid**,
-**Expired** or **Disabled**), ten per page. Each row can be edited
-(name, role and a super-admin key's default tenant — never the tenant),
-regenerated, revoked or deleted; see [the API](api.md#api-keys).
+[**My API Keys**](app:/settings?settings_tab=api) lists the keys you own
+across your tenants: **Name** with the creation date, **Client ID** (the
+key's id, with a copy button), **Tenant** (with the `multi_tenant`
+feature; a **Super Admin** badge for a tenant-less key), **Role**,
+**Expires** and **Status** (**Valid**, **Expired** or **Disabled**), ten
+per page. Each row can be edited (name, role and a super-admin key's
+default tenant — never the tenant), regenerated, revoked or deleted; see
+[the API](api.md#api-keys).
 
 **Generate API Key** asks for:
 
@@ -88,18 +93,20 @@ same key works for either, with the role and tenant it was created with.
 
 ## SSL certificates
 
-The **SSL Certificates** tab is about trusting the current tenant's
-certificate authority on your own devices. The proxy signs the
-certificate of every intercepted HTTPS host with that CA, so a client
-that does not trust it cannot complete a single intercepted handshake.
-Each tenant uses its own CA; there is no shared application CA.
+The [**SSL Certificates**](app:/settings?settings_tab=certificates) tab
+is about trusting the current tenant's certificate authority on your own
+devices. The proxy signs the certificate of every intercepted HTTPS host
+with that CA, so a client that does not trust it cannot complete a
+single intercepted handshake. Each tenant uses its own CA; there is no
+shared application CA.
 
 The tab shows the tenant's active CA with its **Valid Until** date, the
 first 32 characters of its fingerprint, and a **Download CA** button that
 serves it as a PEM file named `<name>-CA.pem`. If the tenant has no
 active CA, an amber card says **No active CA — HTTPS interception
-disabled** and links to the tenant's **Certificates** tab, where an
-administrator creates and activates one — see
+disabled** and links to the tenant's
+[**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab,
+where an administrator creates and activates one — see
 [tenant CA](certificates.md#tenant-ca).
 
 Below the download are two collapsed guides:
@@ -134,8 +141,3 @@ they answer 403 and return you to the page. The condensed install and
 tool guides are in [connecting clients](connecting-clients.md). The CA is
 per tenant: after switching tenants, come back here for the other
 tenant's CA.
-
-## Screenshots
-
-![Your account](images/your-account-light.png#gh-light-mode-only)
-![Your account](images/your-account-dark.png#gh-dark-mode-only)

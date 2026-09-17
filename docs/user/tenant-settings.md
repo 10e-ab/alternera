@@ -13,13 +13,13 @@ page and its settings groups; the field-by-field tables are on the
 
 ## The tenant page
 
-`/tenants/<id>` opens for a member whose membership carries the
-`tenant_admin` role and is not disabled, and for a super admin on an
-installation with `super_admin_bypass`. Anyone else lands on the monitor
-with "You don't have permission to access this tenant page". A super
-admin without that gate is admitted only through a `tenant_admin`
-membership of their own, and then without the super-admin buttons. Roles
-are described under
+The [tenant page](app:/tenants/{tenant}), `/tenants/<id>`, opens for a
+member whose membership carries the `tenant_admin` role and is not
+disabled, and for a super admin on an installation with
+`super_admin_bypass`. Anyone else lands on the monitor with "You don't
+have permission to access this tenant page". A super admin without that
+gate is admitted only through a `tenant_admin` membership of their own,
+and then without the super-admin buttons. Roles are described under
 [members and roles](members-and-proxy-users.md#members-and-roles).
 
 The header shows the name, an **Active** or **Disabled** pill, the
@@ -27,8 +27,8 @@ creation time in UTC and four counts: **Members** (every membership,
 whatever its role), **Proxy Users**, **Requests** and **Tests**. The
 counts fill in a moment after the page opens. Requests is the database's
 catalogue estimate for the tenant's own tables, the same figure the
-Storage tab shows, so it moves when the tables are analysed rather than
-on every request.
+[Storage](app:/tenants/{tenant}?tenants_tab=storage) tab shows, so it
+moves when the tables are analysed rather than on every request.
 
 Super admins with the gate also get **Disable Tenant** / **Enable
 Tenant** and **Delete Tenant**. Disable writes the flag and nothing
@@ -38,8 +38,9 @@ puts everything back as it was. Delete asks for confirmation and refuses while t
 enabled or still holds members, environments, variables, tests, rules,
 scenarios, saved searches, auth profiles, API keys, certificates or
 reverse sites; proxy users and all recorded traffic go with it. **← Back
-to Tenants** returns to the admin page's Tenants tab, and while you are
-here the navbar's **Admin** link comes back to this tenant.
+to Tenants** returns to the admin page's
+[Tenants](app:/admin?admin_tab=tenants) tab, and while you are here the
+navbar's **Admin** link comes back to this tenant.
 
 A banner under the tab bar, on every tab, says **No active CA — HTTPS is
 100% passthrough** while the tenant has no active CA certificate; see
@@ -49,19 +50,19 @@ The tabs, with their `?tenants_tab=` ids and the gate that hides them:
 
 | Tab                 | id                    | Shown when                |
 |---------------------|-----------------------|---------------------------|
-| Configuration       | `settings`            | always (the default)      |
-| API & Integration   | `api`                 | `multi_user`              |
-| Tenant Members      | `members`             | `multi_tenant`            |
-| Proxy Users         | `proxy`               | always                    |
-| Certificates        | `certificates`        | always                    |
-| SSL Verification    | `ssl_verification`    | always                    |
-| Client Certificates | `client_certificates` | always                    |
-| Reverse Sites       | `reverse_sites`       | `reverse_proxy`           |
-| Variables           | `variables`           | `variables`               |
-| Authorization       | `authorization`       | `auth_profiles`           |
-| Notifications       | `notifications`       | always                    |
-| Storage             | `storage`             | always                    |
-| History             | `history`             | `version_history`         |
+| [Configuration](app:/tenants/{tenant}?tenants_tab=settings) | `settings` | always (the default) |
+| [API & Integration](app:/tenants/{tenant}?tenants_tab=api) | `api` | `multi_user` |
+| [Tenant Members](app:/tenants/{tenant}?tenants_tab=members) | `members` | `multi_tenant` |
+| [Proxy Users](app:/tenants/{tenant}?tenants_tab=proxy) | `proxy` | always |
+| [Certificates](app:/tenants/{tenant}?tenants_tab=certificates) | `certificates` | always |
+| [SSL Verification](app:/tenants/{tenant}?tenants_tab=ssl_verification) | `ssl_verification` | always |
+| [Client Certificates](app:/tenants/{tenant}?tenants_tab=client_certificates) | `client_certificates` | always |
+| [Reverse Sites](app:/tenants/{tenant}?tenants_tab=reverse_sites) | `reverse_sites` | `reverse_proxy` |
+| [Variables](app:/tenants/{tenant}?tenants_tab=variables) | `variables` | `variables` |
+| [Authorization](app:/tenants/{tenant}?tenants_tab=authorization) | `authorization` | `auth_profiles` |
+| [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
+| [Storage](app:/tenants/{tenant}?tenants_tab=storage) | `storage` | always |
+| [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
 
 No tab is hidden by role; what a tab lets you change is. Tabs that do
 not fit collapse into a **More** menu. A gated tab's id in the URL
@@ -71,7 +72,8 @@ tab".
 
 ## Settings groups
 
-The **Configuration** tab starts with the installation's
+The [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
+starts with the installation's
 [License card](admin-users-and-tenants.md#the-licence-key) — editable only by
 a super admin, read-only for everyone else — and three buttons: **Export
 All** (tests, rules and settings as a ZIP), **Export Settings** and
@@ -88,15 +90,15 @@ form. Some groups are edited on other tabs:
 | Basic            | **Basic Information** card                      |
 | Masking          | **Data Masking Settings** and **Data Redaction Settings** cards |
 | Recording        | **Proxy Settings** and **Large Payload File Storage** cards |
-| Protocol         | **Proxy Settings** card; verification fields on the **SSL Verification** tab |
-| Retention        | **Retention Policies** card on the **Storage** tab |
+| Protocol         | **Proxy Settings** card; verification fields on the [**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification) tab |
+| Retention        | **Retention Policies** card on the [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab |
 | Rate limits      | **Rate Limiting** card (gated)                  |
 | Connection pool  | **Connection Pool Tuning** card                 |
 | Storage          | **Storage & Buffer Tuning** card                |
 | Monitor          | **Monitor** card                                |
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
 | Testing          | **Testing & Auto-Mock** card                    |
-| Reverse proxy    | **Reverse Sites** tab (gated)                   |
+| Reverse proxy    | [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) tab (gated) |
 
 Every write from the page authorises the `tenant_admin` role (or the
 super-admin bypass) and goes through the tenant's general update action.
@@ -131,26 +133,29 @@ covers fails as a whole.
 
 ## Basic
 
-The **Basic Information** card holds the tenant's **Name** — required,
-at most 255 characters and unique across the installation — and shows
-the **Tenant ID** read-only. The `disabled` flag belongs to the same
-group but is flipped by **Disable Tenant** / **Enable Tenant** in the
+The [**Basic Information**](app:/tenants/{tenant}?tenants_tab=settings)
+card holds the tenant's **Name** — required, at most 255 characters and
+unique across the installation — and shows the **Tenant ID** read-only.
+The `disabled` flag belongs to the same group but is flipped by
+**Disable Tenant** / **Enable Tenant** in the
 [page header](#the-tenant-page). Fields:
 [Basic](reference-settings.md#basic).
 
 ## Masking
 
 Masking hides values when they are shown; redaction removes them before
-the exchange is stored. **Data Masking Settings** takes header names,
-query parameter names and body regex patterns, one per line, with the
-installation's defaults as placeholders and a **Load Defaults** button
-that fills the three boxes from them; the switch **Allow filtering on
-masked data** is stored but nothing reads it in this build. Masking
-applies to what the monitor and search display, with two limits the
-card's own note spells out: a body stored on disk (above the
-installation's inline threshold, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`)
-is shown as a 1 KB preview that is not masked, and WebSocket payloads are
-masked before they are stored rather than at display time.
+the exchange is stored.
+[**Data Masking Settings**](app:/tenants/{tenant}?tenants_tab=settings)
+takes header names, query parameter names and body regex patterns, one
+per line, with the installation's defaults as placeholders and a **Load
+Defaults** button that fills the three boxes from them; the switch
+**Allow filtering on masked data** is stored but nothing reads it in
+this build. Masking applies to what the monitor and search display, with
+two limits the card's own note spells out: a body stored on disk (above
+the installation's inline threshold,
+`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is shown as a 1 KB preview
+that is not masked, and WebSocket payloads are masked before they are
+stored rather than at display time.
 
 **Data Redaction Settings** has the same three lists behind **Enable
 permanent data redaction**. While the switch is off the lists are
@@ -164,31 +169,32 @@ never reach the database. See [masking](recording.md#masking) and
 
 ## Recording
 
-The recording mode and host lists sit at the bottom of the **Proxy
-Settings** card. **Record All** records everything except the **Ignored
-Hosts**, which pass through without TLS interception or recording — use
-it for certificate-pinned apps and telemetry endpoints; **Record
-Selected** records only the **Recorded Hosts**. Only the list for the
-current mode is shown; the other keeps its value. A host entry is an
-exact name, a `*.example.com` wildcard, or a bare `example.com` that
-also matches its subdomains. The **Large Payload File Storage** card
-lists domain patterns, in the same syntax, whose bodies above the inline
-threshold (64 KB unless the installation sets
+The recording mode and host lists sit at the bottom of the
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) card.
+**Record All** records everything except the **Ignored Hosts**, which
+pass through without TLS interception or recording — use it for
+certificate-pinned apps and telemetry endpoints; **Record Selected**
+records only the **Recorded Hosts**. Only the list for the current mode
+is shown; the other keeps its value. A host entry is an exact name, a
+`*.example.com` wildcard, or a bare `example.com` that also matches its
+subdomains. The **Large Payload File Storage** card lists domain
+patterns, in the same syntax, whose bodies above the inline threshold
+(64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
 instead of being truncated at that size. Fields:
 [Recording](reference-settings.md#recording).
 
 ## Protocol
 
-The **Proxy Settings** card decides what the proxy will speak. The
-allowed inbound protocols pick from **HTTP/1.1 (cleartext)**,
-**HTTPS/1.1 (TLS)**, **HTTP/2 (cleartext, h2c)**, **HTTP/2 (TLS, h2)**,
-**WebSocket (ws)** and **WebSocket Secure (wss)**; the outbound list has
-the first four. Neither list may be empty, ws needs HTTP/1.1 and wss
-needs HTTPS/1.1, and a protocol not ticked is refused with a 403
-"Protocol not allowed for this tenant". Saving a change to either list,
-or to the bridging policy, clears the tenant's upstream connection pools
-at once.
+The [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
+card decides what the proxy will speak. The allowed inbound protocols
+pick from **HTTP/1.1 (cleartext)**, **HTTPS/1.1 (TLS)**,
+**HTTP/2 (cleartext, h2c)**, **HTTP/2 (TLS, h2)**, **WebSocket (ws)**
+and **WebSocket Secure (wss)**; the outbound list has the first four.
+Neither list may be empty, ws needs HTTP/1.1 and wss needs HTTPS/1.1,
+and a protocol not ticked is refused with a 403 "Protocol not allowed
+for this tenant". Saving a change to either list, or to the bridging
+policy, clears the tenant's upstream connection pools at once.
 
 **Body inspection cap (bytes)** (default 1,048,576) limits how much of a
 body the streaming path buffers for rules, mocks and assertions; above
@@ -221,40 +227,43 @@ H1 → H2 bridge automatically), `inbound_protocol_preference` and
 `websocket_enabled`, the last two read by nothing on the request path —
 WebSockets are gated by ws and wss in the inbound list. The
 verification mode and the skip-verification hostnames belong to this
-group but are edited on the **SSL Verification** tab; see
-[SSL verification](certificates.md#ssl-verification). Fields:
+group but are edited on the
+[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+tab; see [SSL verification](certificates.md#ssl-verification). Fields:
 [Protocol](reference-settings.md#protocol).
 
 ## Retention
 
-Retention is edited under **Retention Policies** on the **Storage**
-tab, by tenant admins and super admins. Without `advanced_retention` one
-value, the HTTP exchanges retention, drives every table and the
-partition interval stays weekly; with it each table gets its own period,
-the interval can be daily or monthly, and the cleanup cadence is tunable
-(1–168 hours, default 1). A period is counted in the partition unit —
-weekly 0–12 with a default of 4, daily 0–365 with a default of 30,
-monthly 0–24 with a default of 1 — and `0` keeps data forever; expired
-data goes away by dropping whole partitions. The compiled versions to
-keep (default 200) are free. The partition interval itself is not part
-of the retention group: the Storage tab writes it, the MCP tool and the
+Retention is edited under **Retention Policies** on the
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab, by tenant
+admins and super admins. Without `advanced_retention` one value, the
+HTTP exchanges retention, drives every table and the partition interval
+stays weekly; with it each table gets its own period, the interval can
+be daily or monthly, and the cleanup cadence is tunable (1–168 hours,
+default 1). A period is counted in the partition unit — weekly 0–12
+with a default of 4, daily 0–365 with a default of 30, monthly 0–24
+with a default of 1 — and `0` keeps data forever; expired data goes
+away by dropping whole partitions. The compiled versions to keep
+(default 200) are free. The partition interval itself is not part of
+the retention group: the Storage tab writes it, the MCP tool and the
 export do not carry it. Mechanics:
 [storage and retention](storage-and-retention.md#retention-policies).
 Fields: [Retention](reference-settings.md#retention).
 
 ## Rate limits
 
-The **Rate Limiting** card is shown only when `rate_limiting` is
-licensed. Behind **Enable Rate Limiting** it takes a ceiling per second,
-minute, hour, day, week and month for HTTP requests and, separately, for
-WebSocket messages. An empty box is no limit for that window; the boxes
-take 1 and up, and enabling with every box empty is refused
-with "At least one rate limit must be configured when rate limiting is
-enabled". At a ceiling the tenant is not refused: the proxy switches to
-passthrough, forwarding without recording, and resumes once the window
-resets. Every HTTP request served that way is counted on the **Rate
-Limited** card of the monitor's [Passthrough tab](monitor-tabs.md#passthrough);
-a rate-limited WebSocket message is dropped from the record with a log
+The [**Rate Limiting**](app:/tenants/{tenant}?tenants_tab=settings)
+card is shown only when `rate_limiting` is licensed. Behind
+**Enable Rate Limiting** it takes a ceiling per second, minute, hour,
+day, week and month for HTTP requests and, separately, for WebSocket
+messages. An empty box is no limit for that window; the boxes take 1
+and up, and enabling with every box empty is refused with "At least one
+rate limit must be configured when rate limiting is enabled". At a
+ceiling the tenant is not refused: the proxy switches to passthrough,
+forwarding without recording, and resumes once the window resets. Every
+HTTP request served that way is counted on the **Rate Limited** card of
+the monitor's [Passthrough tab](monitor-tabs.md#passthrough); a
+rate-limited WebSocket message is dropped from the record with a log
 line and no passthrough row. The `persist_*` flags that the group also
 carries are stored but not read: the second and minute counters are
 always lost on restart and the longer windows always kept. Fields:
@@ -262,22 +271,23 @@ always lost on restart and the longer windows always kept. Fields:
 
 ## Connection pool
 
-**Connection Pool Tuning** overrides the installation's upstream
-defaults for this tenant; an empty box uses the global default, and the
-read-only list marks such rows "(global default)". For HTTP/1.1 the
-proxy reads **Streaming H1 Pool Size** (1–32 connections per upstream
-host), **Pool Timeout** and **Idle Timeout**; for HTTP/2 **Max
-Connections Per Host** (1–50, default 20 — at the limit new streams
-share the least-loaded connection), **Busy Threshold** (0.1–1.0, default
-0.8 — the share of a connection's advertised stream limit at which the
-proxy opens another connection), **Fallback to HTTP/1.1** (on by
-default: with every connection at the limit and full, the request is
-served over HTTP/1.1 instead of refused) and the HTTP/2 **Idle Timeout**
-(10 s to 15 min, default 30 s); for both, **Read Timeout**, **Upstream
-Connect Timeout** and **Min Request Body Rate** (bytes per second, `0`
-disables; an upload below it while the proxy is waiting on the client is
-answered 408 "Request timeout - request body arrived below the minimum
-rate"). **Inbound Max Concurrent Streams** is rendered disabled with a
+[**Connection Pool Tuning**](app:/tenants/{tenant}?tenants_tab=settings)
+overrides the installation's upstream defaults for this tenant; an
+empty box uses the global default, and the read-only list marks such
+rows "(global default)". For HTTP/1.1 the proxy reads **Streaming H1
+Pool Size** (1–32 connections per upstream host), **Pool Timeout** and
+**Idle Timeout**; for HTTP/2 **Max Connections Per Host** (1–50,
+default 20 — at the limit new streams share the least-loaded
+connection), **Busy Threshold** (0.1–1.0, default 0.8 — the share of a
+connection's advertised stream limit at which the proxy opens another
+connection), **Fallback to HTTP/1.1** (on by default: with every
+connection at the limit and full, the request is served over HTTP/1.1
+instead of refused) and the HTTP/2 **Idle Timeout** (10 s to 15 min,
+default 30 s); for both, **Read Timeout**, **Upstream Connect Timeout**
+and **Min Request Body Rate** (bytes per second, `0` disables; an
+upload below it while the proxy is waiting on the client is answered
+408 "Request timeout - request body arrived below the minimum rate").
+**Inbound Max Concurrent Streams** is rendered disabled with a
 "Planned" note; per-tenant enforcement is set installation-wide by
 `REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`. The legacy
 HTTP/1.1 pool size and the HTTP/2 call and queue timeouts, retries and
@@ -294,26 +304,28 @@ Fields: [Connection pool](reference-settings.md#connection-pool).
 
 ## Storage
 
-**Storage & Buffer Tuning** holds the two body-size caps: **Max Body
-Size** and **Max Message Body Size**, in bytes, up to 500 MiB. Empty
-means the global default (100 MB for both), `0` means no limit. Past the
-cap an HTTP body stops being collected for the record, the exchange is
-marked truncated and forwarding continues; a WebSocket message past the
-cap is still recorded, cut to the inline threshold and marked truncated.
-The card mentions buffer settings but has none; the inline threshold is
+[**Storage & Buffer Tuning**](app:/tenants/{tenant}?tenants_tab=settings)
+holds the two body-size caps: **Max Body Size** and **Max Message Body
+Size**, in bytes, up to 500 MiB. Empty means the global default (100 MB
+for both), `0` means no limit. Past the cap an HTTP body stops being
+collected for the record, the exchange is marked truncated and
+forwarding continues; a WebSocket message past the cap is still
+recorded, cut to the inline threshold and marked truncated. The card
+mentions buffer settings but has none; the inline threshold is
 installation config, not a field here (see [recording](#recording)).
 Fields: [Storage](reference-settings.md#storage).
 
 ## Monitor
 
-The **Monitor** card has one field, **Max Scan Rows** (1,000 to
-10,000,000; default 1,000,000). Whenever a monitor tab has a filter set,
-the query scans newest-first and stops at this many rows, showing
-"Filtered search limited to most recent N rows" with a link to the
-[search page](search.md#simple-search). It applies to the HTTP, WebSocket
-sessions, WebSocket messages, SSL errors and rule executions tabs, and
-caps the API's and MCP's reads of the same tables. Lower it on a busy
-tenant whose filtered monitor feels slow. Fields:
+The [**Monitor**](app:/tenants/{tenant}?tenants_tab=settings) card has
+one field, **Max Scan Rows** (1,000 to 10,000,000; default 1,000,000).
+Whenever a monitor tab has a filter set, the query scans newest-first
+and stops at this many rows, showing "Filtered search limited to most
+recent N rows" with a link to the
+[search page](search.md#simple-search). It applies to the HTTP,
+WebSocket sessions, WebSocket messages, SSL errors and rule executions
+tabs, and caps the API's and MCP's reads of the same tables. Lower it on
+a busy tenant whose filtered monitor feels slow. Fields:
 [Monitor](reference-settings.md#monitor).
 
 ## Connection quota
@@ -325,17 +337,19 @@ closes. A connection over the quota is closed after a 503: the plain
 forward proxy answers `503 Service Unavailable - Connection quota
 exceeded` with no body, a TLS or reverse-proxy listener a bare `503
 Service Unavailable` (an HTTP/2 reverse connection gets `GOAWAY`), and a
-relay channel nothing at all. There is no card — the Connection Pool
-card's second help icon links here — set it with
+relay channel nothing at all. There is no card — the
+[Connection Pool](app:/tenants/{tenant}?tenants_tab=settings) card's
+second help icon links here — set it with
 `update_tenant_connection_quota` or the API. Fields:
 [Connection quota](reference-settings.md#connection-quota).
 
 ## Testing
 
-**Testing & Auto-Mock** groups what shapes tests rather than traffic.
-**Default Organize By** lists the label keys the [tests tree](tests.md#the-tests-list)
-groups by, comma-separated, default `host, method`; an empty list does
-not give a flat tree — the list falls back to grouping by host. **Stripped
+[**Testing & Auto-Mock**](app:/tenants/{tenant}?tenants_tab=settings)
+groups what shapes tests rather than traffic. **Default Organize By**
+lists the label keys the [tests tree](tests.md#the-tests-list) groups
+by, comma-separated, default `host, method`; an empty list does not
+give a flat tree — the list falls back to grouping by host. **Stripped
 Mock Response Headers** names the response headers never copied into a
 mock created from an exchange, matched case-insensitively at creation
 time only; `set-cookie` by default, because a recorded one would hand a
@@ -364,8 +378,9 @@ Fields: [Testing](reference-settings.md#testing).
 ## Reverse proxy
 
 `reverse_proxy_enabled` is the tenant-level switch of the
-[reverse proxy](reverse-proxy.md#sites), flipped on the **Reverse
-Sites** tab, which shows "Using n of N sites". Turning the switch on
+[reverse proxy](reverse-proxy.md#sites), flipped on the
+[**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
+tab, which shows "Using n of N sites". Turning the switch on
 requires the `reverse_proxy` feature ("the reverse_proxy feature is not
 licensed for this installation"); turning it off is always allowed.
 `max_reverse_sites` (default 10) caps the tenant's sites at creation
@@ -376,8 +391,9 @@ API. Lowering it below the current count keeps the existing sites;
 
 ## History [pro]
 
-With `version_history` licensed the tenant page has a **History** tab
-headed **Settings History**. Every update of the tenant writes a version
+With `version_history` licensed the tenant page has a
+[**History**](app:/tenants/{tenant}?tenants_tab=history) tab headed
+**Settings History**. Every update of the tenant writes a version
 recording the fields that changed and the action that changed them —
 `update` for anything saved on this page, `update_masking`,
 `update_retention` and so on for the MCP tools and the API. The user who
@@ -390,11 +406,3 @@ confirms with "Version restored successfully" or "Failed to restore
 version". Tick two rows and **Compare Selected** shows how the two change
 sets differ, oldest first; a third tick replaces one of the two. **Load
 more...** fetches the next twenty.
-
-## Screenshots
-
-![Tenant settings](images/tenant-settings-light.png#gh-light-mode-only)
-![Tenant settings](images/tenant-settings-dark.png#gh-dark-mode-only)
-
-![Tenant settings group](images/tenant-settings-group-light.png#gh-light-mode-only)
-![Tenant settings group](images/tenant-settings-group-dark.png#gh-dark-mode-only)

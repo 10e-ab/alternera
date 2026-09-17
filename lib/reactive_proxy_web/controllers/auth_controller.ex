@@ -3,6 +3,9 @@ defmodule ReactiveProxyWeb.AuthController do
   use AshAuthentication.Phoenix.Controller
   require Logger
 
+  alias AshAuthentication.{Info, TokenResource}
+  alias ReactiveProxy.Accounts.User
+
   def success(conn, activity, user, _token) do
     return_to = get_session(conn, :return_to) || ~p"/monitor"
 
@@ -68,13 +71,39 @@ defmodule ReactiveProxyWeb.AuthController do
   def sign_out(conn, _params) do
     return_to = get_session(conn, :return_to) || ~p"/monitor"
 
-    # Use Plug.Conn.clear_session/1 instead of AshAuthentication's clear_session/2
-    # to avoid token revocation errors for Tenant resource which uses API key auth
-    # without a token_resource configured
+    revoke_user_session_token(conn)
+
+    # Not AshAuthentication's clear_session/2: it revokes session tokens for
+    # every authenticated resource, and Tenant (API-key auth) has no token
+    # resource, so it raises. The User token is revoked above instead.
     conn
     |> Plug.Conn.clear_session()
     |> Plug.Conn.configure_session(renew: true)
     |> put_flash(:info, "You are now signed out")
     |> redirect(to: return_to)
+  end
+
+  # Clearing the cookie alone leaves the token valid until it expires, so a
+  # copy of the session cookie taken before sign-out would keep working.
+  # Revoking it makes the presence check (require_token_presence_for_authentication?)
+  # refuse it. A failed revocation is logged and sign-out still goes ahead.
+  defp revoke_user_session_token(conn) do
+    subject_name = Info.authentication_subject_name!(User)
+
+    case get_session(conn, "#{subject_name}_token") do
+      token when is_binary(token) ->
+        token_resource = Info.authentication_tokens_token_resource!(User)
+
+        case TokenResource.Actions.revoke(token_resource, token) do
+          :ok ->
+            :ok
+
+          {:error, error} ->
+            Logger.error("Failed to revoke the session token on sign-out: #{inspect(error)}")
+        end
+
+      _none ->
+        :ok
+    end
   end
 end
