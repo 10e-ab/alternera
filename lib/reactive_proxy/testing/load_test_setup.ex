@@ -584,14 +584,18 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   #
   # The key is a tenant_admin key, and the test API caps a key's role at its
   # user's role in the tenant on every call (OperationalApiAccess), so the
-  # user must hold an enabled tenant_admin membership. Prefers a user who
-  # already does; falls back to a super admin and gives them one — without
-  # it the key would work only while the super-admin bypass is licensed.
+  # user must hold an enabled tenant_admin membership. Prefers the earliest
+  # such member. Otherwise it takes the earliest super admin — on a Free
+  # installation the only user — and gives them a membership only if they
+  # have none in this tenant at all: without one the key would work only
+  # while the super-admin bypass is licensed. Both choices are ordered, so the
+  # same user is picked every run, and the grant is logged by name.
   defp find_setup_user(tenant_id) do
     import Ash.Query
 
     case UserTenantMembership
          |> filter(tenant_id == ^tenant_id and role == :tenant_admin and disabled == false)
+         |> sort(joined_at: :asc)
          |> limit(1)
          |> Ash.read_one(authorize?: false) do
       {:ok, %{user_id: user_id}} when not is_nil(user_id) ->
@@ -608,13 +612,14 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   defp find_super_admin_member(tenant_id) do
     import Ash.Query
 
-    with {:ok, %{id: user_id}} <-
+    with {:ok, %{} = user} <-
            ReactiveProxy.Accounts.User
            |> filter(is_super_admin == true)
+           |> sort(inserted_at: :asc)
            |> limit(1)
            |> Ash.read_one(authorize?: false),
-         :ok <- ensure_tenant_admin_membership(user_id, tenant_id) do
-      {:ok, user_id}
+         :ok <- grant_missing_membership(user, tenant_id) do
+      {:ok, user.id}
     else
       {:ok, nil} ->
         {:error,
@@ -625,45 +630,61 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     end
   end
 
-  # The super admin may already be a member with a lower or disabled role —
-  # the identity is (user_id, tenant_id), so raise that row instead of adding
-  # a second one.
-  defp ensure_tenant_admin_membership(user_id, tenant_id) do
+  # Only ever adds a membership. A super admin who already has one here with a
+  # lower role, or a disabled one, has it for a reason somebody chose; setup
+  # leaves it alone and says what to do instead of overriding it.
+  defp grant_missing_membership(user, tenant_id) do
     import Ash.Query
 
     actor = ReactiveProxy.SystemActor.new()
 
-    result =
-      case UserTenantMembership
-           |> filter(user_id == ^user_id and tenant_id == ^tenant_id)
-           |> Ash.read_one(actor: actor) do
-        {:ok, nil} ->
-          UserTenantMembership
-          |> Ash.Changeset.for_create(
-            :create,
-            %{user_id: user_id, tenant_id: tenant_id, role: :tenant_admin},
-            actor: actor
-          )
-          |> Ash.create()
+    case UserTenantMembership
+         |> filter(user_id == ^user.id and tenant_id == ^tenant_id)
+         |> Ash.read_one(actor: actor) do
+      {:ok, nil} ->
+        create_setup_membership(user, tenant_id, actor)
 
-        {:ok, membership} ->
-          membership
-          |> Ash.Changeset.for_update(:update, %{role: :tenant_admin, disabled: false},
-            actor: actor
-          )
-          |> Ash.update()
+      {:ok, membership} ->
+        state = if membership.disabled, do: "disabled #{membership.role}", else: membership.role
 
-        {:error, error} ->
-          {:error, error}
-      end
+        reason =
+          "super admin #{user.email} (#{user.id}) already has a #{state} membership in the " <>
+            "Load Test tenant, left unchanged — grant a tenant_admin membership there by hand"
 
-    case result do
+        Logger.error("Load Test API key not created: #{reason}")
+        {:error, reason}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the Load Test membership of super admin #{user.id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp create_setup_membership(user, tenant_id, actor) do
+    UserTenantMembership
+    |> Ash.Changeset.for_create(
+      :create,
+      %{user_id: user.id, tenant_id: tenant_id, role: :tenant_admin},
+      actor: actor
+    )
+    |> Ash.create()
+    |> case do
       {:ok, _membership} ->
-        Logger.info("Gave the Load Test API key's super admin a tenant_admin membership")
+        Logger.warning(
+          "Gave super admin #{user.email} (#{user.id}) a tenant_admin membership in the " <>
+            "Load Test tenant so the Load Test API key works"
+        )
+
         :ok
 
       {:error, error} ->
-        Logger.error("Failed to give the Load Test super admin a membership: #{inspect(error)}")
+        Logger.error(
+          "Failed to give super admin #{user.id} a Load Test membership: #{inspect(error)}"
+        )
+
         {:error, error}
     end
   end
