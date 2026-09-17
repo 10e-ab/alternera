@@ -48,10 +48,19 @@ jobs:
             - Performance considerations
 
             Note: The PR branch is already checked out in the current working directory.
+            Read the files the diff touches, and the callers and definitions around
+            them, before reporting anything — a claim about what code does must come
+            from the code, not from the diff hunk alone.
 
             Use `gh pr comment` for top-level feedback.
             Use `mcp__github_inline_comment__create_inline_comment` to highlight specific code issues.
             Only post GitHub comments - don't submit review text as messages.
 
+          # Read/Grep/Glob are what make this a review rather than a diff reading.
+          # Without them the job could only see `gh pr diff` output: it recorded
+          # 22 permission denials on PR #132, posted nothing, and still reported
+          # success — a green check that had inspected no code. A diff alone also
+          # hides call sites and ordering, which is how that run produced findings
+          # whose stated mechanism was wrong even where the defect was real.
           claude_args: |
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Grep,Glob,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
