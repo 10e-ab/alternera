@@ -177,6 +177,20 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
       assert patch_ignored_hosts(conn, tenant_b).status == 403
     end
 
+    test "in test mode, a super admin's key bound to A cannot reach B it has no membership in",
+         %{conn: conn, tenant_a: tenant_a, tenant_b: tenant_b} do
+      with_test_mode(true)
+      Licensing.put_test_override(:pro, true)
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      user = create_user(%{is_super_admin: true})
+      create_membership(user, tenant_a, :tenant_admin)
+      key = create_api_key(user, tenant_a, %{role: :tenant_admin})
+
+      conn = conn |> authenticated(key) |> patch_ignored_hosts(tenant_b)
+
+      assert {conn.status, reload(tenant_b).ignored_hosts} == {403, tenant_b.ignored_hosts}
+    end
+
     test "outside test mode, it cannot even when its user is tenant_admin of B", %{
       conn: conn,
       tenant_a: tenant_a,

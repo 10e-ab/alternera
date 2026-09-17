@@ -20,7 +20,7 @@ defmodule ReactiveProxyWeb.TestController do
      the key must reach that tenant and its effective role (the lower of the
      key's role and its user's role there) must be high enough. Test mode is
      always on here, so a tenant-bound key may reach another tenant where its
-     user holds that role. Required roles: `tenant_admin` for anything that
+     user holds that role through an enabled membership. Required roles: `tenant_admin` for anything that
      changes tenant settings, compiles rules, pauses rate limiting or seeds
      the IP cache with a tenant (the same bar the resources' own policies
      set); `test_admin` to mint test identities or read the tenant CA; any

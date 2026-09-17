@@ -64,7 +64,8 @@ parameter):
   minting test identities and reading the tenant CA need `test_admin`; reads
   need any role.
 - **Test-mode allowance.** While `test_mode_enabled` is true, a tenant-bound
-  key may also reach another tenant where its user holds the required role.
+  key may also reach another tenant where its user holds the required role
+  through an enabled membership; the super-admin bypass does not count here.
   The system-test runner key relies on this to reset "System Test 2". With
   test mode off there is no such exception.
 

@@ -201,8 +201,10 @@ behind a load balancer an MCP session must stick to one node.
   minted; without the read a key would outlive its user's demotion or
   removal. While `test_mode_enabled` is true, and only then, a
   tenant-bound key may also reach another tenant. The role test still
-  applies, so it reaches only tenants where its user already holds the
-  role; the system tests depend on this, since their runner key is bound
+  applies there, answered by an enabled membership alone: the licensed
+  bypass never carries a bound key out of its tenant, as in `TenantAccess`,
+  so a super admin's bound key reaches only the tenants its user is a member
+  of. The system tests depend on the allowance, since their runner key is bound
   to System Test and resets System Test 2 before every file. The named
   tenant may be disabled, which is how the `PATCH` can re-enable one;
   `Plugs.RequireEnabledKeyTenant` has already refused a key bound to a

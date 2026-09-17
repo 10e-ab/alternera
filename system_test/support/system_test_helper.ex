@@ -2334,41 +2334,60 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     Logger.info("Cleaning up all tracked test resources...")
 
     # Clean up in reverse order of dependencies
-    for proxy_user_id <- resources.proxy_users do
-      try do
-        with {:ok, proxy_user} <- ProxyUser |> Ash.get(proxy_user_id, authorize?: false),
-             {:error, error} <- ProxyUser.destroy(proxy_user, authorize?: false) do
-          Logger.error(
-            "[SystemTest] Could not delete tracked proxy user #{proxy_user_id}: #{inspect(error)}"
-          )
-        end
-      rescue
-        e ->
-          Logger.error(
-            "[SystemTest] Cleanup of tracked proxy user #{proxy_user_id} crashed: " <>
-              Exception.message(e)
-          )
-      end
-    end
-
-    for tenant_id <- resources.tenants do
-      try do
-        case Tenant |> Ash.get(tenant_id, authorize?: false) do
-          {:ok, tenant} -> cleanup_test_tenant(tenant)
-          _ -> :ok
-        end
-      rescue
-        e ->
-          Logger.error(
-            "[SystemTest] Cleanup of tracked tenant #{tenant_id} crashed: " <>
-              Exception.message(e)
-          )
-      end
-    end
+    Enum.each(resources.proxy_users, &cleanup_tracked_proxy_user/1)
+    Enum.each(resources.tenants, &cleanup_tracked_tenant/1)
 
     ResourceTracker.clear()
 
     Logger.info("Cleaned up all tracked resources")
+  end
+
+  defp cleanup_tracked_proxy_user(proxy_user_id) do
+    case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
+      {:ok, proxy_user} ->
+        with {:error, error} <- ProxyUser.destroy(proxy_user, authorize?: false) do
+          Logger.error(
+            "[SystemTest] Could not delete tracked proxy user #{proxy_user_id}: " <>
+              inspect(error)
+          )
+        end
+
+      # Already gone, typically with its tenant.
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not look up tracked proxy user #{proxy_user_id}: " <>
+            inspect(error)
+        )
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[SystemTest] Cleanup of tracked proxy user #{proxy_user_id} crashed: " <>
+          Exception.message(e)
+      )
+  end
+
+  defp cleanup_tracked_tenant(tenant_id) do
+    case Tenant |> Ash.get(tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        cleanup_test_tenant(tenant)
+
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not look up tracked tenant #{tenant_id}: #{inspect(error)}"
+        )
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[SystemTest] Cleanup of tracked tenant #{tenant_id} crashed: " <> Exception.message(e)
+      )
   end
 
   @doc """

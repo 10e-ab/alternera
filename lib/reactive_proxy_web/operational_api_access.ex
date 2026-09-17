@@ -22,9 +22,13 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
       removal from the tenant.
 
   One exception, and only while `:test_mode_enabled` is true: a tenant-bound
-  key may reach another tenant. The role question still applies, so it
-  reaches only tenants where its user already holds the role — what gives way
-  is the key's narrower scope, not the user's permissions. The system tests
+  key may reach another tenant. The role question still applies, answered by
+  the user's enabled membership alone, so it reaches only tenants where its
+  user is a member with the role — what gives way is the key's narrower scope,
+  not the user's permissions. The super-admin bypass does not count here: as
+  in `TenantAccess`, it never carries a tenant-bound key out of its tenant,
+  and without that a licensed super admin's bound key would reach every
+  tenant in test mode. The system tests
   need it: their runner key is bound to "System Test" and resets
   "System Test 2" before every file. Test mode is off by default and never
   meant for production; with it off there is no exception.
@@ -57,8 +61,8 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   def authorize(actor, tenant_id, required_role) do
     with {:ok, key} <- api_key(actor),
          {:ok, tenant_id} <- cast_tenant_id(tenant_id),
-         :ok <- reach(actor, key, tenant_id),
-         {:ok, user_role} <- user_role(actor, tenant_id),
+         {:ok, reached_by} <- reach(actor, key, tenant_id),
+         {:ok, user_role} <- user_role(actor, tenant_id, reached_by),
          :ok <- role_suffices(key, user_role, required_role, tenant_id) do
       {:ok, tenant_id}
     end
@@ -156,12 +160,19 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   defp reach(actor, %{tenant_id: key_tenant_id}, tenant_id)
        when is_binary(key_tenant_id) and key_tenant_id != tenant_id do
-    if test_mode?(), do: :ok, else: TenantAccess.allows?(actor, tenant_id)
+    if test_mode?(), do: {:ok, :test_mode_allowance}, else: tenant_access(actor, tenant_id)
   end
 
-  defp reach(actor, _key, tenant_id), do: TenantAccess.allows?(actor, tenant_id)
+  defp reach(actor, _key, tenant_id), do: tenant_access(actor, tenant_id)
 
-  defp user_role(actor, tenant_id) do
+  defp tenant_access(actor, tenant_id) do
+    with :ok <- TenantAccess.allows?(actor, tenant_id), do: {:ok, :tenant_access}
+  end
+
+  # Reached through the test-mode allowance, only a membership counts.
+  defp user_role(actor, tenant_id, :test_mode_allowance), do: membership_role(actor, tenant_id)
+
+  defp user_role(actor, tenant_id, :tenant_access) do
     if SuperAdminCheck.match?(actor, %{}, []) do
       {:ok, :super_admin}
     else
