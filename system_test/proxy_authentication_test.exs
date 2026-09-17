@@ -542,10 +542,12 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       %{credentials: credentials} = SystemTestHelper.create_test_proxy_user(tenant)
 
       # The other describes in this file send failing auth attempts from
-      # 127.0.0.99, and test order is seed-randomized — clear the per-IP
-      # failed-auth blocks so this test's first request isn't refused by
-      # the AuthRateLimiter instead of evaluated on its credentials.
-      SystemTestHelper.reset_rate_limit_counters(tenant.id)
+      # 127.0.0.99, and test order is seed-randomized — clear that IP's
+      # failed-auth block so this test's first request isn't refused by the
+      # AuthRateLimiter instead of evaluated on its credentials. Not
+      # /api/system/reset-rate-limits on this tenant: the runner's key may act
+      # only in tenants its user is a member of, and this one is fresh.
+      :ok = SystemTestHelper.clear_auth_rate_limit("127.0.0.99")
 
       TestServer.add("/tenant-enabled",
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end

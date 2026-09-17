@@ -3,7 +3,18 @@ defmodule ReactiveProxyWeb.SystemController do
   Controller for system administration operations.
   Used by system tests and maintenance scripts to interact with the running server.
 
-  Authentication: Requires tenant API key authentication.
+  The `:tenant_api` pipeline authenticates the API key; the plugs below decide
+  what it may do, through `ReactiveProxyWeb.OperationalApiAccess`. The actions
+  themselves run with `authorize?: false`, so those plugs are the only check.
+
+    * An action that names a tenant (the `:id` path segment of
+      `PATCH /tenants/:id`, the `tenant_id` parameter everywhere else) is judged
+      in that tenant. Changes need an effective `tenant_admin` role;
+      `tenant-connection-stats` needs any role.
+    * `refresh-settings` needs `tenant_admin` in the key's own tenant, and
+      `pool-stats` any role there; `pool-stats` then shows that tenant's pools
+      only, unless the key is an installation super admin's.
+    * `health` needs only a valid key.
   """
 
   use ReactiveProxyWeb, :controller
@@ -18,6 +29,70 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxyWeb.OperationalApiAccess
+
+  plug :authorize_tenant,
+       :tenant_admin
+       when action in [
+              :update_tenant,
+              :invalidate_routing_rules_cache,
+              :invalidate_tests_cache,
+              :invalidate_all_caches,
+              :invalidate_settings_cache,
+              :reset_rate_limits,
+              :reset_connection_count
+            ]
+
+  plug :authorize_tenant, :log_viewer when action in [:tenant_connection_stats]
+  plug :authorize_installation, :tenant_admin when action in [:refresh_settings]
+  plug :authorize_installation, :log_viewer when action in [:pool_stats]
+
+  # The tenant an action acts on. Named per action, never "whichever is set":
+  # authorising one parameter while the action reads the other would let a
+  # caller pass its own tenant for the check and another for the work.
+  defp authorize_tenant(conn, required_role) do
+    param = if action_name(conn) == :update_tenant, do: "id", else: "tenant_id"
+
+    case conn.params[param] do
+      # The action answers a missing tenant_id with its own 400.
+      nil ->
+        conn
+
+      tenant_id ->
+        conn
+        |> Ash.PlugHelpers.get_actor()
+        |> OperationalApiAccess.authorize(tenant_id, required_role)
+        |> case do
+          {:ok, _tenant_id} -> conn
+          {:error, reason} -> refuse(conn, reason)
+        end
+    end
+  end
+
+  defp authorize_installation(conn, required_role) do
+    case OperationalApiAccess.authorize_installation(
+           Ash.PlugHelpers.get_actor(conn),
+           required_role
+         ) do
+      :ok -> conn
+      {:error, reason} -> refuse(conn, reason)
+    end
+  end
+
+  defp refuse(conn, reason) do
+    {status, message} =
+      case reason do
+        :forbidden -> {:forbidden, "API key may not act on this tenant"}
+        :insufficient_role -> {:forbidden, "API key role is not sufficient for this operation"}
+        :invalid_tenant_id -> {:bad_request, "tenant_id must be a UUID"}
+        :unavailable -> {:service_unavailable, "Could not verify tenant access"}
+      end
+
+    conn
+    |> put_status(status)
+    |> json(%{status: "error", message: message})
+    |> halt()
+  end
 
   @doc """
   Refresh the settings cache and authenticator cache.
@@ -52,23 +127,41 @@ defmodule ReactiveProxyWeb.SystemController do
 
   Returns information about the current state of connection pools,
   including per-tenant pool counts and HTTP/2 connection statistics.
+
+  Every entry names its tenant and upstream host, so the lists are cut to the
+  tenants the caller may see (`OperationalApiAccess.visible_tenant_ids/1`).
   """
   def pool_stats(conn, _params) do
-    pool_stats = PoolStats.get_stats()
+    visible = OperationalApiAccess.visible_tenant_ids(Ash.PlugHelpers.get_actor(conn))
+    pools = visible_only(PoolStats.get_stats().pools, visible)
     http2_stats = PoolStats.get_http2_connection_stats()
+    http2_hosts = visible_only(http2_stats.hosts, visible)
+
+    http2_stats = %{
+      http2_stats
+      | hosts: http2_hosts,
+        total_connections: http2_hosts |> Enum.map(& &1.connection_count) |> Enum.sum()
+    }
 
     streaming = %{
-      h1_pools: Enum.map(H1ConnectionPool.list_pools(), &Map.delete(&1, :pid)),
-      h2_holders: Enum.map(H2ConnectionHolder.list_holders(), &Map.delete(&1, :pid))
+      h1_pools:
+        H1ConnectionPool.list_pools() |> visible_only(visible) |> Enum.map(&Map.delete(&1, :pid)),
+      h2_holders:
+        H2ConnectionHolder.list_holders()
+        |> visible_only(visible)
+        |> Enum.map(&Map.delete(&1, :pid))
     }
 
     json(conn, %{
-      pool_count: pool_stats.pool_count,
-      pools: Enum.map(pool_stats.pools, &stringify_pool_name/1),
+      pool_count: length(pools),
+      pools: Enum.map(pools, &stringify_pool_name/1),
       http2: stringify_http2_pool_names(http2_stats),
       streaming: streaming
     })
   end
+
+  defp visible_only(entries, :all), do: entries
+  defp visible_only(entries, tenant_ids), do: Enum.filter(entries, &(&1.tenant_id in tenant_ids))
 
   # `PoolStats` reports each pool's live pid as `:pool_name` (consumed as a real
   # pid by PerformanceMetrics). Jason can't encode a pid, so render it as a
@@ -325,11 +418,7 @@ defmodule ReactiveProxyWeb.SystemController do
 
     if reset_mode do
       RateLimitManager.reset_tenant_all(tenant_id)
-      # `AuthRateLimiter` is keyed on client IP, not tenant — clearing
-      # it here makes the system-test bootstrap's per-tenant reset loop
-      # also clear per-IP failed-auth blocks. Idempotent: subsequent
-      # calls in the same loop are no-ops on an empty table.
-      AuthRateLimiter.clear_all()
+      maybe_clear_auth_rate_limiter(conn, tenant_id)
       Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
     else
       RateLimitManager.reset_tenant_counters(tenant_id)
@@ -348,6 +437,24 @@ defmodule ReactiveProxyWeb.SystemController do
     conn
     |> put_status(:bad_request)
     |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  # `AuthRateLimiter` is keyed on client IP, not tenant, so clearing it lifts
+  # the failed-authentication blocks of every client of every tenant. The
+  # system-test bootstrap relies on it (its per-tenant reset loop also clears
+  # per-IP blocks, idempotently), so it stays available in test mode; outside
+  # it only an installation super admin may, because a tenant's key would
+  # otherwise switch off brute-force protection for everyone.
+  defp maybe_clear_auth_rate_limiter(conn, tenant_id) do
+    if OperationalApiAccess.test_mode?() or
+         OperationalApiAccess.installation_super_admin?(Ash.PlugHelpers.get_actor(conn)) do
+      AuthRateLimiter.clear_all()
+    else
+      Logger.info(
+        "[SystemController] Kept per-IP auth rate-limit blocks while resetting tenant " <>
+          "#{tenant_id}: installation-wide, needs test mode or a super-admin key"
+      )
+    end
   end
 
   @doc """

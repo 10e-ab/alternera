@@ -581,29 +581,90 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   end
 
   # Find a user to associate with the programmatically-created API key.
-  # Prefers a user who is already a member of the tenant; falls back to any super admin.
+  #
+  # The key is a tenant_admin key, and the test API caps a key's role at its
+  # user's role in the tenant on every call (OperationalApiAccess), so the
+  # user must hold an enabled tenant_admin membership. Prefers a user who
+  # already does; falls back to a super admin and gives them one — without
+  # it the key would work only while the super-admin bypass is licensed.
   defp find_setup_user(tenant_id) do
     import Ash.Query
 
     case UserTenantMembership
-         |> filter(tenant_id == ^tenant_id)
+         |> filter(tenant_id == ^tenant_id and role == :tenant_admin and disabled == false)
          |> limit(1)
          |> Ash.read_one(authorize?: false) do
       {:ok, %{user_id: user_id}} when not is_nil(user_id) ->
         {:ok, user_id}
 
-      _ ->
-        case ReactiveProxy.Accounts.User
-             |> filter(is_super_admin == true)
-             |> limit(1)
-             |> Ash.read_one(authorize?: false) do
-          {:ok, %{id: id}} when not is_nil(id) ->
-            {:ok, id}
+      {:ok, nil} ->
+        find_super_admin_member(tenant_id)
 
-          _ ->
-            {:error,
-             "no user found — create a user with Load Test tenant membership or a super admin first"}
-        end
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp find_super_admin_member(tenant_id) do
+    import Ash.Query
+
+    with {:ok, %{id: user_id}} <-
+           ReactiveProxy.Accounts.User
+           |> filter(is_super_admin == true)
+           |> limit(1)
+           |> Ash.read_one(authorize?: false),
+         :ok <- ensure_tenant_admin_membership(user_id, tenant_id) do
+      {:ok, user_id}
+    else
+      {:ok, nil} ->
+        {:error,
+         "no user found — create a user with Load Test tenant membership or a super admin first"}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  # The super admin may already be a member with a lower or disabled role —
+  # the identity is (user_id, tenant_id), so raise that row instead of adding
+  # a second one.
+  defp ensure_tenant_admin_membership(user_id, tenant_id) do
+    import Ash.Query
+
+    actor = ReactiveProxy.SystemActor.new()
+
+    result =
+      case UserTenantMembership
+           |> filter(user_id == ^user_id and tenant_id == ^tenant_id)
+           |> Ash.read_one(actor: actor) do
+        {:ok, nil} ->
+          UserTenantMembership
+          |> Ash.Changeset.for_create(
+            :create,
+            %{user_id: user_id, tenant_id: tenant_id, role: :tenant_admin},
+            actor: actor
+          )
+          |> Ash.create()
+
+        {:ok, membership} ->
+          membership
+          |> Ash.Changeset.for_update(:update, %{role: :tenant_admin, disabled: false},
+            actor: actor
+          )
+          |> Ash.update()
+
+        {:error, error} ->
+          {:error, error}
+      end
+
+    case result do
+      {:ok, _membership} ->
+        Logger.info("Gave the Load Test API key's super admin a tenant_admin membership")
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to give the Load Test super admin a membership: #{inspect(error)}")
+        {:error, error}
     end
   end
 

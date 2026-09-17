@@ -46,7 +46,34 @@ curl -H "Authorization: Bearer <api-key>" \
 - Checks expiration dates
 - Only active keys are accepted
 
-### 3. Audit Logging
+### 3. Tenant and Role
+
+Authentication alone is not enough: the controllers behind `/api/test` and
+`/api/system` run with authorization bypassed, so
+`ReactiveProxyWeb.OperationalApiAccess` decides what a key may do. For every
+endpoint that names a tenant (the `:id` path segment or a `tenant_id`
+parameter):
+
+- **Reach.** A key bound to a tenant reaches that tenant only. A tenant-less
+  super-admin key reaches every tenant while the super-admin bypass is
+  licensed.
+- **Role.** The key's effective role is the lower of its own role and its
+  user's *current* enabled membership role in that tenant, so a key stops
+  working when its user is demoted, disabled or removed. Changing tenant
+  settings, compiling rules and pausing rate limiting need `tenant_admin`;
+  minting test identities and reading the tenant CA need `test_admin`; reads
+  need any role.
+- **Test-mode allowance.** While `test_mode_enabled` is true, a tenant-bound
+  key may also reach another tenant where its user holds the required role.
+  The system-test runner key relies on this to reset "System Test 2". With
+  test mode off there is no such exception.
+
+Two `/api/system` effects reach beyond one tenant and are restricted further:
+`reset-rate-limits` with `reset_mode` clears every client IP's failed-auth
+block only in test mode or for a super-admin key, and `pool-stats` lists only
+the key's own tenant's pools unless the key is a super admin's.
+
+### 4. Audit Logging
 
 All test API access is logged with:
 - Endpoint accessed (method + path)
@@ -84,7 +111,7 @@ These endpoints can modify tenant settings:
 
 **Mitigation:**
 - Only enabled in dev/test environments
-- Requires valid API key
+- Requires a key with an effective `tenant_admin` role in that tenant
 - All access is logged
 
 ### Performance Metrics Endpoints
@@ -117,7 +144,7 @@ These endpoints can modify tenant settings:
 - Could leak sensitive headers, credentials, etc.
 
 **Mitigation:**
-- Requires tenant_id or test_id filter
+- Scoped to one tenant: the key's own, or `?tenant_id=` for a tenant its user holds a role in
 - Results limited to 1000 records per query
 - Only enabled in dev/test environments
 - Requires valid API key
@@ -233,7 +260,7 @@ When reviewing code changes related to test infrastructure:
 
 - [ ] Test mode is NOT enabled in production config
 - [ ] New test endpoints have `verify_test_mode_enabled` plug
-- [ ] New test endpoints have `verify_api_key` plug
+- [ ] New endpoints that name a tenant go through the controller's `authorize_tenant` plug (`OperationalApiAccess`) with the role the resource policies would require
 - [ ] Sensitive operations are logged
 - [ ] API responses don't leak sensitive data
 - [ ] Input validation is present

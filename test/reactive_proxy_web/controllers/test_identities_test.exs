@@ -21,6 +21,8 @@ defmodule ReactiveProxyWeb.TestIdentitiesTest do
 
     tenant = create_tenant()
     user = create_user()
+    # The key's role is capped by its user's role in the tenant on every call.
+    create_membership(user, tenant, :tenant_admin)
 
     api_key =
       ReactiveProxy.Accounts.ApiKey

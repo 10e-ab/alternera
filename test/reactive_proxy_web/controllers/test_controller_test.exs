@@ -10,6 +10,9 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   use ReactiveProxyWeb.ConnCase, async: false
   import ReactiveProxy.TestHelpers
 
+  alias Ecto.Adapters.SQL.Sandbox
+  alias ReactiveProxy.TrafficRepo
+
   # All test API routes grouped by HTTP method
   @post_routes [
     {"/api/test/tenants/:id/configure", %{"protocol" => "http"}},
@@ -44,6 +47,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   setup do
     tenant = create_tenant()
     user = create_user()
+    # The key's role is capped by its user's role in the tenant on every call.
+    create_membership(user, tenant, :tenant_admin)
 
     api_key =
       ReactiveProxy.Accounts.ApiKey
@@ -353,5 +358,123 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert response.status == 400
       assert Jason.decode!(response.resp_body)["error"] =~ "Invalid traffic_type"
     end
+  end
+
+  describe "tenant and role (OperationalApiAccess)" do
+    setup do
+      # Exchange reads hit TrafficRepo, which ConnCase does not sandbox.
+      traffic_pid = Sandbox.start_owner!(TrafficRepo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(traffic_pid) end)
+      %{other_tenant: create_tenant()}
+    end
+
+    test "a key reads another tenant's exchanges only where its user holds a role", %{
+      conn: conn,
+      tenant: tenant,
+      other_tenant: other_tenant
+    } do
+      {conn, user} = member_key(conn, tenant, :log_viewer)
+      path = "/api/test/exchanges?tenant_id=#{other_tenant.id}"
+
+      refused = get(conn, path)
+      create_membership(user, other_tenant, :log_viewer)
+      allowed = get(conn, path)
+
+      assert {refused.status, allowed.status} == {403, 200}
+    end
+
+    test "endpoints naming a tenant refuse one the key's user has no role in", %{
+      conn: conn,
+      raw_key: raw_key,
+      other_tenant: other_tenant
+    } do
+      conn =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+
+      id = other_tenant.id
+
+      gets =
+        for path <- [
+              "/api/test/exchanges?tenant_id=#{id}",
+              "/api/test/rule-executions?tenant_id=#{id}",
+              "/api/test/routing-rules/evaluation-mode?tenant_id=#{id}",
+              "/api/test/routing-rules/compilation-status?tenant_id=#{id}",
+              "/api/test/rate-limiting/stats?tenant_id=#{id}&traffic_type=http",
+              "/api/test/tenants/#{id}/ca"
+            ],
+            do: {path, get(conn, path).status}
+
+      body = %{"tenant_id" => id, "traffic_type" => "http"}
+
+      posts =
+        for path <- [
+              "/api/test/routing-rules/compile-and-activate",
+              "/api/test/routing-rules/deactivate-compiled",
+              "/api/test/rate-limiting/pause",
+              "/api/test/rate-limiting/resume",
+              "/api/test/auth/force-refresh-ip-cache",
+              "/api/test/tenants/#{id}/passthrough/clear",
+              "/api/test/tenants/#{id}/test-identities"
+            ],
+            do: {path, post(conn, path, body).status}
+
+      assert Enum.reject(gets ++ posts, &match?({_, 403}, &1)) == []
+    end
+
+    test "a key reaches another tenant where its user is tenant_admin", %{
+      conn: conn,
+      tenant: tenant,
+      other_tenant: other_tenant
+    } do
+      {conn, user} = member_key(conn, tenant, :tenant_admin)
+      create_membership(user, other_tenant, :tenant_admin)
+
+      response = post(conn, "/api/test/tenants/#{other_tenant.id}/passthrough/clear", %{})
+
+      assert response.status == 200, response.resp_body
+    end
+
+    test "a test_admin key mints identities but cannot change tenant settings", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {conn, _user} = member_key(conn, tenant, :test_admin)
+
+      settings = post(conn, "/api/test/tenants/#{tenant.id}/passthrough/clear", %{})
+      mint = post(conn, "/api/test/tenants/#{tenant.id}/test-identities", %{})
+
+      assert {settings.status, mint.status} == {403, 200}
+      assert Jason.decode!(settings.resp_body)["error"] == "Insufficient role"
+    end
+
+    test "a tenant_admin key whose user was demoted cannot compile rules", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      user = create_user()
+      membership = create_membership(user, tenant, :tenant_admin)
+      key = create_api_key(user, tenant, %{role: :tenant_admin})
+      Ash.update!(membership, %{role: :test_admin}, authorize?: false)
+
+      response =
+        conn
+        |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+        |> post("/api/test/routing-rules/deactivate-compiled", %{"tenant_id" => tenant.id})
+
+      assert response.status == 403
+    end
+  end
+
+  # A member of `tenant` holding `role`, with a key bound to `tenant` of the
+  # same role.
+  defp member_key(conn, tenant, role) do
+    user = create_user()
+    create_membership(user, tenant, role)
+    key = create_api_key(user, tenant, %{role: role})
+
+    {put_req_header(conn, "authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}"),
+     user}
   end
 end

@@ -1,0 +1,222 @@
+defmodule ReactiveProxyWeb.OperationalApiAccess do
+  @moduledoc """
+  Who may call the operational controllers: `SystemController` under
+  `/api/system` and `TestController` under `/api/test`.
+
+  Both do their work with `authorize?: false` or as the system actor, so no
+  resource policy stands behind them and this module is the whole check. The
+  `:tenant_api` pipeline only proves that the API key is valid.
+
+  An endpoint that names a tenant asks two questions:
+
+    * **Reach** — `ReactiveProxyWeb.TenantAccess.allows?/2`, the rule the
+      JSON:API router and the webhook use. A tenant-bound key reaches its own
+      tenant only; a tenant-less key reaches every tenant under the licensed
+      super-admin bypass, otherwise the tenants its user is an enabled member
+      of.
+    * **Role** — the *effective* role, the lower of the key's role and its
+      user's role in that tenant, must reach the endpoint's required role. The
+      user's role is their enabled membership's, or `:super_admin` under the
+      licensed bypass. A key's role is capped by its creator's membership only
+      when it is created, so without this read a key outlives a demotion or a
+      removal from the tenant.
+
+  One exception, and only while `:test_mode_enabled` is true: a tenant-bound
+  key may reach another tenant. The role question still applies, so it
+  reaches only tenants where its user already holds the role — what gives way
+  is the key's narrower scope, not the user's permissions. The system tests
+  need it: their runner key is bound to "System Test" and resets
+  "System Test 2" before every file. Test mode is off by default and never
+  meant for production; with it off there is no exception.
+
+  Endpoints that name no tenant (`refresh-settings`, `pool-stats`) are judged
+  by `authorize_installation/2`: a tenant-bound key in its own tenant, a
+  tenant-less key only under the licensed bypass.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Policies.SuperAdminCheck
+  alias ReactiveProxyWeb.TenantAccess
+
+  @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
+  @type refusal :: :forbidden | :insufficient_role | :invalid_tenant_id | :unavailable
+
+  @doc """
+  `{:ok, tenant_id}` when `actor` may call an endpoint needing
+  `required_role` in `tenant_id`; the id comes back in canonical form.
+
+  `:forbidden` — the key may not act in that tenant at all.
+  `:insufficient_role` — it may, but its effective role is too low.
+  `:invalid_tenant_id` — not a UUID.
+  `:unavailable` — the membership could not be read; not a refusal, and
+  callers must not present it as one.
+  """
+  @spec authorize(map() | nil, term(), role()) :: {:ok, String.t()} | {:error, refusal()}
+  def authorize(actor, tenant_id, required_role) do
+    with {:ok, key} <- api_key(actor),
+         {:ok, tenant_id} <- cast_tenant_id(tenant_id),
+         :ok <- reach(actor, key, tenant_id),
+         {:ok, user_role} <- user_role(actor, tenant_id),
+         :ok <- role_suffices(key, user_role, required_role, tenant_id) do
+      {:ok, tenant_id}
+    end
+  end
+
+  @doc """
+  `:ok` when `actor` may call an installation-wide endpoint needing
+  `required_role`. A tenant-bound key is judged in its own tenant; a
+  tenant-less key needs the licensed super-admin bypass.
+  """
+  @spec authorize_installation(map() | nil, role()) :: :ok | {:error, refusal()}
+  def authorize_installation(actor, required_role) do
+    case api_key(actor) do
+      {:ok, %{tenant_id: tenant_id}} when is_binary(tenant_id) ->
+        with {:ok, _tenant_id} <- authorize(actor, tenant_id, required_role), do: :ok
+
+      {:ok, key} ->
+        if SuperAdminCheck.match?(actor, %{}, []) do
+          role_suffices(key, :super_admin, required_role, :installation)
+        else
+          Logger.warning(
+            "[OperationalApiAccess] Tenant-less API key of user #{actor.id} refused an " <>
+              "installation-wide endpoint: no licensed super-admin bypass"
+          )
+
+          {:error, :forbidden}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  True for a tenant-less `super_admin` key whose user passes the licensed
+  bypass — the only caller allowed installation-wide effects outside test
+  mode.
+  """
+  @spec installation_super_admin?(map() | nil) :: boolean()
+  def installation_super_admin?(actor) do
+    case api_key(actor) do
+      {:ok, %{tenant_id: nil, role: :super_admin}} -> SuperAdminCheck.match?(actor, %{}, [])
+      _ -> false
+    end
+  end
+
+  @doc """
+  The tenants whose installation-wide data (`pool-stats`) this caller may
+  see: `:all` for an installation super admin, otherwise the key's own tenant.
+  """
+  @spec visible_tenant_ids(map() | nil) :: :all | [String.t()]
+  def visible_tenant_ids(actor) do
+    tenant_id = key_tenant_id(actor)
+
+    cond do
+      installation_super_admin?(actor) -> :all
+      is_binary(tenant_id) -> [tenant_id]
+      true -> []
+    end
+  end
+
+  @doc "The tenant the caller's key is bound to, or nil for a tenant-less key."
+  @spec key_tenant_id(map() | nil) :: String.t() | nil
+  def key_tenant_id(actor) do
+    case api_key(actor) do
+      {:ok, %{tenant_id: tenant_id}} -> tenant_id
+      _ -> nil
+    end
+  end
+
+  @doc "Whether the test-mode API, and the cross-tenant allowance with it, is on."
+  @spec test_mode?() :: boolean()
+  def test_mode?, do: Application.get_env(:reactive_proxy, :test_mode_enabled, false) == true
+
+  defp api_key(%{__metadata__: %{api_key: %{role: _} = key}}), do: {:ok, key}
+
+  defp api_key(_actor) do
+    Logger.warning("[OperationalApiAccess] Request without an API key actor refused")
+    {:error, :forbidden}
+  end
+
+  defp cast_tenant_id(tenant_id) do
+    case Ecto.UUID.cast(tenant_id) do
+      {:ok, tenant_id} ->
+        {:ok, tenant_id}
+
+      :error ->
+        Logger.warning(
+          "[OperationalApiAccess] Refused a tenant_id that is not a UUID: #{inspect(tenant_id)}"
+        )
+
+        {:error, :invalid_tenant_id}
+    end
+  end
+
+  defp reach(actor, %{tenant_id: key_tenant_id}, tenant_id)
+       when is_binary(key_tenant_id) and key_tenant_id != tenant_id do
+    if test_mode?(), do: :ok, else: TenantAccess.allows?(actor, tenant_id)
+  end
+
+  defp reach(actor, _key, tenant_id), do: TenantAccess.allows?(actor, tenant_id)
+
+  defp user_role(actor, tenant_id) do
+    if SuperAdminCheck.match?(actor, %{}, []) do
+      {:ok, :super_admin}
+    else
+      membership_role(actor, tenant_id)
+    end
+  end
+
+  defp membership_role(actor, tenant_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: actor.id,
+        tenant_id: tenant_id
+      })
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [membership | _]} ->
+        {:ok, membership.role}
+
+      {:ok, []} ->
+        Logger.warning(
+          "[OperationalApiAccess] API key of user #{actor.id} refused in tenant #{tenant_id}: " <>
+            "no enabled membership"
+        )
+
+        {:error, :forbidden}
+
+      {:error, error} ->
+        Logger.error(
+          "[OperationalApiAccess] Could not read the membership of user #{actor.id} in " <>
+            "tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, :unavailable}
+    end
+  end
+
+  defp role_suffices(key, user_role, required_role, scope) do
+    effective = Enum.min_by([key.role, user_role], &weight/1)
+
+    if weight(effective) >= weight(required_role) do
+      :ok
+    else
+      Logger.warning(
+        "[OperationalApiAccess] #{key.role} API key refused in #{inspect(scope)}: effective role " <>
+          "#{effective} (user role #{user_role}) is below the required #{required_role}"
+      )
+
+      {:error, :insufficient_role}
+    end
+  end
+
+  defp weight(:super_admin), do: 4
+  defp weight(:tenant_admin), do: 3
+  defp weight(:test_admin), do: 2
+  defp weight(:log_viewer), do: 1
+end
