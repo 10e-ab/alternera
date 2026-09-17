@@ -11,12 +11,25 @@
     <%= Phoenix.HTML.raw(ReactiveProxyWeb.UserDocs.stylesheet()) %>
   </style>
 
-  <div id="docs" class="w-full flex flex-col gap-8 lg:flex-row lg:items-start">
+  <%!-- Centred at 108rem: the page list, the article and "On this page" sit
+       together, with the article about 75rem wide, instead of the right-hand
+       list drifting to the far edge of a wide screen. Each is a card, in the
+       same style as the monitor's panels.
+
+       From lg up the three are pinned 5rem from the top (the 3.5rem navbar
+       plus main's 1.5rem padding) and each scrolls inside its own card, so
+       the article keeps the same gap under the navbar as the lists instead
+       of sliding beneath it. 6.5rem is that 5rem plus main's bottom padding.
+       The article takes focus (tabindex) so the keyboard can scroll it. --%>
+  <div
+    id="docs"
+    class="w-full max-w-[108rem] mx-auto flex flex-col gap-6 lg:flex-row lg:items-start"
+  >
     <%!-- Search and section navigation --%>
     <nav
       id="docs-nav"
       aria-label="Documentation pages"
-      class="w-full shrink-0 lg:w-56 lg:sticky lg:top-20"
+      class="w-full shrink-0 lg:w-60 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6.5rem)] lg:overflow-y-auto p-3 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg"
     >
       <form
         id="docs-search-form"
@@ -34,7 +47,7 @@
           placeholder="Search the docs…"
           autocomplete="off"
           phx-debounce="150"
-          class="w-full px-2 py-1.5 rounded-md text-sm border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+          class="w-full px-2 py-1.5 rounded-md text-sm border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
         />
       </form>
 
@@ -71,7 +84,7 @@
       <% end %>
 
       <%= for {section, pages} <- @sections do %>
-        <div class="mb-5">
+        <div class="mb-5 last:mb-0">
           <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
             {section}
           </h2>
@@ -98,7 +111,11 @@
     </nav>
 
     <%!-- Page --%>
-    <article id="docs-page" class="min-w-0 flex-1">
+    <article
+      id="docs-page"
+      tabindex="0"
+      class="min-w-0 flex-1 lg:sticky lg:top-20 lg:h-[calc(100dvh-6.5rem)] lg:overflow-y-auto focus:outline-none px-6 py-5 sm:px-8 sm:py-6 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg"
+    >
       <%= if @page do %>
         <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
           {@page.title}
@@ -153,7 +170,7 @@
       :if={@page && @page.toc != []}
       id="docs-toc"
       aria-label="On this page"
-      class="hidden xl:block w-56 shrink-0 sticky top-20"
+      class="hidden xl:block w-60 shrink-0 sticky top-20 max-h-[calc(100dvh-6.5rem)] overflow-y-auto p-3 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg"
     >
       <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
         On this page

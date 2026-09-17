@@ -14,12 +14,15 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
   alias Makeup.Lexers.{ElixirLexer, JsonLexer}
   alias ReactiveProxy.Licensing
-  alias ReactiveProxyWeb.UserDocs.Page
+  alias ReactiveProxyWeb.UserDocs.{Page, ShellLexer}
 
   @lexers %{
     "elixir" => ElixirLexer,
     "iex" => ElixirLexer,
-    "json" => JsonLexer
+    "json" => JsonLexer,
+    "bash" => ShellLexer,
+    "sh" => ShellLexer,
+    "shell" => ShellLexer
   }
 
   # The sections of the guide, in reading order. A page naming any other

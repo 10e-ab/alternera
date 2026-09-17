@@ -28,10 +28,11 @@ defmodule ReactiveProxyWeb.UserDocs do
   renders the badge. The slug is the file name without `.md`. Rendering
   conventions (all enforced by `ReactiveProxyWeb.UserDocs.Builder`):
 
-    * Fenced code blocks tagged `elixir`, `iex` or `json` are
-      highlighted by Makeup into `<pre class="highlight">`; the two theme
-      stylesheets come from `stylesheet/0`. Other languages render as plain
-      `<pre><code>`.
+    * Fenced code blocks tagged `elixir`, `iex`, `json`, `bash`, `sh` or
+      `shell` are highlighted by Makeup into `<pre class="highlight">` (the
+      shell tags through `UserDocs.ShellLexer`, as Makeup has none); the two
+      theme stylesheets come from `stylesheet/0`. Other languages render as
+      plain `<pre><code>`.
     * A block tagged `mermaid` becomes a `<pre phx-hook="MermaidDiagram">`
       that the browser renders in the current theme. Only the diagram types
       in `Builder.mermaid_keywords/0` are allowed — the docs bundle is

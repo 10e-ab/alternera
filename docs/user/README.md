@@ -39,8 +39,8 @@ mechanism and reasons, no marketing.
 - Headings get GitHub's ids (lowercase, punctuation dropped, spaces to
   hyphens, runs not collapsed). Link across pages with
   `[text](other-page.md#heading-id)`; both GitHub and the app resolve it.
-- Code fences tagged `elixir`, `iex` or `json` are highlighted; others
-  render plain. At most one ```` ```mermaid ```` block per page, and only
+- Code fences tagged `elixir`, `iex`, `json`, `bash`, `sh` or `shell` are
+  highlighted; others render plain. At most one ```` ```mermaid ```` block per page, and only
   `sequenceDiagram`, `flowchart`, `graph`, `stateDiagram` or
   `stateDiagram-v2` — the browser bundle is budgeted for those
   (`scripts/check_docs_bundle_size.sh`).

@@ -138,17 +138,21 @@ so a membership added meanwhile appears after a reload.
 
 ### The command palette
 
-**Command K** (**Control K** elsewhere), or the search button next to
-the **Reactive Proxy** name, opens a palette that fuzzy-searches everything visible on the current
-page: links, buttons, fields, checkboxes and table rows, grouped into
-**Actions**, **Navigation**, **Filters** and **Docs**. Type to filter,
-move with the arrow keys, **Enter** activates, **Escape** closes. Three
-prefixes narrow the list:
+**Command K** (**Control K** elsewhere), or the search button in the
+middle of the navigation bar, opens a palette that fuzzy-searches
+everything visible on the current page: links, buttons, fields,
+checkboxes and table rows. Results are grouped by the part of the page
+they come from: **Navigation**, **Actions** and **Filters** first, then
+the page's own regions, such as a table, a settings group or **Docs**.
+Type to filter, move with the arrow keys, **Enter** activates, and
+**Escape** or the shortcut again closes. A prefix narrows the list; the
+palette's footer lists them too:
 
 | Prefix | Shows                                                     |
 |--------|-----------------------------------------------------------|
 | `/`    | Navigation only                                           |
-| `?`    | Filters only; a collapsed filter panel is expanded first  |
+| `>`    | Actions only; **Tab** switches this on and off            |
+| `,`    | Filters only; a collapsed filter panel is expanded first  |
 | `.`    | Table rows and pagination only                            |
 
 Every page of this guide is listed as **Docs: <title>**, so the palette
@@ -166,9 +170,6 @@ Press **G**, then within one second a second key:
 | `G R`     | Rules                                            |
 | `G A`     | Admin (the same target as the link)              |
 | `G ,`     | Settings                                         |
-| `G /`     | The palette in Navigation mode                   |
-| `G ?`     | The palette in Filters mode                      |
-| `G .`     | The palette in table-rows mode                   |
 | `G 1`–`G 9` | The first to ninth tab of the current page     |
 
 Tab buttons show their `G N` hint. Shortcuts do nothing while a field

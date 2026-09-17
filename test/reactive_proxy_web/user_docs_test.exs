@@ -92,9 +92,27 @@ defmodule ReactiveProxyWeb.UserDocsTest do
     end
 
     test "leaves unknown languages as a plain, escaped code block", %{tmp_dir: dir} do
-      page = build(dir, "shell", "```bash\ncurl -x http://p:8888 'http://a/<b>'\n```\n")
+      page = build(dir, "python", "```python\nprint('http://a/<b>')\n```\n")
 
-      assert page.html =~ ~s(<pre class="plain"><code class="bash">)
+      assert page.html =~ ~s(<pre class="plain"><code class="python">)
+      assert page.html =~ "&lt;b&gt;"
+      refute page.html =~ "<b>"
+    end
+
+    test "highlights shell blocks with the shell lexer, escaped", %{tmp_dir: dir} do
+      page =
+        build(
+          dir,
+          "shell",
+          "```bash\n# note\nexport P=http://p:8888\ncurl -x \"$P\" 'http://a/<b>'\n```\n"
+        )
+
+      assert page.html =~ ~s(<pre class="highlight"><code class="language-bash">)
+      assert page.html =~ ~s(<span class="c1"># note</span>)
+      assert page.html =~ ~s(<span class="k">export</span>)
+      assert page.html =~ ~s(<span class="nb">curl</span>)
+      assert page.html =~ ~s(<span class="na">-x</span>)
+      assert page.html =~ ~s(<span class="nv">$P</span>)
       assert page.html =~ "&lt;b&gt;"
       refute page.html =~ "<b>"
     end

@@ -134,8 +134,13 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign_new(:observatory_query, fn -> "" end)
       end
 
+    # Sticky, so the navbar stays in view while a page scrolls. z-40 keeps it
+    # over page content (the tables' z-10/z-20 column handles) and under every
+    # overlay: modals and toasts are z-50, and the command palette's z-40
+    # backdrop comes later in the document. Sticky elements below it, like the
+    # docs sidebars, stick at top-20 or lower to clear its 3.5rem.
     ~H"""
-    <header class="flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+    <header class="sticky top-0 z-40 flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
       <%!-- Logo (never shrinks) --%>
       <div class="flex-1 flex items-center gap-3 min-w-0">
         <.link
