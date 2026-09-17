@@ -974,6 +974,77 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   @doc """
+  Drops every IP cache entry along with both refresh markers, so the next IP
+  lookup reloads the whole table from the database.
+
+  Blunt by design, and meant for the test-mode reset endpoint
+  (`POST /api/test/auth/force-refresh-ip-cache`). Production invalidation is
+  per proxy user (`invalidate_proxy_user_cache/1`) or per tenant
+  (`invalidate_tenant_cache/1`): those reload only the affected entries and
+  leave `:last_refresh` in place. Dropping that marker makes the next refresh a
+  cold start, which also clears `AuthRateLimiter` for every IP it loads.
+
+  `:ets.delete_all_objects/1` rather than a match pattern over the entry shape:
+  the table holds nothing but entries and those two markers, and a pattern here
+  would be one more copy of the tuple shape to drift out of sync — the test
+  endpoint's own wipe pattern still had six elements long after the entry grew
+  to nine, so it matched nothing at all.
+  """
+  def clear_ip_cache do
+    ip_table = ip_table_name()
+
+    if table_exists?(ip_table) do
+      :ets.delete_all_objects(ip_table)
+      :ok
+    else
+      Logger.warning("[Authenticator] clear_ip_cache/0 called before the IP cache existed")
+      {:error, :no_ip_cache}
+    end
+  end
+
+  @doc """
+  Reloads one address's cache entry from the committed database state, replacing
+  whatever the table held under that key.
+
+  Lets a caller that has just written an allowlist row have it recognised
+  immediately, without fabricating an entry: the row decides the proxy user,
+  tenant, display name and the mock/spy/rule versions, exactly as a full refresh
+  would (`insert_ip_entry/3`). Addresses are globally unique
+  (`ProxyIpAddress.identity :unique_ip`), so at most one row can match.
+
+  Returns `{:ok, proxy_user_id, tenant_id}`, or `{:error, :not_allowlisted}`
+  when the address has no active row for an active proxy user of an enabled
+  tenant whose `auth_methods` include `:ip` — in which case any entry the table
+  held for it is removed.
+  """
+  def reload_ip_entry(ip_address) when is_binary(ip_address) do
+    import Ecto.Query
+
+    ip_table = ip_table_name()
+
+    if table_exists?(ip_table) do
+      query = from [ip, _pu] in active_ip_query(), where: ip.ip_address == ^ip_address
+
+      case ReactiveProxy.Repo.all(query) do
+        [ip_data | _] ->
+          insert_ip_entry(ip_table, ip_data, System.monotonic_time(:millisecond) + cache_ttl_ms())
+          {:ok, ip_data.proxy_user_id, ip_data.tenant_id}
+
+        [] ->
+          :ets.delete(ip_table, ip_address)
+          {:error, :not_allowlisted}
+      end
+    else
+      Logger.warning("[Authenticator] reload_ip_entry/1 called before the IP cache existed")
+      {:error, :no_ip_cache}
+    end
+  rescue
+    e ->
+      Logger.error("Failed to reload IP cache entry for #{ip_address}: #{Exception.message(e)}")
+      {:error, :reload_failed}
+  end
+
+  @doc """
   Invalidates all auth caches for a specific proxy user.
   Forces re-authentication on next request to pick up version changes.
   """
