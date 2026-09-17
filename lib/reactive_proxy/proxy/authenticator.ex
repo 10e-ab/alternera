@@ -1086,6 +1086,63 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   @doc """
+  Drops every cached basic-auth decision.
+
+  Safe to do outright, unlike the IP cache: a basic-auth miss costs one
+  database read plus a Bcrypt verification and then succeeds, so an empty
+  table refuses nobody. See `refresh_ip_cache/0` for why the IP side cannot
+  be treated the same way.
+
+  Node-local, like `invalidate_proxy_user_cache/1`.
+  """
+  @spec clear_auth_cache() :: :ok
+  def clear_auth_cache do
+    auth_table = auth_table_name()
+
+    if table_exists?(auth_table) do
+      :ets.delete_all_objects(auth_table)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Reloads the whole IP cache from the database.
+
+  The "every user" counterpart to `invalidate_proxy_user_cache/1`: entries
+  whose IP, proxy user or tenant is no longer eligible disappear, every other
+  entry is re-resolved from the committed database state.
+
+  Deleting the entries instead of reloading them is NOT equivalent. The miss
+  path (`do_refresh_ip_cache_once/0`) refuses to reload while `:last_refresh`
+  is fresh, so every IP-authenticated client would be refused —
+  `:ip_not_authorized`, then an `AuthRateLimiter` block after 10 misses —
+  until the TTL expired. Deleting `:last_refresh` to force that reload is
+  worse again: the next refresh becomes a false cold start, which reloads the
+  full table and clears the rate-limit counter of every cached IP.
+
+  Always returns `:ok`. A failed reload leaves the previous contents in place
+  and is logged by `do_refresh_ip_cache/0`.
+
+  Node-local, like `invalidate_proxy_user_cache/1`.
+  """
+  @spec refresh_ip_cache() :: :ok
+  def refresh_ip_cache do
+    ip_table = ip_table_name()
+
+    if table_exists?(ip_table) do
+      # Straight to the lock-acquiring path rather than through
+      # do_refresh_ip_cache_once/0, which skips the reload while
+      # `:last_refresh` is fresh — precisely the case a forced invalidation
+      # exists to handle. The lock is still respected: if another process is
+      # mid-refresh we wait for theirs instead of running a second one.
+      acquire_refresh_lock_and_refresh(ip_table, System.monotonic_time(:millisecond))
+    end
+
+    :ok
+  end
+
+  @doc """
   Invalidates all auth caches for every proxy user of a tenant.
 
   Called when a tenant's `disabled` flag flips (see
