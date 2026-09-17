@@ -2026,8 +2026,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # at each other: IP addresses before proxy users, scenario executions before
   # scenarios, reverse sites before the server certificates they restrict.
   # Tables whose FK already cascades (tests' candidates, reverse-site
-  # hostnames, memberships, compiled modules, rate-limit rows) are omitted —
-  # Postgres removes those for us. So are the ten partitioned traffic tables
+  # hostnames, memberships, compiled modules, rate-limit rows, proxy users and
+  # their IP addresses) are omitted — Postgres removes those for us. Proxy
+  # users must be: `ProxyUser.destroy` refuses one that has carried traffic
+  # (the audit-trail rule), which every proxy user a test authenticates with
+  # has, while the tenant delete takes them with it by design. So are the ten partitioned traffic tables
   # (http_exchanges and friends): Postgres has no FK to a partitioned table,
   # so they never block the delete, and dropping the tenant's partitions
   # removes their rows wholesale — see purge_partitioned_rows/1 for the one
@@ -2046,8 +2049,6 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     ReactiveProxy.Testing.Environment,
     ReactiveProxy.RoutingRules.RoutingRule,
     ReactiveProxy.SSL.ProxyClientCertificate,
-    ReactiveProxy.Accounts.ProxyIpAddress,
-    ReactiveProxy.Accounts.ProxyUser,
     ReactiveProxy.Proxy.ReverseSite,
     ReactiveProxy.SSL.ServerCertificate,
     ReactiveProxy.SSL.UpstreamClientCertificate,
@@ -2091,6 +2092,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     Logger.info("Cleaning up test tenant #{tenant_id}")
 
     await_tenant_ca(tenant)
+    deactivate_tenant_cas(tenant_id)
 
     Enum.each(@tenant_child_resources, &destroy_tenant_rows(&1, tenant_id))
     Enum.each(@tenant_child_tables, &delete_tenant_table_rows(&1, tenant_id))
@@ -2122,6 +2124,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         # returns an error, and deletes NOTHING — which is what the old
         # `return_errors?: false` version was hiding.
         strategy: [:atomic, :atomic_batches, :stream],
+        # A primary read without pagination (RoutingRule's) cannot be streamed
+        # by keyset, so without this the stream strategy is refused too and
+        # the tenant's rules are never deleted — the tenant delete then refuses
+        # on them. A test tenant's rows fit in memory.
+        allow_stream_with: :full_read,
         return_errors?: true,
         stop_on_error?: false
       )
@@ -2149,6 +2156,36 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
       :ok
+  end
+
+  # Every new tenant is provisioned an active CA (`GenerateTenantCa`), and an
+  # active CA refuses `:destroy` (`RefuseDestroyingActiveCertificate`), which
+  # left every ephemeral tenant behind on the tenant_certificates blocker.
+  # Deactivating first is what an operator does by hand before deleting a
+  # tenant; the refusal stays in place for everyone else. The atomic update
+  # sends no notification, and needs none: the `:destroy` that follows
+  # delivers `ReleaseTenantCertificate`'s full cleanup, CA files included.
+  defp deactivate_tenant_cas(tenant_id) do
+    result =
+      ReactiveProxy.SSL.TenantCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant_id and active == true)
+      |> Ash.bulk_update(:deactivate, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        strategy: [:atomic],
+        return_errors?: true
+      )
+
+    case result.status do
+      :success ->
+        :ok
+
+      status ->
+        Logger.error(
+          "[SystemTest] Deactivating the CA of tenant #{tenant_id} before delete finished " <>
+            "with status #{inspect(status)}: #{inspect(result.errors)}"
+        )
+    end
   end
 
   defp delete_tenant_table_rows(table, tenant_id) do
@@ -2213,7 +2250,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     |> Ash.read!(authorize?: false, tenant: tenant_id)
     |> Enum.any?()
   rescue
-    _ -> false
+    e ->
+      Logger.warning(
+        "[SystemTest] Could not check for a CA on tenant #{tenant_id}: #{Exception.message(e)}"
+      )
+
+      false
   end
 
   # Rows a partition drop cannot reach. Each partitioned parent has a GLOBAL
@@ -2294,12 +2336,18 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     # Clean up in reverse order of dependencies
     for proxy_user_id <- resources.proxy_users do
       try do
-        case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
-          {:ok, proxy_user} -> ProxyUser.destroy(proxy_user, authorize?: false)
-          _ -> :ok
+        with {:ok, proxy_user} <- ProxyUser |> Ash.get(proxy_user_id, authorize?: false),
+             {:error, error} <- ProxyUser.destroy(proxy_user, authorize?: false) do
+          Logger.error(
+            "[SystemTest] Could not delete tracked proxy user #{proxy_user_id}: #{inspect(error)}"
+          )
         end
       rescue
-        _ -> :ok
+        e ->
+          Logger.error(
+            "[SystemTest] Cleanup of tracked proxy user #{proxy_user_id} crashed: " <>
+              Exception.message(e)
+          )
       end
     end
 
@@ -2310,7 +2358,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           _ -> :ok
         end
       rescue
-        _ -> :ok
+        e ->
+          Logger.error(
+            "[SystemTest] Cleanup of tracked tenant #{tenant_id} crashed: " <>
+              Exception.message(e)
+          )
       end
     end
 
