@@ -204,16 +204,17 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
       # so every rule above applies — without this, `::ffff:127.0.0.1` matches
       # none of the IPv6 arms below (it is not the exact `::1` tuple, and the
       # masks all fail on a == 0) and falls through to `:ok`.
+      #
+      # This arm is also what refuses `::` and `::1`: both have f == 0, so they
+      # recurse as {0,0,0,0} and {0,0,0,1}, which the IPv4 `a == 0` arm answers
+      # with :loopback_address — the same error a dedicated arm would give, by
+      # the same reasoning (Linux routes both to 127.0.0.1). Keeping separate
+      # `::`/`::1` clauses here would be dead code that has to agree with a
+      # rule stated elsewhere. Narrowing this arm to `f == 0xFFFF` therefore
+      # loses three refusals at once, not one: the IPv4-compatible range
+      # (`::192.168.0.1`) matches no IPv6 arm below either.
       a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and (f == 0xFFFF or f == 0) ->
         validate_ip({g >>> 8, g &&& 0xFF, h >>> 8, h &&& 0xFF})
-
-      # Unspecified: :: — routes to loopback the same way 0.0.0.0 does.
-      a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and f == 0 and g == 0 and h == 0 ->
-        {:error, :loopback_address}
-
-      # Loopback: ::1
-      a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and f == 0 and g == 0 and h == 1 ->
-        {:error, :loopback_address}
 
       # NAT64 well-known prefix: 64:ff9b::/96 — embeds an IPv4 address that a
       # translating gateway will dial, so validate the embedded address.

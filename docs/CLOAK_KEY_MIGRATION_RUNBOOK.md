@@ -38,7 +38,7 @@ incident. Worth doing if any of these apply, otherwise it can wait:
 What is worth checking on a local instance regardless, because it ships in the
 same commits:
 
-- `max_connections_per_ip` now defaults to **500** (was 5000). If the instance
+- `max_connections_per_ip` now defaults to **1000** (was 5000). If the instance
   runs load or system tests from loopback aliases, watch for
   `:ip_limit_exceeded` before concluding a suite regression is a proxy bug.
   Override with `REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`.

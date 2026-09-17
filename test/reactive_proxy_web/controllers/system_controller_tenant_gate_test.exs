@@ -86,9 +86,14 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
     end
 
     test "a foreign id alone is refused on update_tenant", %{conn: conn, victim: victim} do
-      response = put(conn, "/api/system/tenants/#{victim.id}", %{"redaction_enabled" => false})
+      response = patch(conn, "/api/system/tenants/#{victim.id}", %{"redaction_enabled" => false})
 
+      # PATCH, not PUT: the route is patch-only, so a PUT falls through to the
+      # catch-all AshJsonApiRouter and answers 403 for an unrelated reason —
+      # which is a green assertion that never reaches this gate. The error body
+      # pins the refusal to the gate rather than to whatever else can 403.
       assert response.status == 403
+      assert Jason.decode!(response.resp_body)["error"] == "Tenant access denied"
     end
   end
 
