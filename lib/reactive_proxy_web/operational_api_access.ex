@@ -86,7 +86,7 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
         with {:ok, _tenant_id} <- authorize(actor, tenant_id, required_role), do: :ok
 
       {:ok, key} ->
-        if SuperAdminCheck.match?(actor, %{}, []) do
+        if super_admin_bypass?(actor) do
           role_suffices(key, :super_admin, required_role, :installation)
         else
           Logger.warning(
@@ -115,7 +115,7 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   @spec installation_wide?(map() | nil) :: boolean()
   def installation_wide?(actor) do
     case api_key(actor) do
-      {:ok, %{tenant_id: nil}} -> SuperAdminCheck.match?(actor, %{}, [])
+      {:ok, %{tenant_id: nil}} -> super_admin_bypass?(actor)
       _ -> false
     end
   end
@@ -180,6 +180,9 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   @spec test_mode?() :: boolean()
   def test_mode?, do: Application.get_env(:reactive_proxy, :test_mode_enabled, false) == true
 
+  # The licensed super-admin bypass, asked the same way as everywhere else.
+  defp super_admin_bypass?(actor), do: SuperAdminCheck.match?(actor, %{}, [])
+
   defp api_key(%{__metadata__: %{api_key: %{role: _} = key}}), do: {:ok, key}
 
   defp api_key(_actor) do
@@ -201,12 +204,18 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
     end
   end
 
-  defp reach(actor, %{tenant_id: key_tenant_id}, tenant_id)
-       when is_binary(key_tenant_id) and key_tenant_id != tenant_id do
-    if test_mode?(), do: {:ok, :test_mode_allowance}, else: tenant_access(actor, tenant_id)
+  defp reach(actor, key, tenant_id) do
+    if bound_elsewhere?(key, tenant_id) and test_mode?() do
+      {:ok, :test_mode_allowance}
+    else
+      tenant_access(actor, tenant_id)
+    end
   end
 
-  defp reach(actor, _key, tenant_id), do: tenant_access(actor, tenant_id)
+  defp bound_elsewhere?(%{tenant_id: key_tenant_id}, tenant_id) when is_binary(key_tenant_id),
+    do: key_tenant_id != tenant_id
+
+  defp bound_elsewhere?(_key, _tenant_id), do: false
 
   defp tenant_access(actor, tenant_id) do
     with :ok <- TenantAccess.allows?(actor, tenant_id), do: {:ok, :tenant_access}
@@ -216,7 +225,7 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   defp user_role(actor, tenant_id, :test_mode_allowance), do: membership_role(actor, tenant_id)
 
   defp user_role(actor, tenant_id, :tenant_access) do
-    if SuperAdminCheck.match?(actor, %{}, []) do
+    if super_admin_bypass?(actor) do
       {:ok, :super_admin}
     else
       membership_role(actor, tenant_id)

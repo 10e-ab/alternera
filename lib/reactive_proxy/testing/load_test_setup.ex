@@ -661,13 +661,10 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   end
 
   defp create_setup_membership(user, tenant_id, actor) do
-    UserTenantMembership
-    |> Ash.Changeset.for_create(
-      :create,
+    UserTenantMembership.create(
       %{user_id: user.id, tenant_id: tenant_id, role: :tenant_admin},
       actor: actor
     )
-    |> Ash.create()
     |> case do
       {:ok, _membership} ->
         Logger.warning(

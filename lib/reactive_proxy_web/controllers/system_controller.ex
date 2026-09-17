@@ -31,10 +31,12 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxyWeb.OperationalApiAccess
 
+  # {required role, the parameter naming the tenant}.
+  plug :authorize_tenant, {:tenant_admin, "id"} when action in [:update_tenant]
+
   plug :authorize_tenant,
-       :tenant_admin
+       {:tenant_admin, "tenant_id"}
        when action in [
-              :update_tenant,
               :invalidate_routing_rules_cache,
               :invalidate_tests_cache,
               :invalidate_all_caches,
@@ -43,16 +45,14 @@ defmodule ReactiveProxyWeb.SystemController do
               :reset_connection_count
             ]
 
-  plug :authorize_tenant, :log_viewer when action in [:tenant_connection_stats]
+  plug :authorize_tenant, {:log_viewer, "tenant_id"} when action in [:tenant_connection_stats]
   plug :authorize_installation, :tenant_admin when action in [:refresh_settings]
   plug :authorize_installation, :log_viewer when action in [:pool_stats]
 
-  # The tenant an action acts on. Named per action, never "whichever is set":
+  # The parameter is declared per route, never "whichever is set":
   # authorising one parameter while the action reads the other would let a
   # caller pass its own tenant for the check and another for the work.
-  defp authorize_tenant(conn, required_role) do
-    param = if action_name(conn) == :update_tenant, do: "id", else: "tenant_id"
-
+  defp authorize_tenant(conn, {required_role, param}) do
     case conn.params[param] do
       # Refused here rather than left to the action: a route in this list
       # names a tenant, and passing the request on without one would make any
