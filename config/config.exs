@@ -292,12 +292,17 @@ config :reactive_proxy,
     # refuses at `new_count > max_connections_per_ip`, so an equal value means
     # the node cap always fires first and a single IP can consume every slot
     # (~1 byte per socket, pre-auth) before this limit is ever consulted.
-    # 500 still covers HTTP/2 multiplexing from one legitimate origin (browser +
-    # build tools + CI) while leaving 10 such origins' worth of headroom under
-    # the 5000 node cap. The stream_budget AIMD mechanism provides per-tenant
-    # backpressure above this layer.
+    # There is no loopback or trusted-peer exemption: the count is keyed on the
+    # raw peer address, so every client behind one NAT, one fronting load
+    # balancer, or one CI host shares a single budget — as does the proxy's own
+    # loopback traffic (InternalHttpClient probes and token fetches). 1000 is
+    # chosen against that shared-egress case rather than against a single
+    # browser, and still leaves 5 such origins under the 5000 node cap. Raise it
+    # for a deployment that fronts many clients behind one address.
+    # The stream_budget AIMD mechanism provides per-tenant backpressure above
+    # this layer.
     # Override via REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP env var.
-    max_connections_per_ip: 500,
+    max_connections_per_ip: 1_000,
     # Maximum number of headers per request (Apache default: 100)
     max_header_count: 100,
     # Maximum size of a single header value in bytes (8KB)
