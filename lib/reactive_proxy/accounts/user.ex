@@ -43,6 +43,10 @@ defmodule ReactiveProxy.Accounts.User do
         identity_field :email
         hash_provider AshAuthentication.BcryptProvider
         registration_enabled? false
+        # Hand the one-time sign-in token to the token exchange in a POST body.
+        # The default GET puts it in the URL, where browser history and request
+        # logs keep it (CVE-2026-81632).
+        sign_in_token_via_post? true
 
         resettable do
           sender ReactiveProxy.Accounts.User.Senders.SendPasswordResetEmail

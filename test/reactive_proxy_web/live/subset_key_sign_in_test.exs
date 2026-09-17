@@ -37,8 +37,13 @@ defmodule ReactiveProxyWeb.SubsetKeySignInTest do
     )
     |> render_submit()
 
-    {path, _flash} = assert_redirect(view)
-    assert path =~ "sign_in_with_token"
+    conn =
+      view
+      |> form("#user-password-sign-in-with-password-sign-in-with-token")
+      |> follow_trigger_action(conn)
+
+    assert conn.request_path =~ "sign_in_with_token"
+    assert get_session(conn, "user_token")
   end
 
   test "without multi_user the free-mode form stays", %{conn: conn} do

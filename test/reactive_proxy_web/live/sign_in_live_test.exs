@@ -24,16 +24,50 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
       assert html =~ "reactive_proxy.reset_admin_password"
     end
 
-    test "signs in with username admin and redirects to the token exchange", %{conn: conn} do
+    # CVE-2026-81632: the sign-in token went to the exchange as ?token= in a
+    # GET redirect, so browser history and request logs kept it.
+    test "signs in with username admin and posts the token to the exchange", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/sign-in")
 
       view
       |> form("#free-mode-sign-in-form", user: %{email: "admin", password: @password})
       |> render_submit()
 
-      {path, _flash} = assert_redirect(view)
-      assert path =~ "sign_in_with_token"
-      assert path =~ "token="
+      token_form = form(view, "#free-mode-sign-in-with-token-form")
+      assert has_element?(view, "#free-mode-sign-in-with-token-form[method='post']")
+
+      refute has_element?(
+               view,
+               "#free-mode-sign-in-with-token-form input[name='token'][value='']"
+             )
+
+      conn = follow_trigger_action(token_form, conn)
+
+      assert conn.method == "POST"
+      assert conn.request_path =~ "sign_in_with_token"
+      assert conn.query_string == ""
+      assert redirected_to(conn) == "/monitor"
+      assert get_session(conn, "user_token")
+    end
+
+    test "the token exchange no longer accepts the token in a GET query", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      view
+      |> form("#free-mode-sign-in-form", user: %{email: "admin", password: @password})
+      |> render_submit()
+
+      [token] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#free-mode-sign-in-with-token-form input[name='token']")
+        |> LazyHTML.attribute("value")
+
+      path = view |> element("#free-mode-sign-in-with-token-form") |> render() |> action_of()
+      conn = get(conn, path <> "?token=" <> token)
+
+      refute get_session(conn, "user_token")
     end
 
     test "shows a generic error for wrong credentials", %{conn: conn, admin: admin} do
@@ -93,6 +127,28 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
       refute has_element?(view, "#free-mode-sign-in-form")
     end
 
+    test "the stock form posts the sign-in token instead of redirecting with it", %{
+      conn: conn,
+      admin: admin
+    } do
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      view
+      |> form("#user-password-sign-in-with-password",
+        user: %{email: to_string(admin.email), password: @password}
+      )
+      |> render_submit()
+
+      token_form = "#user-password-sign-in-with-password-sign-in-with-token"
+      assert has_element?(view, token_form)
+
+      conn = follow_trigger_action(form(view, token_form), conn)
+
+      assert conn.query_string == ""
+      assert redirected_to(conn) == "/monitor"
+      assert get_session(conn, "user_token")
+    end
+
     # ReactiveProxyWeb.AuthResetForm exists only to give this form an id (the
     # library's own component omits it, so LiveView can't recover the form
     # after a reconnect). Assert the id and drive both of its events, so the
@@ -113,5 +169,12 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
 
       assert render(view) =~ "Forgot your password?"
     end
+  end
+
+  defp action_of(html) do
+    [action] =
+      html |> LazyHTML.from_fragment() |> LazyHTML.query("form") |> LazyHTML.attribute("action")
+
+    action
   end
 end
