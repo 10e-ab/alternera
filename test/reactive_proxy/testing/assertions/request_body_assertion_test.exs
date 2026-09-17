@@ -555,17 +555,30 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
     end
   end
 
+  describe "evaluate/3 with the builder's matches_regex spelling" do
+    test "behaves as matches" do
+      config = %{"operator" => "matches_regex", "value" => ~s("id":\\s*\\d+)}
+
+      assert {:ok, _} =
+               RequestBodyAssertion.evaluate(config, %{body: ~s({"id": 123})}, %{})
+
+      assert {:error, _} =
+               RequestBodyAssertion.evaluate(config, %{body: ~s({"id": "abc"})}, %{})
+    end
+  end
+
   describe "supported_operators/0" do
-    test "returns list of supported operators" do
+    test "lists both the builder's spelling and the historical alias" do
       operators = RequestBodyAssertion.supported_operators()
       assert "equals" in operators
       assert "contains" in operators
+      assert "matches_regex" in operators
       assert "matches" in operators
       assert "json_path_equals" in operators
       assert "json_schema" in operators
       assert "is_empty" in operators
       assert "not_empty" in operators
-      assert length(operators) == 7
+      assert length(operators) == 8
     end
   end
 

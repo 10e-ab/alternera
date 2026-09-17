@@ -856,7 +856,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   attr :min, :any, default: nil, doc: "minimum value for number inputs"
   attr :max, :any, default: nil, doc: "maximum value for number inputs"
   attr :class, :string, default: nil, doc: "additional CSS classes for the input"
-  attr :rest, :global, include: ~w(pattern autocomplete step)
+  attr :rest, :global, include: ~w(pattern title autocomplete step)
 
   def reactive_input(assigns) do
     assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))

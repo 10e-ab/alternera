@@ -1,4 +1,7 @@
 <div id="websocket-messages-tab" class="space-y-6">
+  <div class="flex justify-end -mb-4">
+    <.help_link topic={:monitor_websocket_messages} />
+  </div>
   <%!-- Filter Panel --%>
   <.reactive_filter_panel
     id="ws-message-filter-form"
@@ -155,10 +158,7 @@
         options={[
           {"All", "all"},
           {"Text", "text"},
-          {"Binary", "binary"},
-          {"Close", "close"},
-          {"Ping", "ping"},
-          {"Pong", "pong"}
+          {"Binary", "binary"}
         ]}
       />
     </div>

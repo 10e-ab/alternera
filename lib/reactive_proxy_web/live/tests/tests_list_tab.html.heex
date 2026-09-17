@@ -1,4 +1,7 @@
 <div id={@id}>
+  <div class="flex justify-end">
+    <.help_link :if={is_list(@test_type)} topic={:mocks_spies} />
+  </div>
   <%!-- Filter Panel (collapsible) --%>
   <.reactive_filter_panel
     id={"tests-filter-form-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}

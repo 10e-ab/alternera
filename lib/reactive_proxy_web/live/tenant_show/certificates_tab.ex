@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     TenantCertificate
   }
 
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
@@ -129,7 +130,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
       {:error, reason} ->
         Logger.error("Failed to upload certificate for tenant #{tenant.id}: #{inspect(reason)}")
-        notify_parent({:error, "Failed to upload certificate: #{reason}"})
+        notify_parent({:error, "Failed to upload certificate: #{ErrorMessage.human(reason)}"})
         {:noreply, socket}
     end
   end
@@ -154,7 +155,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
         {:error, error} ->
           Logger.error("Failed to activate certificate #{cert.id}: #{inspect(error)}")
-          notify_parent({:error, "Failed to activate certificate"})
+          notify_parent({:error, "Failed to activate certificate: #{ErrorMessage.human(error)}"})
           {:noreply, socket}
       end
     else
@@ -415,6 +416,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
             ca_key_pem_encrypted: encrypted_key,
             organization: params["organization"],
             common_name: gen_params.common_name,
+            validity_days: gen_params.validity_days,
+            key_size: gen_params.key_size,
+            subject_info: metadata.subject_info,
+            issuer_info: metadata.issuer_info,
+            fingerprint: metadata.fingerprint,
+            serial_number: metadata.serial_number,
             valid_from: metadata.valid_from,
             valid_until: metadata.valid_until
           },
@@ -432,24 +439,18 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     cert_pem = params["cert_pem"]
     key_pem = params["key_pem"]
 
-    # Extract metadata from the certificate
-    metadata = CertificateHelper.extract_certificate_metadata(cert_pem)
-
-    if metadata == %{} do
-      Logger.error("Failed to parse uploaded certificate")
-      {:error, "Invalid certificate format"}
-    else
-      # Encrypt the private key if provided
-      encrypted_key =
-        if key_pem && String.trim(key_pem) != "" do
-          CertificateHelper.encrypt_private_key(key_pem, tenant_id)
-        else
-          nil
-        end
-
-      # Extract organization and common name from subject_info
-      organization = get_in(metadata, [:subject_info, :organization])
-      common_name = get_in(metadata, [:subject_info, :common_name])
+    # `extract_certificate_metadata/1` shells out to openssl and answers with
+    # a map of nils for anything it cannot read, so both ends are checked
+    # here: the PEM before, to tell the user their paste is not a
+    # certificate, and the metadata after, because openssl can also fail for
+    # reasons that have nothing to do with the file (not on PATH, no writable
+    # temp dir) and a CA stored with no validity dates and no fingerprint is
+    # one the expiry checker cannot warn about and the tab cannot render.
+    with true <- certificate_pem?(cert_pem),
+         {:ok, metadata} <- readable_metadata(cert_pem) do
+      # The subject map is keyed by the DN attribute names openssl prints.
+      organization = get_in(metadata, [:subject_info, "O"])
+      common_name = get_in(metadata, [:subject_info, "CN"])
 
       # Save to database
       TenantCertificate.create(
@@ -459,15 +460,65 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
           description: params["description"],
           cert_type: :uploaded,
           ca_cert_pem: cert_pem,
-          ca_key_pem_encrypted: encrypted_key,
+          ca_key_pem_encrypted: encrypt_uploaded_key(key_pem, tenant_id),
           organization: organization,
           common_name: common_name,
-          valid_from: metadata.valid_from,
-          valid_until: metadata.valid_until
+          subject_info: metadata[:subject_info],
+          issuer_info: metadata[:issuer_info],
+          fingerprint: metadata[:fingerprint],
+          serial_number: metadata[:serial_number],
+          valid_from: metadata[:valid_from],
+          valid_until: metadata[:valid_until]
         },
         actor: current_user,
         tenant: tenant_id
       )
+    else
+      false ->
+        Logger.error("Failed to parse uploaded certificate")
+        {:error, "Invalid certificate format"}
+
+      {:error, message} ->
+        {:error, message}
+    end
+  end
+
+  # A certificate whose dates or fingerprint could not be read is refused
+  # rather than stored half-known. The PEM decoded, so this is the host's
+  # openssl failing, and saying so is more use than a CA row showing "—".
+  defp readable_metadata(cert_pem) do
+    metadata = CertificateHelper.extract_certificate_metadata(cert_pem)
+
+    if metadata[:valid_until] && metadata[:fingerprint] do
+      {:ok, metadata}
+    else
+      Logger.error(
+        "Certificate metadata could not be read (openssl on PATH? temp dir writable?): " <>
+          inspect(Map.take(metadata, [:valid_from, :valid_until, :fingerprint]))
+      )
+
+      {:error, "Could not read this certificate's details. Check the server's openssl setup."}
+    end
+  end
+
+  # Deliberately not `SSL.CertificateExtractor.extract_from_pem/1`, which
+  # accepts exactly one certificate: a CA paste that carries its chain is
+  # valid here, and only the first certificate is what we store.
+  defp certificate_pem?(pem) when is_binary(pem) do
+    Enum.any?(:public_key.pem_decode(pem), &match?({:Certificate, _, :not_encrypted}, &1))
+  rescue
+    error ->
+      Logger.warning("Uploaded certificate is not PEM: #{inspect(error)}")
+      false
+  end
+
+  defp certificate_pem?(_pem), do: false
+
+  defp encrypt_uploaded_key(key_pem, tenant_id) do
+    if key_pem && String.trim(key_pem) != "" do
+      CertificateHelper.encrypt_private_key(key_pem, tenant_id)
+    else
+      nil
     end
   end
 

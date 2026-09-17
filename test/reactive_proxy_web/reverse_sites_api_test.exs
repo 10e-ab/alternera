@@ -579,7 +579,10 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
         root: [{:key, {:rsa, 2048, 65_537}}],
         peer: [
           {:key, {:rsa, 2048, 65_537}},
-          {:validity, {Date.to_erl(today), Date.to_erl(Date.add(today, 365))}},
+          # Start YESTERDAY: `pkix_test_data` stamps a bare date tuple at
+          # 13:00:00 UTC, so a window opening "today" is not-yet-valid for
+          # every run before 13:00 UTC and the create action refuses it.
+          {:validity, {Date.to_erl(Date.add(today, -1)), Date.to_erl(Date.add(today, 365))}},
           {:extensions, [{:Extension, {2, 5, 29, 17}, false, [dNSName: ~c"cert.acme.example"]}]}
         ]
       })

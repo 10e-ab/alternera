@@ -751,6 +751,18 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           rows="3"
           class="w-full px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
         >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
+      <% @operator == "matches_regex" -> %>
+        <input
+          type="text"
+          name="value"
+          value={if is_binary(@value), do: @value, else: ""}
+          placeholder={~S("id":\s*\d+)}
+          phx-blur="update_assertion_value"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-target={@target}
+          class="w-full h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+        />
       <% @operator == "json_path_equals" -> %>
         <div class="flex items-center gap-2">
           <input
@@ -910,31 +922,42 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp build_group_path("", idx), do: "groups.#{idx}"
   defp build_group_path(path, idx), do: "#{path}.groups.#{idx}"
 
-  defp get_operators_for_type("response_time"), do: ["less_than", "less_than_or_equal"]
+  # Public so a test can hold every operator offered here against the
+  # evaluator that will run it; the dropdown is the only consumer otherwise.
+  @doc false
+  def get_operators_for_type("response_time"), do: ["less_than", "less_than_or_equal"]
 
-  defp get_operators_for_type("status_code"),
+  def get_operators_for_type("status_code"),
     do: ["equals", "not_equals", "one_of", "in_range"]
 
-  defp get_operators_for_type("response_header"),
+  def get_operators_for_type("response_header"),
     do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
 
-  defp get_operators_for_type("response_body"),
+  def get_operators_for_type("response_body"),
     do: ["equals", "contains", "json_path_equals", "json_schema"]
 
   # Request assertion types
-  defp get_operators_for_type("request_header"),
+  def get_operators_for_type("request_header"),
     do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
 
-  defp get_operators_for_type("request_body"),
-    do: ["is_empty", "not_empty", "equals", "contains", "json_path_equals", "json_schema"]
+  def get_operators_for_type("request_body"),
+    do: [
+      "is_empty",
+      "not_empty",
+      "equals",
+      "contains",
+      "matches_regex",
+      "json_path_equals",
+      "json_schema"
+    ]
 
-  defp get_operators_for_type("request_method"),
+  def get_operators_for_type("request_method"),
     do: ["equals", "one_of"]
 
-  defp get_operators_for_type("request_query"),
+  def get_operators_for_type("request_query"),
     do: ["exists", "not_exists", "equals", "contains"]
 
-  defp get_operators_for_type(_), do: []
+  def get_operators_for_type(_), do: []
 
   defp format_operator_label("less_than"), do: "Less Than (<)"
   defp format_operator_label("less_than_or_equal"), do: "Less Than or Equal (≤)"

@@ -1,4 +1,7 @@
 <div>
+  <div class="flex justify-end mb-2">
+    <.help_link topic={:admin_tenants} />
+  </div>
   <%!-- Search Box --%>
   <.reactive_filter_panel
     id="tenants-filter-form"
@@ -111,7 +114,7 @@
           required
         />
 
-        <div>
+        <div :if={ReactiveProxy.Licensing.feature_enabled?(:advanced_retention)}>
           <label
             for="tenant_partition_interval"
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -146,6 +149,14 @@
             Controls how data is partitioned for retention and cleanup. Can be changed later in tenant settings.
           </p>
         </div>
+        <p
+          :if={!ReactiveProxy.Licensing.feature_enabled?(:advanced_retention)}
+          id="tenant-partition-interval-note"
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          Recorded traffic is partitioned weekly. Daily or monthly partitions are part of the
+          advanced retention feature.
+        </p>
 
         <.reactive_alert_box :if={@tenant_error} variant="error" message={@tenant_error} />
       </form>

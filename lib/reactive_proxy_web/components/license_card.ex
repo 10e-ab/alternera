@@ -194,19 +194,24 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
           <p>Licensed features are off. Save a corrected key, or remove this one.</p>
         </div>
 
-        <div :if={@status.state == :none} id="license-none-note" class="space-y-2">
-          <%= if @pro do %>
-            <p id="license-config-licensed">
-              This installation runs licensed through configuration: every feature is on without
-              a key.
-            </p>
-          <% else %>
-            <p id="license-free-mode">This installation runs in Free mode.</p>
-            <p>Paste a license key below to enable licensed features.</p>
-          <% end %>
+        <div :if={@status.state == :configured} id="license-none-note" class="space-y-2">
+          <p id="license-config-licensed">
+            This installation runs licensed through configuration: every feature is on without
+            a key.
+          </p>
         </div>
 
-        <.license_form :if={@can_manage} key={@key} check={@check} stored?={@status.state != :none} />
+        <div :if={@status.state == :none} id="license-none-note" class="space-y-2">
+          <p id="license-free-mode">This installation runs in Free mode.</p>
+          <p>Paste a license key below to enable licensed features.</p>
+        </div>
+
+        <.license_form
+          :if={@can_manage}
+          key={@key}
+          check={@check}
+          stored?={@status.state not in [:none, :configured]}
+        />
 
         <p id="license-apply-note" class="text-xs text-gray-500 dark:text-gray-400">
           {apply_note()}
@@ -341,6 +346,7 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
   end
 
   defp state_label(:none), do: "Free mode"
+  defp state_label(:configured), do: "Licensed by configuration"
   defp state_label(:valid), do: "Licensed"
   defp state_label(:expiring), do: "Expiring"
   defp state_label(:grace), do: "In grace period"
@@ -348,6 +354,7 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
   defp state_label(:invalid), do: "Key rejected"
 
   defp state_color(:none), do: "gray"
+  defp state_color(:configured), do: "green"
   defp state_color(:valid), do: "green"
   defp state_color(:expiring), do: "yellow"
   defp state_color(:grace), do: "amber"

@@ -1,4 +1,7 @@
 <div>
+  <div class="flex justify-end mb-2">
+    <.help_link topic={:admin_users} />
+  </div>
   <%!-- Search Box --%>
   <.reactive_filter_panel
     id="users-filter-form"
@@ -27,6 +30,7 @@
 
     <:action>
       <.reactive_button
+        :if={ReactiveProxy.Licensing.feature_enabled?(:multi_user)}
         type="button"
         variant="primary"
         class="h-[38px]"

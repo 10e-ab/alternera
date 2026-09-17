@@ -60,7 +60,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Attach visibility hook and start timers if connected
     socket =
       if connected?(socket) do
-        # Subscribe to routing rule updates
+        # The tenant's topic carries compilation results and every committed
+        # rule write, from any surface (ClearCacheAfterChange broadcasts it
+        # after the transaction); the writes keep the "Rules changed" badge
+        # honest, see handle_info below. A tenant switch resubscribes.
         if tenant_id do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
 
@@ -155,8 +158,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> then(fn s ->
         if tenant_id do
           s
-          |> maybe_load_view()
           |> load_compilation_status()
+          |> maybe_load_view()
         else
           s
         end
@@ -405,6 +408,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             socket
             |> notify_success("Rule deleted successfully")
             |> maybe_load_view()
+            |> mark_rules_changed()
 
           {:noreply, socket}
 
@@ -456,13 +460,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             if socket.assigns.view_mode == :labels do
               socket
               |> assign(:enabled_rules_count, enabled_count)
-              |> assign(:rules_changed_since_compilation, true)
+              |> mark_rules_changed()
               |> maybe_load_view()
             else
               socket
               |> stream_insert(:rules, updated_rule)
               |> assign(:enabled_rules_count, enabled_count)
-              |> assign(:rules_changed_since_compilation, true)
+              |> mark_rules_changed()
             end
 
           {:noreply, socket}
@@ -1297,6 +1301,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
       |> maybe_load_view()
+      |> mark_rules_changed()
       |> push_navigate(to: return_path)
 
     {:noreply, socket}
@@ -1371,13 +1376,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       RoutingRules.clear_cache(socket.assigns.tenant_id)
     end
 
-    # maybe_load_view refreshes enabled_rules_count and recomputes
-    # rules_changed_since_compilation from updated_at; deletions leave no
-    # updated_at trace, so force the flag afterwards — rules did change.
+    # maybe_load_view refreshes enabled_rules_count; the rules did change,
+    # deletions included, which updated_at could never show.
     socket =
       socket
       |> maybe_load_view()
-      |> assign(:rules_changed_since_compilation, true)
+      |> mark_rules_changed()
 
     socket =
       if errors > 0 do
@@ -1453,6 +1457,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       FrozenWindow.put_param(existing_params, if(paused, do: FrozenWindow.anchor_now()))
 
     {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
+  end
+
+  # A rule written anywhere — another tab, MCP, the JSON:API, an import — after
+  # the commit. The topic is the tenant's own; the id is still compared, since a
+  # tenant switch unsubscribes the old topic and a message sent before that can
+  # already be in the mailbox.
+  def handle_info({event, tenant_id}, socket)
+      when event in [:rule_changed, :rules_deleted] do
+    if tenant_id == socket.assigns[:tenant_id] do
+      {:noreply, mark_rules_changed(socket)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:version_restored, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :info, "Version restored successfully")}
+  end
+
+  def handle_info({:version_restore_failed, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed to restore version")}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues
@@ -1585,21 +1610,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
       enabled_count = fetch_enabled_count(tenant_id, current_user)
 
-      rules_changed =
-        case socket.assigns[:compilation_status] do
-          %{compiled_at: compiled_at} when not is_nil(compiled_at) ->
-            any_rules_changed_since?(tenant_id, compiled_at, current_user)
-
-          _ ->
-            false
-        end
-
       socket
       |> assign(:labels_view_rules, rules)
       |> assign(:total_count, length(rules))
       |> assign(:displayed_count, length(rules))
       |> assign(:enabled_rules_count, enabled_count)
-      |> assign(:rules_changed_since_compilation, rules_changed)
     end
   end
 
@@ -2288,8 +2303,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_condition(%{"type" => "headers", "operator" => "contains_key"} = c),
     do: {"Header", "exists #{c["value"]}"}
 
+  defp format_condition(%{"type" => type, "operator" => "exists"} = c)
+       when type in ["headers", "header"],
+       do: {"Header", "exists #{c["pattern"] || c["name"] || c["field"]}"}
+
   defp format_condition(%{"type" => "headers"} = c) do
-    name = c["name"] || c["field"]
+    name = c["name"] || c["field"] || c["pattern"]
     {"Header", "#{name} = #{mask_sensitive(name, to_string(c["value"]))}"}
   end
 
@@ -2303,8 +2322,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_condition(%{"type" => "header_equals"} = c),
     do: {"Header", "#{c["name"]} = #{mask_sensitive(c["name"], to_string(c["value"]))}"}
 
+  defp format_condition(%{"type" => "query", "operator" => "exists"} = c),
+    do: {"Query", "exists #{c["pattern"] || c["name"]}"}
+
   defp format_condition(%{"type" => type} = c) when type in ["query", "query_param"] do
-    name = c["name"] || c["field"]
+    name = c["name"] || c["field"] || c["pattern"]
     {"Query", "#{name} #{c["operator"] || "="} #{mask_sensitive(name, to_string(c["value"]))}"}
   end
 
@@ -2497,16 +2519,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     enabled_count = fetch_enabled_count(tenant_id, current_user)
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
-    # Check if any rules changed since last compilation (if we have a compilation status)
-    rules_changed =
-      case socket.assigns[:compilation_status] do
-        %{compiled_at: compiled_at} when not is_nil(compiled_at) ->
-          any_rules_changed_since?(tenant_id, compiled_at, current_user)
-
-        _ ->
-          false
-      end
-
     socket = prune_expanded_ids(socket, paginated_rules)
 
     socket
@@ -2515,7 +2527,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
     |> assign(:enabled_rules_count, enabled_count)
-    |> assign(:rules_changed_since_compilation, rules_changed)
   end
 
   # Table-row expansion is kept to rows on the current page, so the URL mirrors
@@ -2638,6 +2649,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
+  # "Rules changed" means the version SERVING traffic is stale. With a version
+  # active that is the time its module was stored; `compiled_at` on the
+  # status is the latest compile of any version, so compiling v5 while v4
+  # stays active must not clear the badge. Without an active version the
+  # tenant is interpreted and serves every rule as it is saved, so there is
+  # nothing to be stale and no reference; comparing with the latest compile
+  # raised a warning that recompiling could not clear.
+  defp rules_changed_since_compilation?(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case rules_changed_reference(socket) do
+      nil -> false
+      reference -> any_rules_changed_since?(tenant_id, reference, current_user)
+    end
+  end
+
+  defp rules_changed_reference(socket) do
+    status = socket.assigns[:compilation_status]
+    active_version = socket.assigns[:active_version]
+
+    case {status, active_version} do
+      {%{}, version} when is_integer(version) ->
+        case Storage.version_compiled_at(socket.assigns.tenant_id, version) do
+          {:ok, stored_at} ->
+            stored_at
+
+          # Storage logs a failed read; without the version's own time the
+          # latest compile is the nearest reference there is.
+          {:error, _reason} ->
+            status.compiled_at
+        end
+
+      _no_active_version ->
+        nil
+    end
+  end
+
   defp any_rules_changed_since?(tenant_id, compiled_at, current_user) do
     # Check if any rule was updated after the last compilation via database query
     # This is much more efficient than loading all rules into memory
@@ -2721,12 +2770,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               "[RoutingRulesLive] Switching tenant from #{current_tenant_id} to #{tenant.id}"
             )
 
-            # Unsubscribe from old tenant and subscribe to new one
-            if connected?(socket) and current_tenant_id do
-              Phoenix.PubSub.unsubscribe(
-                ReactiveProxy.PubSub,
-                "routing_rules:#{current_tenant_id}"
-              )
+            # Unsubscribe from old tenant and subscribe to new one. A page that
+            # mounted without a tenant has nothing to leave but must still
+            # join, or it would never hear the new tenant's rule writes.
+            if connected?(socket) do
+              if current_tenant_id do
+                Phoenix.PubSub.unsubscribe(
+                  ReactiveProxy.PubSub,
+                  "routing_rules:#{current_tenant_id}"
+                )
+              end
 
               Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant.id}")
             end
@@ -2777,7 +2830,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     List.insert_at(remaining, to_index, moved_rule)
   end
 
+  # The "Rules changed" badge has two inputs, and each has one place that
+  # updates it. A compile, activate or version delete moves the reference, so a
+  # status reload re-derives the flag from the database. A rule write moves the
+  # other side, and it does not need the database to know the answer: a write
+  # that just committed is newer than any compile that exists. The view loaders
+  # used to re-derive it too, which cost two queries on every filter, sort and
+  # page change for an answer none of them could change — and could never see a
+  # deletion, which leaves no updated_at behind. Only a tenant with a version
+  # active can be stale; an interpreted one serves the write it just made.
+  defp mark_rules_changed(socket) do
+    assign(socket, :rules_changed_since_compilation, is_integer(socket.assigns[:active_version]))
+  end
+
+  # The "Rules changed" reference follows the active version, so every
+  # status reload (compile, activate, delete) re-derives the flag.
   defp load_compilation_status(socket) do
+    socket = do_load_compilation_status(socket)
+    assign(socket, :rules_changed_since_compilation, rules_changed_since_compilation?(socket))
+  end
+
+  defp do_load_compilation_status(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
@@ -3093,19 +3166,29 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
             </span>
           <% end %>
-        <% @compilation_status && @compilation_status.status == "failed" -> %>
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
-            <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
-              <circle cx="4" cy="4" r="3" />
-            </svg>
-            Last compile failed
-          </span>
         <% true -> %>
-          <%= if @rules_changed do %>
-            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
-              <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
-            </span>
-          <% end %>
+      <% end %>
+      <%!-- The two warnings are independent of which version is selected:
+            the picker opens on the active version, which is exactly when a
+            stale or failed compile matters. --%>
+      <%= if !@compiling && @compilation_status && @compilation_status.status == "failed" do %>
+        <span
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+          title={@compilation_status.error_message}
+        >
+          <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
+            <circle cx="4" cy="4" r="3" />
+          </svg>
+          Last compile failed
+        </span>
+      <% end %>
+      <%= if !@compiling && @rules_changed do %>
+        <span
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+          title={"A rule was saved after Version #{@active_version} was compiled"}
+        >
+          <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
+        </span>
       <% end %>
     </div>
     """

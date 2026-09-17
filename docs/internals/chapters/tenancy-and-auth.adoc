@@ -52,9 +52,12 @@ settings that the rest of the system reads.
 |===
 
 Web sign-in is AshAuthentication with the password strategy; API keys use
-its API-key strategy. In Free mode there is exactly one user, whose login
-is the literal username `admin` rather than an email, and password reset
-by email is refused server-side. The seeds create that admin with an
+its API-key strategy. Without the `multi_user` feature there is exactly
+one usable login, the literal username `admin` rather than an email
+(`Preparations.FreeModeAdminSignIn` maps it to the super admin and
+refuses everything else), and password reset by email is refused
+server-side; a subset key that grants `multi_user` lifts both, the same
+as a full licence. The seeds create that admin with an
 unusable random password, and the one-shot `/setup` page sets the first
 one; a completed setup or a password reset closes it.
 
@@ -92,14 +95,23 @@ as ambiguous and the operator passes the email to
 
 === Disabling a tenant
 
-A disabled tenant is refused at identity establishment, and every surface
-refuses it the same way: as an unknown subject rather than a recognised one
-that is turned away. The forward door answers 407, an inbound client
-certificate resolves to an unknown fingerprint, a reverse site answers 421,
-and the programmatic surfaces report a missing tenant. Nothing leaks the
-fact that the tenant exists. Tenant-management routes are deliberately
-exempt on the JSON:API, or a disabled tenant could never be re-enabled;
-MCP has no such exemption and cannot re-enable one.
+A disabled tenant is refused at identity establishment. The traffic doors
+refuse it as an unknown subject rather than a recognised one that is turned
+away: the forward door answers 407, an inbound client certificate resolves
+to an unknown fingerprint and a reverse site answers 421, so nothing on the
+traffic path leaks the fact that the tenant exists. The programmatic
+surfaces answer a caller that has already authenticated and been allowed
+into the tenant, and they say so. MCP runs the request with no tenant
+context, so a tenant-scoped tool reports a missing tenant. The JSON:API
+router, the export and import routes, the scenario webhook and every route
+in the `:tenant_api` pipeline answer 403 with "This tenant is disabled".
+The API keys themselves stay enabled, which is what lets Enable Tenant put
+everything back as it was, so each of those surfaces has to ask; the
+`:tenant_api` routes do it once, in `Plugs.RequireEnabledKeyTenant`,
+because `/api/system` and `/api/test` name no tenant of their own and the
+key's binding is all there is to check. Tenant-management routes are
+deliberately exempt on the JSON:API, or a disabled tenant could never be
+re-enabled; MCP has no such exemption and cannot re-enable one.
 
 How quickly this takes effect differs by credential type, and the difference
 is worth knowing before an incident. The basic-auth cache stores only the
@@ -135,7 +147,7 @@ membership is treated as absent here, in the JSON:API router's
 session-actor check, in `Checks.ActorTenantMembership`, in the MCP
 session plug and tools, and in the browser: the tenant switcher and its
 fallback query never list it, `TenantSwitchController` refuses to switch
-into it, the import page's membership check ignores it, and the re-homing
+into it, the import page's access check ignores it, and the re-homing
 that picks a user a default tenant skips it. Those queries do not each
 spell the flag out any more — `UserTenantMembership` carries three read
 actions (`enabled_for_user`, `enabled_for_user_and_tenant`,
@@ -314,7 +326,11 @@ every other tenant to Free mode.
 instead, on the same expiry rule. Because the check is live, saving a key
 or letting one expire changes the licensed surfaces without a restart,
 while the supervisor children that read the boot snapshot (the reverse
-proxy, metrics collection) follow at the next restart.
+proxy, metrics collection) follow at the next restart. `Licensing.status/1`
+is what the licence card and the expiry worker read: `:none` for no key,
+`:configured` for no key on an installation whose `:pro` configuration
+licenses everything, `:invalid` for a stored key that fails to verify,
+otherwise the key's `License.state/2`.
 `Workers.LicenseExpiryChecker` turns the key's standing into one
 installation-scoped notification of category `:license` (see
 <<background-jobs>>).
@@ -464,8 +480,13 @@ count exchanges that were actually recorded: the check runs first and only
 an admitted exchange increments every configured window, so nothing
 accrues while a tenant is in passthrough, and a tenant with rate limiting
 disabled never touches them. The first window to reach its limit flips the
-mode to passthrough, and the passthrough statistics record the traffic
-with the exceeded window as the reason. Coming back is not the exceeded
+mode to passthrough; from then on `Streaming.Recording.emit/2` skips the
+row of every completed HTTP exchange and reports it to
+`PassthroughStatsCollector` as an `:http_passthrough` with the reason
+`rate_limited_http`, which is what the Passthrough tab's Rate Limited card
+and Reason filter read. A manual pause skips the row the same way but is
+not reported, and skipped WebSocket messages are only counted on their
+session. Coming back is not the exceeded
 window's reset: recording resumes only when every window is below its
 threshold or expired, checked both by the manager's one-second sweep and
 by the next request's own re-check.

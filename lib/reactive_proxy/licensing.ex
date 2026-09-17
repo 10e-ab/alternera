@@ -106,7 +106,7 @@ defmodule ReactiveProxy.Licensing do
     stored key on the current UTC date, with `days_left` signed.
   """
   @type status :: %{
-          state: :none | :invalid | License.state(),
+          state: :none | :configured | :invalid | License.state(),
           license: License.t() | nil,
           reason: License.parse_error() | nil,
           days_left: integer() | nil,
@@ -116,6 +116,52 @@ defmodule ReactiveProxy.Licensing do
   @doc "PubSub topic on which `install_key/1` and `remove_key/0` announce a change."
   @spec pubsub_topic() :: String.t()
   def pubsub_topic, do: @pubsub_topic
+
+  # The ONE place a feature gets a sentence: the generated `reference-licensing`
+  # page of the user guide and the "Pro" badge read it. Prose says "gate" or
+  # "licensing", never "Pro".
+  @descriptions %{
+    super_admin_bypass:
+      "Lets a super admin act inside any tenant without holding a membership there.",
+    multi_user: "More than one user account per installation, with per-tenant API keys.",
+    multi_tenant: "More than one tenant per installation, each with its own members and traffic.",
+    compiled_rules:
+      "Compiles routing rules into native modules so matching runs without interpretation.",
+    compiled_proxy_users:
+      "Compiles proxy-user authentication into native modules for the accept path.",
+    protocol_bridging: "Bridges HTTP/1.1 and HTTP/2 between the client leg and the upstream leg.",
+    rate_limiting: "Per-tenant request and bandwidth limits enforced on the proxy.",
+    scheduled_probes: "Runs a test on a schedule and records each execution as a probe.",
+    scheduled_scenarios: "Runs a scenario on a schedule and records each execution.",
+    advanced_staleness: "Body drift and relevance analysis on top of the free staleness checks.",
+    test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
+    metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
+    variables: "Named values substituted into rules, mocks and tests at run time.",
+    reverse_proxy:
+      "Inbound recording: sites reached by hostname on the shared reverse-proxy listeners.",
+    secure_ingress: "TLS and client-certificate authentication on the forward-proxy port.",
+    secure_relay:
+      "The companion relay that carries clients to the proxy over a single TLS channel.",
+    version_history:
+      "Keeps every version of a rule and a test and lets an earlier one be restored.",
+    auth_profiles:
+      "Stored credentials the proxy attaches to upstream requests on the client's behalf.",
+    advanced_retention: "Per-table retention periods and a daily or monthly partition interval.",
+    rule_overrides:
+      "Lets a routing rule replace the tenant's retry policy, read timeout and upstream protocol for the requests it matches."
+  }
+
+  @doc "Every licensable feature, in declaration order."
+  @spec features() :: [atom()]
+  def features, do: @valid_features
+
+  @doc "The features enabled on the free tier (a subset of `features/0`)."
+  @spec free_features() :: [atom()]
+  def free_features, do: @free_features
+
+  @doc "One sentence describing a feature, for the user guide."
+  @spec description(atom()) :: String.t()
+  def description(feature) when feature in @valid_features, do: Map.fetch!(@descriptions, feature)
 
   @doc """
   Parses and verifies `key` against the signing key without storing anything.
@@ -239,7 +285,10 @@ defmodule ReactiveProxy.Licensing do
   def status(today) do
     case :persistent_term.get(@license_key, :none) do
       :none ->
-        %{state: :none, license: nil, reason: nil, days_left: nil, grace_days_left: nil}
+        # No key, but the `:pro` configuration may license everything anyway;
+        # the UI must not call that "Free mode".
+        state = if pro_config(), do: :configured, else: :none
+        %{state: state, license: nil, reason: nil, days_left: nil, grace_days_left: nil}
 
       {:invalid, reason} ->
         %{state: :invalid, license: nil, reason: reason, days_left: nil, grace_days_left: nil}

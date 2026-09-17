@@ -8,7 +8,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   import ReactiveProxyWeb.ReactiveInfoCard
   require Logger
-  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
 
@@ -45,6 +44,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
+
+  # One definition of "this tenant's partitions in pg_class", shared by the two
+  # estimates below: the Storage tab wants a row per partition with its size,
+  # the header stat card only the total, so the projections differ and the
+  # predicate must not. `$1` is the partition-name pattern.
+  @tenant_partitions """
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relname LIKE $1
+    AND c.relkind = 'r'
+    AND n.nspname = 'public'
+  """
 
   @impl true
   def mount(%{"id" => tenant_id} = params, _session, socket) do
@@ -328,23 +339,36 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     short_id = Naming.short_tenant_id(tenant.id)
 
-    # Map from table type atom to {prefix, retention_value}
+    # Map from table type atom to {prefix, retention_value}. Without
+    # advanced_retention the cleanup worker applies http_exchanges_retention
+    # to every table, so that is what the tab shows.
+    retention = fn value ->
+      if ReactiveProxy.Licensing.feature_enabled?(:advanced_retention),
+        do: value,
+        else: tenant.http_exchanges_retention
+    end
+
     table_configs = [
-      {:http_exchanges, Naming.table_prefix(:http_exchanges), tenant.http_exchanges_retention},
+      {:http_exchanges, Naming.table_prefix(:http_exchanges),
+       retention.(tenant.http_exchanges_retention)},
       {:websocket_sessions, Naming.table_prefix(:websocket_sessions),
-       tenant.websocket_sessions_retention},
+       retention.(tenant.websocket_sessions_retention)},
       {:websocket_messages, Naming.table_prefix(:websocket_messages),
-       tenant.websocket_sessions_retention},
-      {:rule_executions, Naming.table_prefix(:rule_executions), tenant.rule_executions_retention},
+       retention.(tenant.websocket_sessions_retention)},
+      {:rule_executions, Naming.table_prefix(:rule_executions),
+       retention.(tenant.rule_executions_retention)},
       {:passthrough_stats, Naming.table_prefix(:passthrough_stats),
-       tenant.passthrough_stats_retention},
+       retention.(tenant.passthrough_stats_retention)},
       {:certificate_errors, Naming.table_prefix(:certificate_errors),
-       tenant.certificate_errors_retention},
-      {:test_executions, Naming.table_prefix(:test_executions), tenant.test_executions_retention},
+       retention.(tenant.certificate_errors_retention)},
+      {:performance_metrics, Naming.table_prefix(:performance_metrics),
+       retention.(tenant.performance_metrics_retention)},
+      {:test_executions, Naming.table_prefix(:test_executions),
+       retention.(tenant.test_executions_retention)},
       {:inbound_connections, Naming.table_prefix(:inbound_connections),
-       tenant.inbound_connections_retention},
+       retention.(tenant.inbound_connections_retention)},
       {:outbound_connections, Naming.table_prefix(:outbound_connections),
-       tenant.outbound_connections_retention}
+       retention.(tenant.outbound_connections_retention)}
     ]
 
     # Single query: get estimated row counts + disk sizes for ALL tenant partitions
@@ -359,11 +383,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     SELECT c.relname,
            GREATEST(c.reltuples, 0)::bigint AS estimated_rows,
            pg_total_relation_size(c.oid) AS total_bytes
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relname LIKE $1
-      AND c.relkind = 'r'
-      AND n.nspname = 'public'
+    #{@tenant_partitions}
     """
 
     partition_data =
@@ -398,7 +418,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
       entry = %{
         total: total_rows,
-        old: 0,
         total_bytes: total_bytes,
         partitions: partitions
       }
@@ -455,14 +474,35 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         _ -> 0
       end
 
-    # exchange_count starts at 0; updated when storage tab data loads
-    # to ensure stat card and storage tab always show the same number
+    # Same pg_class estimate the Storage tab shows, so the card and the tab
+    # agree; the tab re-syncs the card after it ANALYZEs the partitions.
     %{
       member_count: 0,
       proxy_user_count: proxy_user_count,
-      exchange_count: 0,
+      exchange_count: estimated_exchange_count(tenant),
       mock_count: mock_count
     }
+  end
+
+  defp estimated_exchange_count(tenant) do
+    alias ReactiveProxy.Partition.Naming
+
+    pattern =
+      "#{Naming.table_prefix(:http_exchanges)}_tenant_#{Naming.short_tenant_id(tenant.id)}%"
+
+    sql = """
+    SELECT COALESCE(SUM(GREATEST(c.reltuples, 0)), 0)::bigint
+    #{@tenant_partitions}
+    """
+
+    case ReactiveProxy.Repo.query(sql, [pattern]) do
+      {:ok, %{rows: [[count]]}} ->
+        count
+
+      {:error, error} ->
+        Logger.warning("Failed to estimate exchange count for stat card: #{inspect(error)}")
+        0
+    end
   end
 
   @impl true
@@ -599,6 +639,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   def handle_info({:version_restored, _resource_id}, socket) do
     {:noreply, put_flash(socket, :info, "Version restored successfully")}
+  end
+
+  def handle_info({:version_restore_failed, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed to restore version")}
   end
 
   def handle_info({:ssl_verification_tab_notify, msg}, socket) do
@@ -846,9 +890,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  # Disabling a tenant does not touch its API keys or proxy users: the proxy
+  # authenticator and the MCP tenant plug already refuse a disabled tenant on
+  # every lookup, so each key and proxy user keeps its own enabled state and
+  # Enable Tenant restores exactly what was there before.
   defp handle_tenant_toggle_success(socket, tenant, updated_tenant) do
     current_user = socket.assigns.current_user
-    if updated_tenant.disabled, do: disable_tenant_cascade(updated_tenant.id, current_user)
 
     case load_tenant(updated_tenant.id, current_user) do
       {:ok, fresh_tenant} ->
@@ -874,59 +921,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp load_tenant(tenant_id, current_user) do
     Ash.get(Tenant, tenant_id, actor: current_user)
-  end
-
-  defp disable_tenant_cascade(tenant_id, current_user) do
-    require Logger
-
-    try do
-      # Disable all API keys for this tenant using bulk_update (single query instead of N+1)
-      api_key_query =
-        ApiKey
-        |> Ash.Query.filter(tenant_id == ^tenant_id)
-
-      case Ash.bulk_update(api_key_query, :update, %{disabled: true},
-             actor: current_user,
-             return_errors?: true
-           ) do
-        %Ash.BulkResult{status: :success, records: records} ->
-          Logger.info("Bulk disabled #{length(records || [])} API keys for tenant #{tenant_id}")
-
-        %Ash.BulkResult{status: :error, errors: errors} ->
-          Logger.error(
-            "Failed to bulk disable API keys for tenant #{tenant_id}: #{inspect(errors)}"
-          )
-
-        result ->
-          Logger.warning("Unexpected bulk update result for API keys: #{inspect(result)}")
-      end
-
-      # Disable all proxy users for this tenant using bulk_update (single query instead of N+1)
-      proxy_user_query =
-        ProxyUser
-        |> Ash.Query.filter(tenant_id == ^tenant_id)
-
-      case Ash.bulk_update(proxy_user_query, :update, %{active: false},
-             actor: current_user,
-             return_errors?: true
-           ) do
-        %Ash.BulkResult{status: :success, records: records} ->
-          Logger.info(
-            "Bulk disabled #{length(records || [])} proxy users for tenant #{tenant_id}"
-          )
-
-        %Ash.BulkResult{status: :error, errors: errors} ->
-          Logger.error(
-            "Failed to bulk disable proxy users for tenant #{tenant_id}: #{inspect(errors)}"
-          )
-
-        result ->
-          Logger.warning("Unexpected bulk update result for proxy users: #{inspect(result)}")
-      end
-    rescue
-      error ->
-        Logger.error("Error in disable_tenant_cascade: #{inspect(error)}")
-    end
   end
 
   defp build_tenant_uri(tenant_id, params) do

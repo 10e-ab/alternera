@@ -70,14 +70,41 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
   setup do
     original = Application.get_env(:reactive_proxy, :monitoring, [])
 
+    # The overrides below are global, and the SUPERVISED monitor keeps its own
+    # 30-second timer running for the whole suite. With notifications on and
+    # the critical threshold at 0, its next tick raises the same row and
+    # broadcasts on the same topic these tests assert about — a tick landing
+    # inside a 100 ms `refute_receive` window is a CI failure that reproduces
+    # about once in three hundred runs. Suspend it while the gate is open; the
+    # queued tick is handled on resume, after the thresholds are back.
+    suspend_supervised_monitor()
+
     put_monitoring(
       socket_monitor_notifications: true,
       socket_sustained_samples: 3,
       socket_check_interval_ms: 30_000
     )
 
-    on_exit(fn -> Application.put_env(:reactive_proxy, :monitoring, original) end)
+    on_exit(fn ->
+      Application.put_env(:reactive_proxy, :monitoring, original)
+      resume_supervised_monitor()
+    end)
+
     :ok
+  end
+
+  defp suspend_supervised_monitor do
+    case Process.whereis(SocketMonitor) do
+      nil -> :ok
+      pid -> :sys.suspend(pid)
+    end
+  end
+
+  defp resume_supervised_monitor do
+    case Process.whereis(SocketMonitor) do
+      nil -> :ok
+      pid -> :sys.resume(pid)
+    end
   end
 
   describe "sustained critical" do

@@ -238,6 +238,10 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "id", operator, value, negate),
     do: apply_uuid_field(query, :id, operator, value, negate)
 
+  # "exchange_id" was a second name for "id" and the builder offered both, so
+  # it is in saved searches and bookmarked queries out there. It is gone from
+  # `supported_fields/0` — the picker offers "id" alone — but a stored
+  # structure that names it must still run rather than fail validation.
   defp apply_field_condition(query, "exchange_id", operator, value, negate),
     do: apply_uuid_field(query, :id, operator, value, negate)
 
@@ -276,8 +280,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "status_code", operator, value, negate),
     do: apply_numeric_field(query, :status_code, operator, value, negate)
 
+  # The field is labelled "Response Time (ms)" and the column is in
+  # microseconds; convert the same way apply_response_time_filter/3 does for
+  # the simple filter, so 500 means 500 ms on both paths.
   defp apply_field_condition(query, "response_time_us", operator, value, _negate),
-    do: apply_numeric_comparison(query, :response_time_us, operator, value)
+    do: apply_numeric_comparison(query, :response_time_us, operator, milliseconds_to_us(value))
 
   defp apply_field_condition(query, "request_body_size", operator, value, _negate),
     do: apply_numeric_comparison(query, :request_body_size, operator, value)
@@ -315,7 +322,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     query
   end
 
-  # UUID field handler (id, proxy_user_id, exchange_id)
+  # UUID field handler (id, exchange_id, proxy_user_id)
   defp apply_uuid_field(query, field, operator, value, negate) do
     escaped_value = escape_like_pattern(value)
 
@@ -877,6 +884,20 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     end
   end
 
+  # The field is entered in milliseconds and stored in microseconds. A
+  # fraction is meaningful at this scale and the "(ms)" label invites one, so
+  # "1.5" is 1500 µs rather than the ArgumentError an integer-only parse
+  # raised, which surfaced as "Failed to build query".
+  defp milliseconds_to_us(value) when is_integer(value), do: value * 1000
+  defp milliseconds_to_us(value) when is_float(value), do: round(value * 1000)
+
+  defp milliseconds_to_us(value) when is_binary(value) do
+    case Float.parse(value) do
+      {ms, ""} -> round(ms * 1000)
+      _ -> raise ArgumentError, "expected a number of milliseconds, got: #{inspect(value)}"
+    end
+  end
+
   # Validate a single condition
   defp validate_condition(condition) do
     errors = []
@@ -902,7 +923,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     errors
   end
 
-  # Check if a field is valid
+  # Check if a field is valid. `supported_fields/0` is what the picker offers;
+  # this list is what a query may CONTAIN, so it keeps the retired
+  # "exchange_id" alias that saved searches still carry.
   defp valid_field?(field) do
     field in [
       "id",
@@ -928,6 +951,43 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "rules_applied"
     ]
   end
+
+  @text_scan_fields ~w(url headers query_params request_body response_body)
+  @text_scan_operators ~w(contains not_contains)
+
+  @doc """
+  Whether an advanced query holds an enabled `contains` / `not_contains`
+  condition on a text field (URL, headers, query params, bodies). Those are
+  the ILIKE scans no index serves, and the Search page runs them as a
+  chunked scan instead of a single statement — the same trigger the simple
+  form's text boxes have. Disabled conditions and groups are ignored.
+  """
+  @spec text_scan?(map()) :: boolean()
+  def text_scan?(query_structure) when is_map(query_structure) do
+    if Map.get(query_structure, "enabled", true) do
+      conditions = Map.get(query_structure, "conditions", []) || []
+      groups = Map.get(query_structure, "groups", []) || []
+
+      Enum.any?(conditions, &text_scan_condition?/1) or Enum.any?(groups, &text_scan?/1)
+    else
+      false
+    end
+  end
+
+  def text_scan?(_), do: false
+
+  # `enabled` is read for truthiness, as `apply_conditions/2` reads it: a
+  # saved query is JSON a client wrote, so the flag can be `nil` or a string,
+  # and a strict `and` raised on it instead of answering.
+  defp text_scan_condition?(condition) when is_map(condition) do
+    if Map.get(condition, "enabled", true) do
+      condition["field"] in @text_scan_fields and condition["operator"] in @text_scan_operators
+    else
+      false
+    end
+  end
+
+  defp text_scan_condition?(_), do: false
 
   @doc """
   Returns the list of supported fields with their configurations.
@@ -1029,11 +1089,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq],
         values: ["true", "false"],
         label: "Rules Applied"
-      },
-      "exchange_id" => %{
-        type: :string,
-        operators: [:eq, :not_eq],
-        label: "Exchange ID"
       }
     }
   end

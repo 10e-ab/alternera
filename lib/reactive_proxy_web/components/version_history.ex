@@ -352,6 +352,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
 
         {:error, error} ->
           Logger.error("Failed to restore version: #{inspect(error)}")
+          send(self(), {:version_restore_failed, socket.assigns.resource_id})
           {:noreply, socket}
       end
     else

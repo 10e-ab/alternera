@@ -824,12 +824,22 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
       argument :description, :string, description: "Optional description"
       argument :is_secret, :boolean, description: "Encrypt value at rest (default: false)"
-      argument :is_global, :boolean, description: "Global variable (default: true)"
+
+      argument :is_global, :boolean,
+        description: "Global variable (default: true unless environment_id is given)"
+
       argument :environment_id, :string, description: "Environment ID (for non-global)"
 
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
+          environment_id = input.arguments[:environment_id]
+
+          is_global =
+            case input.arguments[:is_global] do
+              nil -> is_nil(environment_id)
+              flag -> flag
+            end
 
           attrs =
             %{
@@ -838,8 +848,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               value: input.arguments[:value],
               description: input.arguments[:description],
               is_secret: input.arguments[:is_secret],
-              is_global: input.arguments[:is_global],
-              environment_id: input.arguments[:environment_id]
+              is_global: is_global,
+              environment_id: environment_id
             }
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
@@ -1291,9 +1301,15 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               environment_id = input.arguments[:environment_id]
 
               case AuthTokenCache.fetch_now(tenant_id, profile, environment_id) do
-                {:ok, _token} ->
+                {:ok, token} ->
                   status = AuthTokenCache.status(tenant_id, profile.id, environment_id)
-                  {:ok, %{ok: true, expires_at: status.expires_at}}
+
+                  {:ok,
+                   %{
+                     ok: true,
+                     expires_at: status.expires_at,
+                     cooldown: Map.get(token, :suppressed, false)
+                   }}
 
                 {:error, %{detail: detail}} ->
                   {:ok, %{ok: false, error: detail}}

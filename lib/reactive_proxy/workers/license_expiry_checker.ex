@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
     end
   end
 
-  defp notification_for(%{state: state}) when state in [:none, :valid], do: nil
+  defp notification_for(%{state: state}) when state in [:none, :configured, :valid], do: nil
 
   defp notification_for(%{state: :invalid, reason: reason}) do
     {:error, "License key rejected",

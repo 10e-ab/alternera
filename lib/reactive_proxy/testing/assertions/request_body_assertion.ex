@@ -86,10 +86,13 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
+  # The assertion builder and the response_* evaluators spell the regex
+  # check "matches_regex"; this module historically used "matches". Both are
+  # accepted so assertions stored under either keep evaluating.
   @impl true
   def evaluate(config, request, _response) do
     actual_body = get_request_body(request)
-    operator = Map.get(config, "operator", "equals")
+    operator = normalize_operator(Map.get(config, "operator", "equals"))
 
     cond do
       # The emptiness operators are answered BEFORE the guard below: they are
@@ -108,6 +111,9 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
         evaluate_content_operator(operator, actual_body, config)
     end
   end
+
+  defp normalize_operator("matches_regex"), do: "matches"
+  defp normalize_operator(operator), do: operator
 
   # Everything that needs an actual body to compare against.
   defp evaluate_content_operator(operator, actual_body, config) do
@@ -594,6 +600,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       "not_empty",
       "equals",
       "contains",
+      "matches_regex",
       "matches",
       "json_path_equals",
       "json_schema"

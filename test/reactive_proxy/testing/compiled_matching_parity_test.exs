@@ -431,8 +431,12 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
       )
     end
 
-    test "empty-string expected value also matches an absent header" do
-      # actual || "" == "" — present-with-other-value must NOT match, absent MUST.
+    test "empty-string expected value is a presence check, like a nil one" do
+      # The editor writes `"value" => ""` for a condition whose author filled
+      # in the field name alone, so a blank reads as "the header is present" —
+      # the same rule the routing-rules engine applies. It used to compare
+      # `actual || ""` against `""`, which matched the requests WITHOUT the
+      # header and skipped the ones with it: the exact inverse.
       tests = [
         mock_test([
           %{"type" => "header", "field" => "x-token", "operator" => "equals", "value" => ""}
@@ -440,8 +444,8 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
       ]
 
       assert_parity(tests, [
-        {base_request(%{headers: %{"host" => "example.com"}}), true},
-        {base_request(), false}
+        {base_request(), true},
+        {base_request(%{headers: %{"host" => "example.com"}}), false}
       ])
     end
 
@@ -584,14 +588,16 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
       assert_parity(tests, [{request, false}])
     end
 
-    test "empty-string expected value also matches an absent param" do
+    test "empty-string expected value is a presence check, like a nil one" do
+      # See the header case above: a blank value means "the parameter is
+      # there", not "the parameter equals the empty string".
       tests = [
         mock_test([%{"type" => "query", "field" => "zz", "operator" => "equals", "value" => ""}])
       ]
 
       assert_parity(tests, [
-        {base_request(), true},
-        {base_request(%{query_string: "zz=1", query_params: %{"zz" => "1"}}), false}
+        {base_request(%{query_string: "zz=1", query_params: %{"zz" => "1"}}), true},
+        {base_request(), false}
       ])
     end
   end

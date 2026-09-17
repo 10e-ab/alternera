@@ -61,7 +61,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "response" => %{"status_code" => 404}
         })
 
-      assert {:ok, preview} = Importer.validate(yaml, tenant.id)
+      assert {:ok, preview} = Importer.validate(yaml, tenant.id, mode: :update_existing)
       assert preview.summary.tests.update == 1
       assert preview.summary.tests.create == 0
     end
@@ -365,7 +365,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "response" => %{"status_code" => 200}
         })
 
-      assert {:ok, preview} = Importer.validate(yaml, tenant.id)
+      assert {:ok, preview} = Importer.validate(yaml, tenant.id, mode: :update_existing)
       assert preview.summary.tests.update == 1
 
       assert [%{diff: %{"name" => %{from: "Renamed Test", to: "Original Name"}}}] =
@@ -421,7 +421,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "response" => %{"status_code" => 200}
         })
 
-      assert {:ok, preview} = Importer.validate(yaml, tenant.id)
+      assert {:ok, preview} = Importer.validate(yaml, tenant.id, mode: :update_existing)
       assert preview.summary.tests.update == 1
       assert [%{diff: diff}] = preview.changes
       assert diff["request_body"]

@@ -25,6 +25,25 @@ defmodule ReactiveProxyWeb.UserShowLive do
   def mount(%{"id" => user_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
 
+    # The read policy also admits a tenant admin who shares a tenant with the
+    # user, but every action on this page is a super-admin one; gate the page
+    # the way the Admin Panel does instead of offering buttons that all fail.
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
+      mount_user(user_id, params, socket)
+    else
+      socket =
+        socket
+        |> notify_error("You must be a super admin to access this page")
+        |> redirect(to: ~p"/")
+
+      {:ok, socket}
+    end
+  end
+
+  defp mount_user(user_id, params, socket) do
+    current_user = socket.assigns.current_user
+
     case load_user(user_id, current_user) do
       {:ok, user} ->
         # Build current_uri from params to preserve query params
@@ -173,38 +192,24 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
   @impl true
   def handle_event("send_password_reset", _params, socket) do
-    user = socket.assigns.user
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
+      send_password_reset(socket)
+    else
+      # The gated action answers :ok in free mode on purpose (the public
+      # forgot-password endpoint must not reveal anything), but an admin
+      # clicking this button deserves the truth: nothing is sent.
+      Logger.warning(
+        "Free-mode: password reset for #{socket.assigns.user.email} not sent " <>
+          "(email-based reset is disabled; use the console reset command)"
+      )
 
-    input =
-      User
-      |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
-
-    # Password reset action is bypassed by AshAuthenticationInteraction
-    case Ash.run_action(input, actor: current_user) do
-      :ok ->
-        {:noreply,
-         push_event(socket, "notification", %{
-           type: "success",
-           message: "Password reset email sent to #{user.email}"
-         })}
-
-      {:error, %Ash.Error.Forbidden{} = error} ->
-        Logger.warning(
-          "Unauthorized password reset attempt by #{current_user.id}: #{inspect(error)}"
-        )
-
-        {:noreply,
-         notify_error(socket, "You don't have permission to send password reset emails")}
-
-      {:error, error} ->
-        Logger.error("Failed to send password reset email: #{inspect(error)}")
-
-        {:noreply,
-         push_event(socket, "notification", %{
-           type: "error",
-           message: "Failed to send password reset email"
-         })}
+      {:noreply,
+       notify_error(
+         socket,
+         "Email-based password reset is off on this installation. " <>
+           "Reset the admin password from the server console instead " <>
+           "(mix reactive_proxy.reset_admin_password)."
+       )}
     end
   end
 
@@ -320,6 +325,42 @@ defmodule ReactiveProxyWeb.UserShowLive do
   end
 
   # Private helpers
+
+  defp send_password_reset(socket) do
+    user = socket.assigns.user
+    current_user = socket.assigns.current_user
+
+    input =
+      User
+      |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
+
+    # Password reset action is bypassed by AshAuthenticationInteraction
+    case Ash.run_action(input, actor: current_user) do
+      :ok ->
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "success",
+           message: "Password reset email sent to #{user.email}"
+         })}
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "Unauthorized password reset attempt by #{current_user.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         notify_error(socket, "You don't have permission to send password reset emails")}
+
+      {:error, error} ->
+        Logger.error("Failed to send password reset email: #{inspect(error)}")
+
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "error",
+           message: "Failed to send password reset email"
+         })}
+    end
+  end
 
   defp handle_update_result(socket, {:ok, updated_user}) do
     socket =

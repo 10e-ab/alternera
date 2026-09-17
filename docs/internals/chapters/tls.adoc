@@ -105,7 +105,11 @@ settings cache and reconciles the warning, best-effort and logged rather
 than fatal, since the row is the source of truth and the signing path
 re-materialises on demand. The certificates tab, the MCP certificate
 tools, the JSON:API `activate` route and the provisioner therefore all get
-the same result from one `Ash.update`.
+the same result from one `Ash.update`. The action also refuses an
+uploaded CA whose `ca_key_pem_encrypted` is `nil`: such a row can be
+listed and downloaded, but activating it used to clear the warning while
+every leaf request fell back to passthrough, because there was no key to
+sign with.
 
 The lock is `SSL.CertificateActivationLock`, a Postgres transaction-scoped
 advisory lock keyed per exclusivity scope: per tenant here, one global key

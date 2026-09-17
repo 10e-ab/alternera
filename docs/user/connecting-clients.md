@@ -1,0 +1,272 @@
+---
+title: Connecting clients
+section: Basics
+order: 5
+summary: Point a tool at the proxy, trust the tenant CA, and choose how the connection is authenticated.
+verified: "0.1.0"
+---
+
+The forward proxy listens on port `8888` (`REACTIVE_PROXY_PORT`); the
+web application on port `4000`. A client needs three things: the proxy address, trust in the
+tenant's CA for HTTPS interception, and a way to identify itself so the
+proxy knows which tenant to record under. The examples below use
+`localhost`; substitute the proxy's host name for a shared installation.
+
+## Configuring a client
+
+Most tools take the proxy from the standard environment variables. The
+proxy accepts plain `http://` proxy URLs, and `https://` ones when
+[TLS on the proxy port](#tls-to-the-proxy) is enabled. Set `no_proxy`
+for hosts that must bypass it.
+
+```bash
+export http_proxy=http://localhost:8888
+export https_proxy=http://localhost:8888
+export HTTP_PROXY=http://localhost:8888
+export HTTPS_PROXY=http://localhost:8888
+export no_proxy=127.0.0.1,localhost
+```
+
+### curl
+
+```bash
+# plain proxy, trusting the tenant CA for the intercepted HTTPS leg
+curl -x http://localhost:8888 --cacert Acme-CA.pem https://example.com/
+
+# with proxy credentials
+curl -x http://localhost:8888 --proxy-user 'proxy_user_0123456789abcdef:secret' \
+  --cacert Acme-CA.pem https://example.com/
+```
+
+`--proxy-user` sends `Proxy-Authorization: Basic …`; `--cacert` trusts
+the tenant CA for the certificates the proxy mints per host.
+
+### A browser or the operating system
+
+Set the system proxy to `localhost` port `8888` for both HTTP and HTTPS
+(the same setting Postman, Insomnia, ReadyAPI and SoapUI expose under
+their proxy preferences), then install the tenant CA in the system trust
+store as described under [trusting the tenant CA](#trusting-the-tenant-ca).
+Firefox and Chrome on Linux keep their own certificate stores and need
+the CA imported there.
+
+### Java and Maven
+
+Pass the proxy as system properties, or set them in code before the
+first request:
+
+```bash
+java -Dhttp.proxyHost=localhost -Dhttp.proxyPort=8888 \
+     -Dhttps.proxyHost=localhost -Dhttps.proxyPort=8888 -jar app.jar
+```
+
+The JVM does not use the OS trust store; import the CA into the JDK's
+`cacerts` (or into a copy you point `-Djavax.net.ssl.trustStore` at):
+
+```bash
+keytool -importcert -trustcacerts -keystore "$JAVA_HOME/lib/security/cacerts" \
+  -storepass changeit -alias ReactiveProxy-CA -file Acme-CA.pem -noprompt
+```
+
+Maven reads `~/.m2/settings.xml` instead of the system properties. Add a
+`<proxy>` entry with `<host>localhost</host>` and `<port>8888</port>` (and
+`<username>` / `<password>` when the proxy user authenticates by
+password); the trust-store import above covers Maven too, since it runs
+on the same JVM.
+
+### Python
+
+`requests` and `httpx` honour `HTTPS_PROXY` / `HTTP_PROXY`. They verify
+certificates against their own bundle, not the OS store, so point them
+at the CA:
+
+```bash
+export HTTPS_PROXY=http://localhost:8888
+export REQUESTS_CA_BUNDLE=$PWD/Acme-CA.pem   # requests
+export SSL_CERT_FILE=$PWD/Acme-CA.pem        # httpx and the ssl module
+```
+
+### Node.js
+
+Node's built-in `http`, `https` and `fetch` do not read the proxy
+variables; libraries such as `axios`, `got` and `node-fetch` (with a
+proxy agent) do, and `npm` takes `npm config set proxy` /
+`https-proxy`. Trust is added process-wide:
+
+```bash
+export HTTPS_PROXY=http://localhost:8888
+export NODE_EXTRA_CA_CERTS=$PWD/Acme-CA.pem
+```
+
+### Go
+
+`net/http`'s default transport honours `HTTPS_PROXY`, `HTTP_PROXY` and
+`NO_PROXY`, and verifies against the system trust store, so trusting the
+CA at OS level is enough; on Linux `SSL_CERT_FILE` can name the PEM
+directly for one process.
+
+## Trusting the tenant CA
+
+Every tenant has its own certificate authority. When the proxy
+intercepts an HTTPS connection it mints a certificate for the target
+host under that CA, so the client sees the tenant CA as the issuer of
+every site. A client that has not trusted it fails the handshake, and the
+failure is listed under the monitor's **SSL Errors** tab with direction
+**Client**.
+
+Two places offer the download:
+
+- **Settings → SSL Certificates** (your own [account page](your-account.md#ssl-certificates))
+  shows the tenant's active CA with its validity and fingerprint, a
+  **Download CA** button, step-by-step install guides for macOS,
+  Ubuntu/Debian, RHEL/Fedora, Windows, Java, Chrome on Linux, Firefox,
+  Android and iOS, and proxy-configuration guides for common tools.
+- The tenant's **Certificates** tab, where administrators manage the
+  CA itself; each certificate has a download button. See
+  [tenant CA](certificates.md#tenant-ca).
+
+The file is PEM either way, named `<name>-CA.pem` from the account page
+and `<name>_ca.crt` from the tenant's Certificates tab. In brief, per
+platform:
+
+| Platform      | How                                                                 |
+|---------------|---------------------------------------------------------------------|
+| macOS         | Import into Keychain Access and set **Trust → When using this certificate** to **Always Trust**; restart the browser |
+| Ubuntu/Debian | Copy to `/usr/local/share/ca-certificates/` with a `.crt` extension and run `update-ca-certificates` |
+| RHEL/Fedora   | Copy to `/etc/pki/ca-trust/source/anchors/` and run `update-ca-trust` |
+| Windows       | Import into **Trusted Root Certification Authorities** for the local machine |
+| Java          | `keytool -importcert` into `cacerts`, as above                      |
+| Firefox       | **Settings → View Certificates → Authorities → Import**, ticking **Trust this CA to identify websites** |
+| Android / iOS | Install as a CA certificate under the device's security settings; iOS also needs **Full Trust** enabled under **Certificate Trust Settings** |
+
+The CA is one per tenant: switching tenants means trusting another CA.
+Hosts on the tenant's ignored list are tunnelled without interception
+and never see the CA, which is the way to handle a client that pins its
+certificates; in **Record Selected** mode the rule inverts and only the
+recorded hosts are intercepted. A tenant with no active CA intercepts
+nothing at all — see [tenant CA](certificates.md#tenant-ca).
+
+## TLS to the proxy
+
+The proxy port accepts TLS connections alongside plain ones. The first
+byte of a new connection decides: a TLS ClientHello is terminated with
+the installation's **endpoint certificate**, anything else is handled as
+plain HTTP as before. Without TLS, proxy credentials travel in clear
+between the client and the proxy; with it they do not, and a client can
+authenticate with a certificate instead of credentials.
+
+TLS on the port is on whenever an endpoint certificate exists and the
+`secure_ingress` feature is on, which the free tier includes. The
+operator either provides one (`SECURE_INGRESS_CERTFILE` and
+`SECURE_INGRESS_KEYFILE`, both needed) or lets the installation generate
+a self-signed one on first boot, with the host names from
+`SECURE_INGRESS_HOSTNAMES` (`localhost` by default). The public
+certificate of a generated endpoint is downloadable by any signed-in
+user from `/api/certificates/endpoint/download` as
+`reactive-proxy-endpoint.pem`, for pinning; with an operator-supplied
+file the download has nothing to serve, so pin the file you configured:
+
+```bash
+curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
+  --proxy-user 'proxy_user_0123456789abcdef:secret' \
+  --cacert Acme-CA.pem https://example.com/
+```
+
+Note the two trust anchors: `--proxy-cacert` for the hop to the proxy,
+`--cacert` for the intercepted site. A `CONNECT` inside the TLS leg is
+intercepted under exactly the same conditions as on the plain port, so
+the tenant CA is still needed. The TLS leg negotiates HTTP/1.1 with the
+client, plus the relay channel where that is licensed, and the tunnels
+it intercepts are HTTP/1.1 too; on the plain port an intercepted tunnel
+may negotiate HTTP/2 and a client may open cleartext HTTP/2 with prior
+knowledge.
+
+An installation can refuse plain connections altogether with
+`SECURE_INGRESS_PLAINTEXT=deny`: a plain HTTP/1 connection then gets
+`400 Bad Request` with "Plaintext proxy connections are disabled on this
+endpoint. Use TLS.", and a cleartext HTTP/2 one is closed without a
+reply; the default `allow` keeps both. Both settings are read at boot.
+
+### Client certificates
+
+Instead of credentials, a client can present a certificate during the
+TLS handshake. The tenant registers **access certificates** — the public
+certificate only — under the **Proxy Users** tab; a registration is
+matched by the certificate's SHA-256 fingerprint, so the issuer does not
+matter and self-signed certificates work. A certificate can be uploaded
+(the client keeps its own key) or generated by the server, in which case
+the private key is shown exactly once, as a PEM file and, where
+`openssl` is available, as a passphrase-protected PKCS#12 for Java, .NET
+and OS keystores. A certificate authenticates nobody until it is
+attached to a proxy user that has the client-certificate method enabled.
+See [access certificates](members-and-proxy-users.md#access-certificates).
+
+```bash
+curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
+  --proxy-cert client.pem --proxy-key client.key \
+  --cacert Acme-CA.pem https://example.com/
+```
+
+## Authentication methods
+
+A **proxy user** is what a connection authenticates as, and it belongs to
+one tenant — that is how the proxy attributes traffic. Each proxy user
+has one or more of three methods and a rule for combining them:
+
+| Method          | What the proxy checks                                                       |
+|-----------------|-----------------------------------------------------------------------------|
+| `password`      | `Proxy-Authorization: Basic` with the user's generated username (`proxy_user_` and sixteen hex digits) and password |
+| `ip`            | The connection's source address against the addresses listed for the user  |
+| `client_cert`   | A registered certificate presented on the TLS leg                           |
+
+With **Any**, the first method that matches authenticates the
+connection: an allow-listed address needs no header, and a matched
+certificate needs neither header nor address. With **All**, every
+selected method must pass and resolve to the same proxy user: the
+address is checked when the connection opens, the certificate at the
+handshake, and the password on the first request the connection carries.
+Selecting the certificate method under **All** is how to require TLS to
+the proxy for a user, since a certificate can only be presented there.
+
+A request without valid credentials on a tenant that expects them gets
+`407 Proxy Authentication Required` with
+`Proxy-Authenticate: Basic realm="ReactiveProxy"` and the connection is
+closed. After 10 failures from one address the proxy answers
+`429 Too Many Requests` for 60 seconds before looking at credentials at
+all (`REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
+`REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
+counts as a failure. Verified credentials are cached for five minutes
+per node with the user's active flag re-checked on every hit, and a
+change to a proxy user or its addresses drops the cache at once. A
+connection that authenticated by certificate is refused, never
+downgraded to anonymous, when the certificate is unknown, deactivated,
+expired, not yet valid or unassigned. The method that admitted a
+connection is recorded on it — **Client Identity** in the expanded
+connection row — and on every exchange as **Auth Method**: `basic`,
+`ip`, `both` for password and address together under **All**, `cert`,
+`cert+basic`, `cert+ip` or `cert+basic+ip`, and `internal` for the
+proxy's own replay and token requests.
+
+Proxy users, their addresses and passwords are managed under the
+tenant's **Proxy Users** tab; see
+[proxy users](members-and-proxy-users.md#proxy-users).
+
+## What the proxy does to a request
+
+Hop-by-hop headers — `Proxy-Connection`, `Proxy-Authorization`,
+`Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade` — are stripped
+before a request goes upstream; nothing is added on the forward path, and
+there are no `X-Reactive-Proxy-*` headers to look for. A request head of
+more than 100 headers or 8 KiB is refused with
+`431 Request Header Fields Too Large`, a malformed head with
+`400 Bad Request`, and a request body that trickles in below 500 bytes
+per second is cut off. Each client address may hold up to 5,000
+connections, and the node as a whole the same, with at most 1,000 TLS
+handshakes in flight; a burst beyond that is refused at accept time.
+While the node drains for a restart, a kept-alive connection is closed
+after its current request instead of taking the next one.
+
+## Screenshots
+
+![Connecting clients ca](images/connecting-clients-ca-light.png#gh-light-mode-only)
+![Connecting clients ca](images/connecting-clients-ca-dark.png#gh-dark-mode-only)

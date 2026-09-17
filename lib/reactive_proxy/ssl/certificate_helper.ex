@@ -225,7 +225,9 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
           "-in",
           cert_file,
           "-subject",
-          "-noout"
+          "-noout",
+          "-nameopt",
+          "RFC2253"
         ])
 
       subject = parse_openssl_dn(subject_output)
@@ -237,7 +239,9 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
           "-in",
           cert_file,
           "-issuer",
-          "-noout"
+          "-noout",
+          "-nameopt",
+          "RFC2253"
         ])
 
       issuer = parse_openssl_dn(issuer_output)
@@ -354,17 +358,78 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
   # Private helper functions
 
+  # The commands above ask for RFC 2253 (`-nameopt RFC2253`) rather than
+  # leaving the format to whichever openssl the host has. The defaults differ
+  # by build — OpenSSL 1.1 prints `C = US, O = Org`, OpenSSL 3 `C=US, O=Org`,
+  # LibreSSL (the `/usr/bin/openssl` on macOS) `/C=US/O=Org` — and none of
+  # them escapes a comma inside a value, so a real subject like
+  # `O=Example, Inc.` split into `O => "Example"` plus a dropped fragment and
+  # the wrong organisation was stored against the certificate. RFC 2253 is one
+  # format everywhere and escapes its own separators, so this parses what the
+  # certificate actually says.
+  # Whitespace is stripped narrowly and never from a value. RFC 2253 escapes a
+  # leading or trailing space as `\ ` precisely so it survives a trim, so
+  # trimming the line (or the value) would eat the space and leave the
+  # backslash dangling: `O=Acme\ ` came back as `Acme\` rather than `Acme `.
+  # Only the line ending goes, plus whatever sits between the label and the
+  # first RDN — LibreSSL prints `subject= CN=…` with a space there, OpenSSL
+  # does not.
   defp parse_openssl_dn(output) do
-    # Parse output like "subject=C = US, ST = CA, O = Org, CN = Name"
     output
-    |> String.trim()
-    |> String.replace(~r/^(subject|issuer)=/, "")
-    |> String.split(", ")
-    |> Enum.map(&String.split(&1, " = "))
-    |> Enum.filter(&(length(&1) == 2))
-    |> Enum.map(fn [k, v] -> {k, v} end)
+    |> String.trim_trailing("\n")
+    |> String.trim_trailing("\r")
+    |> String.replace(~r/\A\s*(subject|issuer)=[ \t]*/, "")
+    |> split_rdns()
+    |> Enum.map(&split_attribute/1)
+    |> Enum.reject(&is_nil/1)
     |> Map.new()
   end
+
+  # Split on the separators the encoder did NOT escape; `\,` stays part of its
+  # value and `unescape_rfc2253/1` puts it back below.
+  defp split_rdns(dn) do
+    dn
+    |> do_split_rdns("", [])
+    |> Enum.reverse()
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp do_split_rdns(<<>>, current, parts), do: [current | parts]
+
+  defp do_split_rdns(<<?\\, char, rest::binary>>, current, parts),
+    do: do_split_rdns(rest, current <> <<?\\, char>>, parts)
+
+  defp do_split_rdns(<<char, rest::binary>>, current, parts) when char in [?,, ?+],
+    do: do_split_rdns(rest, "", [current | parts])
+
+  defp do_split_rdns(<<char, rest::binary>>, current, parts),
+    do: do_split_rdns(rest, current <> <<char>>, parts)
+
+  # The attribute type is unescaped by construction, so it may be trimmed; the
+  # value may not be (see `parse_openssl_dn/1`).
+  defp split_attribute(rdn) do
+    case String.split(rdn, "=", parts: 2) do
+      [key, value] -> {String.trim(key), unescape_rfc2253(value)}
+      _ -> nil
+    end
+  end
+
+  @hex ~c"0123456789abcdefABCDEF"
+
+  defp unescape_rfc2253(value), do: unescape_rfc2253(value, "")
+
+  defp unescape_rfc2253(<<>>, acc), do: acc
+
+  # `\XX` encodes one raw byte (RFC 2253 escapes non-ASCII as UTF-8 bytes),
+  # so it is appended as a byte rather than as a codepoint.
+  defp unescape_rfc2253(<<?\\, a, b, rest::binary>>, acc) when a in @hex and b in @hex,
+    do: unescape_rfc2253(rest, acc <> <<String.to_integer(<<a, b>>, 16)>>)
+
+  defp unescape_rfc2253(<<?\\, char, rest::binary>>, acc),
+    do: unescape_rfc2253(rest, acc <> <<char>>)
+
+  defp unescape_rfc2253(<<char, rest::binary>>, acc),
+    do: unescape_rfc2253(rest, acc <> <<char>>)
 
   defp parse_validity_dates(output) do
     # Parse output like:

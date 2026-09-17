@@ -79,8 +79,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "message_type" => params["message_type"] || "all",
       "payload" => params["payload"] || "",
       "size_min" => params["size_min"] || "",
-      "size_max" => params["size_max"] || "",
-      "row_limit" => params["row_limit"] || "20"
+      "size_max" => params["size_max"] || ""
     })
   end
 
@@ -146,7 +145,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       {"direction", "all"} -> false
       {"message_type", "all"} -> false
       {"time_range", _} -> false
-      {"row_limit", "20"} -> false
       {_key, _value} -> true
     end)
     |> Enum.into(%{})
@@ -268,8 +266,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "message_type" => "all",
       "payload" => "",
       "size_min" => "",
-      "size_max" => "",
-      "row_limit" => "20"
+      "size_max" => ""
     }
   end
 

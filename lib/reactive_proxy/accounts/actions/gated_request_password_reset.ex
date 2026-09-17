@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Accounts.Actions.GatedRequestPasswordReset do
 
   @impl true
   def run(input, opts, context) do
-    if ReactiveProxy.Licensing.pro?() do
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
       RequestPasswordReset.run(input, opts, context)
     else
       Logger.warning(

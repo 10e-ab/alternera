@@ -111,6 +111,13 @@ defmodule ReactiveProxy.MixProject do
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.6"},
 
+      # User documentation (docs/user/*.md) is compiled into ReactiveProxyWeb.UserDocs
+      # at build time: Earmark parses the Markdown, Makeup highlights code blocks.
+      {:earmark, "~> 1.4"},
+      {:makeup, "~> 1.2"},
+      {:makeup_elixir, "~> 1.0"},
+      {:makeup_json, "~> 1.0"},
+
       # Mint is used directly by ReplayExecutor, which needs
       # `case_sensitive_headers: true` for casing-faithful replays (Req
       # force-lowercases header names). The legacy WebSocket bridging path
@@ -173,10 +180,12 @@ defmodule ReactiveProxy.MixProject do
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "ash.setup --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy"],
+      "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy", "esbuild docs"],
       "assets.deploy": [
         "tailwind reactive_proxy --minify",
         "esbuild reactive_proxy --minify",
+        "esbuild docs --minify",
+        "cmd scripts/check_docs_bundle_size.sh",
         "phx.digest"
       ],
       # `credo --strict` runs BEFORE `test`: CI gates on it, it takes ~11s

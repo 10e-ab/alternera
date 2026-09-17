@@ -10,10 +10,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
+  alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.Variable
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Helper functions for JSONPath and XPath extraction
 
@@ -119,7 +121,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Evaluate a single condition against the source request
   # Returns {:match, details} or {:no_match, details}
-  defp evaluate_condition_against_request(condition, exchange_data) do
+  defp evaluate_condition_against_request(condition, exchange_data, socket) do
+    # The matcher substitutes {{VARIABLES}} for the test's environment at run
+    # time; the preview has to do the same or a condition holding a
+    # reference always reads as a mismatch here.
+    condition =
+      ConditionEvaluator.substitute_condition_variables(
+        condition,
+        preview_variables(socket)
+      )
+
     # Build a request map from exchange_data
     # Use host and scheme from exchange URL, not from request headers
     # NOTE: TestMatcher expects :scheme not :protocol
@@ -132,12 +143,28 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       port: Map.get(exchange_data, :port),
       headers: Map.get(exchange_data, :request_headers, %{}),
       query_params: Map.get(exchange_data, :query_params, %{}),
+      # The evaluator reads the query from :query_string (and rebuilds the
+      # URL from it), not from :query_params.
+      query_string: exchange_data |> Map.get(:query_params, %{}) |> URI.encode_query(),
       body: Map.get(exchange_data, :request_body, ""),
       client_ip: Map.get(exchange_data, :client_ip, "")
     }
 
     # Use TestMatcher to evaluate with details
     TestMatcher.evaluate_condition_with_details(condition, request)
+  end
+
+  defp preview_variables(socket) do
+    case socket.assigns[:tenant_id] do
+      nil ->
+        %{}
+
+      tenant_id ->
+        VariableSubstitutor.load_variables(
+          tenant_id,
+          Map.get(socket.assigns.test, :environment_id)
+        )
+    end
   end
 
   # Helper functions for update_condition event handler
@@ -250,7 +277,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     condition_match_status = socket.assigns[:condition_match_status] || %{}
     condition_validation_errors = socket.assigns[:condition_validation_errors] || %{}
 
-    match_result = evaluate_condition_against_request(condition, exchange_data)
+    match_result = evaluate_condition_against_request(condition, exchange_data, socket)
     updated_match_status = Map.put(condition_match_status, key, match_result)
 
     updated_validation_errors =
@@ -1082,7 +1109,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
       if is_map(condition) and Map.has_key?(condition, "type") do
-        match_result = evaluate_condition_against_request(condition, exchange_data)
+        match_result = evaluate_condition_against_request(condition, exchange_data, socket)
         Map.put(acc, key, match_result)
       else
         acc
@@ -1453,10 +1480,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     test = socket.assigns.test
     conditions = test.conditions || %{}
 
+    # A condition without the key is enabled, so the first toggle disables it.
     updated_condition =
       conditions
       |> Map.get(key, %{})
-      |> Map.update("enabled", true, &(!&1))
+      |> Map.update("enabled", false, &(!&1))
 
     updated_conditions = Map.put(conditions, key, updated_condition)
     updated_test = %{test | conditions: updated_conditions}
@@ -1762,12 +1790,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             {:error, _} ->
               Logger.warning("[TestEditor] Exchange not found or access denied: #{valid_uuid}")
-              {:noreply, socket}
+
+              {:noreply,
+               push_event(socket, "notification", %{
+                 type: "error",
+                 message: "No exchange with id #{valid_uuid} is recorded for this tenant"
+               })}
           end
 
         :error ->
           Logger.warning("[TestEditor] Invalid UUID format: #{exchange_id}")
-          {:noreply, socket}
+
+          {:noreply,
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "#{exchange_id} is not an exchange id"
+           })}
       end
     end
   end
@@ -1846,7 +1884,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             "[TestEditor] Failed to fetch exchange for repopulation: #{inspect(error)}"
           )
 
-          {:noreply, socket}
+          # A LiveComponent's put_flash is dropped, so the failure is a toast.
+          # The common case is an exchange that retention has since removed.
+          message =
+            if exchange_not_found?(error),
+              do:
+                "The exchange this mock was created from is no longer recorded, " <>
+                  "so there is nothing to repopulate from",
+              else: "Failed to load the linked exchange: #{Exception.message(error)}"
+
+          {:noreply, push_event(socket, "notification", %{type: "error", message: message})}
       end
     else
       {:noreply, socket}
@@ -3189,6 +3236,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         |> carried_create_attrs()
         |> Map.merge(filtered_params)
         |> Map.put("tenant_id", tenant_id)
+        |> Map.put_new("status_code", 200)
+        |> Map.put_new("response_delay_ms", 0)
       end
 
     Logger.info(
@@ -3260,6 +3309,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # one.
   @carried_on_create [
     :created_from_request_id,
+    # Only `mock_response_section/1` renders these two; a spy or probe seeded
+    # from an exchange must still keep the recorded status.
+    :status_code,
+    :response_delay_ms,
     :source_exchange_snapshot,
     :source_exchange_snapshot_at,
     :client_ip,
@@ -3496,10 +3549,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> normalize_environment_id()
     |> Map.update("enabled", true, fn v -> v == "true" end)
     |> Map.update("priority", 100, &to_integer(&1, 100))
-    |> Map.update("status_code", 200, &to_integer(&1, 200))
-    |> Map.update("response_delay_ms", 0, &to_integer(&1, 0))
+    # Status code and delay are only in the form for a mock. Inserting a
+    # default here would overwrite a spy's recorded status (which the
+    # staleness differ compares against) and any seed on create; a missing
+    # key is left missing and defaulted only for a brand-new test.
+    |> update_present("status_code", &to_integer(&1, 200))
+    |> update_present("response_delay_ms", &to_integer(&1, 0))
     |> normalize_content_encoding()
     |> decode_json_fields()
+  end
+
+  defp update_present(params, key, fun) do
+    if Map.has_key?(params, key), do: Map.update!(params, key, fun), else: params
   end
 
   # "Not compressed" posts an empty string, which the resource's regex
@@ -3844,16 +3905,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           id="test_response_body"
           name="test[response_text_body]"
           class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
-          placeholder="Response body content. Use {{VARIABLE}} for dynamic values."
+          placeholder="Response body content, served exactly as stored."
           phx-hook="PrettifyJson"
         ><%= Map.get(@test, :response_text_body, "") %></textarea>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          Use
-          <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
-            {"{{VARIABLE}}"}
-          </code>
-          syntax for dynamic values from your environment.
-        </p>
 
         <.response_body_upload
           upload={@uploads.response_body_file}
@@ -4219,7 +4273,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
           {"{{VARIABLE}}"}
         </code>
-        syntax in URLs, headers, body, conditions, and assertions.
+        syntax in a probe's URL, headers and body, and in conditions and assertions.
+        Mock responses are served as stored.
       </p>
     </div>
 
@@ -4681,4 +4736,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </div>
     """
   end
+
+  defp exchange_not_found?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
+
+  defp exchange_not_found?(_error), do: false
 end

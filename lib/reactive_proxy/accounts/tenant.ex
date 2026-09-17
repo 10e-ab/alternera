@@ -1280,7 +1280,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     # Connection quota settings
     attribute :max_concurrent_connections, :integer do
-      description "Maximum concurrent proxy connections for this tenant (nil or 0 = unlimited)"
+      description "Maximum concurrent proxy connections for this tenant (nil = unlimited, minimum 1)"
       allow_nil? true
       public? true
       constraints min: 1

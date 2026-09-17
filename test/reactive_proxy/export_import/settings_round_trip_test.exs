@@ -138,7 +138,8 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     yaml = source |> Exporter.export_settings() |> Exporter.to_yaml()
 
     assert {:ok, results} = Importer.apply_import(yaml, destination.id, :update_existing)
-    assert results.settings.updated == 1
+    assert results.settings.updated >= 1
+    assert results.settings.failed == 0
 
     reloaded = Ash.get!(Tenant, destination.id, authorize?: false)
 

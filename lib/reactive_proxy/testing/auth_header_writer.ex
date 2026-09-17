@@ -21,6 +21,15 @@ defmodule ReactiveProxy.Testing.AuthHeaderWriter do
 
   @default_key "Authorization"
 
+  @doc """
+  The header value for a token under a profile's prefix: `"<prefix> <token>"`,
+  or the bare token when the prefix is empty.
+  """
+  @spec header_value(String.t() | nil, String.t()) :: String.t()
+  def header_value("", token), do: token
+  def header_value(nil, token), do: "Bearer " <> token
+  def header_value(prefix, token), do: prefix <> " " <> token
+
   @spec put_authorization(map(), String.t()) :: map()
   @spec put_authorization([{String.t(), String.t()}], String.t()) ::
           [{String.t(), String.t()}]

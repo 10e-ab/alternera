@@ -208,6 +208,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
                        :rule_executions,
                        :passthrough_stats,
                        :certificate_errors,
+                       :performance_metrics,
                        :test_executions,
                        :inbound_connections,
                        :outbound_connections
@@ -466,6 +467,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            unique: [period: 60]
          )
          |> Oban.insert() do
+      {:ok, %Oban.Job{conflict?: true}} ->
+        Logger.info("Cleanup job for tenant #{tenant.id} already queued within the last minute")
+        notify_parent({:info, "A cleanup job was already queued less than a minute ago"})
+        {:noreply, socket}
+
       {:ok, job} ->
         Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
         notify_parent({:success, "Cleanup job has been queued and will run shortly"})
@@ -562,17 +568,9 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp parse_integer_field(value) when is_integer(value), do: value
 
-  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
-    Enum.map_join(errors, ", ", fn error ->
-      case error do
-        %{field: field, message: message} -> "#{field}: #{message}"
-        %{message: message} -> message
-        _ -> "Unknown error"
-      end
-    end)
-  end
-
-  defp format_changeset_errors(_), do: "Unknown error"
+  # `Tenant.update/3` returns an `Ash.Error.Invalid`, never a changeset;
+  # ErrorMessage renders its inner errors with their field names.
+  defp format_changeset_errors(error), do: ReactiveProxy.ErrorMessage.human(error)
 
   defp format_number(n) when is_integer(n) do
     n |> Integer.to_string() |> insert_commas()
@@ -662,6 +660,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     end
   end
 
+  # The pill, the retention units and the partition labels follow the
+  # interval that is actually in force: weekly without advanced_retention,
+  # whatever the stored value says.
+  defp effective_interval(tenant), do: Tenant.effective_partition_interval(tenant)
+
   defp format_partition_interval(:day), do: "Daily"
   defp format_partition_interval(:week), do: "Weekly"
   defp format_partition_interval(:month), do: "Monthly"
@@ -740,6 +743,16 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       "cleanup_interval_hours",
       params["cleanup_interval_hours"] || ""
     )
+    |> maybe_carry("compiled_versions_to_keep", params)
+  end
+
+  # Keep what the user typed in a box the conversion does not touch;
+  # without the key the template falls back to the stored tenant value.
+  defp maybe_carry(form_data, key, params) do
+    case params do
+      %{^key => value} -> Map.put(form_data, key, value)
+      _ -> form_data
+    end
   end
 
   # Convert a retention value between intervals via days as intermediate unit
@@ -754,6 +767,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp to_days(value, :week), do: value * 7
   defp to_days(value, :month), do: value * 30
 
+  # 0 is "keep forever" in every unit and must survive the conversion.
+  defp from_days(0, _unit), do: 0
   defp from_days(days, :day), do: max(1, round(days))
   defp from_days(days, :week), do: max(1, round(days / 7))
   defp from_days(days, :month), do: max(1, round(days / 30))

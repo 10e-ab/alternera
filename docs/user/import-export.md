@@ -1,0 +1,176 @@
+---
+title: Import and export
+section: Programmatic access
+order: 60
+summary: Move tests, rules and tenant settings between tenants and installations as YAML.
+verified: "0.1.0"
+---
+
+Tests, routing rules and tenant settings can leave a tenant as YAML and be
+loaded into another. The format is versioned (`format_version: 1`); a
+file without the field is read as version 1, a newer one is refused with
+"Unsupported format version N. This system supports up to version 1."
+
+What travels:
+
+| Resource         | Included                                                                                              | Not included                                  |
+|------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
+| Tests            | Id, name, type, description, priority, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies, probe target, method, timeout and schedule | Executions, staleness candidates, version history |
+| Routing rules    | Id, name, description, host pattern, priority, enabled, continue flag, conditions, request and response transformations, metadata | Compiled versions, executions                 |
+| Tenant settings  | Every settings group: recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, connection quota, testing, reverse proxy | The tenant's name and disabled flag           |
+
+Nothing else is exported: no certificates or keys, no variables or auth
+profiles, no scenarios, no proxy users or members, and no recorded traffic.
+
+## Exporting
+
+Every export is a browser download authenticated by your session, and any
+member of the tenant may take one:
+
+| Where                                   | Button / URL                    | Produces                                     |
+|-----------------------------------------|---------------------------------|----------------------------------------------|
+| Test Management header                  | **Export** (`/export/tests`)    | `tests-export.zip`: every test, plus the settings |
+| Rules page header                       | **Export** (`/export/rules`)    | `rules-export.zip`: every rule, plus the settings |
+| Tenant page, Configuration tab          | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, rules and settings |
+| Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
+| `/export/tests/<id>`, `/export/rules/<id>` | no button                    | One resource as `test-<name>.yaml` or `rule-<name>.yaml` |
+
+Every URL takes `?tenant_id=` to export another tenant you belong to
+(or any tenant, for a super admin with the `super_admin_bypass` gate);
+without it the export is of the tenant you are switched to. A tenant you
+may not act in sends you back to the Tests page with "You do not have
+access to this tenant". The ZIP is laid out for reading and for version
+control:
+
+```
+meta.yaml              format version, export time, source tenant, counts
+settings.yaml
+rules/<name>.yaml
+tests/<type>s/<name>.yaml
+bodies/<sha256>.bin
+```
+
+Names are lower-cased with punctuation replaced for the file names; when
+two resources land on the same name the second gets a numbered suffix
+(`foo_bar-2.yaml`). `settings.yaml` is in every ZIP, the tests-only and
+rules-only ones included, and importing such a ZIP applies those
+settings unless you untick them.
+
+Bodies keep their bytes. A text body up to 64 KiB is inlined in the test's
+YAML; a larger text body, and every binary body, is written to
+`bodies/<sha256>.bin` and referenced from the YAML as
+`body_ref: sha256:<hash>`. File-backed bodies are read from disk for this,
+and file content that is not valid UTF-8 is treated as binary so it is never
+inlined. A single-file YAML export therefore carries only inline bodies: a
+test whose body was too large or binary exports with the reference and
+imports without that body, so use the ZIP when large or binary bodies
+matter.
+
+Settings are grouped by the same field groups the tenant page shows, one
+section each, so a file is readable next to the Configuration tab. Two
+groups are split for readability — **ssl** out of protocol, **redaction**
+out of masking — and rejoined on import.
+
+The same exports are available to API keys under
+`/api/tenants/:tenant_id/export`, `/tests/export`, `/tests/:id/export`,
+`/rules/export`, `/rules/:id/export` and `/settings/export`
+([API keys](api.md#api-keys)); a tenant the key's owner may not act in
+answers `403` "You do not have access to this tenant".
+
+## Importing
+
+**Import** on the Test Management and Rules page headers opens `/import`,
+a three-step page: **1. Upload**, **2. Preview**, **3. Results**. It
+imports into your current tenant; the tenant page's **Import** button
+links to it with `?tenant_id=` for another tenant. The page opens for
+whoever may open that tenant's page — an enabled member of any role, or a
+super admin with the `super_admin_bypass` gate; anyone else is sent to
+the Tests page with "You do not have access to this tenant" — but the
+writes need the roles the resources demand, and a member who lacks them
+sees the results as **Failed** counts. Drop a `.yaml`, `.yml` or `.zip`
+file, up to 50 MB; any other extension is refused with "Invalid file
+type. Use .yaml, .yml, or .zip" when you validate it. A ZIP may hold at
+most 10,000 entries and 100 MB uncompressed.
+
+**Validate & Preview** parses the file and shows four tiles — **New**,
+**Changed** and **Unchanged** for tests and rules together, and
+**Settings**, 1 when the file carries a settings block — with a
+**Changes** list showing the field-level diff of every update; an update
+whose diff is empty counts as unchanged. The preview answers for the
+**Import Mode** below it and is recomputed when you change it, because
+the same file does different things per mode: under Create only every
+matching record is unchanged, while under Overwrite all the fields the
+file leaves unstated show as changes to their default or to empty.
+Settings are never diffed:
+a settings block is applied whole. When nothing would change the
+preview says "Everything is up to date. No changes needed." A file that
+cannot be imported — a test or rule without a `name`, a single-file
+export whose `resource_type` is not `test`, `routing_rule` or
+`tenant_settings`, or a document that is not a mapping at all — lists
+its errors under "This file cannot be imported" and keeps **Apply
+Import** disabled. **Include:** checkboxes for **Tests**, **Rules** and
+**Settings** let you leave a group out. Nothing is written until you
+apply.
+
+A resource in the file is matched to an existing one first by **id**, then
+by **name**. Ids survive a round trip between installations, so a test
+exported from Acme's staging tenant and imported into its production tenant
+updates the same test on the next import instead of creating a twin. Names
+are not unique, so a file without ids matches whichever existing test
+carries that name; a created resource gets a new id. **Import Mode**
+decides what a match means:
+
+| Mode                              | Matched resource      | Unmatched resource |
+|-----------------------------------|-----------------------|--------------------|
+| **Create only (skip existing)**, the default | Skipped    | Created            |
+| **Update existing**               | Updated from the file | Created            |
+| **Overwrite all**                 | Updated from the file | Created            |
+
+The two update modes differ in what they do with a field the file does
+not mention. **Update existing** merges: only the fields the file states
+are written, everything else keeps its current value, so a value cannot
+be cleared this way. **Overwrite all** replaces: the record becomes the
+file, so an unstated field goes back to its default or is cleared,
+bodies and probe settings included, and the file behind a cleared body
+is reclaimed. Settings have no mode: a section present in the file is
+applied through the same actions the tenant page uses, a missing section
+makes no statement about those fields, so an export written before a
+settings group existed still imports unchanged. A settings group the
+actions refuse — a value out of range, a licensed field on a free
+installation, or an importer without the tenant-admin role — is skipped
+while the other groups still land.
+
+**Results** shows **Created**, **Updated**, **Skipped** and **Failed** for
+tests and for rules, and for settings **Updated** and **Failed** counted
+in groups (recording, protocol, rate limits and so on), with each refused
+group's reason listed underneath, such as "connection quota: … must be
+greater than or equal to 1". A resource that fails validation is counted
+and logged without stopping the rest. Imported
+tests and rules are ordinary tests and rules afterwards — a rule still
+has to be compiled where compiled matching is in use, and a mock whose
+body arrived as a reference is stored like any other body.
+
+Over the API the same two steps are `POST
+/api/tenants/:tenant_id/import/validate` and `POST
+/api/tenants/:tenant_id/import/apply`, taking the file as a multipart
+`file` field or its bytes in a JSON `data` field, and, for apply, an
+`import_mode` of `create_only` (the default when omitted),
+`update_existing` or `overwrite_all` — any other value answers `400`
+"Unknown import_mode". Validate takes the same `import_mode`, and for
+the same reason as the page: pass the mode you intend to apply, or the
+preview describes `create_only`. The validate response carries the same
+summary and changes as the preview plus `valid`, `mode` and `errors`,
+with status 200
+when the file is valid and 422, preview included, when it is not; an
+unparseable file or an unsupported version answers 422 with `errors`
+alone, and so does apply for a file the preview would refuse. Apply
+returns the same counts as Results, settings included with its `errors`
+list. The Include checkboxes are the `include_tests`, `include_rules` and
+`include_settings` fields, `true` or `false`, each `true` when omitted so
+the default applies everything in the file; any other value answers
+`400`.
+
+## Screenshots
+
+![Import export](images/import-export-light.png#gh-light-mode-only)
+![Import export](images/import-export-dark.png#gh-dark-mode-only)

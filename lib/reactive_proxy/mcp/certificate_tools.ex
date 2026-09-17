@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.ErrorMessage
+  alias ReactiveProxy.SSL.CertificateExtractor
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.SSL.UpstreamCaCertificate
@@ -256,23 +257,38 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
+          cert_pem = input.arguments[:cert_pem]
 
-          attrs =
-            %{
-              tenant_id: tenant_id,
-              name: input.arguments[:name],
-              description: input.arguments[:description],
-              cert_pem: input.arguments[:cert_pem]
-            }
-            |> Map.reject(fn {_k, v} -> is_nil(v) end)
-
-          case Ash.create(UpstreamCaCertificate, attrs, opts) do
-            {:ok, cert} ->
-              {:ok, format_upstream_cert(cert)}
+          # The resource stores the subject, validity and fingerprint the
+          # caller derives (the SSL Verification tab does the same), so a
+          # create with the PEM alone is refused for missing attributes.
+          with {:ok, cert_info} <- CertificateExtractor.extract_from_pem(cert_pem),
+               attrs =
+                 %{
+                   tenant_id: tenant_id,
+                   name: input.arguments[:name],
+                   description: input.arguments[:description],
+                   cert_pem: cert_pem,
+                   subject: cert_info.subject,
+                   issuer: cert_info.issuer,
+                   serial_number: cert_info.serial_number,
+                   valid_from: cert_info.valid_from,
+                   valid_until: cert_info.valid_until,
+                   fingerprint_sha256: cert_info.fingerprint_sha256,
+                   key_type: cert_info[:key_type],
+                   key_size: cert_info[:key_size]
+                 }
+                 |> Map.reject(fn {_k, v} -> is_nil(v) end),
+               {:ok, cert} <- Ash.create(UpstreamCaCertificate, attrs, opts) do
+            {:ok, format_upstream_cert(cert)}
+          else
+            {:error, reason} when is_binary(reason) ->
+              Logger.error("create upstream CA cert: #{reason}")
+              {:error, "Failed to create: #{reason}"}
 
             {:error, error} ->
               ErrorLog.log("create upstream CA cert", error)
-              {:error, "Failed to create: #{inspect(error)}"}
+              {:error, "Failed to create: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->

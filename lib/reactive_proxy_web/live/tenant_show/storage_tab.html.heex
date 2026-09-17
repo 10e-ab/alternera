@@ -107,8 +107,8 @@
       <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-              Retention Policies
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+              Retention Policies <.help_link topic={:settings_retention} />
             </h2>
             <%= if @editing_section == "retention_policies" do %>
               <button
@@ -135,9 +135,9 @@
           </div>
 
           <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
-            Configure automatic data retention policies. The cleanup worker checks all tenants hourly,
-            but each tenant can control how frequently their data is actually cleaned up.
-            Set retention to 0 or leave empty to disable automatic cleanup for that data type.
+            Configure automatic data retention policies. The cleanup worker checks all tenants every
+            three hours, but each tenant can control how frequently their data is actually cleaned up.
+            Set retention to 0 to keep that data type forever (no automatic cleanup).
           </p>
 
           <%!-- Pending partition-interval transition banner --%>
@@ -174,6 +174,9 @@
               on_cancel_target={@myself}
               class="space-y-4"
             >
+              <div :if={@error} class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+              </div>
               <%= if @advanced_retention do %>
                 <% editing_interval = @editing_partition_interval || @tenant.partition_interval %>
                 <% unit = retention_unit(editing_interval) %>
@@ -320,20 +323,20 @@
                   <dd class="text-sm text-gray-900 dark:text-white">
                     <span class={[
                       "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                      (@tenant.partition_interval == :day &&
+                      (effective_interval(@tenant) == :day &&
                          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
-                        (@tenant.partition_interval == :month &&
+                        (effective_interval(@tenant) == :month &&
                            "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
                         "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
                     ]}>
-                      {format_partition_interval(@tenant.partition_interval)}
+                      {format_partition_interval(effective_interval(@tenant))}
                     </span>
                     <span class="ml-1 text-xs text-gray-600 dark:text-gray-300">
                       (affects new partitions only)
                     </span>
                   </dd>
                 </div>
-                <% unit = retention_unit(@tenant.partition_interval) %>
+                <% unit = retention_unit(effective_interval(@tenant)) %>
                 <%= for {key, label} <- retention_table_configs() do %>
                   <div>
                     <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
@@ -390,8 +393,8 @@
     <%!-- Storage Section --%>
     <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
       <div class="px-4 py-5 sm:p-6">
-        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Storage Cleanup
+        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
+          Storage Cleanup <.help_link topic={:storage} />
         </h2>
 
         <%!-- Storage Statistics --%>
@@ -478,13 +481,13 @@
               </h2>
               <span class={[
                 "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                (@tenant.partition_interval == :day &&
+                (effective_interval(@tenant) == :day &&
                    "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
-                  (@tenant.partition_interval == :month &&
+                  (effective_interval(@tenant) == :month &&
                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
                   "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
               ]}>
-                {format_partition_interval(@tenant.partition_interval)} partitions
+                {format_partition_interval(effective_interval(@tenant))} partitions
               </span>
             </div>
             <span class="text-xs text-gray-600 dark:text-gray-300">
@@ -535,6 +538,7 @@
             {:rule_executions, "Rule Executions"},
             {:passthrough_stats, "Passthrough Stats"},
             {:certificate_errors, "Certificate Errors"},
+            {:performance_metrics, "Performance Metrics"},
             {:test_executions, "Test Executions"},
             {:inbound_connections, "Inbound Connections"},
             {:outbound_connections, "Outbound Connections"}
@@ -556,15 +560,12 @@
                   <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Retention
                   </th>
-                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
-                    Beyond Retention
-                  </th>
                   <th class="w-8 py-2 px-2 sm:px-3"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                 <%= for {key, label} <- table_config do %>
-                  <% stats = Map.get(@data_stats, key, %{total: 0, old: 0, total_bytes: 0}) %>
+                  <% stats = Map.get(@data_stats, key, %{total: 0, total_bytes: 0}) %>
                   <% partitions = Map.get(stats, :partitions, []) %>
                   <% has_partitions = length(partitions) > 0 %>
                   <% expanded = MapSet.member?(@expanded_tables, key) %>
@@ -603,14 +604,7 @@
                     </td>
                     <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300">
                       <%= if stats[:retention] && stats.retention > 0 do %>
-                        {stats.retention} {retention_unit(@tenant.partition_interval)}
-                      <% else %>
-                        <span class="text-gray-400">—</span>
-                      <% end %>
-                    </td>
-                    <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
-                      <%= if stats[:retention] && stats.retention > 0 do %>
-                        {format_number(stats.old)}
+                        {stats.retention} {retention_unit(effective_interval(@tenant))}
                       <% else %>
                         <span class="text-gray-400">—</span>
                       <% end %>

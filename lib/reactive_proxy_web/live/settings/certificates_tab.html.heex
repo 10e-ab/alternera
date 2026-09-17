@@ -1,7 +1,7 @@
 <div class="space-y-8">
   <div data-palette-section="SSL Certificates">
     <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
-      SSL Certificates
+      SSL Certificates <.help_link topic={:settings_certificates} />
     </h2>
     <p class="text-sm text-gray-600 dark:text-gray-300 mb-6">
       Download your tenant's CA certificate and install it in your browser or system
@@ -67,8 +67,16 @@
             <p class="text-sm text-amber-800 dark:text-amber-300 mt-1">
               This tenant has no active CA certificate, so HTTPS traffic is tunneled
               through untouched (blind passthrough) and cannot be recorded or modified.
-              Create and activate a CA in the <strong>Tenant Certificates</strong>
-              section below, then download and install it here.
+              A tenant administrator creates and activates one on the tenant's
+              <.link
+                :if={@current_tenant}
+                id="no-active-ca-certificates-link"
+                navigate={"/tenants/#{@current_tenant.id}?tenants_tab=certificates"}
+                class="font-semibold underline"
+              >
+                Certificates tab
+              </.link>
+              <span :if={!@current_tenant}>Certificates tab</span>; then download and install it here.
             </p>
           </div>
         </div>
@@ -149,7 +157,7 @@
                     — Keychain Access opens and adds it to your login keychain.
                   </li>
                   <li>
-                    In Keychain Access, find <strong>ReactiveProxy Root CA</strong>
+                    In Keychain Access, find <strong>{@ca_display_name}</strong>
                     and double-click it.
                   </li>
                   <li>
@@ -273,12 +281,12 @@ sudo update-ca-trust</pre>
                 </p>
                 <div class="relative">
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">Import-Certificate `
-  -FilePath "$env:USERPROFILE\Downloads\ReactiveProxy-CA.crt" `
+  -FilePath "$env:USERPROFILE\Downloads\{@ca_filename_crt}" `
   -CertStoreLocation Cert:\LocalMachine\Root</pre>
                   <button
                     id="copy-install-windows"
                     phx-hook="CopyContent"
-                    data-copy-text="Import-Certificate -FilePath &quot;$env:USERPROFILE\Downloads\ReactiveProxy-CA.crt&quot; -CertStoreLocation Cert:\LocalMachine\Root"
+                    data-copy-text={"Import-Certificate -FilePath \"$env:USERPROFILE\\Downloads\\#{@ca_filename_crt}\" -CertStoreLocation Cert:\\LocalMachine\\Root"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -471,7 +479,7 @@ sudo update-ca-trust</pre>
                   </li>
                   <li>
                     Enable <strong>Full Trust</strong>
-                    for the ReactiveProxy CA and tap <strong>Continue</strong>.
+                    for {@ca_display_name} and tap <strong>Continue</strong>.
                   </li>
                 </ol>
                 <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
@@ -840,12 +848,12 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                 </p>
                 <div class="relative">
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">curl --proxy http://localhost:8888 \
-  --proxy-cacert ~/Downloads/{@ca_filename} \
+  --cacert ~/Downloads/{@ca_filename} \
   https://example.com</pre>
                   <button
                     id="copy-proxy-curl-cacert"
                     phx-hook="CopyContent"
-                    data-copy-text={"curl --proxy http://localhost:8888 --proxy-cacert ~/Downloads/#{@ca_filename} https://example.com"}
+                    data-copy-text={"curl --proxy http://localhost:8888 --cacert ~/Downloads/#{@ca_filename} https://example.com"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -1124,10 +1132,7 @@ systemProp.https.proxyPort=8888</pre>
                     Type: {cert.cert_type}
                   </div>
                   <div>
-                    Valid: {Calendar.strftime(cert.valid_from, "%Y-%m-%d")} - {Calendar.strftime(
-                      cert.valid_until,
-                      "%Y-%m-%d"
-                    )}
+                    Valid: {format_date(cert.valid_from)} - {format_date(cert.valid_until)}
                   </div>
                   <div class="font-mono break-all">
                     Fingerprint: {if cert.fingerprint,

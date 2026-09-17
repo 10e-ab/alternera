@@ -24,6 +24,8 @@ defmodule ReactiveProxyWeb.Router do
       resource: ReactiveProxy.Accounts.User,
       strategy: :api_key,
       required?: true
+
+    plug ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant
   end
 
   pipeline :graphql do
@@ -224,6 +226,10 @@ defmodule ReactiveProxyWeb.Router do
       live "/observatory", ObservatoryLive, :index
       live "/observatory/runs/:id", ObservatoryLive.Show, :show
       live "/observatory/compare", ObservatoryLive.Compare, :index
+
+      # User guide
+      live "/docs", DocsLive, :index
+      live "/docs/:slug", DocsLive, :show
     end
   end
 

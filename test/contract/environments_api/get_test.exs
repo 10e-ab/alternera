@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.GetTest do
           %{name: "Development", description: "Dev env", color: "#22C55E"},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(authorize?: false, tenant: tenant_id)
 
       conn =
         conn
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.GetTest do
       {:ok, other_env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other"}, tenant: other_tenant.id)
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(authorize?: false, tenant: other_tenant.id)
 
       conn =
         conn

@@ -164,10 +164,17 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
 
     create_params = %{name: tenant_params["name"]}
 
+    # Without advanced retention the interval is forced to weekly at read
+    # time and cannot be changed later, so do not store a choice that would
+    # only mislead.
     create_params =
       case tenant_params["partition_interval"] do
         interval when interval in ["day", "week", "month"] ->
-          Map.put(create_params, :partition_interval, String.to_existing_atom(interval))
+          if ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
+            Map.put(create_params, :partition_interval, String.to_existing_atom(interval))
+          else
+            create_params
+          end
 
         _ ->
           create_params
@@ -283,7 +290,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
   defp get_member_counts_for_tenants(tenant_ids, actor) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(tenant_id in ^tenant_ids)
+      |> Ash.Query.filter(tenant_id in ^tenant_ids and disabled == false)
       |> Ash.Query.select([:tenant_id])
 
     case Ash.read(query, actor: actor) do

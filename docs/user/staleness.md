@@ -1,0 +1,247 @@
+---
+title: Test staleness
+section: Testing
+order: 22
+summary: How the proxy notices that a mock no longer matches what the upstream returns, and what to do about it.
+verified: "0.1.0"
+---
+
+A mock freezes an upstream response. The upstream moves on. Staleness
+detection compares each enabled mock with the recorded traffic that has
+gone through the proxy since, and puts what it finds in the mock's
+**Updates Available** list on the [tests list](tests.md#the-tests-list),
+where the **Update** badge and **Review N updates** point at it.
+
+## Findings
+
+A check reads the tenant's HTTP exchanges from the last
+`staleness_window_hours` (default 24) that were *not* answered by a mock
+and that completed — an exchange the client or upstream aborted, or that
+the proxy refused, is never a source. When the mock has a method condition
+only that method is read; a mock without one sees every method. Where the
+URL condition allows it the read is narrowed to that URL prefix, and the
+exchanges are then scored for similarity (method, path, query keys,
+header names and status family) against the mock; only those at or above
+`staleness_similarity_threshold` (default 0.7) go further, and a run looks
+at no more than 1,000 of them.
+
+It runs in two ways:
+
+- **Check Staleness** on a mock's row (also a hover icon in the tree, and a
+  group action that checks every mock under a group, three at a time)
+  runs the check right away in the page's own process — nothing is queued.
+  The toast says **Checking for updates...**, then **Found N update(s) for
+  this test** or **No updates found**; when something was found the row
+  expands to show it. The group action ends with **Checked N tests, found
+  M update(s)** or **Checked N tests - no updates found**. This works on
+  every installation (`test_staleness` is a free gate).
+- An hourly scan re-checks every enabled mock on its own — see
+  [Automatic scanning](#automatic-scanning) below, which is licensed.
+
+Before an exchange may be offered as an update it has to pass the
+**relevance gate**: the mock's own enabled conditions are replayed against
+the recorded request (with `{{VARIABLE}}` references resolved), the URL and
+method must agree, the two requests' query parameters must be the same
+keys with the same values, and for `POST`, `PUT` and `PATCH` the request
+body must be the same request — byte-equal, JSON-equal or at least the
+same JSON key structure. A body-carrying request whose body was not
+stored can never become an update; for other methods the body is not
+looked at. The `REACTIVE-PROXY-TEST-ID` condition is read with one nuance:
+an id the mock *generated* at creation is satisfied by traffic that
+carries no test id at all, while an id it *adopted* from the source
+request, or any test id the live request does send, is enforced as
+written.
+
+One check can leave four kinds of entry in the list:
+
+| Entry                     | Meaning                                                                                              | Can update the mock |
+|---------------------------|------------------------------------------------------------------------------------------------------|---------------------|
+| Update candidate          | The same request now gets a different response; the diff is shown                                    | Yes                 |
+| Status finding            | Traffic in the same status class keeps returning another status (`200` recorded, `201` seen 14 of 60) | Only the status — it asks a question |
+| Content-type finding      | The endpoint answers with a different content-type family; bodies are not compared across families   | Headers only        |
+| Body drift finding        | Same-endpoint traffic that is *not* this request carries a different JSON shape                      | Only by override    |
+
+Candidates are ordered by similarity score. A check creates at most
+`staleness_sample_size` (default 10) of them, and never more than would
+bring the mock to `staleness_max_pending_candidates` (default 10) pending
+entries; a mock already at that cap is skipped until you clear some. The
+status and drift findings sit outside that budget, one of each per mock,
+refreshed in place on every check. An exchange that was offered once —
+applied, dismissed or still pending — is never offered again, and a diff
+identical to one already pending is not created a second time. Fields
+whose values differ *between the live responses themselves* — request
+ids, timestamps, counters — are volatile, not stale: a candidate made only
+of volatile value differences is not created, and a mixed one flags those
+paths as **likely volatile** in the review.
+
+The status finding's "14 of 60" counts every similar exchange in the
+window, whichever status class it carried; only the ones in the mock's
+own class can ever become sources. Until the finding is answered, traffic
+with the other status contributes no body or header candidates.
+
+### Automatic scanning [pro]
+
+An hourly cron tick (`TEST_STALENESS_CRON` overrides `0 * * * *`) fans out
+one job per tenant, and each job re-checks every enabled mock that has not
+been checked within `staleness_check_interval_hours` (default 4), so
+staleness surfaces without anyone pressing a button. Every check, manual
+or scheduled, stamps the mock's last-checked time even when it finds
+nothing.
+
+The scan and the tuning of the five `staleness_*` settings are both gated by
+`advanced_staleness`. Without it the tick logs that scanning is not licensed
+and does nothing; checks still run whenever you press **Check Staleness**,
+and they use the default tuning — values stored while the tenant was
+licensed are not read.
+
+The five settings live in the **Staleness Detection** group of the tenant's
+Testing settings ([Testing](tenant-settings.md#testing)) and are hidden
+without the gate: **Sample Size** (1–100), **Similarity Threshold**
+(0–1, in steps of 0.05), **Lookback Window (hours)** (1–720), **Check
+Interval (hours)** (1–168) and **Max Pending Candidates** (1–100). The
+read-only summary lists them with a "Staleness" prefix. Setting one back
+to its default is allowed without the gate.
+
+## Body drift
+
+`/person/1` and `/person/2` are usually the same endpoint. Each check
+derives an endpoint template from the mock's URL by value shape alone: a
+path segment becomes a variable when it is all digits, a UUID, an opaque
+token (at least 8 characters with more than 2 digits) or an OData-style
+key such as `Orders(42)`; the first segment, the segment right after a
+variable, and shapes like `api`, `v2`, `1.2` or `2026-08-19` stay
+literal. Only a mock whose URL condition is a literal URL gets a
+template; a wildcard or regex URL feeds drift from gate failures alone.
+Traffic that matches the template but is not this mock's request —
+sibling ids, or exchanges that failed the relevance gate — feeds the
+**body drift** finding only. It is never offered as an update, however
+similar the response looks. Drift needs JSON on both sides: a mock whose
+body is not JSON gets no drift finding, and non-JSON or failed responses
+are left out of the samples.
+
+Drift compares JSON key-path *presence* across up to 50 sampled responses,
+never values, so volatile fields cannot false-alarm here. A path is
+reported as **added** when at least 3 samples carry it and they make up at
+least 20 % of the samples that carried its parent; as **removed** when the
+mock has it and none of at least 5 parent-carrying samples does — a field
+missing from only some responses is optionality, not removal. A sample
+only counts when it carried the path's parent, so a lookup that usually
+returns an empty collection cannot report `$.value[].*` as gone. Objects
+that look like data rather than schema (over 100 keys, over 50 optional
+keys, or over 9 digit-leading keys) are reported once as an open-ended
+map. Paths covered by ignore rules are dropped from the result after the
+thresholds. The finding shows each path as *in n of N responses* (or *N
+responses carrying its parent* when that is fewer than the sample) and
+warns **Low evidence — based on N responses** below 5 samples.
+
+In this build every check, including the free on-demand one, produces the
+drift finding; what the `advanced_staleness` gate decides is whether the
+automated scan runs at all, which is how findings normally arrive.
+
+The finding offers **Dismiss** and **Ignore this path** per path. Below
+the paths it shows one **Representative response** — the newest sample
+carrying the top added path — with that response's diff against the mock,
+a note saying which identity check it failed (a different URL on the same
+template, unmet conditions, other query values, another request body),
+and, when the body is still available, **Update mock from this response**
+behind a confirmation, because the response answered a different request.
+It updates the body, status and content type, leaves the headers alone,
+and closes the finding. A sample that has aged out of retention says so and
+offers nothing; **View a representative exchange** always links to Search.
+The finding retires by itself once ignore rules cover every path it
+reported.
+
+## Accepting and ignoring
+
+**Review N updates** counts tests on the loaded page and steps through
+their pending entries oldest first, so a mock with three candidates takes
+three steps; the **Review** button on an entry in the expanded row opens
+that one entry alone, without navigation. Both open **Review Changes**,
+which shows the mock's name, labels and group path, **Previous** /
+**Next** with a position such as "2 of 5" (or "3 remaining" once the
+current entry is settled), and ends with **All updates handled**. A
+resolved entry gives up its place in the queue at once, and an entry that
+ignore rules already cover is skipped when the queue reaches it. **Edit
+Test** is always in the footer.
+
+For an update candidate the modal starts with **Paired on:** — the
+condition types the exchange satisfied (`url, method, header`), then
+"identical query parameters" or "no query parameters", then which body
+tier matched ("byte-identical request body", "JSON-equal request body",
+"same request body structure" or "no request body") — and the **likely
+volatile** chips, each a one-click test-scoped ignore. Then come three
+sections, each carrying a **Covered by ignore rules** chip when rules
+already answer it:
+
+- **Status Code Differs** shows *This mock records* against *Observed*.
+  For a status finding an evidence line reads "In the last 24h, 14 of 60
+  matching exchanges returned 201", with "Also seen: 500 x3" when more
+  turned up. The answers are **Change this mock to `201`**, **Allow `200
+  and 201`** (the two are treated as one outcome from then on, and their
+  responses are compared as one when they carry the same kind of body)
+  and **Ignore all status changes**. Body and headers are not compared
+  while the statuses differ.
+- **Headers Changed** lists each added, removed or changed header with
+  **Ignore** (the mock stops flagging that header, saved as a rule),
+  **Ignore for all tests** (tenant admins; the rule goes on the tenant),
+  and **Skip** / **Include**, which only leaves the header out of the
+  next **Update mock headers** and saves nothing. A header already ignored
+  is tagged *ignored (test)* or *ignored (all tests)* and offers
+  **Unignore for this test** / **Unignore for all tests** instead. The
+  section's own buttons are **Update mock headers** — the whole header set,
+  or the diff minus the skipped ones, with the toast counting the skips —
+  and **Ignore all header changes**.
+- **Body Changed** shows the diff and, above it, five **Ignore Rules**
+  toggles saved on the mock: **All Body Changes**, **Value Changes**,
+  **Structural Changes**, **Array Changes** and **Whitespace**. They
+  decide whether the section counts as covered; only **Whitespace** also
+  changes the diff on screen. Below the diff the mock's ignored paths sit
+  as removable chips, the tenant's as read-only *all tests* chips, and a
+  field takes a new path for **Ignore Path** or, for tenant admins,
+  **Ignore Path for all tests**. Which rule the path becomes depends on
+  the mock's content type, not on how it is written: an XML mock stores it
+  as an XML path, a `text/*` or JavaScript mock as `line:N` or otherwise a
+  regex (**Invalid regex at position …** refuses a bad one), and every
+  other mock as a JSON path such as `$.timestamp`. **Update mock body**
+  applies the body, content type and size.
+
+When the exchange itself has been cleaned up the modal falls back to the
+diff stored with the candidate: *Observed* reads "Unknown" and the
+**Change this mock to** / **Allow** buttons are gone.
+
+The footer holds the two candidate-wide actions:
+
+- **Update mock with all changes** — copies status, headers (skips are
+  not honoured here), body and content type from the exchange. It is
+  hidden whenever part of the response was not compared — the statuses
+  differ or the content-type family changed — and for drift findings, so
+  it can never write back a body the modal refused to look at.
+- **Dismiss** — settles the candidate with the reason "User dismissed".
+  The same exchange is never offered again; a later exchange with the
+  same diff can be.
+
+The section buttons never close the modal or settle the candidate by
+themselves. Once every section is accepted or covered the candidate
+settles on its own — as applied when something was accepted, otherwise as
+dismissed with the reason **Covered by ignore rules** — and the modal says
+**Nothing left to review**.
+
+Ignore rules are the durable answer to noise. Whatever you ignore here
+lands in the mock's **Diff Ignore Rules** — the same panel the
+[editor](tests.md#the-test-editor) shows, with body, header and status-code
+sections — or, for the tenant-wide actions, on the tenant, where the
+**Ignored Diff Headers** setting shows the header names every mock in the
+tenant disregards. The system never writes a rule on its own.
+
+A rule written during review would leave earlier candidates behind, so a
+sweeper re-applies the current rules whenever a test's or the tenant's
+ignore patterns change and at the start of every check. It dismisses
+candidates whose whole diff the rules now cover, candidates whose exchange
+turned out not to be a valid source (it never completed, or its status
+class differs from the mock's), and drift findings whose every path is
+covered. What is left in the list needs a decision from you.
+
+## Screenshots
+
+![Staleness findings](images/staleness-findings-light.png#gh-light-mode-only)
+![Staleness findings](images/staleness-findings-dark.png#gh-dark-mode-only)

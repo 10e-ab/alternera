@@ -231,5 +231,21 @@ defmodule ReactiveProxyWeb.TestsEditorBlankDelayTest do
       refute html =~ ~s(value="Content-Encoding")
       assert has_element?(view, "#test_response_content_encoding option[value=gzip][selected]")
     end
+
+    test "says so when the linked exchange is no longer recorded", %{conn: conn, tenant: tenant} do
+      # Retention removes exchanges; the button stays because the link is a
+      # bare id on the mock. The click used to log and change nothing.
+      mock =
+        create_mock(tenant, %{
+          created_from_request_id: Ecto.UUID.generate(),
+          response_headers: %{"X-Keep" => "me"}
+        })
+
+      {view, html} = repopulate(conn, mock)
+
+      assert_push_event(view, "notification", %{type: "error", message: message})
+      assert message =~ "no longer recorded"
+      assert html =~ ~s(value="X-Keep")
+    end
   end
 end

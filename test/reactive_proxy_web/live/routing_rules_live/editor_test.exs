@@ -3,6 +3,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  import Ecto.Query, only: [from: 2]
+
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.RoutingRules.RoutingRule
 
@@ -265,6 +267,67 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       saved = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
       assert saved.metadata == %{"custom_key" => "kept"}
+    end
+  end
+
+  describe "body transformations" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+
+      user =
+        create_user(%{
+          email: "body_#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
+
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{tenant_id: tenant.id, name: "Legacy Rule", host_pattern: "*.test.com", priority: 50},
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+    end
+
+    test "the editor does not offer body transformations", %{conn: conn, rule: rule} do
+      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      refute html =~ ~s(<option value="body">)
+      assert html =~ ~s(<option value="headers">)
+    end
+
+    test "a stray body transformation still renders and can be deleted", %{
+      conn: conn,
+      rule: rule
+    } do
+      # The resource refuses this shape, so it can only be planted underneath
+      # Ash. Nothing should create one any more, but a row that predates the
+      # retirement must not break the editor that has to remove it.
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(r in "routing_rules", where: r.id == type(^rule.id, :binary_id)),
+          set: [
+            request_transformations: [
+              %{"type" => "body", "action" => "replace", "value" => "{}"}
+            ]
+          ]
+        )
+
+      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      # It falls through to the generic branch with a delete button, and says
+      # it is retired: "Configuration needed" invited the author to configure
+      # something the changeset refuses on every save.
+      assert html =~ "Retired: body transformations can no longer be saved"
+      refute html =~ "Configuration needed"
+      assert html =~ ~s(phx-click="remove_transformation")
+      refute html =~ ~s(phx-change="update_body_action")
     end
   end
 end

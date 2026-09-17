@@ -12,12 +12,16 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
           fingerprint_sha256: String.t()
         }}
         | {:error, :invalid_pem | :key_mismatch | :certificate_expired}
+        | {:error, {:certificate_not_yet_valid, DateTime.t()}}
 
   Error taxonomy (contracts/server_certificates_api.md):
 
     * any unparsable PEM part (leaf, chain element, or key) -> `:invalid_pem`
     * key does not match the leaf public key -> `:key_mismatch`
     * `not_after` in the past at upload time -> `:certificate_expired`
+    * `not_before` still in the future -> `{:certificate_not_yet_valid, not_before}`
+      (a stored certificate is immediately selectable by a site and would
+      fail every handshake until then)
 
   Chain elements only need to PARSE (research.md R9) — no chain-of-trust
   verification is part of this contract.
@@ -39,6 +43,7 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
   @spec validate(String.t(), String.t() | nil, String.t()) ::
           {:ok, metadata()}
           | {:error, :invalid_pem | :key_mismatch | :certificate_expired}
+          | {:error, {:certificate_not_yet_valid, DateTime.t()}}
   def validate(cert_pem, chain_pem, key_pem) do
     with {:ok, leaf_der} <- decode_leaf_der(cert_pem),
          {:ok, otp_cert} <- decode_otp_certificate(leaf_der),
@@ -46,7 +51,8 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
          {:ok, private_key} <- decode_private_key(key_pem),
          :ok <- match_keys(otp_cert, private_key),
          {:ok, not_before, not_after} <- validity_window(otp_cert),
-         :ok <- ensure_not_expired(not_after) do
+         :ok <- ensure_not_expired(not_after),
+         :ok <- ensure_already_valid(not_before) do
       {:ok,
        %{
          subjects: subjects(otp_cert),
@@ -143,6 +149,14 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
       :ok
     else
       {:error, :certificate_expired}
+    end
+  end
+
+  defp ensure_already_valid(not_before) do
+    if DateTime.compare(not_before, DateTime.utc_now()) == :gt do
+      {:error, {:certificate_not_yet_valid, not_before}}
+    else
+      :ok
     end
   end
 

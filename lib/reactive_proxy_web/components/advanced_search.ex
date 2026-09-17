@@ -553,9 +553,14 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
   def filter_buttons(assigns) do
     # Determine the appropriate operators based on field type
+    # URL joins the bodies on the contains pair: the button carries the
+    # display URL (query string stripped) and `contains` on a URL is the
+    # path-only match, so the condition finds exactly the row it came from.
+    # `equals` compared the stripped value against the full stored URL and
+    # could never match an exchange that had a query string.
     {include_op, exclude_op} =
       case assigns.field do
-        field when field in ["request_body", "response_body"] ->
+        field when field in ["request_body", "response_body", "url"] ->
           {"contains", "not_contains"}
 
         _ ->

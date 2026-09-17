@@ -269,6 +269,33 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
       )
     end
 
+    test "editor-shaped presence check: pattern key, exists operator" do
+      condition_parity(
+        %{"type" => "headers", "pattern" => "X-Token", "operator" => "exists"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
+    end
+
+    test "a name with an empty value checks presence" do
+      # The shape the rule editor saved before it wrote an explicit operator:
+      # an empty value is no value, so a header with an empty value still
+      # counts as present and only an absent header fails the condition.
+      rules = [
+        rule(%{
+          "conditions" => [
+            %{"type" => "headers", "name" => "", "pattern" => "x-token", "value" => ""}
+          ]
+        })
+      ]
+
+      assert_parity(rules, [
+        {base_request(), :match},
+        {base_request(%{headers: %{"host" => "example.com", "x-token" => ""}}), :match},
+        {base_request(%{headers: %{"host" => "example.com"}}), :no_match}
+      ])
+    end
+
     test "contains_key puts the header name in value" do
       condition_parity(
         %{"type" => "headers", "operator" => "contains_key", "value" => "x-token"},
@@ -350,6 +377,20 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
         base_request(),
         base_request(%{query_string: "a=1"})
       )
+    end
+
+    test "a name with an empty value checks presence" do
+      rules = [
+        rule(%{
+          "conditions" => [%{"type" => "query", "name" => "", "pattern" => "b", "value" => ""}]
+        })
+      ]
+
+      assert_parity(rules, [
+        {base_request(), :match},
+        {base_request(%{query_string: "a=1&b="}), :match},
+        {base_request(%{query_string: "a=1"}), :no_match}
+      ])
     end
 
     test "default comparison with nil value checks existence" do
@@ -555,6 +596,58 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
         {base_request(%{path: "/nope", host: "other.org", headers: %{"host" => "other.org"}}),
          :no_match}
       ])
+    end
+  end
+
+  describe "negated condition parity" do
+    # Each of these would be baked into the clause head without `negate`;
+    # with it the condition must stay residual and invert in both engines.
+    test "negated path equals" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users", "negate" => true},
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    test "negated method" do
+      condition_parity(
+        %{"type" => "method", "value" => "GET", "negate" => true},
+        base_request(%{method: "POST"}),
+        base_request()
+      )
+    end
+
+    test "negated header equals with a value" do
+      condition_parity(
+        %{"type" => "headers", "pattern" => "X-Token", "value" => "secret", "negate" => true},
+        base_request(%{headers: %{"host" => "example.com", "x-token" => "other"}}),
+        base_request()
+      )
+    end
+
+    test "negated header presence" do
+      condition_parity(
+        %{"type" => "headers", "operator" => "exists", "pattern" => "X-Token", "negate" => true},
+        base_request(%{headers: %{"host" => "example.com"}}),
+        base_request()
+      )
+    end
+
+    test "the flag may arrive as the string \"true\"" do
+      condition_parity(
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "/api", "negate" => "true"},
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    test "negate: false is the plain condition" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users", "negate" => false},
+        base_request(),
+        base_request(%{path: "/other"})
+      )
     end
   end
 

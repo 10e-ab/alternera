@@ -13,9 +13,6 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
     ],
     open_api: "/open_api"
 
-  require Logger
-
-  alias ReactiveProxy.Accounts.TenantCache
   alias ReactiveProxyWeb.TenantAccess
 
   # This callback is called by AshJsonApi to get the tenant for the current request
@@ -116,54 +113,9 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
     if tenant_management_route?(conn.request_path, tenant_id) do
       :ok
     else
-      case TenantCache.fetch(tenant_id) do
-        {:ok, %{disabled: true}} ->
-          Logger.warning(
-            "[AshJsonApiRouter] Refused request to disabled tenant #{tenant_id} " <>
-              "(#{conn.method} #{conn.request_path})"
-          )
-
-          {:error, :tenant_disabled}
-
-        {:ok, _tenant} ->
-          :ok
-
-        {:error, error} ->
-          refuse_unreadable_tenant(conn, tenant_id, error)
-      end
+      TenantAccess.tenant_enabled(tenant_id, "#{conn.method} #{conn.request_path}")
     end
   end
-
-  # A tenant that cannot be read still refuses (fail closed), but the two
-  # reasons are not the same thing to whoever reads the log or the response.
-  # A nonexistent id is reachable here without a typo in the database: a
-  # super-admin-bypass actor skips the membership check in
-  # `validate_tenant_access/2`, so a deleted or mistyped tenant id lands
-  # straight on this branch. Answering "this tenant is disabled" sends that
-  # operator looking for a tenant that was never there.
-  defp refuse_unreadable_tenant(conn, tenant_id, error) do
-    if tenant_not_found?(error) do
-      Logger.warning(
-        "[AshJsonApiRouter] Request for unknown tenant #{tenant_id} " <>
-          "(#{conn.method} #{conn.request_path})"
-      )
-
-      {:error, :tenant_not_found}
-    else
-      Logger.error(
-        "[AshJsonApiRouter] Could not check disabled state of tenant #{tenant_id}: " <>
-          inspect(error)
-      )
-
-      {:error, :tenant_unreadable}
-    end
-  end
-
-  defp tenant_not_found?(%Ash.Error.Invalid{errors: errors}),
-    do: Enum.any?(errors, &tenant_not_found?/1)
-
-  defp tenant_not_found?(%Ash.Error.Query.NotFound{}), do: true
-  defp tenant_not_found?(_error), do: false
 
   defp tenant_management_route?(request_path, tenant_id) do
     case String.split(request_path, "/tenants/#{tenant_id}", parts: 2) do

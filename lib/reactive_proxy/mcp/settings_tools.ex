@@ -409,11 +409,11 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Update connection quota settings.
 
       Set max_concurrent_connections to limit concurrent proxy connections.
-      Set to null or 0 for unlimited.
+      Set to null for unlimited; the minimum is 1.
       """
 
       argument :max_concurrent_connections, :integer do
-        description "Max concurrent proxy connections (null/0 = unlimited)"
+        description "Max concurrent proxy connections (null = unlimited, minimum 1)"
       end
 
       run fn input, context ->

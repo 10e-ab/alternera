@@ -258,7 +258,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
     end
 
     action :delete_reverse_site, :map do
-      description "Delete a reverse-proxy site (recordings keep a nilified site reference)."
+      description "Delete a reverse-proxy site. Recorded exchanges keep the deleted site's id, which no longer resolves."
 
       argument :reverse_site_id, :string do
         description "UUID of the reverse site to delete"
@@ -298,7 +298,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
     # --- Server Certificates ---
 
     action :list_server_certificates, :map do
-      description "List reverse-proxy server certificates (metadata only, never key material)."
+      description "List reverse-proxy server certificates (metadata only, never key material). Requires the reverse_proxy licensed feature."
 
       run fn _input, context ->
         try do
@@ -310,13 +310,16 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
             ServerCertificate
             |> sort(inserted_at: :desc)
 
-          case Ash.read(query, opts) do
-            {:ok, certs} ->
-              {:ok,
-               %{
-                 server_certificates: Enum.map(certs, &format_server_certificate/1),
-                 count: length(certs)
-               }}
+          with :ok <- require_reverse_proxy_license(),
+               {:ok, certs} <- Ash.read(query, opts) do
+            {:ok,
+             %{
+               server_certificates: Enum.map(certs, &format_server_certificate/1),
+               count: length(certs)
+             }}
+          else
+            {:error, message} when is_binary(message) ->
+              {:error, message}
 
             {:error, error} ->
               Logger.error("Failed to list server certificates: #{inspect(error)}")
@@ -331,7 +334,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
     end
 
     action :get_server_certificate, :map do
-      description "Get a server certificate by ID (metadata only, never key material)."
+      description "Get a server certificate by ID (metadata only, never key material). Requires the reverse_proxy licensed feature."
 
       argument :certificate_id, :string do
         description "UUID of the server certificate"
@@ -342,12 +345,16 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ServerCertificate, input.arguments[:certificate_id], get_opts(opts)) do
-            {:ok, nil} ->
-              {:error, "Server certificate not found"}
-
-            {:ok, cert} ->
-              {:ok, format_server_certificate(cert)}
+          with :ok <- require_reverse_proxy_license(),
+               {:ok, found} <-
+                 Ash.get(ServerCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+            case found do
+              nil -> {:error, "Server certificate not found"}
+              cert -> {:ok, format_server_certificate(cert)}
+            end
+          else
+            {:error, message} when is_binary(message) ->
+              {:error, message}
 
             {:error, error} ->
               Logger.error("Failed to get server certificate: #{inspect(error)}")
@@ -564,14 +571,15 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
 
   # ReverseSite writes are licensing-gated inside the resource action itself
   # (FeatureLicensed validation), which runs even with authorize?: false.
-  # ServerCertificate's gate is policy-only, so the MCP tool enforces it
-  # explicitly here (contracts/server_certificates_api.md: 403 feature_not_licensed).
+  # ServerCertificate's gate is policy-only and the MCP tools run without
+  # authorization, so every server-certificate tool enforces it explicitly
+  # here (contracts/server_certificates_api.md: 403 feature_not_licensed).
   defp require_reverse_proxy_license do
     if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do
       :ok
     else
       Logger.warning(
-        "Refused server certificate write via MCP: :reverse_proxy feature not licensed"
+        "Refused server certificate tool call via MCP: :reverse_proxy feature not licensed"
       )
 
       {:error,

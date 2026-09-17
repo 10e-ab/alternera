@@ -165,6 +165,14 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       |> refresh_token_statuses()
 
     case result do
+      {:ok, %{suppressed: true}} ->
+        notify_parent(
+          {:info,
+           "Token for #{profile.name} was fetched less than five seconds ago; using that one"}
+        )
+
+        {:noreply, socket}
+
       {:ok, _token} ->
         notify_parent({:success, "Token fetched for #{profile.name}"})
         {:noreply, socket}
@@ -460,7 +468,9 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       host_pattern: params["host_pattern"],
       grant_type: grant_type,
       enabled: params["enabled"] == "true",
-      header_prefix: blank_or(params["header_prefix"], "Bearer")
+      # An empty prefix is a choice (a bare token); only an absent field
+      # falls back to the default.
+      header_prefix: params["header_prefix"] || "Bearer"
     }
     |> maybe_put(:token_url, params["token_url"], is_oauth2)
     |> maybe_put(:client_id, params["client_id"], is_oauth2)
@@ -494,8 +504,6 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   defp blank?(nil), do: true
   defp blank?(""), do: true
   defp blank?(_), do: false
-
-  defp blank_or(value, default), do: if(blank?(value), do: default, else: value)
 
   # Handles the static-token expiry attr with three distinct outcomes: a blank
   # input clears the stored expiry (explicit user intent), a parseable input

@@ -1,0 +1,326 @@
+---
+title: Recording and the monitor
+section: Basics
+order: 2
+summary: What an exchange contains, how to read the HTTP tab, and how long recorded data is kept.
+verified: "0.1.0"
+---
+
+Every request that passes through the proxy is recorded as an
+**exchange**: the request head and body, the response head and body,
+timing, how the exchange ended, and the connection it travelled on. The
+monitor shows them as they arrive.
+
+## The monitor
+
+The **Live Monitor** page has one tab per kind of traffic:
+
+- **HTTP** — exchanges, newest first. Click a row to expand it.
+- **WebSocket Sessions** and **WebSocket Messages** — upgraded
+  connections and the messages inside them.
+- **Connections** — inbound and outbound connections with TLS details.
+- **Passthrough** — hosts that are tunnelled without interception.
+- **SSL Errors** — handshakes that failed and why.
+- **Metrics** — throughput and latency graphs; shown only when the
+  installation is licensed for metrics.
+
+The tabs other than HTTP are described in
+[the other monitor tabs](monitor-tabs.md). All of them share the time
+range and the pause state, which live in the page URL: a reload, a shared
+link or the back button restores the same view. The monitor shows the
+current tenant's traffic only.
+
+### System Statistics
+
+Rows stream in live through a buffer that batches them, so under heavy
+load they arrive a few hundred milliseconds apart rather than one at a
+time and the page stays responsive. The **System Statistics** panel at
+the top of the HTTP tab shows that buffer at work. It has six cards,
+refreshed every five seconds, and collapses with the chevron in its
+header (the collapsed state is kept in the URL):
+
+| Card | Shows |
+|------|-------|
+| **Protection** | **Normal**, **Rate Limited (HTTP)**, **Rate Limited (WS)**, **Rate Limited (Both)** or **Circuit Active** — amber when a recording rate limit has flipped the tenant into passthrough, red when the circuit breaker is open |
+| **Connections** | Active proxy connections on the whole installation, not just this tenant; amber above 100, red above 1000 |
+| **Rate** | Messages per second arriving from the buffer |
+| **Queue** (in buffer) | Rows waiting in the buffer; amber above 100 |
+| **Skipped** (from display) | Rows dropped from the display, never from the database; resets to zero when a batch arrives with nothing dropped |
+| **Queue** (in inbox) | Rows waiting in the page's own inbox; amber above 100, red above 1000 |
+
+Above the cards a banner explains anything abnormal: **Circuit breaker
+activated**, **HTTP rate limit exceeded** or **WebSocket rate limit
+exceeded** ("Recording paused, traffic still proxied", with the current
+count against the threshold per window), **High message queue** when the
+inbox passes 1000, and "N messages not shown in UI (high load) - data is
+still recorded" while rows are being skipped.
+
+## The HTTP tab
+
+The list shows 20 exchanges per page, newest first, and cannot be
+sorted; [search](search.md) is the sortable view. New rows are only
+inserted on page 1; on a later page a banner counts them and offers
+**Go to Page 1**. The banner counts every new exchange, including ones
+the current filters would hide.
+
+| Column        | Shows                                                                 |
+|---------------|-----------------------------------------------------------------------|
+| **Timestamp** | When the request arrived, in your timezone (the header names it), with microseconds |
+| **URL**       | The URL without its query string (the query is in the expanded row)   |
+| **Method**    | The HTTP method                                                       |
+| **Status**    | The status code, or **Pending** while the response is still open. A [terminated exchange](#terminated-exchanges) shows an amber badge with the status the client did not get in full, **No response** when there was none, or **Failed** when the status is 0 |
+| **Dir**       | **OUT** for forward-proxy traffic, **IN** for reverse-proxy traffic; only present when the reverse proxy is enabled for the installation |
+| **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
+| **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
+| **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
+| **Rules**     | Whether routing rules acted on the exchange, with the evaluation mode and time; the badge opens the exchange's rule executions |
+| **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
+
+Columns drop out as the window narrows: **Dir** and **Protocol** first,
+then **Size**, **Rules** and **Test**, then **Method**. Column widths can
+be dragged and put back with **Reset column widths**.
+
+### Live updates and pausing
+
+**Pause** freezes the list at the moment you press it. Pausing is stored
+in the URL as a timestamp, so every query the page runs while paused —
+a tab switch, a reconnect, a page change — stays bounded to that instant
+and nothing recorded later leaks in. It applies to every monitor tab at
+once, the page title gains **(Paused)**, and rows still **Pending** at
+that moment are removed, since their responses would arrive after the
+cut. **Resume** clears it; while paused, the expanded filter panel counts
+the updates waiting. **Refresh** re-runs the current query and returns to
+page 1.
+
+A hidden browser tab always pauses, silently, and refreshes page 1 when
+it comes back. Two personal preferences on
+[your account page](your-account.md#personal-settings) add to this:
+**Auto-pause live updates when expanding rows** pauses when you expand a
+row on the HTTP or WebSocket Messages tab and resumes once the last
+expanded row is collapsed, and **Pause live updates when window loses
+focus** (on by default) also pauses when the window loses focus while it
+stays visible, as on a second monitor.
+
+Expanded rows are remembered in the URL, up to 50 of them. With more
+than 20 rows expanded the next live insert collapses them all, and a
+page, time-range or filter change collapses everything.
+
+### Direction
+
+With the reverse proxy switched on for the installation, every exchange
+carries a direction: outbound traffic that a client sent through the
+forward proxy, or inbound traffic that arrived at one of the tenant's
+[reverse-proxy sites](reverse-proxy.md). The **Dir** column and the
+**Direction** filter (**Outbound (forward)** / **Inbound (reverse)**) tell
+them apart; an inbound exchange's expanded row also names the site.
+
+### Terminated exchanges
+
+An exchange that did not run to completion is recorded with a
+**termination**, which says who ended it:
+
+| Termination          | Meaning |
+|----------------------|---------|
+| **Completed**        | The client received the whole response |
+| **Client aborted**   | The client closed, reset or stalled the connection |
+| **Upstream aborted** | The upstream closed, reset, timed out, was unreachable or failed TLS |
+| **Proxy refused**    | The proxy said no, properly: a complete 4xx/5xx it sent itself (bad framing, too large, policy, capacity) or a reset the protocol mandates. A rate limit doing its job lands here, not under errors |
+| **Proxy error**      | The proxy gave up: an idle timeout or an internal error |
+
+The record also keeps the **phase** it happened in (request body,
+awaiting response head or response body) and the reason. The Status,
+Time and Size columns mark such rows as described above; the expanded
+row's **Transport** group shows a **Termination** chip (green completed,
+amber client aborted, red upstream aborted or proxy error, gray proxy
+refused) with "phase · reason" beside it, and **Response delivered /
+advertised** compares the bytes the client got with what the response
+head promised. When no status line was sent at all, **Response Summary**
+reads "No response was sent to the client" with the termination. The
+**Termination** filter selects one kind, or **Terminated (any)**.
+
+## Filtering exchanges
+
+The **Filters** panel above the list narrows what is shown. Filters
+combine: an exchange must satisfy every field you fill in. A bar
+separates alternatives in the text fields, so `shop|api` matches either.
+Text fields apply 300 ms after you stop typing; checkboxes, selects and
+**Clear Filters** apply at once. The label of a field with a value turns
+amber.
+
+| Field                | Matches                                                             |
+|----------------------|---------------------------------------------------------------------|
+| **Methods**          | Any of the ticked methods                                           |
+| **URL**              | A substring of the URL's path, up to the first `?` (use **Query Params** for the query string) |
+| **Body**             | Text in a request or response body stored inline                    |
+| **Headers**          | Text in a header name or value                                      |
+| **Query Params**     | Text in the query string                                            |
+| **Status**           | Exact codes or a class, e.g. `200|404|5xx`; `5xx` has no upper bound, and any other word matches nothing |
+| **Protocol (Server)**, **Client Protocol** | HTTP/1.x or HTTP/2 on either leg; **Unknown** on the server side means no upstream was involved, as for a mock-served exchange |
+| **Direction**        | Forward or reverse traffic (reverse proxy installations only)       |
+| **Termination**      | Completed, one of the four terminations, or **Terminated (any)**    |
+| **Min Time (ms)**, **Max Time (ms)** | Response time bounds                                |
+| **Request Size**, **Response Size** | Body size expressions: `>100` (bytes), `>100KB`, `>=1MB`, `<500KB`, `>100&<1MB` |
+| **Exchange ID**, **Connection ID** | One exchange by its full id, or every exchange on one connection, inbound or outbound |
+| **Time Range**       | The last 5 minutes to 7 days (default the last hour), or a **Custom Range** with **From Date** and **To Date**, pre-filled with the last ten hours; both are required and From must precede To |
+
+A field that does not parse shows its error and disables **Refresh**
+("Fix validation errors first"). The badge on the collapsed panel shows
+how many filters are active, and the collapsed header keeps the time
+range, the row count and the **Clear**, **Pause** and **Refresh** icons.
+Filters apply to the live stream too, so a filtered view keeps filling
+with matching exchanges only. Live matching on **Body** uses the first
+kilobyte of each body and skips pending rows; press **Refresh** for a
+full search. A query that takes longer than five seconds is abandoned
+with "Query timed out. Try a shorter time range or fewer filters."
+
+When any filter is active the query is capped to the tenant's most recent
+rows (**Max Scan Rows** in the tenant's **Monitor** settings, one million
+by default). If the cap cut the window short, a notice under the panel
+says from when, and links to [search](search.md) for the full history.
+
+## Bodies
+
+A body is recorded as the bytes pass through, without slowing the
+forwarding. Up to the installation's inline threshold (64 KiB unless
+`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) it is
+stored in the database with the exchange. Beyond that the default is to
+keep the first 64 KiB and count the rest: the record is marked
+**truncated** with the true total size, and the client still receives the
+whole response. For domains listed under **Large Payload File Storage**
+in the tenant's Configuration tab the body is spilled to a file instead,
+and the expanded row offers **Download full content**. The row's
+**Actions** menu adds a host or domain to that list with **Store Large
+Payloads (Host)** or **(Domain)**.
+
+A body larger than the tenant's **Max Body Size** (100 MiB by default) is not stored at all; the exchange is still recorded. A
+compressed body is decompressed before storage so that it can be searched,
+and the size column marks it as stored decompressed.
+
+Expanded bodies get **Prettify** and **Raw** for JSON, XML and HTML,
+**Expand nested** (then **Raw nested**) for JSON that embeds JSON, and a
+copy button; header and query-parameter lists have **Copy all**. A
+binary body shows a hex preview of its first kilobyte and a download
+link.
+
+```json
+{
+  "url": "http://www.example.com/get",
+  "headers": {
+    "Host": "www.example.com",
+    "User-Agent": "curl/8.7.1"
+  },
+  "origin": "203.0.113.7"
+}
+```
+
+## Exchange detail
+
+Clicking a row expands it into a **Request** and a **Response** column.
+The groups **Request Summary**, **Client**, **Transport**, **Request
+Content**, **Response Summary**, **Timing** and **Response Content** can
+be collapsed, and collapsed groups are remembered in the URL. A row
+expanded while still **Pending** spins until the response arrives.
+
+- **Request Summary** — **Exchange ID** (with a copy button), **URL**
+  (without its query string, which is never shown raw), **Method**,
+  **Requested At** and **Body Size**.
+- **Client** — **Client IP**, **User Agent**, the **Proxy User** the
+  connection authenticated as, the **Auth Method** that admitted it and
+  the **Auth IP** when an address-based method did.
+- **Transport** — **Protocol Flow** ("Client → HTTP/2 → Upstream
+  HTTP/1.1", with a **bridge** badge when the two sides differ,
+  "WebSocket (upgraded)" for a 101, "— (no upstream)" when the proxy
+  answered itself), **ALPN Protocol**, the **HTTP/2 Stream** id, the
+  direction, a **Reverse Site ID** for inbound traffic, the
+  [termination](#terminated-exchanges), and the inbound and outbound
+  connection ids with **Show →** buttons that switch to the Connections
+  tab.
+- **Applied Routing Rules** — the rules that matched, with the
+  evaluation mode (**COMPILED** or **INTERPRETED**), the total rule engine
+  time and the compiled rules version. **Show** opens every rule
+  execution for the exchange; **Edit** opens the rule. See
+  [writing rules](writing-rules.md#executions).
+- **Test Executed** — when a test matched: its name, type, priority and
+  result, the request assertions as "N passed, M failed" with expected
+  and actual values, the **Test ID** with **Edit**, and the **Execution
+  ID** with **Show**.
+- **Request Content** — **Headers**, **Trailing Headers**, **Query
+  Parameters** and the request body.
+- **Response Summary** — **Status**, **Responded At**, **Body Size**.
+- **Timing** — **Response Time** (request arrival to the start of the
+  response), **First Byte Sent** (arrival to the first byte of the
+  response head), **Request Body Received** (arrival to the last
+  request-body byte; absent for bodyless requests) and **Retries**
+  (upstream attempts before this response; shown only when there were
+  any).
+- **Response Content** — **Headers**, **Trailing Headers** and the
+  response body.
+
+The **Actions** menu sits in the header of the **Response** column, so
+a row has to be expanded before it is reachable. It offers **Replay**
+(see [replaying an exchange](replay.md)) for HTTP exchanges, and, once
+the exchange has a status code, **Create Mock**, **Create Spy** and, when
+probes are enabled, **Create Probe** — all pre-filled from the exchange.
+In **Record All** mode **Ignore Host** and **Ignore Domain** (the
+registrable domain, so every subdomain) add the host to the tenant's
+ignored hosts after a confirmation; in **Record Selected** mode the same
+entries read **Stop Recording Host** and **Stop Recording Domain**. An
+ignored HTTPS host is tunnelled without interception; a plain-HTTP
+request to one is still forwarded but no exchange is written. Both count
+on the [Passthrough tab](monitor-tabs.md).
+
+## Retention
+
+Recorded data lives in partitions by tenant and time period (weekly by
+default; daily and monthly periods need the `advanced_retention` licence).
+Retention is set per tenant under the tenant's **Storage** tab, in
+periods, separately for HTTP exchanges, WebSocket sessions and messages,
+rule executions, test executions, passthrough statistics, certificate
+errors, performance metrics and inbound and outbound connections. The
+default is 4 weeks, `0` keeps data forever, and the installation bounds
+the range. A cleanup job runs every three hours and drops whole
+partitions past their retention, together with any body files they
+referenced. See [storage and retention](storage-and-retention.md).
+
+## Masking
+
+Header values, query parameters and body fragments that match the
+tenant's masking lists (**Data Masking Settings** in the Configuration
+tab: masked headers, masked query parameters and body patterns) are
+replaced by the mask token when displayed, in red monospace so a masked
+value is recognisable as one. Masking changes only what is shown: the
+exchange is stored in full, and anyone with access to the data can still
+read the original values. **Allow filtering on masked data** decides
+whether a search may still match the hidden values. Use masking to keep
+tokens and personal data out of screenshots and off shared screens.
+
+WebSocket message payloads are the exception: they are masked before they
+are written, so the stored payload is already the masked form.
+
+## Redaction
+
+Redaction removes data before the exchange is stored. A redacted value is
+gone from the record and cannot be recovered; the upstream still receives
+the original request. Enable it under **Data Redaction Settings** in the
+tenant's Configuration tab, with its own header, query-parameter and
+body-pattern lists, separate from masking.
+
+Body redaction has one limit: a body spilled to a file and larger than
+32 MiB is stored exactly as the upstream sent it, because it is never
+held in memory as a whole. A secret that must never reach disk should be
+kept out of recording by scope — ignore the host, or switch the tenant to
+**Record Selected**. Redaction does not apply to WebSocket payloads.
+
+Continue with [the other monitor tabs](monitor-tabs.md) or
+[writing rules](writing-rules.md).
+
+## Screenshots
+
+![Monitor http](images/monitor-http-light.png#gh-light-mode-only)
+![Monitor http](images/monitor-http-dark.png#gh-dark-mode-only)
+
+![Monitor http filters](images/monitor-http-filters-light.png#gh-light-mode-only)
+![Monitor http filters](images/monitor-http-filters-dark.png#gh-dark-mode-only)
+
+![Monitor exchange detail](images/monitor-exchange-detail-light.png#gh-light-mode-only)
+![Monitor exchange detail](images/monitor-exchange-detail-dark.png#gh-dark-mode-only)

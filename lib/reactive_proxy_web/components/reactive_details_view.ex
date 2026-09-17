@@ -1636,7 +1636,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
   ## Attributes
 
-    * `hex_preview` - Hex dump of first 256 bytes
+    * `hex_preview` - Hex dump of first 1024 bytes
     * `body_size` - Total body size in bytes
     * `content_type` - MIME content type
     * `storage_type` - :file or :inline
@@ -1673,7 +1673,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       </div>
 
       <div class="text-xs text-gray-500 dark:text-gray-300 mb-2">
-        Hex preview (first 256 bytes):
+        Hex preview (first 1024 bytes):
       </div>
       <pre
         id={"hex-preview-#{@body_id}"}

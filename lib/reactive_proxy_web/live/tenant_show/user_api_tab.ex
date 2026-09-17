@@ -69,14 +69,19 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
   @impl true
   def handle_event("show_create_modal", _params, socket) do
+    current_user = socket.assigns.current_user
+    memberships = socket.assigns.user_memberships
+    initial_tenant_id = initial_create_tenant_id(current_user, memberships)
+    available_roles = compute_available_roles(initial_tenant_id, memberships, current_user)
+
     socket =
       socket
       |> assign(:show_create_modal, true)
       |> assign(:create_form_error, nil)
       |> assign(:new_api_key_credentials, nil)
-      |> assign(:create_form_selected_tenant_id, nil)
-      |> assign(:create_form_available_roles, default_roles())
-      |> assign(:create_form_selected_role, "log_viewer")
+      |> assign(:create_form_selected_tenant_id, initial_tenant_id)
+      |> assign(:create_form_available_roles, available_roles)
+      |> assign(:create_form_selected_role, first_role(available_roles))
       |> assign(:create_form_selected_expires, "30")
 
     {:noreply, socket}
@@ -200,12 +205,9 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
   end
 
   def handle_event("edit_form_change", %{"edit_api_key" => params}, socket) do
-    selected_tenant_id = params["tenant_id"]
-
-    selected_tenant_id =
-      if selected_tenant_id == "" or is_nil(selected_tenant_id),
-        do: nil,
-        else: selected_tenant_id
+    # The tenant is fixed for the key's lifetime (the update action does not
+    # accept it), so the role list is always computed for the key's own tenant.
+    selected_tenant_id = socket.assigns.edit_api_key.tenant_id
 
     available_roles =
       compute_available_roles(
@@ -325,7 +327,6 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
     update_params = %{
       name: params["name"],
       role: role,
-      tenant_id: nilify_blank(params["tenant_id"]),
       default_tenant_id: nilify_blank(params["default_tenant_id"])
     }
 
@@ -455,6 +456,42 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
   defp paginate_api_keys(socket, page) do
     Pagination.assign_page(socket, :api_keys, socket.assigns.all_api_keys, page)
+  end
+
+  # The tenant the create form opens on: the first option the select shows
+  # (no tenant for a super admin, the first membership otherwise), or the
+  # current tenant when the select is not rendered at all. The role list must
+  # match that tenant from the start, or a Log Viewer would be offered
+  # Administrator until the first change event.
+  defp initial_create_tenant_id(current_user, memberships) do
+    cond do
+      not ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) ->
+        current_user.current_tenant_id
+
+      current_user.is_super_admin ->
+        nil
+
+      true ->
+        case memberships do
+          [first | _] -> first.tenant_id
+          [] -> nil
+        end
+    end
+  end
+
+  defp first_role(roles) do
+    case roles do
+      [{_label, value} | _] -> value
+      [] -> "log_viewer"
+    end
+  end
+
+  defp edit_tenant_label(api_key, memberships) do
+    case Enum.find(memberships, &(&1.tenant_id == api_key.tenant_id)) do
+      %{tenant: %{name: name}} -> name
+      nil when is_nil(api_key.tenant_id) -> "— No tenant (Super Admin key) —"
+      nil -> api_key.tenant_id
+    end
   end
 
   # Default roles shown when no tenant is selected and user is not super admin

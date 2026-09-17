@@ -300,6 +300,10 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.find(&(&1.name == "Generated Cert"))
 
+      # The requested validity can be capped, so the toast names the real expiry.
+      assert_push_event(view, "notification", %{type: "success", message: message})
+      assert message =~ "valid until " <> Calendar.strftime(cert.not_after, "%Y-%m-%d")
+
       assert cert.source == :tenant_ca
       assert "internal.acme.example" in cert.subjects
       assert has_element?(view, "#source-badge-#{cert.id}", "Tenant CA")
@@ -452,7 +456,12 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   defp generate_cert_suite(opts) do
     today = Date.utc_today()
     days = Keyword.fetch!(opts, :days)
-    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, days))}
+    # Start YESTERDAY, not today: `pkix_test_data` stamps a bare date tuple at
+    # 13:00:00 UTC, so a window opening "today" leaves the certificate
+    # not-yet-valid for every run before 13:00 UTC — and the create action
+    # refuses one of those. Same trap `MtlsFixtures.stranger_client/0`
+    # documents.
+    validity = {Date.to_erl(Date.add(today, -1)), Date.to_erl(Date.add(today, days))}
     hostnames = Keyword.fetch!(opts, :hostnames)
 
     san = Enum.map(hostnames, fn hostname -> {:dNSName, String.to_charlist(hostname)} end)

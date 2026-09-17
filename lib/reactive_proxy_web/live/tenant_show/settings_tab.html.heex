@@ -1,4 +1,4 @@
-<div class="space-y-6">
+<div id={@id} class="space-y-6">
   <%!-- Export / Import (configuration portability) --%>
   <div class="flex items-center justify-end gap-2">
     <a
@@ -30,8 +30,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Basic Information
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Basic Information <.help_link topic={:settings_basic} />
           </h2>
         </div>
         <%= if @editing_section != "basic" do %>
@@ -118,8 +118,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Data Masking Settings
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Data Masking Settings <.help_link topic={:masking} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure which data should be masked in the UI (data is still stored in full)
@@ -181,7 +181,7 @@
                       Only the first portion is masked; remainder unmasked for performance.
                     </p>
                     <p class="mt-1 text-xs text-blue-600 dark:text-blue-300">
-                      The inline threshold is configurable in Storage &amp; Buffer Tuning settings.
+                      The inline threshold is set for the whole installation by <code>REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES</code>, not per tenant.
                     </p>
                   </div>
                 </div>
@@ -334,8 +334,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Data Redaction Settings
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Data Redaction Settings <.help_link topic={:redaction} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure permanent data removal before storage
@@ -418,7 +418,7 @@
                       Only the first portion is redacted; remainder unredacted for performance.
                     </p>
                     <p class="mt-1 text-xs text-blue-600 dark:text-blue-300">
-                      The inline threshold is configurable in Storage &amp; Buffer Tuning settings.
+                      The inline threshold is set for the whole installation by <code>REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES</code>, not per tenant.
                     </p>
                   </div>
                 </div>
@@ -593,8 +593,9 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Proxy Settings
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Proxy Settings <.help_link topic={:settings_protocol} />
+            <.help_link topic={:settings_recording} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure proxy behavior for this tenant
@@ -993,7 +994,7 @@
                   type="checkbox"
                   name="form[enable_response_decompression]"
                   value="true"
-                  checked={@form_data["enable_response_decompression"] != false}
+                  checked={@form_data["enable_response_decompression"] == "true"}
                   class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -1168,7 +1169,7 @@
                 name="form[ignored_hosts]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="internal-api.com\ntrusted-service.com"
+                placeholder={lines_placeholder(["internal-api.com", "trusted-service.com"])}
               >{@form_data["ignored_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                 One hostname per line. These hosts will bypass proxy interception.
@@ -1189,7 +1190,7 @@
                 name="form[recorded_hosts]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="api.example.com\napp.mysite.com"
+                placeholder={lines_placeholder(["api.example.com", "app.mysite.com"])}
               >{@form_data["recorded_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                 One hostname per line. Only these hosts will be recorded. All others will be passed through.
@@ -1457,7 +1458,7 @@
                 name="form[save_large_payload_to_file_domains]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="api.google.com\n*.googleapis.com"
+                placeholder={lines_placeholder(["api.google.com", "*.googleapis.com"])}
               >{@form_data["save_large_payload_to_file_domains"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                 One domain pattern per line. Supports wildcards (e.g., *.example.com) and base domains (e.g., google.com matches all subdomains)
@@ -1524,8 +1525,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Rate Limiting
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Rate Limiting <.help_link topic={:settings_rate_limits} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure rate limits for HTTP and WebSocket traffic. When limits are exceeded, recording automatically switches to passthrough mode.
@@ -1586,7 +1587,7 @@
                     name="form[rate_limit_http_per_second]"
                     value={@form_data["rate_limit_http_per_second"]}
                     placeholder="e.g., 100"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1599,7 +1600,7 @@
                     name="form[rate_limit_http_per_minute]"
                     value={@form_data["rate_limit_http_per_minute"]}
                     placeholder="e.g., 1000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1612,7 +1613,7 @@
                     name="form[rate_limit_http_per_hour]"
                     value={@form_data["rate_limit_http_per_hour"]}
                     placeholder="e.g., 10000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1625,7 +1626,7 @@
                     name="form[rate_limit_http_per_day]"
                     value={@form_data["rate_limit_http_per_day"]}
                     placeholder="e.g., 100000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1638,7 +1639,7 @@
                     name="form[rate_limit_http_per_week]"
                     value={@form_data["rate_limit_http_per_week"]}
                     placeholder="e.g., 500000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1651,7 +1652,7 @@
                     name="form[rate_limit_http_per_month]"
                     value={@form_data["rate_limit_http_per_month"]}
                     placeholder="e.g., 2000000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1673,7 +1674,7 @@
                     name="form[rate_limit_websocket_per_second]"
                     value={@form_data["rate_limit_websocket_per_second"]}
                     placeholder="e.g., 200"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1686,7 +1687,7 @@
                     name="form[rate_limit_websocket_per_minute]"
                     value={@form_data["rate_limit_websocket_per_minute"]}
                     placeholder="e.g., 2000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1699,7 +1700,7 @@
                     name="form[rate_limit_websocket_per_hour]"
                     value={@form_data["rate_limit_websocket_per_hour"]}
                     placeholder="e.g., 20000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1712,7 +1713,7 @@
                     name="form[rate_limit_websocket_per_day]"
                     value={@form_data["rate_limit_websocket_per_day"]}
                     placeholder="e.g., 200000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1725,7 +1726,7 @@
                     name="form[rate_limit_websocket_per_week]"
                     value={@form_data["rate_limit_websocket_per_week"]}
                     placeholder="e.g., 1000000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1738,7 +1739,7 @@
                     name="form[rate_limit_websocket_per_month]"
                     value={@form_data["rate_limit_websocket_per_month"]}
                     placeholder="e.g., 4000000"
-                    min="0"
+                    min="1"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                 </div>
@@ -1838,8 +1839,9 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Connection Pool Tuning
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Connection Pool Tuning <.help_link topic={:settings_pool} />
+            <.help_link topic={:settings_connection_quota} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure connection pool settings for this tenant. Leave empty to use global defaults.
@@ -1940,7 +1942,8 @@
                     name="form[http1_idle_timeout_ms]"
                     value={@form_data["http1_idle_timeout_ms"]}
                     placeholder={"#{@defaults.http1_idle_timeout_ms} (default)"}
-                    min="0"
+                    min="1000"
+                    max="300000"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -2215,6 +2218,15 @@
               </span>
             <% end %>
           </:item>
+          <:item label="Upstream Connect Timeout">
+            <%= if @tenant.upstream_connect_timeout_ms do %>
+              {@tenant.upstream_connect_timeout_ms} ms
+            <% else %>
+              <span class="text-gray-600 dark:text-gray-300 italic">
+                {@defaults.upstream_connect_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
           <:item label="Read Timeout">
             <%= if @tenant.read_timeout_ms do %>
               {@tenant.read_timeout_ms} ms
@@ -2269,11 +2281,11 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Storage & Buffer Tuning
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Storage & Buffer Tuning <.help_link topic={:settings_storage} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-            Configure body storage thresholds and exchange buffer settings. Leave empty to use global defaults.
+            Configure body storage thresholds. Leave empty to use global defaults.
           </p>
         </div>
         <%= if @editing_section != "storage_tuning" do %>
@@ -2418,8 +2430,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Monitor
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Monitor <.help_link topic={:settings_monitor} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure live monitor behavior. Leave empty to use global defaults.
@@ -2520,8 +2532,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Testing & Auto-Mock
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Testing & Auto-Mock <.help_link topic={:settings_testing} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure test list defaults and auto-mock header behavior
@@ -2564,7 +2576,7 @@
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                Label keys used to organize the test tree view by default. Leave empty for no grouping.
+                Label keys used to organize the test tree view by default. Leave empty to group by host.
               </p>
             </div>
 

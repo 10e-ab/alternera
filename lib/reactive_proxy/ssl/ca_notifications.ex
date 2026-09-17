@@ -7,17 +7,18 @@ defmodule ReactiveProxy.SSL.CaNotifications do
   This surfaces that state as a persistent, tenant-scoped warning notification
   that shows wherever `@persistent_notifications` render (monitor, search, …).
 
-  `reconcile/1,2` upserts the notification when the tenant has no active CA and
-  resolves (destroys) it when one is active. Call it from the daily
-  `CertificateExpiryChecker` (all tenants) and whenever a CA is
-  activated/deactivated/deleted (for immediacy). It is idempotent and only
-  broadcasts a `notifications_updated` event when it actually changed state.
+  `reconcile/1,2` raises the notification when the tenant has no active CA and
+  resolves it when one is active, through `SystemNotifications` like every
+  other producer: the row is kept as history with a Recovered mark, an
+  acknowledged row stays silent instead of erroring on every reconcile, and a
+  recurrence revives it. Call it from the `CertificateExpiryChecker` (all
+  tenants) and whenever a CA is activated/deactivated/deleted (for
+  immediacy). It is idempotent and only broadcasts a `notifications_updated`
+  event when it actually changed state.
   """
   require Logger
-  require Ash.Query
-  import Ash.Expr
 
-  alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.SSL.TenantCertificate
 
   @reference_id "no_active_ca"
@@ -28,19 +29,27 @@ defmodule ReactiveProxy.SSL.CaNotifications do
              "tunneled through untouched — it is not intercepted, recorded, or modified."
 
   @doc """
-  Ensure the "no active CA" notification exists iff the tenant has no active CA.
+  Ensure the "no active CA" notification is raised iff the tenant has no active CA.
   Broadcasts `{:notifications_updated, tenant_id}` on change so live pages refresh.
   """
   @spec reconcile(String.t(), Ash.Resource.record() | struct() | nil) :: :ok
   def reconcile(tenant_id, actor \\ ReactiveProxy.SystemActor.new()) when is_binary(tenant_id) do
-    changed? =
+    result =
       if has_active_ca?(tenant_id, actor) do
-        resolve(tenant_id, actor)
+        SystemNotifications.resolve(@reference_id, tenant_id: tenant_id, broadcast: false)
       else
-        upsert(tenant_id, actor)
+        SystemNotifications.upsert(@reference_id, @severity, @title, @message,
+          tenant_id: tenant_id,
+          category: @category,
+          broadcast: false,
+          link: "/tenants/#{tenant_id}?tenants_tab=certificates",
+          link_text: "View Certificates"
+        )
       end
 
-    if changed?, do: broadcast(tenant_id)
+    if result in [:created, :updated, :resolved],
+      do: SystemNotifications.broadcast_change(tenant_id)
+
     :ok
   end
 
@@ -70,91 +79,5 @@ defmodule ReactiveProxy.SSL.CaNotifications do
       {:ok, cert} when not is_nil(cert) -> true
       _ -> false
     end
-  end
-
-  # Returns true when a NEW notification was created (false when it already
-  # existed and was just refreshed) so callers only broadcast on real changes.
-  defp upsert(tenant_id, actor) do
-    existed? = notification_exists?(tenant_id, actor)
-
-    case Ash.create(
-           Notification,
-           %{
-             tenant_id: tenant_id,
-             category: @category,
-             severity: @severity,
-             title: @title,
-             message: @message,
-             reference_id: @reference_id
-           },
-           actor: actor,
-           tenant: tenant_id
-         ) do
-      {:ok, _notification} ->
-        not existed?
-
-      {:error, error} ->
-        Logger.error(
-          "[CaNotifications] failed to upsert for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        false
-    end
-  end
-
-  # Returns true when at least one notification was destroyed.
-  defp resolve(tenant_id, actor) do
-    case pending(tenant_id, actor) do
-      [] ->
-        false
-
-      notifications ->
-        Enum.each(notifications, fn n ->
-          case Ash.destroy(n, actor: actor, tenant: tenant_id) do
-            :ok ->
-              :ok
-
-            {:ok, _} ->
-              :ok
-
-            {:error, error} ->
-              Logger.warning(
-                "[CaNotifications] failed to resolve notification for tenant #{tenant_id}: #{inspect(error)}"
-              )
-          end
-        end)
-
-        true
-    end
-  end
-
-  defp notification_exists?(tenant_id, actor), do: pending(tenant_id, actor) != []
-
-  defp pending(tenant_id, actor) do
-    query =
-      Notification
-      |> Ash.Query.filter(
-        expr(tenant_id == ^tenant_id and reference_id == ^@reference_id and acknowledged == false)
-      )
-
-    case Ash.read(query, actor: actor, tenant: tenant_id) do
-      {:ok, notifications} ->
-        notifications
-
-      {:error, error} ->
-        Logger.error(
-          "[CaNotifications] failed to read notifications for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        []
-    end
-  end
-
-  defp broadcast(tenant_id) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "notifications:#{tenant_id}",
-      {:notifications_updated, tenant_id}
-    )
   end
 end

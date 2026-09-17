@@ -203,7 +203,15 @@ reacts to change notifications; evaluation never queues behind it. Rules
 are cached per tenant in ETS by `RoutingRules.Cache`, and a write hook on
 the rule resource broadcasts on `routing_rules:changes` after the
 transaction commits, which drops that cache, the compiled host patterns
-and the per-host "any rule matches" verdicts. It does *not* touch the
+and the per-host "any rule matches" verdicts. The same hook repeats the
+event on the tenant's own `routing_rules:<tenant_id>` topic, which the rules
+page subscribes to, so a write in one tenant reaches only that tenant's open
+pages. The page uses it to raise its "Rules changed" badge: a write that
+just committed is newer than any compile, so the page needs no query to know
+the answer, and a deletion — which leaves no `updated_at` to compare — shows
+up too. The badge is raised only while a compiled version is active; an
+interpreted tenant serves every rule as it is saved, so nothing is stale.
+The broadcast does *not* touch the
 compiled module or the cached evaluation mode: a tenant running a compiled
 version keeps serving that version's rules until it recompiles and
 activates the new one. Only a compilation-status write or
@@ -222,10 +230,15 @@ pattern-match compiler turns those heads into a decision tree. A clause
 head only encodes facts that are provably equivalent to what the
 interpreted matcher computes: an exact ASCII host against a downcased host
 slot, an explicit port, path equality or prefix against a trimmed path,
-single-value methods, and header or query equality. Everything else,
-wildcard and regex hosts, `contains` and `regex` operators, client IP,
-protocol and body conditions, stays in the clause body and is delegated to
-the same `RoutingRuleMatcher` the interpreter uses. Fallthrough and the
+single-value methods, and header or query equality against a stated value.
+Everything else, wildcard and regex hosts, `contains` and `regex`
+operators, client IP, protocol and body conditions, any condition carrying
+`negate: true` (a head can prove that a slot has a value, not that it
+lacks one), and a header or query condition whose expected value is blank
+— which the editor writes for a name-only condition and the interpreted
+matcher reads as "the field is present at all", not "the field equals the
+empty string" — stays in the clause body and is delegated to the same
+`RoutingRuleMatcher` the interpreter uses. Fallthrough and the
 `continue` cascade, which a single Elixir clause head cannot express, are
 generated as code rather than folded away. A clause whose delegated body
 check fails drops into a `resume/N` linear walk over the remaining rules,

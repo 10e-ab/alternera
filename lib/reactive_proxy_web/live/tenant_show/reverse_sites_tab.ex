@@ -5,10 +5,9 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   single upstream target, toggle serving per site, and control the
   tenant-level reverse-proxy master switch (`:update_reverse_proxy`).
 
-  License gating (FR-030): the tab is always visible, but when the
-  `:reverse_proxy` licensed feature is off every write control is disabled
-  and a "requires license" notice is shown. Reads stay available so existing
-  configuration remains inspectable.
+  License gating (FR-030): the parent hides the tab and its body while the
+  `:reverse_proxy` licensed feature is off; every write handler still checks
+  the gate itself, so a stale page cannot write after the licence lapses.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -60,13 +59,19 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       |> assign(:current_user, current_user)
       |> assign(:licensed, ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy))
 
+    # The switch and the cap follow whatever tenant the parent holds, so a
+    # save on the Configuration tab shows here without a remount; the lists
+    # reload only on a tenant change.
+    socket =
+      socket
+      |> assign(:tenant_record, tenant)
+      |> assign(:rp_enabled, tenant.reverse_proxy_enabled)
+      |> assign(:rp_max_sites, tenant.max_reverse_sites)
+
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
-        |> assign(:tenant_record, tenant)
-        |> assign(:rp_enabled, tenant.reverse_proxy_enabled)
-        |> assign(:rp_max_sites, tenant.max_reverse_sites)
         |> reload_certificates()
         |> reload_sites()
       else
@@ -87,34 +92,42 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
      )}
   end
 
+  # The master switch is a write like any other on this tab, and the one a
+  # stale page is most likely to still have on screen after the licence
+  # lapses — so it takes the same gate as the site handlers below.
   def handle_event("toggle_reverse_proxy", _params, socket) do
-    tenant = socket.assigns.tenant_record
-    new_value = !socket.assigns.rp_enabled
+    guard_licensed(socket, fn ->
+      tenant = socket.assigns.tenant_record
+      new_value = !socket.assigns.rp_enabled
 
-    case tenant
-         |> Ash.Changeset.for_update(:update_reverse_proxy, %{reverse_proxy_enabled: new_value},
-           actor: socket.assigns.current_user
-         )
-         |> Ash.update() do
-      {:ok, updated_tenant} ->
-        socket =
-          socket
-          |> assign(:tenant_record, updated_tenant)
-          |> assign(:rp_enabled, updated_tenant.reverse_proxy_enabled)
-          |> assign(:rp_max_sites, updated_tenant.max_reverse_sites)
-          |> assign(:master_switch_error, nil)
+      case tenant
+           |> Ash.Changeset.for_update(:update_reverse_proxy, %{reverse_proxy_enabled: new_value},
+             actor: socket.assigns.current_user
+           )
+           |> Ash.update() do
+        {:ok, updated_tenant} ->
+          socket =
+            socket
+            |> assign(:tenant_record, updated_tenant)
+            |> assign(:rp_enabled, updated_tenant.reverse_proxy_enabled)
+            |> assign(:rp_max_sites, updated_tenant.max_reverse_sites)
+            |> assign(:master_switch_error, nil)
 
-        state = if updated_tenant.reverse_proxy_enabled, do: "enabled", else: "disabled"
-        notify_parent({:success, "Reverse proxy #{state} for this tenant"})
-        {:noreply, socket}
+          state = if updated_tenant.reverse_proxy_enabled, do: "enabled", else: "disabled"
+          # The parent re-sends its tenant on every render; hand it the fresh
+          # row or the next render would put the old switch state back.
+          notify_parent({:tenant_updated, updated_tenant})
+          notify_parent({:success, "Reverse proxy #{state} for this tenant"})
+          {:noreply, socket}
 
-      {:error, error} ->
-        Logger.error(
-          "Failed to update reverse_proxy_enabled for tenant #{tenant.id}: #{inspect(error)}"
-        )
+        {:error, error} ->
+          Logger.error(
+            "Failed to update reverse_proxy_enabled for tenant #{tenant.id}: #{inspect(error)}"
+          )
 
-        {:noreply, assign(socket, :master_switch_error, format_ash_error(error))}
-    end
+          {:noreply, assign(socket, :master_switch_error, format_ash_error(error))}
+      end
+    end)
   end
 
   def handle_event("show_create_site_modal", _params, socket) do

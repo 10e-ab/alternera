@@ -56,8 +56,6 @@ defmodule ReactiveProxy.Accounts.Notification do
     define :acknowledge, args: [:acknowledged_by_id]
     define :resolve
     define :revive
-    define :resolve_by_reference, args: [:reference_id]
-    define :cleanup_old_acknowledged
   end
 
   actions do
@@ -144,11 +142,6 @@ defmodule ReactiveProxy.Accounts.Notification do
       end
     end
 
-    destroy :resolve_by_reference do
-      argument :reference_id, :string, allow_nil?: false
-      require_atomic? false
-    end
-
     # Recovery, for conditions a producer watches continuously (see
     # `ReactiveProxy.Monitoring.SystemNotifications`). The row is kept as
     # history rather than destroyed: an operator who was away should still
@@ -172,29 +165,6 @@ defmodule ReactiveProxy.Accounts.Notification do
       change set_attribute(:acknowledged, false)
       change set_attribute(:acknowledged_at, nil)
       change set_attribute(:acknowledged_by_id, nil)
-    end
-
-    action :cleanup_old_acknowledged, :integer do
-      run fn _input, _context ->
-        cutoff = DateTime.utc_now() |> DateTime.add(-30, :day)
-
-        query =
-          __MODULE__
-          |> Ash.Query.filter(expr(acknowledged == true and acknowledged_at < ^cutoff))
-
-        case Ash.bulk_destroy(query, :destroy, %{},
-               actor: ReactiveProxy.SystemActor.new(),
-               return_errors?: true
-             ) do
-          %{errors: []} = result ->
-            {:ok, result.records_count || 0}
-
-          %{errors: errors} ->
-            require Logger
-            Logger.error("Failed to cleanup old notifications: #{inspect(Enum.take(errors, 3))}")
-            {:ok, 0}
-        end
-      end
     end
   end
 
@@ -342,6 +312,20 @@ defmodule ReactiveProxy.Accounts.Notification do
   """
   @spec severity_rank(atom()) :: integer()
   def severity_rank(severity), do: Map.get(@severity_rank, severity, 0)
+
+  @doc "True while the notification is neither acknowledged nor recovered."
+  @spec pending?(t()) :: boolean()
+  def pending?(%__MODULE__{} = n), do: not n.acknowledged and is_nil(n.resolved_at)
+
+  @doc """
+  Sort key for a list view, descending: pending rows first, then the worst
+  severity, then the newest — the order the banner uses, extended to history.
+  """
+  @spec display_order(t()) :: {0 | 1, non_neg_integer(), integer()}
+  def display_order(%__MODULE__{} = n) do
+    {if(pending?(n), do: 1, else: 0), severity_rank(n.severity),
+     DateTime.to_unix(n.inserted_at, :microsecond)}
+  end
 
   calculations do
     calculate :severity_rank,

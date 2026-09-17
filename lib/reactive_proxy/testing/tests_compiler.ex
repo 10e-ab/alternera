@@ -475,11 +475,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   defp condition_fingerprint(%{"type" => "host"} = c) do
-    {:host, operator(c, "equals"), Map.get(c, "value", "")}
+    {:host, ConditionEvaluator.canonical_operator("host", operator(c, "equals")),
+     ConditionEvaluator.host_pattern(c)}
   end
 
   defp condition_fingerprint(%{"type" => "path"} = c) do
-    {:path, operator(c, "equals"), Map.get(c, "pattern") || Map.get(c, "value", "")}
+    {:path, ConditionEvaluator.canonical_operator("path", operator(c, "equals")),
+     Map.get(c, "pattern") || Map.get(c, "value", "")}
   end
 
   defp condition_fingerprint(%{"type" => "method", "value" => value} = _c) do
@@ -780,11 +782,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # For url conditions the pattern's host is a necessary-only prefilter.
   defp host_head(indexed_conditions, url_info) do
     result =
-      find_bakeable(indexed_conditions, "host", ["value"], fn condition, index ->
-        operator = Map.get(condition, "operator", "equals")
-        value = Map.get(condition, "value")
+      find_bakeable(indexed_conditions, "host", ["value", "pattern"], fn condition, index ->
+        operator =
+          ConditionEvaluator.canonical_operator("host", Map.get(condition, "operator", "equals"))
 
-        if operator == "equals" and is_binary(value) do
+        value = ConditionEvaluator.host_pattern(condition)
+
+        if operator == "equals" and value != "" do
           {value, index}
         end
       end)

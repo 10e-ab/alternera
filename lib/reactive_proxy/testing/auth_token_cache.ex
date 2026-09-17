@@ -322,7 +322,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
       %{} = entry ->
         cond do
           valid?(entry) ->
-            {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}
+            {:ok, %{token: entry.token, header_prefix: entry.header_prefix, suppressed: true}}
 
           match?({:error, _}, Map.get(entry, :last_result)) ->
             {:error, %{type: :auth_token_fetch_failed, detail: elem(entry.last_result, 1)}}

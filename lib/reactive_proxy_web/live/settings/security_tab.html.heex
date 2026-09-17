@@ -1,5 +1,6 @@
 <div class="space-y-6">
   <.reactive_section title="Change Password">
+    <:action><.help_link topic={:settings_security} /></:action>
     <.form
       for={@password_form}
       phx-submit="change_password"
@@ -38,21 +39,5 @@
         </.reactive_button>
       </div>
     </.form>
-  </.reactive_section>
-
-  <.reactive_section
-    title="SSL Certificate"
-    description="Download and install the proxy's root certificate to avoid SSL warnings."
-  >
-    <div data-palette-section="Actions">
-      <a
-        href="/api/certificate"
-        download="reactive-proxy-ca.crt"
-        class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium"
-      >
-        <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-        <span class="hidden sm:inline ml-1">Download Certificate</span>
-      </a>
-    </div>
   </.reactive_section>
 </div>

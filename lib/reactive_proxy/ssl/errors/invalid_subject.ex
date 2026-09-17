@@ -11,6 +11,10 @@ defmodule ReactiveProxy.SSL.Errors.InvalidSubject do
     fields: [:subject],
     class: :invalid
 
+  def message(%{subject: nil}) do
+    "at least one certificate subject is required — list one DNS hostname per line"
+  end
+
   def message(%{subject: subject}) do
     "#{inspect(subject)} is not a valid certificate subject — use a DNS hostname, optionally with a single leading \"*.\" wildcard label"
   end

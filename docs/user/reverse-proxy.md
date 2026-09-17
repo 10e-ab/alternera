@@ -1,0 +1,190 @@
+---
+title: Reverse proxy
+section: Tenant administration
+order: 35
+summary: Record inbound traffic by publishing a hostname that the proxy serves in front of an upstream.
+verified: "0.1.0"
+licensed: reverse_proxy
+---
+
+The forward proxy records what your clients send out. The reverse
+proxy records what comes in: a **site** claims a public hostname, the
+proxy answers for it on two shared listeners and forwards each request
+to the site's upstream. Everything the forward path does — recording,
+rules, mocks, WebSocket relay — applies, and the exchanges are marked
+with direction `reverse`.
+
+The listeners are installation-wide and off by default. They open only
+when the operator sets `REVERSE_PROXY_ENABLED=true` (ports
+`REVERSE_PROXY_TLS_PORT`, default 8443, and `REVERSE_PROXY_HTTP_PORT`,
+default 8080) and the `reverse_proxy` feature is licensed at boot. Then
+four gates decide whether a site is served — the installation flag,
+licensing, the tenant's switch and the site's own switch — and a site
+failing any of them is indistinguishable from one that never existed. A
+disabled tenant's sites are off the air the same way.
+
+## Sites
+
+The **Reverse Sites** tab (`?tenants_tab=reverse_sites`) exists only
+while the feature is licensed; without it the tab is gone and a direct
+link renders an empty tab body. It starts with the tenant's **Reverse
+Proxy** switch: an **Enabled** or **Disabled** pill, **Using n of m
+sites** against the tenant's `max_reverse_sites` (default 10), and
+**Enable Reverse Proxy** / **Disable Reverse Proxy**. Enabling turns on
+`reverse_proxy_enabled`, the third gate. The cap is checked only when a
+site is created, so lowering it under the current count keeps every
+existing site serving and the line reads, say, **Using 12 of 5 sites**.
+The switch and the cap follow the tenant record the page holds, so a
+save on the Configuration tab shows here at once; a change made over
+the API or by another user shows after a reload. Below it,
+**Reverse Sites** lists the sites with **Name**, **Hostnames**,
+**Upstream** (`scheme://host:port`), **Certificate** (**None**, the
+certificate's name, or **Unknown certificate**) and **Enabled**, oldest
+first, ten per page, with actions to **Disable** or **Enable**, **Edit**
+and **Delete**, which asks for confirmation. Writes need the
+`tenant_admin` role on the tenant you are switched to.
+
+**New Site** takes:
+
+| Field                   | Meaning                                                              |
+|-------------------------|----------------------------------------------------------------------|
+| **Name**                | Display name, up to 255 characters                                   |
+| **Hostnames**           | One per line; see below                                              |
+| **Upstream Scheme**, **Upstream Host**, **Upstream Port** | Where requests go, e.g. `https` / `app.internal.example.com` / `8443`; `http` is the default scheme |
+| **Host Header Policy**  | **Preserve inbound Host header** (the default) or **Rewrite Host to upstream host** |
+| **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
+| **Forward headers**     | Inject `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` (on by default) |
+| **Enabled**             | The site's own switch, on by default                                 |
+
+Rewriting sets the `Host` sent upstream to the upstream host, with the
+port appended only when it is not the scheme's default. With forwarding
+on, `X-Forwarded-For` gets the proxy's observed client address appended
+to whatever the client sent, `X-Forwarded-Proto` says which listener
+took the connection (`https` on 8443, `http` on 8080 — not the upstream
+scheme), and `X-Forwarded-Host` carries the client's original `Host`.
+Recording always attributes the exchange to the observed peer address,
+never to a client-supplied header.
+
+A change to a site is live on the node that made it before the save
+returns and on the other nodes within 30 seconds; connections already
+open keep the configuration they resolved, so deleting a site does not
+cut them.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant P as Reverse listener
+    participant U as Upstream
+    C->>P: TLS ClientHello, SNI api.example.com
+    Note over P: match SNI to a site, present its certificate
+    C->>P: GET /v1/items, Host: api.example.com
+    Note over P: Host must resolve to the same site (else 421)
+    P->>U: GET /v1/items + X-Forwarded-*
+    U-->>P: 200 OK
+    P-->>C: 200 OK
+    Note over P: exchange recorded, direction reverse
+```
+
+The listener answers a request it will not forward with a status
+rather than a tunnel: `421 Misdirected Request` when the `Host` names
+an unknown site or a different site than the SNI selected, or when the
+request line names a foreign authority (the reverse listener is not an
+open proxy); `405` for `CONNECT`; `400` for a missing or invalid
+`Host` or a malformed request; `431` for a request head over the size
+limit; `408` when the head does not arrive within 30 seconds; `505` for
+an HTTP version other than 1.x; `503` when the tenant's connection
+quota is full; `502` when the upstream cannot be reached. On the TLS
+listener a ClientHello whose SNI matches no served site, or a site with
+no certificate, gets the handshake cancelled — no certificate is ever
+presented for a name the proxy does not serve. HTTP/2 is negotiated by
+ALPN on the TLS listener; the plain listener speaks HTTP/1.1, with
+`h2c` only through an upgrade when the tenant allows it.
+
+Rules and mocks see the request under the site's hostname, the identity
+the client used, while the dial goes to the site's fixed upstream; a
+rule that rewrites the host or URL wins over the site's upstream.
+
+In the monitor's HTTP tab a **Direction** filter (**Outbound
+(forward)** / **Inbound (reverse)**), the **Dir** column and a **Reverse
+Site ID** row in the expanded exchange appear whenever the installation
+has the listeners enabled. The MCP tools are `list_reverse_sites`,
+`get_reverse_site`, `create_reverse_site`, `update_reverse_site` (a
+`hostnames` value replaces the whole set) and `delete_reverse_site`,
+plus `update_tenant_reverse_proxy` for the switch and the cap; the
+JSON:API routes live under `/tenants/:tenant_id/reverse-sites`, with
+`/:id/enable` and `/:id/disable`.
+
+## Hostnames
+
+A site claims one or more hostnames, entered one per line. A hostname
+is normalised to lowercase without a trailing dot and must be a valid
+DNS name of at most 253 characters; a single leading `*.` label makes
+it a wildcard, so `*.acme.example.com` is allowed and
+`api.*.acme.example.com` is refused with "must be a plain hostname or
+a single leading `*.` wildcard".
+
+Hostnames are claimed **globally**, across all tenants of the
+installation. A second site — in any tenant — asking for a name that is
+taken, for a literal already covered by another site's wildcard, or for
+a wildcard that would cover another site's literal, is refused with
+"hostname … is already in use"; the message never says which tenant
+holds it. Editing a site replaces its whole hostname set.
+
+Matching prefers an exact hostname over a wildcard, and among wildcards
+the longest suffix. A wildcard covers exactly one label and never the
+apex, so `*.acme.example.com` catches `api.acme.example.com` but
+neither `acme.example.com` nor `a.b.acme.example.com`. On the TLS
+listener the name comes from the SNI and the `Host` header must agree
+with it; on the plain listener only the `Host` header routes.
+
+## Server certificates
+
+A site on the TLS listener needs a certificate to present, chosen by
+the site's **Server Certificate** field — there is no matching of SNI
+against certificate names. The **Server Certificates** section below
+the sites lists them with **Name / Source** (**Uploaded** or **Tenant
+CA**), **Subjects** (the CN and SANs, as a hint for choosing),
+**Expires** with a badge (**Valid**, **Expires in N days** under 30
+days, **Expired**) and the first 16 characters of the fingerprint with
+a copy button, oldest first, ten per page.
+
+- **Upload Certificate** takes a **Name**, the **Certificate (PEM)**,
+  an optional **Intermediate Chain (PEM, optional)** and the **Private
+  Key (PEM)**. The key must match the leaf ("the provided key does not
+  match the certificate's public key"), the leaf must not have expired
+  ("certificate has already expired") and its validity must have
+  started ("the certificate is not valid until <date> — upload it once
+  it becomes valid"), since a stored certificate can be attached to a
+  site at once. The chain only has to parse: it is sent to clients
+  exactly as pasted, so put the intermediates in order, leaf's issuer
+  first. The key is encrypted at rest and never shown again.
+- **Generate from tenant CA** mints a P-256 certificate signed by the
+  tenant's active CA for the **Subjects (DNS names)** you list, one per
+  line, the first also becoming the common name (an empty list is
+  refused with "at least one certificate subject is required"); valid
+  for **Validity (days)** — 365 by default, capped at 398 (the longest
+  lifetime Apple's platforms accept for a server certificate) and at
+  the CA's remaining lifetime, and the confirmation names the expiry
+  date that resulted. Without an active CA the button's tooltip says so
+  and the dialog refuses with "tenant has no active certificate
+  authority". Only clients that already trust the tenant CA accept the
+  result, which makes it a fit for internal consumers and test rigs,
+  not for the public internet.
+
+Certificate material is immutable and a certificate in use by a site
+cannot be deleted ("certificate is still referenced by a reverse site"):
+to rotate, upload the new one, point the site at it, then delete the
+old. The name can be changed through the JSON:API only. Passing the
+expiry does not stop serving; the badge and an expiry notification,
+which links to this tab, are the warning. MCP:
+`list_server_certificates`, `get_server_certificate`,
+`upload_server_certificate`, `generate_server_certificate` (returns the
+certificate's metadata, never key material), `delete_server_certificate`,
+every one refused with `feature_not_licensed` while the feature is off;
+JSON:API under `/tenants/:tenant_id/server-certificates`, with
+`POST …/generate`.
+
+## Screenshots
+
+![Reverse sites](images/reverse-sites-light.png#gh-light-mode-only)
+![Reverse sites](images/reverse-sites-dark.png#gh-dark-mode-only)

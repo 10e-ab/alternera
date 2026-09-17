@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.Testing.{Environment, Variable}
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
@@ -487,6 +488,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     query =
       Environment
       |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.Query.sort(name: :asc)
       |> Ash.Query.select([:id, :name, :description, :color])
 
     case Ash.read(query, tenant: tenant_id, actor: current_user) do
@@ -504,6 +506,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     query =
       Variable
       |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
+      |> Ash.Query.sort(key: :asc)
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, tenant: tenant_id, actor: current_user) do
@@ -524,6 +527,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     query =
       Variable
       |> Ash.Query.filter(environment_id == ^environment_id)
+      |> Ash.Query.sort(key: :asc)
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, tenant: tenant_id, actor: current_user) do
@@ -547,19 +551,6 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     Pagination.assign_page(socket, :env_variables, socket.assigns.all_env_variables, page)
   end
 
-  defp format_ash_error(%Ash.Error.Invalid{} = error) do
-    Enum.map_join(error.errors, ", ", fn
-      %{field: field, message: message} when not is_nil(field) ->
-        "#{field}: #{message}"
-
-      %{message: message} ->
-        message
-
-      err ->
-        inspect(err)
-    end)
-  end
-
   defp format_ash_error(error) when is_binary(error), do: error
-  defp format_ash_error(error), do: inspect(error)
+  defp format_ash_error(error), do: ErrorMessage.human(error)
 end

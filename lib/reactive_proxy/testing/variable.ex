@@ -24,8 +24,6 @@ defmodule ReactiveProxy.Testing.Variable do
 
   require Logger
 
-  alias ReactiveProxy.Testing.VariableSubstitutor
-
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
@@ -93,10 +91,9 @@ defmodule ReactiveProxy.Testing.Variable do
       primary? true
       require_atomic? false
 
-      # Invalidate variable cache after deletion
-      change after_action(fn _changeset, record, _context ->
-               VariableSubstitutor.invalidate_cache(record.tenant_id)
+      change ReactiveProxy.Testing.Changes.InvalidateVariableCache
 
+      change after_action(fn _changeset, record, _context ->
                # Ensure timestamps are loaded for the JSON API response
                # If they're NotLoaded, use current time as fallback since record was just deleted
                record =
@@ -156,11 +153,7 @@ defmodule ReactiveProxy.Testing.Variable do
         end
       end
 
-      # Invalidate variable cache after creation
-      change after_action(fn changeset, record, _context ->
-               VariableSubstitutor.invalidate_cache(record.tenant_id)
-               {:ok, record}
-             end)
+      change ReactiveProxy.Testing.Changes.InvalidateVariableCache
     end
 
     update :update do
@@ -189,6 +182,12 @@ defmodule ReactiveProxy.Testing.Variable do
             changeset
             |> Ash.Changeset.force_change_attribute(:encrypted_value, encrypted)
             |> Ash.Changeset.force_change_attribute(:value, nil)
+
+          is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) &&
+            Ash.Changeset.changing_attribute?(changeset, :value) && value ->
+            # Converting to non-secret with a fresh value: the old ciphertext
+            # is not needed, so an undecryptable one does not block the change.
+            Ash.Changeset.force_change_attribute(changeset, :encrypted_value, nil)
 
           is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) ->
             # Converting from secret to non-secret: decrypt the value
@@ -224,11 +223,7 @@ defmodule ReactiveProxy.Testing.Variable do
         end
       end
 
-      # Invalidate variable cache after update
-      change after_action(fn changeset, record, _context ->
-               VariableSubstitutor.invalidate_cache(record.tenant_id)
-               {:ok, record}
-             end)
+      change ReactiveProxy.Testing.Changes.InvalidateVariableCache
     end
 
     read :api_read do

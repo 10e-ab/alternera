@@ -94,7 +94,12 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
     # config/test.exs sets `:pro` to true, so this is the suite's default.
     view = open_license_tab(conn)
 
-    assert has_element?(view, ~s(#license-state[data-state="none"]), "Free mode")
+    assert has_element?(
+             view,
+             ~s(#license-state[data-state="configured"]),
+             "Licensed by configuration"
+           )
+
     assert has_element?(view, "#license-config-licensed", "through configuration")
     refute has_element?(view, "#license-free-mode")
   end
@@ -220,9 +225,9 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
              "signature does not match the ReactiveProxy signing key"
            )
 
-    assert has_element?(view, ~s(#license-state[data-state="none"]))
+    assert has_element?(view, ~s(#license-state[data-state="configured"]))
     assert {:ok, nil} = Store.fetch_key()
-    assert %{state: :none} = Licensing.status()
+    assert %{state: :configured} = Licensing.status()
   end
 
   test "Save of an empty textarea asks for a key", %{conn: conn} do
@@ -250,10 +255,16 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
     assert flash["info"] =~ "License removed"
 
     assert {:ok, nil} = Store.fetch_key()
-    assert %{state: :none} = Licensing.status()
+    assert %{state: :configured} = Licensing.status()
 
     view = open_license_tab(conn)
-    assert has_element?(view, ~s(#license-state[data-state="none"]), "Free mode")
+
+    assert has_element?(
+             view,
+             ~s(#license-state[data-state="configured"]),
+             "Licensed by configuration"
+           )
+
     refute has_element?(view, "#license-remove")
   end
 end

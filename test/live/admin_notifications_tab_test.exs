@@ -253,7 +253,8 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
       # Still on page 2, still showing the row it just acknowledged — an
       # acknowledge must not silently bounce the reader back to page 1.
       assert has_element?(view, "#notification-#{oldest.id}")
-      assert has_element?(view, "#installation-notifications-count", "11")
+      # The pill counts pending rows, and one was just acknowledged.
+      assert has_element?(view, "#installation-notifications-count", "10 pending")
     end
   end
 

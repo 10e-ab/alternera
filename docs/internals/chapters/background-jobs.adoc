@@ -116,7 +116,8 @@ pinned to it (<<boot-and-supervision>>).
   tests inline in batches of 50 and skips any test checked within
   `staleness_check_interval_hours`, so the hourly tick only sets the
   resolution. The fan-out needs `:advanced_staleness`; the manual "Check
-  Staleness" button enqueues a per-test job and runs on every tier,
+  Staleness" button enqueues nothing — it calls the worker's `perform/1`
+  inline from a `Task` in the LiveView node — and runs on every tier,
   though turning off the free `:test_staleness` feature stops both.
 
 | `Workers.CandidateSweepWorker`

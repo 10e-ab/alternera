@@ -1,0 +1,135 @@
+defmodule ReactiveProxyWeb.UserDocs.Help do
+  @moduledoc """
+  Contextual-help topics: the places in the UI that link into the user guide.
+
+  A topic is an atom that resolves to a page (and optionally a heading) of
+  `ReactiveProxyWeb.UserDocs`. Templates reference the topic, never the
+  slug or anchor, through `ReactiveProxyWeb.Components.HelpLink`:
+
+      <.help_link topic={:masking} />
+
+  Every topic is checked while this module compiles: a slug that matches no
+  page, or an anchor that matches no `h2`/`h3` of that page, fails the build.
+  Renaming a heading in `docs/user/` therefore breaks here, at compile time,
+  instead of producing a link that scrolls nowhere. Which surface carries
+  which topic is `ReactiveProxyWeb.UserDocs.Coverage`.
+  """
+
+  alias ReactiveProxyWeb.UserDocs
+
+  # topic => {page slug, heading id | nil}
+  @topics %{
+    # pages
+    monitor: {"recording", "the-monitor"},
+    search: {"search", nil},
+    settings_page: {"your-account", nil},
+    admin: {"admin-users-and-tenants", nil},
+    tenant: {"tenant-settings", nil},
+    admin_user: {"admin-users-and-tenants", "a-users-page"},
+    rules: {"writing-rules", nil},
+    rule_editor: {"writing-rules", "the-rule-editor"},
+    import_export: {"import-export", nil},
+    tests: {"tests", nil},
+    test_editor: {"tests", "the-test-editor"},
+    # monitor tabs
+    exchange_filters: {"recording", "filtering-exchanges"},
+    monitor_websocket: {"monitor-tabs", "websocket-sessions"},
+    monitor_websocket_messages: {"monitor-tabs", "websocket-messages"},
+    monitor_connections: {"monitor-tabs", "connections"},
+    monitor_passthrough: {"monitor-tabs", "passthrough"},
+    monitor_ssl_errors: {"monitor-tabs", "ssl-errors"},
+    monitor_metrics: {"monitor-tabs", "metrics"},
+    # search modes
+    search_simple: {"search", "simple-search"},
+    search_advanced: {"search", "advanced-search"},
+    # rules tabs
+    rules_list: {"writing-rules", "the-rules-list"},
+    rules_executions: {"writing-rules", "executions"},
+    # tests tabs
+    mocks_spies: {"mocks", nil},
+    tests_executions: {"tests", "executions"},
+    # personal settings tabs
+    settings_user: {"your-account", "personal-settings"},
+    settings_security: {"your-account", "security"},
+    settings_api: {"your-account", "api-keys-and-integrations"},
+    settings_certificates: {"your-account", "ssl-certificates"},
+    # admin tabs
+    admin_users: {"admin-users-and-tenants", "users"},
+    admin_tenants: {"admin-users-and-tenants", "tenants"},
+    admin_notifications: {"system-notifications", "installation-notifications"},
+    admin_license: {"admin-users-and-tenants", "the-licence-key"},
+    # tenant tabs
+    tenant_settings: {"tenant-settings", "settings-groups"},
+    tenant_api: {"api", "api-keys"},
+    tenant_members: {"members-and-proxy-users", "members-and-roles"},
+    proxy_users: {"members-and-proxy-users", "proxy-users"},
+    access_certificates: {"members-and-proxy-users", "access-certificates"},
+    tenant_certificates: {"certificates", "tenant-ca"},
+    ssl_verification: {"certificates", "ssl-verification"},
+    upstream_client_certificates: {"certificates", "upstream-client-certificates"},
+    reverse_sites: {"reverse-proxy", "sites"},
+    server_certificates: {"reverse-proxy", "server-certificates"},
+    variables: {"variables-and-auth-profiles", "variables"},
+    auth_profiles: {"variables-and-auth-profiles", "auth-profiles"},
+    tenant_notifications: {"notifications", "tenant-notifications"},
+    storage: {"storage-and-retention", "the-storage-tab"},
+    retention: {"recording", "retention"},
+    version_history: {"tenant-settings", "history"},
+    # tenant settings groups
+    settings_basic: {"tenant-settings", "basic"},
+    masking: {"recording", "masking"},
+    redaction: {"recording", "redaction"},
+    settings_recording: {"tenant-settings", "recording"},
+    settings_protocol: {"tenant-settings", "protocol"},
+    settings_retention: {"tenant-settings", "retention"},
+    settings_rate_limits: {"tenant-settings", "rate-limits"},
+    settings_pool: {"tenant-settings", "connection-pool"},
+    settings_storage: {"tenant-settings", "storage"},
+    settings_monitor: {"tenant-settings", "monitor"},
+    settings_connection_quota: {"tenant-settings", "connection-quota"},
+    settings_testing: {"tenant-settings", "testing"},
+    settings_reverse_proxy: {"tenant-settings", "reverse-proxy"}
+  }
+
+  for {topic, {slug, anchor}} <- @topics do
+    page =
+      case UserDocs.fetch(slug) do
+        {:ok, page} ->
+          page
+
+        :error ->
+          raise ArgumentError, "help topic #{inspect(topic)}: no docs page #{inspect(slug)}"
+      end
+
+    if anchor && not Enum.any?(page.toc, fn {_level, id, _text, _pro} -> id == anchor end) do
+      raise ArgumentError,
+            "help topic #{inspect(topic)}: docs page #{inspect(slug)} has no heading " <>
+              "#{inspect(anchor)} (has: #{inspect(Enum.map(page.toc, &elem(&1, 1)))})"
+    end
+  end
+
+  @doc "Every registered topic."
+  @spec topics() :: [atom()]
+  def topics, do: Map.keys(@topics)
+
+  @doc "The in-app path a topic links to, e.g. `/docs/recording#masking`."
+  @spec path(atom()) :: String.t()
+  def path(topic) do
+    case Map.fetch!(@topics, topic) do
+      {slug, nil} -> "/docs/#{slug}"
+      {slug, anchor} -> "/docs/#{slug}##{anchor}"
+    end
+  end
+
+  @doc "The heading (or page title) a topic points at, for link titles."
+  @spec title(atom()) :: String.t()
+  def title(topic) do
+    {slug, anchor} = Map.fetch!(@topics, topic)
+    {:ok, page} = UserDocs.fetch(slug)
+
+    case anchor && Enum.find(page.toc, fn {_level, id, _text, _pro} -> id == anchor end) do
+      {_level, _id, text, _pro} -> text
+      _ -> page.title
+    end
+  end
+end

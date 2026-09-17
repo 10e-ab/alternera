@@ -95,6 +95,60 @@
           {@conn_active_filter_count}
         </span>
       </button>
+      <.help_link topic={:monitor_connections} />
+      <%!-- Inbound/Outbound live outside the collapsible branch so the sub-tab
+           switch stays reachable while the filter panel is collapsed. --%>
+      <button
+        type="button"
+        phx-click="switch_subtab"
+        phx-target={@myself}
+        phx-value-subtab="inbound"
+        class={[
+          "px-4 font-medium text-sm transition-colors border-b-2 -mb-px flex items-center gap-1.5",
+          if(@filters_collapsed, do: "py-1", else: "py-3"),
+          if(@subtab == "inbound",
+            do: "border-blue-500 text-blue-600 dark:text-blue-400",
+            else:
+              "border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+          )
+        ]}
+      >
+        <%!-- Icon cross-fades into a spinner while the subtab switch is in
+             flight (>200ms) — no layout shift. Same treatment on both
+             subtab buttons. --%>
+        <span class="relative inline-flex w-4 h-4 shrink-0">
+          <.icon name="hero-arrow-down-tray" class="delayed-spinner-original w-4 h-4" />
+          <.icon
+            name="hero-arrow-path"
+            class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin"
+          />
+        </span>
+        Inbound
+      </button>
+      <button
+        type="button"
+        phx-click="switch_subtab"
+        phx-target={@myself}
+        phx-value-subtab="outbound"
+        class={[
+          "px-4 font-medium text-sm transition-colors border-b-2 -mb-px flex items-center gap-1.5",
+          if(@filters_collapsed, do: "py-1", else: "py-3"),
+          if(@subtab == "outbound",
+            do: "border-blue-500 text-blue-600 dark:text-blue-400",
+            else:
+              "border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+          )
+        ]}
+      >
+        <span class="relative inline-flex w-4 h-4 shrink-0">
+          <.icon name="hero-arrow-up-tray" class="delayed-spinner-original w-4 h-4" />
+          <.icon
+            name="hero-arrow-path"
+            class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin"
+          />
+        </span>
+        Outbound
+      </button>
       <%= if @filters_collapsed do %>
         <form id="conn-time-range-form" phx-change="change_conn_time_range" phx-target={@myself}>
           <select
@@ -193,55 +247,6 @@
           </button>
         </div>
       <% else %>
-        <button
-          type="button"
-          phx-click="switch_subtab"
-          phx-target={@myself}
-          phx-value-subtab="inbound"
-          class={[
-            "px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px flex items-center gap-1.5",
-            if(@subtab == "inbound",
-              do: "border-blue-500 text-blue-600 dark:text-blue-400",
-              else:
-                "border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
-            )
-          ]}
-        >
-          <%!-- Icon cross-fades into a spinner while the subtab switch is in
-               flight (>200ms) — no layout shift. Same treatment on both
-               subtab buttons. --%>
-          <span class="relative inline-flex w-4 h-4 shrink-0">
-            <.icon name="hero-arrow-down-tray" class="delayed-spinner-original w-4 h-4" />
-            <.icon
-              name="hero-arrow-path"
-              class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin"
-            />
-          </span>
-          Inbound
-        </button>
-        <button
-          type="button"
-          phx-click="switch_subtab"
-          phx-target={@myself}
-          phx-value-subtab="outbound"
-          class={[
-            "px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px flex items-center gap-1.5",
-            if(@subtab == "outbound",
-              do: "border-blue-500 text-blue-600 dark:text-blue-400",
-              else:
-                "border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
-            )
-          ]}
-        >
-          <span class="relative inline-flex w-4 h-4 shrink-0">
-            <.icon name="hero-arrow-up-tray" class="delayed-spinner-original w-4 h-4" />
-            <.icon
-              name="hero-arrow-path"
-              class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin"
-            />
-          </span>
-          Outbound
-        </button>
         <div
           data-palette-section="Actions"
           class="flex-1 cursor-pointer"

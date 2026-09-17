@@ -442,6 +442,10 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   @doc """
   Records a failed compilation.
 
+  `compiled_at` and `compilation_time_us` describe the last SUCCESSFUL
+  compile and are left alone: the failure is carried by `status` and
+  `error_message`, and the versions already compiled keep serving.
+
   ## Parameters
   - `tenant_id` - UUID of the tenant
   - `error_message` - Error description
@@ -455,12 +459,46 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   def record_failed_compilation(tenant_id, error_message) do
     attrs = %{
       status: "failed",
-      error_message: error_message,
-      compiled_at: nil,
-      compilation_time_us: nil
+      error_message: error_message
     }
 
     update_compilation_status(tenant_id, attrs)
+  end
+
+  @doc """
+  When the compiled module for `version` was stored, or `{:error, :not_found}`.
+
+  Selects only the timestamp so the version's bytecode stays in the
+  database. The rules page compares rule `updated_at` against this to
+  decide whether the ACTIVE version is stale, which `compiled_at` on the
+  status cannot tell: that is the time of the latest compile, whichever
+  version it produced.
+  """
+  @spec version_compiled_at(binary(), integer()) ::
+          {:ok, DateTime.t()} | {:error, :not_found | term()}
+  def version_compiled_at(tenant_id, version) do
+    query =
+      CompiledModule
+      |> Ash.Query.for_read(:by_tenant_and_version, %{tenant_id: tenant_id, version: version},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.Query.select([:version, :inserted_at])
+
+    case Ash.read(query) do
+      {:ok, [module]} ->
+        {:ok, module.inserted_at}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read compiled version #{version} for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
   end
 
   @doc """

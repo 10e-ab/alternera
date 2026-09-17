@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.ExportController do
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.Testing.Test, as: TestResource
 
+  plug ReactiveProxyWeb.Plugs.AuthorizeTenant, browser_redirect: "/tests"
+
   # API-authenticated actions (tenant API key auth handled by pipeline)
 
   @doc "Export a single test as YAML."
@@ -130,13 +132,10 @@ defmodule ReactiveProxyWeb.ExportController do
     export_settings(conn, %{"tenant_id" => get_tenant_id(conn)})
   end
 
-  defp get_actor(conn) do
-    conn.assigns[:current_user] || ReactiveProxy.SystemActor.new()
-  end
+  defp get_actor(conn), do: conn.assigns.current_user
 
   defp get_tenant_id(conn) do
-    conn.params["tenant_id"] ||
-      (conn.assigns[:current_user] && conn.assigns[:current_user].current_tenant_id)
+    conn.params["tenant_id"] || conn.assigns.current_user.current_tenant_id
   end
 
   defp send_yaml(conn, yaml, filename) do

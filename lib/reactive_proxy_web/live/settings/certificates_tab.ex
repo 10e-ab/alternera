@@ -8,6 +8,11 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   """
   use ReactiveProxyWeb, :live_component
   require Logger
+
+  # `format_date/1` is the certificate tabs' shared date rendering; this tab
+  # had its own byte-identical copy, which is what that module exists to stop.
+  import ReactiveProxyWeb.Live.TenantShow.CertificateTabHelpers, only: [format_date: 1]
+
   alias ReactiveProxy.SSL.{CertificateManager, TenantCertificate}
 
   @impl true
@@ -89,6 +94,8 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
       |> assign(:tenant_certificates, tenant_certificates)
       |> assign(:active_ca, active_ca)
       |> assign(:ca_filename, ca_download_filename(active_ca))
+      |> assign(:ca_filename_crt, Path.rootname(ca_download_filename(active_ca)) <> ".crt")
+      |> assign(:ca_display_name, ca_display_name(active_ca))
       |> assign(:cert_domain_counts, cert_domain_counts)
     end
   end
@@ -107,6 +114,10 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
 
     "#{sanitized}-CA.pem"
   end
+
+  # The name the install guide tells the user to look for in a keystore.
+  defp ca_display_name(nil), do: "the tenant CA"
+  defp ca_display_name(active_ca), do: active_ca.name
 
   # Private helpers
 

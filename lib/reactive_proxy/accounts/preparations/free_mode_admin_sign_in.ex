@@ -23,7 +23,10 @@ defmodule ReactiveProxy.Accounts.Preparations.FreeModeAdminSignIn do
 
   @impl true
   def prepare(query, _opts, _context) do
-    if ReactiveProxy.Licensing.pro?() do
+    # Email sign-in comes with the multi_user feature, whether from a full
+    # licence or a subset key that grants it; only then can the accounts the
+    # Users tab creates sign in at all.
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
       query
     else
       handle_free_mode(query)

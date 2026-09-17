@@ -48,6 +48,29 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert contents.meta["exported_at"] != nil
     end
 
+    test "resources whose names sanitise alike get distinct entries", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, test1} = create_test_resource(tenant, user, %{name: "Foo Bar"})
+      {:ok, test2} = create_test_resource(tenant, user, %{name: "foo_bar"})
+      {:ok, rule1} = create_rule_resource(tenant, user, %{name: "Rule One"})
+      {:ok, rule2} = create_rule_resource(tenant, user, %{name: "rule one"})
+
+      {:ok, zip_binary} = Archive.create_archive([test1, test2], [rule1, rule2], tenant)
+      {:ok, contents} = Archive.extract_archive(zip_binary)
+
+      assert length(contents.tests) == 2
+      assert length(contents.rules) == 2
+
+      {:ok, entries} = :zip.unzip(zip_binary, [:memory])
+      names = Enum.map(entries, fn {name, _} -> to_string(name) end)
+      assert "tests/mocks/foo_bar.yaml" in names
+      assert "tests/mocks/foo_bar-2.yaml" in names
+      assert "rules/rule_one.yaml" in names
+      assert "rules/rule_one-2.yaml" in names
+    end
+
     test "settings.yaml contains tenant settings", %{tenant: tenant} do
       {:ok, zip_binary} = Archive.create_archive([], [], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)

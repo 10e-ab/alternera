@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
@@ -291,6 +292,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(joined_at: :asc)
       |> Ash.Query.select([:id, :user_id, :role, :joined_at, :disabled])
       |> Ash.Query.load(
         user: Ash.Query.select(User, [:id, :email, :is_super_admin, :confirmed_at])
@@ -403,8 +405,9 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
             {:error, error}
 
           {:error, error} ->
-            # Handle non-changeset errors
-            {:error, "Failed to create user: #{inspect(error)}"}
+            # Creating the account is a super-admin action (`User` create
+            # policy), so a plain tenant admin lands here with a Forbidden.
+            {:error, "Failed to create user: #{ErrorMessage.human(error)}"}
         end
 
       {:ok, [user | _]} ->
@@ -470,8 +473,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
   defp format_changeset_errors(error), do: inspect(error)
 
-  defp format_role(:tenant_admin), do: "Administrator"
-  defp format_role(:test_admin), do: "Test Admin"
-  defp format_role(:log_viewer), do: "Log Viewer"
-  defp format_role(role), do: Phoenix.Naming.humanize(to_string(role))
+  # The template's label comes from the one formatter the rest of the UI uses;
+  # a copy here is how the same role ends up under two names on two tabs.
+  defp format_role(role), do: ReactiveProxyWeb.Layouts.format_role(role)
 end

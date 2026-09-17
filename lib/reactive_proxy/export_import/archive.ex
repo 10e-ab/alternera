@@ -43,22 +43,32 @@ defmodule ReactiveProxy.ExportImport.Archive do
         files
       end
 
+    # Entry names are derived from resource names, which are neither unique
+    # nor distinct once sanitised; a second resource landing on a taken name
+    # gets a numbered suffix instead of overwriting the first.
+    used = MapSet.new(["meta.yaml", "settings.yaml"])
+
     # Rules
-    files =
-      Enum.reduce(rules, files, fn rule, acc_files ->
+    {files, used} =
+      Enum.reduce(rules, {files, used}, fn rule, {acc_files, used} ->
         rule_map = Exporter.export_rule(rule)
-        filename = "rules/#{sanitize_filename(rule.name)}.yaml"
-        [{filename, Exporter.to_yaml(rule_map)} | acc_files]
+        filename = unique_filename("rules/#{sanitize_filename(rule.name)}.yaml", used)
+        {[{filename, Exporter.to_yaml(rule_map)} | acc_files], MapSet.put(used, filename)}
       end)
 
     # Tests (organized by type)
-    {files, bodies} =
-      Enum.reduce(tests, {files, %{}}, fn test, {acc_files, acc_bodies} ->
+    {files, bodies, _used} =
+      Enum.reduce(tests, {files, %{}, used}, fn test, {acc_files, acc_bodies, used} ->
         # The archive carries a bodies/ sidecar, so large and binary bodies
         # travel as references rather than inline
         test_map = Exporter.export_test(test, bodies: :ref)
         type_dir = to_string(test.type) <> "s"
-        filename = "tests/#{type_dir}/#{sanitize_filename(test.name || test.id)}.yaml"
+
+        filename =
+          unique_filename(
+            "tests/#{type_dir}/#{sanitize_filename(test.name || test.id)}.yaml",
+            used
+          )
 
         # Collect referenced bodies for both sides (file-stored bodies are read
         # back from disk; binary bodies are always referenced, never inlined)
@@ -76,7 +86,8 @@ defmodule ReactiveProxy.ExportImport.Archive do
 
         acc_bodies = Map.merge(acc_bodies, new_bodies)
 
-        {[{filename, Exporter.to_yaml(test_map)} | acc_files], acc_bodies}
+        {[{filename, Exporter.to_yaml(test_map)} | acc_files], acc_bodies,
+         MapSet.put(used, filename)}
       end)
 
     # Add body files
@@ -205,6 +216,20 @@ defmodule ReactiveProxy.ExportImport.Archive do
       {:error, reason} ->
         Logger.warning("Failed to parse YAML entry for #{key}: #{inspect(reason)}")
         acc
+    end
+  end
+
+  defp unique_filename(filename, used) do
+    if MapSet.member?(used, filename) do
+      base = Path.rootname(filename)
+      ext = Path.extname(filename)
+
+      Enum.find_value(2..(MapSet.size(used) + 2), fn n ->
+        candidate = "#{base}-#{n}#{ext}"
+        if MapSet.member?(used, candidate), do: nil, else: candidate
+      end)
+    else
+      filename
     end
   end
 

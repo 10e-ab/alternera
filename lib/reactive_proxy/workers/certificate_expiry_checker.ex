@@ -2,7 +2,9 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   @moduledoc """
   Oban worker that checks certificate expiry across all tenants.
 
-  Runs daily at 6am UTC. For each tenant, checks:
+  Scheduled every four hours (`config/runtime.exs`), with a twenty-hour
+  uniqueness window so that the extra runs only fill in for a failed one.
+  For each tenant, checks:
   - TenantCertificate (active cert) - `valid_until`
   - UpstreamCaCertificate - `valid_until`
   - UpstreamClientCertificate (active) - `valid_until`

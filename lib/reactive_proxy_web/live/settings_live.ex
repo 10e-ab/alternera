@@ -24,6 +24,17 @@ defmodule ReactiveProxyWeb.SettingsLive do
   # Memory check interval
   @memory_check_interval 30_000
 
+  @doc "The settings tabs, in display order."
+  @spec tabs() :: [%{id: String.t(), label: String.t()}]
+  def tabs do
+    [
+      %{id: "user", label: "Personal Settings"},
+      %{id: "security", label: "Security"},
+      %{id: "api", label: "API & Integration"},
+      %{id: "certificates", label: "SSL Certificates"}
+    ]
+  end
+
   @impl true
   def mount(params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -41,13 +52,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
     url_params = Map.put(params, "settings_tab", active_tab)
     current_uri = build_settings_uri(url_params)
 
-    # Build tabs list
-    tabs = [
-      %{id: "user", label: "Personal Settings"},
-      %{id: "security", label: "Security"},
-      %{id: "api", label: "API & Integration"},
-      %{id: "certificates", label: "SSL Certificates"}
-    ]
+    tabs = tabs()
 
     # Attach visibility hook for hibernation support
     socket =
@@ -155,6 +160,13 @@ defmodule ReactiveProxyWeb.SettingsLive do
 
   def handle_info({:user_api_tab_notify, {:warning, message}}, socket) do
     {:noreply, notify_warning(socket, message)}
+  end
+
+  def handle_info({:security_tab_notify, :password_changed}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, "Password changed — sign in with your new password")
+     |> redirect(to: ~p"/sign-in")}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues

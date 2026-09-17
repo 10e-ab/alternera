@@ -69,10 +69,18 @@ COPY priv priv
 
 COPY lib lib
 
+# The user guide is compiled into ReactiveProxyWeb.UserDocs; without the
+# Markdown sources the release would carry an empty guide.
+COPY docs/user docs/user
+
 # Compile the release
 RUN mix compile
 
 COPY assets assets
+
+# `mix assets.deploy` runs the user guide's diagram-bundle size check after
+# esbuild; without it the step exits 127.
+COPY scripts/check_docs_bundle_size.sh scripts/
 
 # compile assets
 RUN mix assets.deploy

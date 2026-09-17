@@ -2108,7 +2108,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       active_section={:observatory}
     >
       <div>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Test Observatory</h1>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">
+          Test Observatory
+        </h1>
 
         <div
           data-palette-section="Navigation"

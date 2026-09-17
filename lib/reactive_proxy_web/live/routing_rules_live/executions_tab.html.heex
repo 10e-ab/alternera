@@ -1,4 +1,7 @@
 <div id="rule-executions-tab" class="space-y-6">
+  <div class="flex justify-end -mb-4">
+    <.help_link topic={:rules_executions} />
+  </div>
   <.rule_executions_table
     stream={@streams.rule_executions}
     expanded_rows={@expanded_rows}

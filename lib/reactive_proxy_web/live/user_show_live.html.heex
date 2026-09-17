@@ -7,25 +7,23 @@
 >
   <%!-- Header --%>
   <div class="mb-4">
-    <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
-      <nav class="mb-2" aria-label="Breadcrumb">
-        <%!-- Forgets this user, so the navbar "Admin" link doesn't drag you
-              straight back in after you explicitly asked for the list. --%>
-        <.link
-          id="back-to-admin"
-          navigate={AdminReturn.list_path("users", @query_string)}
-          class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
-        >
-          ← Back to Users
-        </.link>
-      </nav>
-    <% end %>
+    <nav class="mb-2" aria-label="Breadcrumb">
+      <%!-- Forgets this user, so the navbar "Admin" link doesn't drag you
+            straight back in after you explicitly asked for the list. --%>
+      <.link
+        id="back-to-admin"
+        navigate={AdminReturn.list_path("users", @query_string)}
+        class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+      >
+        ← Back to Users
+      </.link>
+    </nav>
 
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
-            {@user.email}
+            {@user.email} <.help_link topic={:admin_user} />
           </h1>
           <span class={[
             "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
@@ -373,7 +371,7 @@
                   </h4>
                   <div class="flex items-center gap-2 mt-1">
                     <.reactive_badge color="blue" variant="small">
-                      {String.capitalize(to_string(membership.role))}
+                      {Layouts.format_role(membership.role)}
                     </.reactive_badge>
                     <.reactive_badge
                       color={if membership.disabled, do: "red", else: "green"}

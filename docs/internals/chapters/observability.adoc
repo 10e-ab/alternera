@@ -260,10 +260,13 @@ life of the node. `:acknowledged` is the opposite and does count as
 written.
 
 `SSL.CaNotifications`, which raises the "no active CA" warning
-(<<tls>>), is the one self-monitoring producer that does *not* go through
-the facade: it writes the `Notification` resource directly and destroys
-the row on recovery instead of stamping `resolved_at`, so that condition
-keeps no history.
+(<<tls>>), goes through the facade like every other producer. It calls
+`upsert/5` while the tenant has no active CA and `resolve/2` once one is
+active, both with `broadcast: false`, and broadcasts once itself when the
+call reports `:created`, `:updated` or `:resolved` — so a reconcile that
+changed nothing is silent. Keeping the row means the condition keeps its
+history: an acknowledged row stays silent across reconciles instead of
+erroring on each one, and a recurrence revives the same row.
 
 === Live views and the stream buffer
 

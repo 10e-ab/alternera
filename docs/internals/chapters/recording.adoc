@@ -391,7 +391,10 @@ to passthrough and exchanges and WebSocket messages flow unrecorded until
 every window is below its threshold or expired, not merely the one that
 tripped. An admin's manual recording pause is checked separately and
 first, because the limit check short-circuits for tenants that have rate
-limiting disabled and would otherwise ignore the pause. A skipped
+limiting disabled and would otherwise ignore the pause. A completed HTTP
+exchange the limit skips is reported to `PassthroughStatsCollector` with
+the reason `rate_limited_http` (<<tenancy-and-auth>>); a pause skips it
+without reporting. A skipped
 WebSocket message still counts toward the session's byte totals but not
 its message counts or its sequence numbering, so the session row's bytes
 stay honest about traffic the message rows do not show while its message

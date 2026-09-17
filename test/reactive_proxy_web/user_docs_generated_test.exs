@@ -1,0 +1,148 @@
+defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
+  @moduledoc """
+  The four reference pages are generated from the code at compile time
+  (`specs/039-user-guide-full/contracts/generated-reference.md`): a page
+  lists exactly what the source declares, so the source and the page cannot
+  drift apart.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxyWeb.UserDocs
+  alias ReactiveProxyWeb.UserDocs.Generated
+
+  @slugs ~w(reference-settings reference-mcp-tools reference-json-api reference-licensing)
+
+  defp page!(slug) do
+    assert {:ok, page} = UserDocs.fetch(slug), "missing generated page #{slug}"
+    page
+  end
+
+  defp h2_texts(page), do: for({2, _id, text, _pro} <- page.toc, do: text)
+  defp h3_ids(page), do: for({3, id, _text, _pro} <- page.toc, do: id)
+
+  defp rows(html), do: Regex.scan(~r/<tr>.*?<\/tr>/s, html) |> List.flatten()
+
+  # Earmark renders `x` as <code class="inline">x</code>
+  defp code(text), do: ~s(<code class="inline">#{text}</code>)
+  defp cell(text), do: ~r/>\s*#{Regex.escape(text)}\s*</
+
+  describe "every generated page" do
+    test "exists in the Reference section, is marked generated and carries no verified marker" do
+      for slug <- @slugs do
+        page = page!(slug)
+        assert page.section == "Reference", slug
+        assert page.generated == true, slug
+        assert page.verified == nil, slug
+      end
+    end
+
+    test "is deterministic: the generator emits the same bytes twice" do
+      for mod <- [Generated.Settings, Generated.McpTools, Generated.JsonApi, Generated.Licensing] do
+        assert mod.markdown() == mod.markdown()
+      end
+    end
+  end
+
+  describe "reference-settings" do
+    test "has one h2 per settings group, in settings_field_groups/0 order" do
+      page = page!("reference-settings")
+      groups = Tenant.settings_field_groups()
+      assert length(groups) == 12
+
+      assert h2_texts(page) ==
+               Enum.map(groups, fn {group, _, _} -> Generated.Settings.group_title(group) end)
+    end
+
+    test "has one row per field with its type" do
+      page = page!("reference-settings")
+
+      for {_group, _action, fields} <- Tenant.settings_field_groups(), field <- fields do
+        assert page.html =~ code(field), "no row for #{field}"
+      end
+
+      field_rows = Enum.filter(rows(page.html), &(&1 =~ "<code"))
+      total = Tenant.settings_field_groups() |> Enum.flat_map(&elem(&1, 2)) |> length()
+      assert length(field_rows) == total
+    end
+
+    test "description ratchet: no settings field is missing a description" do
+      # Baseline recorded 2026-09-07: every field had one. A field added
+      # without `description:` renders an empty cell — give it one instead
+      # of raising this number.
+      assert Generated.Settings.fields_without_description() == []
+    end
+  end
+
+  describe "reference-mcp-tools" do
+    test "lists every tool of the MCP domain, grouped by tools module" do
+      page = page!("reference-mcp-tools")
+      tools = AshAi.Info.tools(ReactiveProxy.Mcp)
+
+      assert length(h3_ids(page)) == length(tools)
+
+      for tool <- tools do
+        assert page.html =~ ~s(<h3 id="#{tool.name}">), "no heading for #{tool.name}"
+        assert tool.description not in [nil, ""], "#{tool.name} has no description"
+      end
+
+      modules = tools |> Enum.map(& &1.resource) |> Enum.uniq()
+      assert length(h2_texts(page)) == length(modules)
+      assert h2_texts(page) == Enum.sort(h2_texts(page))
+    end
+
+    test "shows the arguments of a tool with their required flag" do
+      page = page!("reference-mcp-tools")
+      assert page.html =~ ~s(<h3 id="create_rule">)
+      assert page.html =~ code("conditions")
+    end
+  end
+
+  describe "reference-json-api" do
+    test "lists every resource that carries a json_api block, under its domain" do
+      page = page!("reference-json-api")
+
+      resources =
+        for domain <- ReactiveProxyWeb.AshJsonApiRouter.domains(),
+            resource <- Ash.Domain.Info.resources(domain),
+            AshJsonApi.Resource in Spark.extensions(resource),
+            AshJsonApi.Resource.Info.routes(resource) != [],
+            do: {domain, resource}
+
+      assert resources != []
+
+      for {domain, resource} <- resources do
+        type = AshJsonApi.Resource.Info.type(resource)
+        assert page.html =~ ~s(<h3 id="#{type}"), "#{inspect(resource)} (#{type}) missing"
+        assert Generated.JsonApi.domain_title(domain) in h2_texts(page)
+      end
+
+      for {_domain, resource} <- resources, route <- AshJsonApi.Resource.Info.routes(resource) do
+        assert page.html =~ Phoenix.HTML.html_escape(route.route) |> Phoenix.HTML.safe_to_string(),
+               "route #{route.route} of #{inspect(resource)} missing"
+      end
+    end
+  end
+
+  describe "reference-licensing" do
+    test "has one row per feature and marks the free-tier ones" do
+      page = page!("reference-licensing")
+      feature_rows = Enum.filter(rows(page.html), &(&1 =~ "<code"))
+      assert length(feature_rows) == length(Licensing.features())
+
+      for feature <- Licensing.features() do
+        row = Enum.find(feature_rows, &(&1 =~ code(feature)))
+        assert row, "no row for #{feature}"
+
+        assert row =~
+                 Phoenix.HTML.html_escape(Licensing.description(feature))
+                 |> Phoenix.HTML.safe_to_string()
+
+        if feature in Licensing.free_features(),
+          do: assert(row =~ cell("yes"), "#{feature} should be marked free"),
+          else: assert(row =~ cell("no"), "#{feature} should not be marked free")
+      end
+    end
+  end
+end

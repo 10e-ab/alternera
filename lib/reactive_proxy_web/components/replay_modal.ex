@@ -418,7 +418,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers) do
     case AuthTokenCache.ensure_token(tenant_id, profile, nil) do
       {:ok, %{token: token, header_prefix: prefix}} ->
-        {:ok, AuthHeaderWriter.put_authorization(headers, prefix <> " " <> token)}
+        {:ok,
+         AuthHeaderWriter.put_authorization(headers, AuthHeaderWriter.header_value(prefix, token))}
 
       {:error, %{detail: detail}} ->
         {:error, detail}

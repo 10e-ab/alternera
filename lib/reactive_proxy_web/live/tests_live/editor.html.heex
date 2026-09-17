@@ -26,6 +26,7 @@
                 _ -> "Create New Mock"
               end}
             <% end %>
+            <.help_link topic={:test_editor} />
           </h2>
           <%= if Map.get(@test, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button
@@ -1251,7 +1252,7 @@
             <%!-- Info about adding rules --%>
             <p class="text-xs text-gray-500 dark:text-gray-300 mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
               <.icon name="hero-information-circle" class="w-4 h-4 inline mr-1" />
-              To add ignore rules, use the "Ignore Forever" buttons in the diff view when reviewing update candidates.
+              To add ignore rules, use the Ignore and Ignore for all tests buttons while reviewing an update candidate or a failure.
             </p>
           </div>
         <% end %>

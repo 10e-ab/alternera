@@ -36,8 +36,18 @@ npm-debug.log
 /assets/node_modules/
 
 priv/ssl
+priv/ssl_docs
+
+# User-guide screenshots. Captured by scripts/docs_screenshots/ against a
+# seeded server; each re-capture rewrites a 2560px PNG that git cannot delta
+# against its predecessor, so keeping them here would grow the pack by the
+# full set on every change to shared chrome. The directory itself is tracked
+# so a clone still has somewhere to put them.
+docs/user/images/*
+!docs/user/images/.gitkeep
 priv/cert/
 priv/body_storage/
+priv/body_storage_docs/
 priv/mcp_exports/
 
 # Log files
@@ -146,3 +156,6 @@ deploy/caddy.d/*
 # Per-checkout dev signing secrets, generated on first boot by
 # config/runtime.exs. Never commit these; see docs/SECURITY_AUDIT.md.
 /.dev_secrets/
+
+# User-guide images are copied here from docs/user/images at compile time (UserDocs)
+/priv/static/images/docs/

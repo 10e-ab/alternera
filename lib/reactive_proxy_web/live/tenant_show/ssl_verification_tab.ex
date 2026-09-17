@@ -13,6 +13,11 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
+  # A `"a\nb"` string literal in a HEEx attribute is rewritten to a plain
+  # attribute by the formatter, which renders the backslash-n verbatim, so
+  # multi-line placeholders are built here.
+  defp lines_placeholder(lines), do: Enum.join(lines, "\n")
+
   @impl true
   def mount(socket) do
     socket =
@@ -37,6 +42,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:show_extract_form, assigns[:show_extract_form] || false)
+      |> assign(:extract_form_data, assigns[:extract_form_data] || %{})
 
     # Load CA certificates if not already loaded or if tenant changed
     socket =
@@ -151,7 +158,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
     current_user = socket.assigns.current_user
 
-    if extracted_cert && extracted_cert.cert_pem do
+    if extracted_cert && extracted_cert.pem do
       case save_extracted_certificate(name, description, extracted_cert, tenant.id, current_user) do
         {:ok, _cert} ->
           socket =
@@ -303,7 +310,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
             key_type: cert_info[:key_type],
             key_size: cert_info[:key_size]
           },
-          actor: current_user
+          actor: current_user,
+          tenant: tenant_id
         )
 
       {:error, reason} ->
@@ -317,7 +325,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         tenant_id: tenant_id,
         name: name,
         description: description,
-        cert_pem: extracted_cert.cert_pem,
+        cert_pem: extracted_cert.pem,
         subject: extracted_cert.subject,
         issuer: extracted_cert.issuer,
         serial_number: extracted_cert.serial_number,
@@ -327,7 +335,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         key_type: extracted_cert.key_type,
         key_size: extracted_cert.key_size
       },
-      actor: current_user
+      actor: current_user,
+      tenant: tenant_id
     )
   end
 end

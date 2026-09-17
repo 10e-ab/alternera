@@ -1037,6 +1037,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
       {:spy, spy_info} ->
+        # The verdict headers echo the request's REACTIVE-PROXY-TEST-SEQ; the
+        # H1 paths read it off the parsed head, here it rides on spy_info.
+        spy_info =
+          Map.put(spy_info, :request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
+
         state = put_spy_info(state, sid, spy_info)
 
         if phase_b_eligible?(state, decoded, end_stream?) do
@@ -1382,6 +1387,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # `dispatch_after_rules/4` spy branch. Without this clause the
             # `{:spy, _}` return hits no `case` clause and crashes the codec,
             # tearing down the whole inbound H2 connection.
+            #
+            # The seq stamp mirrors it too: both branches end up in
+            # `finalize_response_headers/5`, which echoes the request's
+            # REACTIVE-PROXY-TEST-SEQ off `spy_info`. Without it here a
+            # body-matched spy over H2 silently dropped that header from its
+            # verdict.
+            spy_info =
+              Map.put(
+                spy_info,
+                :request_seq,
+                h2_header_value(headers, "reactive-proxy-test-seq")
+              )
+
             state = put_spy_info(state, sid, spy_info)
             flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
 
@@ -1616,7 +1634,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = stash_spy_result(state, sid, status, assertion_results, response_time_us)
 
         decoded =
-          SpyInjection.finalize_response_headers(decoded, spy_info, status, assertion_results)
+          SpyInjection.finalize_response_headers(
+            decoded,
+            spy_info,
+            status,
+            assertion_results,
+            Map.get(spy_info, :request_seq)
+          )
 
         {state, decoded}
 

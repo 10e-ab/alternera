@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
 
   setup %{conn: conn} do
@@ -192,6 +193,61 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
 
       # Should fail validation (max is 1.0)
       assert match?({:error, _}, result)
+    end
+  end
+
+  describe "read-only pool summary" do
+    # The summary used to omit two fields the form edits, so a value saved
+    # there disappeared from view until the form was reopened.
+    test "lists the streaming pool size and upstream connect timeout", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      tenant
+      |> Ash.Changeset.for_update(:update_pool_settings, %{
+        streaming_h1_pool_size: 7,
+        upstream_connect_timeout_ms: 4321
+      })
+      |> Ash.update!(authorize?: false)
+
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      html = render(view)
+
+      assert html =~ "Upstream Connect Timeout"
+      assert html =~ "4321 ms"
+      assert html =~ ~r/Streaming H1 Pool Size.*?7/s
+
+      # The row was added on a branch and on main at once, and the merge kept
+      # both copies.
+      assert length(Regex.scan(~r/Streaming H1 Pool Size/, html)) == 1
+      assert length(Regex.scan(~r/Upstream Connect Timeout/, html)) == 1
+    end
+  end
+
+  describe "saving the card" do
+    # The Inbound Max Concurrent Streams input is rendered disabled, so the
+    # browser never submits it; casting the absent param used to reset the
+    # stored value on every save.
+    test "keeps the stored inbound max concurrent streams", %{conn: conn, tenant: tenant} do
+      tenant
+      |> Ash.Changeset.for_update(:update_pool_settings, %{
+        inbound_http2_max_concurrent_streams: 64
+      })
+      |> Ash.update!(authorize?: false)
+
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+
+      view
+      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
+      |> render_click()
+
+      view
+      |> form("#edit-pool-tuning-form", %{"form" => %{"streaming_h1_pool_size" => "25"}})
+      |> render_submit()
+
+      reloaded = Ash.get!(Tenant, tenant.id, authorize?: false)
+      assert reloaded.streaming_h1_pool_size == 25
+      assert reloaded.inbound_http2_max_concurrent_streams == 64
     end
   end
 end

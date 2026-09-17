@@ -85,7 +85,8 @@ defmodule ReactiveProxyWeb.SetupLive do
     licensed_by_key? =
       case check do
         {:ok, %License{} = license} ->
-          License.full?(license) and License.active?(license, Date.utc_today())
+          License.active?(license, Date.utc_today()) and
+            (License.full?(license) or License.grants?(license, :multi_user))
 
         _ ->
           false
@@ -94,7 +95,7 @@ defmodule ReactiveProxyWeb.SetupLive do
     socket
     |> assign(:license_key, key)
     |> assign(:license_check, check)
-    |> assign(:free_mode?, not (Licensing.pro?() or licensed_by_key?))
+    |> assign(:free_mode?, not (Licensing.feature_enabled?(:multi_user) or licensed_by_key?))
   end
 
   # Verify first, claim second, store last: a mistyped password must not
@@ -166,7 +167,7 @@ defmodule ReactiveProxyWeb.SetupLive do
   defp claimed_message(%License{} = license) do
     licensed = "Licensed to #{license.name} until #{Date.to_string(license.expires)}."
 
-    if Licensing.pro?() do
+    if Licensing.feature_enabled?(:multi_user) do
       licensed <> " Sign in with your email and this password"
     else
       licensed <> " Sign in as admin with this password"

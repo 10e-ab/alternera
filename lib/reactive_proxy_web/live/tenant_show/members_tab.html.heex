@@ -1,7 +1,7 @@
 <div data-palette-section="Tenant Members">
   <div class="flex items-center justify-between mb-4">
-    <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-      Tenant Members
+    <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+      Tenant Members <.help_link topic={:tenant_members} />
     </h2>
     <.reactive_button
       type="button"
@@ -58,11 +58,16 @@
           <select
             name="role"
             class="text-sm rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
-            value={@editing_member_role}
           >
-            <option value="tenant_admin">Administrator</option>
-            <option value="test_admin">Test Admin</option>
-            <option value="log_viewer">Log Viewer</option>
+            <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>
+              Administrator
+            </option>
+            <option value="test_admin" selected={@editing_member_role == "test_admin"}>
+              Test Admin
+            </option>
+            <option value="log_viewer" selected={@editing_member_role == "log_viewer"}>
+              Log Viewer
+            </option>
           </select>
           <button
             type="submit"
@@ -214,9 +219,15 @@
               required
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <option value="tenant_admin">Tenant Admin</option>
-              <option value="test_admin">Test Admin</option>
-              <option value="log_viewer">Log Viewer</option>
+              <option value="log_viewer" selected={@add_member_form["role"] == "log_viewer"}>
+                Log Viewer
+              </option>
+              <option value="test_admin" selected={@add_member_form["role"] == "test_admin"}>
+                Test Admin
+              </option>
+              <option value="tenant_admin" selected={@add_member_form["role"] == "tenant_admin"}>
+                Tenant Admin
+              </option>
             </select>
           </div>
 

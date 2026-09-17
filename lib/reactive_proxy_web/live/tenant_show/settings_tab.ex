@@ -87,9 +87,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   @impl true
-  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+  def update(%{id: id, tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket
+      |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
 
@@ -357,7 +358,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
-      "enable_response_decompression" => tenant.enable_response_decompression != false,
+      "enable_response_decompression" => to_string(tenant.enable_response_decompression != false),
       # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
       # body_inspection_required is read-only (rule compiler writes it).
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
@@ -530,9 +531,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       read_timeout_ms: parse_integer_field(params["read_timeout_ms"]),
       inbound_body_min_rate_bytes_per_sec:
         parse_integer_field(params["inbound_body_min_rate_bytes_per_sec"]),
-      upstream_connect_timeout_ms: parse_integer_field(params["upstream_connect_timeout_ms"]),
-      inbound_http2_max_concurrent_streams:
-        parse_integer_field(params["inbound_http2_max_concurrent_streams"])
+      upstream_connect_timeout_ms: parse_integer_field(params["upstream_connect_timeout_ms"])
+      # inbound_http2_max_concurrent_streams is rendered disabled (per-tenant
+      # enforcement is not implemented), so the browser never submits it;
+      # casting the absent param would reset the stored value on every save.
     }
   end
 
@@ -746,11 +748,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp pool_tuning_settings_changed?(params, tenant) do
-    Enum.any?(@pool_tuning_fields, fn field ->
-      new_value = Map.get(params, field)
-      old_value = Map.get(tenant, field)
-      new_value != old_value
-    end)
+    Enum.any?(params, fn {field, new_value} -> new_value != Map.get(tenant, field) end)
   end
 
   defp parse_list_field(string) when is_binary(string) do
@@ -826,19 +824,16 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp format_pool_setting(nil), do: ""
   defp format_pool_setting(value), do: to_string(value)
 
-  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
-    Enum.map_join(errors, ", ", fn error ->
-      case error do
-        %{field: field, message: message} -> "#{field}: #{message}"
-        %{message: message} -> message
-        _ -> "Unknown error"
-      end
-    end)
-  end
-
-  defp format_changeset_errors(_), do: "Unknown error"
+  # `Tenant.update/3` returns an `Ash.Error.Invalid`, never a changeset;
+  # ErrorMessage renders its inner errors with their field names.
+  defp format_changeset_errors(error), do: ReactiveProxy.ErrorMessage.human(error)
 
   defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
+
+  # A one-value-per-line textarea's example lines. Kept out of the template
+  # because the HEEx formatter rewrites a `{"a\nb"}` attribute into a plain
+  # `"a\nb"` attribute, where the `\n` is two literal characters.
+  defp lines_placeholder(lines), do: Enum.join(lines, "\n")
 
   @doc false
   # Redaction patterns only take effect when the enable flag is ticked, and a

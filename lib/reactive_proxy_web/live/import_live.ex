@@ -5,8 +5,11 @@ defmodule ReactiveProxyWeb.ImportLive do
 
   alias ReactiveProxy.ExportImport.Importer
   alias ReactiveProxyWeb.Components.VersionDiff
+  alias ReactiveProxyWeb.LiveUserAuth
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
+
+  @accepted_extensions ~w(.yaml .yml .zip)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -45,39 +48,38 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
     user = socket.assigns.current_user
 
-    # Verify the user has an ENABLED membership to the target tenant
-    membership_query =
-      ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
-        user_id: user.id,
-        tenant_id: tenant_id
-      })
+    # Access is the tenant page's rule (its Import button links here): an
+    # enabled membership, or a super admin with the super_admin_bypass gate.
+    # The bypass admits any id, so the tenant must also exist and be enabled,
+    # as the import API demands through `Plugs.AuthorizeTenant`; the bypass
+    # alone let a super admin preview and apply into a nil, malformed,
+    # deleted or disabled tenant.
+    case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user) do
+      {:ok, tenant} ->
+        {:noreply,
+         socket
+         |> assign(:import_tenant_id, tenant.id)
+         |> assign(:import_tenant_name, tenant.name)}
 
-    has_membership =
-      case Ash.read(membership_query, actor: user) do
-        {:ok, [_ | _]} -> true
-        _ -> false
+      {:error, reason} ->
+        {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
+    end
+  end
+
+  defp refuse_tenant(socket, user, tenant_id, reason) do
+    message =
+      case {reason, tenant_id} do
+        {:no_access, _} -> "You do not have access to this tenant"
+        {:disabled, _} -> "This tenant is disabled"
+        {:not_found, nil} -> "No tenant selected"
+        {:not_found, _} -> "Tenant not found"
       end
 
-    if has_membership do
-      tenant_name =
-        case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: user) do
-          {:ok, tenant} -> tenant.name
-          _ -> nil
-        end
+    Logger.warning("User #{user.id} refused import to tenant #{inspect(tenant_id)}: #{message}")
 
-      {:noreply,
-       socket
-       |> assign(:import_tenant_id, tenant_id)
-       |> assign(:import_tenant_name, tenant_name)}
-    else
-      Logger.warning("User #{user.id} attempted import to tenant #{tenant_id} without membership")
-
-      {:noreply,
-       socket
-       |> put_flash(:error, "You do not have access to this tenant")
-       |> push_navigate(to: ~p"/tests")}
-    end
+    socket
+    |> put_flash(:error, message)
+    |> push_navigate(to: ~p"/tests")
   end
 
   @impl true
@@ -91,7 +93,9 @@ defmodule ReactiveProxyWeb.ImportLive do
     >
       <div class="w-full">
         <div class="mb-6">
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Import</h1>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+            Import <.help_link topic={:import_export} />
+          </h1>
           <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Importing to
             <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
@@ -205,7 +209,10 @@ defmodule ReactiveProxyWeb.ImportLive do
                 Map.get(@preview.summary.rules, :update, 0) %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) + Map.get(@preview.summary.rules, :skip, 0) %>
-            <div class="grid grid-cols-3 gap-4 mb-6">
+            <%!-- A settings block is applied whole, never diffed, so it is its
+                  own tile rather than a line in Changed. --%>
+            <% total_settings = Map.get(@preview.summary[:settings] || %{}, :update, 0) %>
+            <div class="grid grid-cols-4 gap-4 mb-6">
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-green-600 dark:text-green-400">
                   {total_create}
@@ -224,9 +231,44 @@ defmodule ReactiveProxyWeb.ImportLive do
                 </p>
                 <p class="text-xs text-gray-500 dark:text-gray-300">Unchanged</p>
               </div>
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
+                <p
+                  id="import-preview-settings"
+                  class="text-2xl font-bold text-purple-600 dark:text-purple-400"
+                >
+                  {total_settings}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Settings</p>
+              </div>
             </div>
 
-            <%= if total_create == 0 and total_update == 0 do %>
+            <%= if @preview.errors != [] do %>
+              <div
+                id="import-preview-errors"
+                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6"
+              >
+                <p class="text-sm font-semibold text-red-800 dark:text-red-300 mb-1">
+                  This file cannot be imported
+                </p>
+                <ul class="list-disc pl-5 text-sm text-red-700 dark:text-red-300 space-y-1">
+                  <li :for={error <- @preview.errors}>{error}</li>
+                </ul>
+              </div>
+            <% end %>
+
+            <%= if @preview.warnings != [] do %>
+              <div
+                id="import-preview-warnings"
+                class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-6"
+              >
+                <ul class="list-disc pl-5 text-sm text-yellow-800 dark:text-yellow-300 space-y-1">
+                  <li :for={warning <- @preview.warnings}>{warning}</li>
+                </ul>
+              </div>
+            <% end %>
+
+            <%= if @preview.valid and total_create == 0 and total_update == 0 and
+                     total_settings == 0 do %>
               <div class="text-center py-6 mb-6">
                 <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
                 <p class="text-sm text-gray-600 dark:text-gray-300">
@@ -244,9 +286,8 @@ defmodule ReactiveProxyWeb.ImportLive do
               Enum.any?(@preview.changes, &(&1.resource_type == "routing_rule")) or
                 Map.get(@preview.summary.rules, :skip, 0) > 0 or
                 Map.get(@preview.summary.rules, :create, 0) > 0 %>
-            <% has_settings =
-              @preview.summary[:settings] && Map.get(@preview.summary.settings, :update, 0) > 0 %>
-            <%= if Enum.count([has_tests, has_rules, has_settings], & &1) > 1 do %>
+            <% has_settings = total_settings > 0 %>
+            <%= if Enum.any?([has_tests, has_rules, has_settings]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label :if={has_tests} class="inline-flex items-center gap-1.5 cursor-pointer">
@@ -353,7 +394,9 @@ defmodule ReactiveProxyWeb.ImportLive do
               <button
                 type="button"
                 phx-click="apply_import"
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+                disabled={!@preview.valid}
+                title={if @preview.valid, do: nil, else: "Fix the errors above first"}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Apply Import
               </button>
@@ -387,6 +430,24 @@ defmodule ReactiveProxyWeb.ImportLive do
                   <p>Failed: {Map.get(@results.rules, :failed, 0)}</p>
                 </div>
               </div>
+              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">
+                  Settings
+                </h3>
+                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+                  <p id="import-results-settings">
+                    Updated: {Map.get(@results[:settings] || %{}, :updated, 0)}
+                  </p>
+                  <p>Failed: {Map.get(@results[:settings] || %{}, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(@results[:settings] || %{}, :errors, []) != []}
+                  id="import-results-settings-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- @results.settings.errors}>{error}</li>
+                </ul>
+              </div>
             </div>
 
             <div class="flex justify-end">
@@ -419,27 +480,20 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = socket.assigns.import_tenant_id
     actor = socket.assigns.current_user
 
-    consume_uploaded_entries(socket, :import_file, fn %{path: path}, _entry ->
+    # `allow_upload` cannot filter on .yaml/.yml (MIME does not know them),
+    # so the type is checked here, by extension, once the file is read.
+    consume_uploaded_entries(socket, :import_file, fn %{path: path}, entry ->
       case File.read(path) do
-        {:ok, data} -> {:ok, data}
+        {:ok, data} -> {:ok, {entry.client_name, data}}
         {:error, reason} -> {:postpone, {:file_error, reason}}
       end
     end)
     |> case do
-      [data | _] ->
-        case Importer.validate(data, tenant_id, actor: actor) do
-          {:ok, preview} ->
-            # Store the data for apply step
-            {:noreply,
-             socket
-             |> assign(:step, :preview)
-             |> assign(:preview, preview)
-             |> assign(:import_data, data)
-             |> assign(:error, nil)}
-
-          {:error, errors} ->
-            Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
-            {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+      [{client_name, data} | _] ->
+        if accepted_file?(client_name) do
+          validate_data(socket, data, tenant_id, actor)
+        else
+          {:noreply, assign(socket, :error, upload_error_to_string(:not_accepted))}
         end
 
       [] ->
@@ -447,9 +501,41 @@ defmodule ReactiveProxyWeb.ImportLive do
     end
   end
 
+  # The preview answers for one mode. Changing the selector below it changes
+  # what Apply will do — a record that is skipped under Create only is
+  # rewritten under Overwrite all — so the preview is recomputed rather than
+  # left describing the mode the page happened to start in.
+  #
+  # The mode arrives from the client, so only the three the importer knows
+  # are kept. Anything else used to be assigned as it came: a name with no
+  # atom crashed the page, and one with an atom (`"ok"`) previewed, then
+  # failed Apply halfway through with some records already created.
   @impl true
   def handle_event("set_import_mode", %{"mode" => mode}, socket) do
-    {:noreply, assign(socket, :import_mode, mode)}
+    case Importer.mode_from_string(mode) do
+      {:ok, _mode} ->
+        socket = assign(socket, :import_mode, mode)
+
+        case socket.assigns[:import_data] do
+          nil ->
+            {:noreply, socket}
+
+          data ->
+            validate_data(
+              socket,
+              data,
+              socket.assigns.import_tenant_id,
+              socket.assigns.current_user
+            )
+        end
+
+      :error ->
+        Logger.warning(
+          "User #{socket.assigns.current_user.id} sent an unknown import mode: #{inspect(mode)}"
+        )
+
+        {:noreply, socket}
+    end
   end
 
   @impl true
@@ -481,10 +567,14 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   @impl true
+  def handle_event("apply_import", _params, %{assigns: %{preview: %{valid: false}}} = socket) do
+    {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
+  end
+
   def handle_event("apply_import", _params, socket) do
     tenant_id = socket.assigns.import_tenant_id
     data = socket.assigns[:import_data]
-    mode = String.to_existing_atom(socket.assigns.import_mode)
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
 
     opts = [
       include_tests: socket.assigns.include_tests,
@@ -504,6 +594,30 @@ defmodule ReactiveProxyWeb.ImportLive do
 
       {:error, errors} ->
         Logger.error("Import apply failed for tenant #{tenant_id}: #{inspect(errors)}")
+        {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+    end
+  end
+
+  defp accepted_file?(client_name) do
+    (client_name |> Path.extname() |> String.downcase()) in @accepted_extensions
+  end
+
+  defp validate_data(socket, data, tenant_id, actor) do
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
+    opts = [actor: actor, mode: mode]
+
+    case Importer.validate(data, tenant_id, opts) do
+      {:ok, preview} ->
+        # Store the data for apply step
+        {:noreply,
+         socket
+         |> assign(:step, :preview)
+         |> assign(:preview, preview)
+         |> assign(:import_data, data)
+         |> assign(:error, nil)}
+
+      {:error, errors} ->
+        Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
         {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
     end
   end

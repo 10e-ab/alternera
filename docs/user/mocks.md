@@ -1,0 +1,225 @@
+---
+title: Mocks and spies
+section: Traffic control
+order: 11
+summary: Answer matching requests from a stored response, or let them through and record what was sent.
+verified: "0.1.0"
+---
+
+A **mock** answers a matching request from a stored response without
+contacting the upstream. A **spy** lets the request through unchanged
+and records an execution, with assertions on what the client sent. Both
+are tests of type mock or spy and live on the **Mocks & Spies** tab of
+the Tests page.
+
+## Mock responses
+
+### The list
+
+The tab's filter panel takes a free-text **Search** (name, description
+or label), **Status** (Enabled or Disabled), **Priority** (High 1–50,
+Normal 51–150, Low above 150) and **Type** (Mocks or Spies). The table
+shows **Name / Description**, **Type**, **Priority**, **Executions** (how
+often the test matched) and **Status**, which toggles the test when
+clicked. The **Tree** view groups tests by label keys, as the
+[rules list](writing-rules.md#the-rules-list) does.
+
+Expanding a row shows the test's **ID**, labels and **Match
+Conditions**, plus any pending update from the
+[staleness checker](staleness.md#findings) with a **Review** button. The
+**Actions** menu offers **Edit**, **History**, **Delete**, **Add to
+Scenario** and **Check Staleness**.
+
+### How a request is matched
+
+A mock matches on its conditions. The editor offers URL Pattern, Host
+Pattern, Path Pattern, Method, Protocol, Header, Query Parameter, Port,
+Client IP, Request Body, Request Body JSON and Request Body XML; every
+enabled condition must hold. Condition values may contain
+[variables](variables-and-auth-profiles.md#variables) written as
+`{{NAME}}`.
+
+Enabled tests are tried in **Priority** order (lowest number first,
+then creation order) and the first match wins. Matching runs after
+[routing rules](writing-rules.md#order-and-versions), so a rule that
+rewrites the host changes what the mock sees. When the tenant has
+compiled tests active, the same conditions are matched by a generated
+module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
+
+A client can also select a mock explicitly with the
+`REACTIVE-PROXY-TEST-ID` header, and can create, update or delete mocks
+from live traffic with `REACTIVE-PROXY-TEST-CREATE`,
+`REACTIVE-PROXY-TEST-UPDATE` and `REACTIVE-PROXY-TEST-DELETE` (value
+`mock`, `spy` or `mock,spy`). Each of those is switched per tenant under
+[Testing](tenant-settings.md#testing).
+
+### What is served
+
+The **Mock Response** section of the editor holds the status code, the
+response headers and the **Response Body**. Two more fields shape the
+answer:
+
+- **Response Delay (ms)** — 0 to 60000; the proxy waits this long before
+  answering.
+- **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
+
+The body is stored inline up to 64 KB and on disk above that; the editor
+shows a **Stored as file** badge and a preview of the head of a
+file-backed body. An **Environment** picker, present when variables are
+licensed, chooses whose variables resolve in the test's conditions and
+assertions.
+
+A mock-served exchange is recorded like any other, so it appears in the
+[monitor](recording.md#the-http-tab) and the mock's execution on the
+Tests page's [Executions](tests.md#executions) tab.
+
+## Compressed bodies
+
+A mock created from a recorded exchange stores the body as the recorder
+kept it. With response decompression on (the default) that is plaintext:
+the recorder inflated the origin's `gzip`, `deflate`, `br` or `zstd`
+body before storing it, and the mock drops the recorded
+`content-encoding` header so the plaintext is not mislabelled.
+
+To keep the wire framing the origin used, the mock remembers the coding
+in **Serve compressed as**, prefilled at creation from the recorded
+header. The choices are the four codings, **Not compressed**, and
+**Negotiate with client**.
+
+| Setting               | What the client gets                                        |
+|-----------------------|-------------------------------------------------------------|
+| Not compressed        | The body as stored, no `content-encoding`                   |
+| gzip / br / zstd / deflate | Re-compressed with that coding when the request's `Accept-Encoding` accepts it; otherwise as stored |
+| Negotiate with client | The client's preferred coding among the four, by its `q` weights; ties go to gzip |
+
+A request without `Accept-Encoding` (curl without `--compressed`) is
+answered uncompressed either way. The compressed bytes are computed once
+per test version and coding and cached; the stored body stays plaintext,
+so editing, diffing and staleness checks are unaffected. A mock whose
+exchange was recorded with decompression off already holds compressed
+bytes and keeps its header; leave the field empty for it.
+
+## Downloading and uploading bodies
+
+For a file-backed body the editor shows only the first part of the
+file, with a note of how much is shown, or **Binary content — no preview
+available** for a binary body. **Download** fetches the whole stored
+file; it is served from disk through `/tests/<id>/response-body` and
+needs your session, so the link works only while you are signed in to a
+tenant that owns the test.
+
+To change the body:
+
+- **Replace body** opens a text area. Leaving it empty keeps the stored
+  file; anything you type replaces it on save. A replacement over the
+  inline threshold is written to a new file.
+- **Upload file as body** takes a file of up to 100 MB, chosen or
+  dropped onto the editor. It uploads at once and shows **ready —
+  replaces the body on save**; the body is replaced only when you save,
+  and the file's content type becomes the response content type when the
+  test has none. One file at a time; a rejected file (too large, or a
+  second one) is dropped with a message.
+
+An uploaded file wins over both the stored file and text typed under
+**Replace body**.
+
+## Spies
+
+A spy never answers. When a request matches a spy's conditions it is
+forwarded unchanged, and once the response has arrived an execution is
+written with the request the client sent, the response the upstream
+returned and the result of the spy's **Request Assertions** — method,
+headers, query and body checks with AND/OR groups, edited in their own
+panel. Assertion values may use `{{NAME}}` variables, which are substituted
+from the test's environment when the `variables` feature is licensed;
+without it the placeholder is left as written.
+
+Use a spy when you want to verify what a client sends to a real upstream
+— that a header is present, that a JSON field has the expected value —
+without taking the upstream out of the loop. Spy executions show on the
+[Executions](tests.md#executions) tab with the matched conditions and
+each assertion's outcome.
+
+Spies can be created from traffic like mocks: `REACTIVE-PROXY-TEST-CREATE:
+spy` creates one from the next exchange, and `REACTIVE-PROXY-TEST-SPY-URL`
+and `REACTIVE-PROXY-TEST-MOCK-URL` hold regexes that decide, per URL,
+which of the two a `mock,spy` request creates.
+
+## Compiled mocks and spies [pro]
+
+Matching a request against a tenant's tests normally means walking them and
+evaluating conditions one at a time. Compiling turns them into a generated
+Elixir module instead, so the BEAM's own pattern matcher does the work and a
+hundred tests cost about what one does. It is gated by the `compiled_rules`
+licensing feature, the same one that covers compiled routing rules; without
+it a tenant stays interpreted, which is the default and needs no setup.
+
+### Compiling a version
+
+The bar above the list carries one row per type — **Compile Mocks** and
+**Compile Spies** — because the two compile independently: a mock version
+and a spy version are separate modules with separate selectors, and
+recompiling one leaves the other alone.
+
+Either button opens a dialog:
+
+| Option | What it does |
+|---|---|
+| **Version name** | An optional label, e.g. `release-candidate` |
+| **Include disabled tests** | Keeps disabled tests in the module so one can be re-enabled without recompiling. Unchecked, the module is leaner but re-enabling needs a new version |
+| **Static version (no runtime toggling)** | Compiles the enable/disable check out altogether. Only currently-enabled tests go in, and enabling or disabling one afterwards has no effect on this version until you recompile |
+| **Test scope** | **All tests**, or **Selected tests** narrowed by name |
+
+**Static version** ANDs **Include disabled tests** away, so that checkbox is
+disabled rather than left looking effective. The dialog also warns when
+several tests share identical match conditions: only the first of each group
+— by priority, then creation order — can ever match, compiled or
+interpreted, so the rest are dead weight until it is disabled.
+
+### Selecting a version
+
+Each row's selector lists that type's versions, newest first, plus **None
+(Interpreted)**. Choosing a version does not switch to it: **Activate**
+does, and appears once the selection differs from what is live. **Source**
+downloads the generated Elixir for the selected version — worth reading if
+you want to see exactly what your conditions became — and the trash button
+deletes it. Picking **None (Interpreted)** and activating returns that type
+to the interpreted matcher.
+
+One client can be put on a different version from everyone else — see
+[Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).
+
+A status line under the two rows reports **Compiling**, **Last compile
+failed** or when the last compile happened. The **Mode** column on the
+[Executions](tests.md#executions) tab shows which path actually answered a
+given request, which is the way to confirm a version is really serving.
+
+### What compiling can and cannot bake in
+
+A generated clause head carries only what is provably equivalent to what the
+evaluator would compute: exact method, exact host, path equals or
+starts-with, header and query equals, and URL equals, equals-without-query
+or starts-with. Everything else stays in the clause body and is re-evaluated
+through the very same `ConditionEvaluator` the interpreted matcher uses —
+client IP, protocol, port, boolean and regex operators, body conditions and
+`{{VARIABLE}}` substitution. That is why the two modes agree: the compiled
+path is a faster route to the same code, not a second implementation.
+
+A condition whose value contains `{{VARIABLE}}` is never baked into a head,
+since its value is not known until the request arrives; it is checked in the
+body like any other residual condition.
+
+Interpreted matching simply carries on scanning when a test fails to match,
+and a compiled clause cannot fall through to the next one on its own, so the
+compiler works out the fallthroughs. Tests with an identical head share one
+clause and try their bodies in order; otherwise a clause falls through to
+the first later test whose head is not provably disjoint from its own. When
+no later test could match the same request, no fallthrough is emitted at
+all. For the common auto-mock shape — one test per distinct URL — nothing
+overlaps, and with **Static version** on the bodies are empty too, leaving a
+module that is pure pattern matching.
+
+## Screenshots
+
+![Mocks spies](images/mocks-spies-light.png#gh-light-mode-only)
+![Mocks spies](images/mocks-spies-dark.png#gh-dark-mode-only)

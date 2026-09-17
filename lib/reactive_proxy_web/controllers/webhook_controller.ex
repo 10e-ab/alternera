@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.WebhookController do
   `POST /api/webhooks/scenarios/:token` starts a scenario. The route runs
   through the `:api` pipeline, so the caller is an authenticated API key (or
   session user); the token — 32 random bytes minted by the `Scenario`
-  resource — then names the scenario. Three guards:
+  resource — then names the scenario. Four guards:
 
     * the token resolves its scenario's tenant, and the caller must be allowed
       to act in THAT tenant — `ReactiveProxyWeb.TenantAccess`, the same rule
@@ -17,6 +17,12 @@ defmodule ReactiveProxyWeb.WebhookController do
       has to be resolved first at all — the old tenant-less `Ash.read_one`
       failed with `TenantRequired` on every call and was logged as
       "not found";
+    * a **disabled** tenant runs no scenario, whoever calls: `403`. That used
+      to follow from Disable Tenant disabling the tenant's API keys; the
+      cascade is gone, so the webhook asks `TenantAccess.tenant_enabled/2`
+      like the other API surfaces. It is asked only after the caller has
+      passed `allows?/2`, so the answer tells nobody outside the tenant
+      that the token exists;
     * token guessing is rate limited per client IP through
       `ReactiveProxy.Proxy.AuthRateLimiter` — an unknown or foreign token
       counts as a failed authentication, and a blocked IP is answered `429`
@@ -47,7 +53,8 @@ defmodule ReactiveProxyWeb.WebhookController do
   Returns:
   - 202 Accepted with `execution_id` (first environment) and `execution_ids`
     (every environment, in run order) on success
-  - 403 Forbidden if webhook is disabled
+  - 403 Forbidden if webhook is disabled, or the scenario's tenant is
+    disabled or cannot be read
   - 404 Not Found if token is invalid, scenario not found, or the caller
     does not belong to the scenario's tenant
   - 409 Conflict if scenario is disabled
@@ -126,6 +133,16 @@ defmodule ReactiveProxyWeb.WebhookController do
           |> put_status(:forbidden)
           |> json(%{error: "Webhook disabled for this scenario"})
 
+        {:error, :tenant_disabled} ->
+          conn
+          |> put_status(:forbidden)
+          |> json(%{error: "This tenant is disabled"})
+
+        {:error, :tenant_unreadable} ->
+          conn
+          |> put_status(:forbidden)
+          |> json(%{error: "Tenant could not be verified"})
+
         {:error, :scenario_disabled} ->
           conn
           |> put_status(:conflict)
@@ -146,6 +163,7 @@ defmodule ReactiveProxyWeb.WebhookController do
     with {:ok, tenant_id} <- scenario_tenant_id(token),
          {:ok, actor} <- caller(conn),
          :ok <- TenantAccess.allows?(actor, tenant_id),
+         :ok <- TenantAccess.tenant_enabled(tenant_id, webhook_request(token)),
          {:ok, scenario} <- read_scenario(token, tenant_id) do
       cond do
         not scenario.enabled -> {:error, :scenario_disabled}
@@ -156,9 +174,17 @@ defmodule ReactiveProxyWeb.WebhookController do
       # A caller who may not act in the scenario's tenant gets the same 404 an
       # unknown token gets, so a token cannot be probed across tenants.
       {:error, :forbidden} -> {:error, :not_found}
+      # The row that named the tenant was read a moment ago; a tenant that is
+      # gone now was deleted in between, and its scenario with it.
+      {:error, :tenant_not_found} -> {:error, :not_found}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # For TenantAccess's log line. The request path carries the whole token,
+  # which is the scenario's secret, so it is shortened like the log above.
+  defp webhook_request(token),
+    do: "webhook trigger for token #{String.slice(token, 0, 8)}..."
 
   defp caller(conn) do
     case Ash.PlugHelpers.get_actor(conn) do

@@ -1,0 +1,122 @@
+---
+title: Using MCP
+section: Programmatic access
+order: 61
+summary: Let an AI assistant search traffic, manage tests and rules, and run the Observatory through the Model Context Protocol server.
+verified: "0.1.0"
+---
+
+The web application serves an MCP (Model Context Protocol) server at
+`/mcp`. An assistant connected to it can search recorded traffic, read
+bodies, create and update tests and rules, change tenant settings, manage
+certificates and members, and start Observatory runs — the same operations
+the UI offers, as tools with typed arguments.
+
+## Connecting a client
+
+The transport is streamable HTTP: the client sends JSON-RPC over `POST
+/mcp`, may open `GET /mcp` for server events, and `DELETE /mcp` ends a
+session. The server states protocol version `2024-11-05`. Every request
+carries an API key ([API keys](api.md#api-keys)) as a bearer token.
+
+For Claude Code, one command registers the server for every project:
+
+```bash
+claude mcp add --transport http \
+  --header 'Authorization: Bearer apikey_...' \
+  -s user \
+  reactive_proxy http://localhost:4000/mcp
+```
+
+Claude Code also expands `${MCP_API_KEY}` in that header, but it does so
+when it connects, not when you register the server — the variable has to be
+set for every process that starts Claude Code, and an app launched from the
+Dock or Spotlight never reads your shell profile. When it is missing the
+literal `${MCP_API_KEY}` is sent as the key and the connection is refused,
+so put the key in the command unless you can guarantee the environment.
+
+Any client that speaks HTTP MCP is configured the same way — the URL plus
+the header:
+
+```json
+{
+  "mcpServers": {
+    "reactive_proxy": {
+      "type": "http",
+      "url": "http://localhost:4000/mcp",
+      "headers": {"Authorization": "Bearer apikey_..."}
+    }
+  }
+}
+```
+
+To check the connection without a client, list the tools directly:
+
+```bash
+curl -X POST http://localhost:4000/mcp \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer apikey_..." \
+  -d '{"jsonrpc": "2.0", "method": "tools/list", "id": 1}'
+```
+
+Some clients send a tool call's `input` as a JSON string instead of an
+object; the server accepts both.
+
+## Authentication
+
+The key in `Authorization: Bearer` is the whole identity: it names the user
+who created it, carries a **Role** and is either bound to one tenant or, for
+super admins, tenant-less. Successful authentications are cached for up to
+a minute so the rapid request bursts MCP clients make do not hit the
+database each time; a revoked or expired key stops working when that cache
+entry expires.
+
+Which tenant a tool works in is resolved per request:
+
+1. A tenant-bound key is pinned to its tenant and cannot switch.
+2. A super-admin key uses the session's tenant if one was chosen, otherwise
+   the key's **Default Tenant**, otherwise the user's current tenant or first
+   enabled membership.
+3. A disabled tenant is never used as context — the request proceeds with
+   no tenant and tenant-scoped tools fail with their missing-tenant error
+   rather than operating on it.
+
+The session tools **`list_my_tenants`**, **`get_current_tenant`** and
+**`switch_tenant`** let a super-admin key move between tenants; the choice
+is remembered per MCP session (the `mcp-session-id` header the client
+sends). Set **Default Tenant** when generating the key so the assistant
+starts in the right place.
+
+Tools run as the key's user with the key's role, through the same
+authorization policies the UI and the JSON:API enforce. A tool the role may
+not call returns an error naming the missing permission rather than
+silently doing less.
+
+## Tools
+
+The full list, with every argument, is generated from the code on
+[MCP tools](reference-mcp-tools.md). The groups and who may use them:
+
+| Group                     | Examples                                                                         | Role needed                                  |
+|---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
+| Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
+| Tests and scenarios       | `list_tests`, `create_test`, `create_test_from_exchange`, `run_scenario`         | Writes need `test_admin` or above            |
+| Routing rules             | `list_rules`, `create_rule`, `compile_rules`, `set_active_rule_version`          | Writes need `test_admin` or above            |
+| Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | `tenant_admin`                               |
+| Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
+| Members, proxy users, variables, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_variable`, `create_auth_profile` | `tenant_admin`             |
+| Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
+| Observatory               | `run_system_tests`, `run_load_test`, `run_conformance_tests`, `run_download_test`, `list_test_runs` | Reads any role; runs `test_admin` or above; a remote target needs `super_admin` |
+| Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
+
+`log_viewer` reads; `test_admin` also writes tests, rules and scenarios;
+`tenant_admin` also changes the tenant's configuration and its people and
+certificates; `super_admin` passes every check. A key's role can never
+exceed the role its owner holds in the tenant, so the assistant cannot do
+more than the person who set it up.
+
+A refused or failed call comes back as a tool error carrying the reason
+(`Rule not found`, a policy refusal, a validation message) rather than a
+generic failure, and every change is attributed to the key's user, so
+[version history](tests.md#history) reads the same whether a change came
+from the UI or from an assistant.

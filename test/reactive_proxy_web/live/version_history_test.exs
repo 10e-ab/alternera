@@ -6,8 +6,11 @@ defmodule ReactiveProxyWeb.VersionHistoryTest do
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
+  require Ash.Query
 
+  alias AshPostgres.DataLayer.Info, as: DataLayerInfo
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.Test.Version, as: TestVersion
 
   setup do
     tenant = create_tenant()
@@ -107,6 +110,59 @@ defmodule ReactiveProxyWeb.VersionHistoryTest do
       # Should show both create and update versions
       assert html =~ "create"
       assert html =~ "update"
+    end
+  end
+
+  describe "restore failure" do
+    # A restore that Ash refuses used to be logged and otherwise vanish; the
+    # page now flashes the failure.
+    test "a version the resource rejects flashes an error", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      test = create_test(tenant, %{name: "Restore Failure Test"})
+
+      test
+      |> Ash.Changeset.for_update(:update, %{status_code: 404}, tenant: tenant.id, actor: user)
+      |> Ash.update!(tenant: tenant.id)
+
+      table = DataLayerInfo.table(TestVersion)
+
+      [version | _] =
+        TestVersion
+        |> Ash.Query.filter(version_source_id == ^test.id)
+        |> Ash.Query.sort(version_inserted_at: :desc)
+        |> Ash.read!(tenant: tenant.id, authorize?: false)
+
+      # A value the attribute cannot cast, so restoring this snapshot must fail.
+      import Ecto.Query, only: [from: 2]
+
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(v in table, where: v.id == ^Ecto.UUID.dump!(version.id)),
+          set: [changes: %{"enabled" => "not-a-boolean"}]
+        )
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
+      view |> element("button", "History") |> render_click()
+
+      # Restore sits inside the version's expanded changes.
+      view
+      |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{version.id}']")
+      |> render_click()
+
+      view
+      |> element("button[phx-click='restore_version'][phx-value-version-id='#{version.id}']")
+      |> render_click()
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message: "Failed to restore version"
+      })
+
+      assert Ash.get!(Test, test.id, tenant: tenant.id, authorize?: false).enabled
     end
   end
 

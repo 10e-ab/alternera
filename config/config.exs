@@ -715,6 +715,16 @@ config :esbuild,
       ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ],
+  # The user guide's diagram renderer (mermaid) as an ESM entry with code
+  # splitting: docs.js is the small core and each diagram type is a chunk
+  # fetched on demand, so a docs page loads only what it draws.
+  # `scripts/check_docs_bundle_size.sh` guards the gzip budget.
+  docs: [
+    args:
+      ~w(js/docs.js --bundle --format=esm --splitting --target=es2022 --outdir=../priv/static/assets/js/docs),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
 
 # Configure tailwind (the version is required)

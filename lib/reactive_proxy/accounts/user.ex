@@ -476,7 +476,7 @@ defmodule ReactiveProxy.Accounts.User do
       # Free mode has no email-based reset; refuse even a valid token (one
       # could have been minted before a PRO installation was downgraded).
       validate fn changeset, _context ->
-        if ReactiveProxy.Licensing.pro?() do
+        if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
           :ok
         else
           Logger.warning(

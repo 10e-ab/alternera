@@ -1,5 +1,6 @@
 <div>
   <.reactive_section title="Personal Preferences">
+    <:action><.help_link topic={:settings_user} /></:action>
     <.form for={@user_form} phx-submit="save_user_settings" phx-target={@myself} class="space-y-4">
       <div class="max-w-sm">
         <.reactive_select

@@ -104,5 +104,38 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
 
       assert has_element?(view, "#import-mode-help", "only the fields the file states")
     end
+
+    test "a mode the importer does not know is ignored", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/import")
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Unknown Mode Test",
+          "type" => "mock"
+        })
+
+      view
+      |> file_input("#import-upload-form", :import_file, [
+        %{name: "test.yaml", content: yaml, type: "application/x-yaml"}
+      ])
+      |> render_upload("test.yaml")
+
+      view |> element("#import-upload-form") |> render_submit()
+
+      # "overwrite" names no atom and crashed the page; "ok" does, previewed,
+      # and then failed Apply halfway through. Both are sent as a crafted event
+      # would send them, bypassing the select's options.
+      for mode <- ["overwrite", "ok"] do
+        render_change(view, "set_import_mode", %{"mode" => mode})
+        assert has_element?(view, "#import-mode-help", "left untouched")
+      end
+
+      html = view |> element("button[phx-click='apply_import']") |> render_click()
+      assert html =~ "Import Complete"
+      assert html =~ "Created: 1"
+    end
   end
 end

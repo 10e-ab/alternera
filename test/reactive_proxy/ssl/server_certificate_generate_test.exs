@@ -138,7 +138,8 @@ defmodule ReactiveProxy.SSL.ServerCertificateGenerateTest do
     test "refuses an empty subject list", %{tenant: tenant} do
       assert {:error, error} = generate(tenant, %{name: "No Subjects", subjects: []})
 
-      assert find_error(error, ReactiveProxy.SSL.Errors.InvalidSubject)
+      invalid = find_error(error, ReactiveProxy.SSL.Errors.InvalidSubject)
+      assert Exception.message(invalid) =~ "at least one certificate subject is required"
     end
 
     test "refuses with TenantCaUnavailable when the tenant has no active CA", %{

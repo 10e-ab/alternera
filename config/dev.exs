@@ -141,6 +141,7 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   # would be a signing key shared by every clone of a public repository.
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:reactive_proxy, ~w(--sourcemap=inline --watch)]},
+    docs_esbuild: {Esbuild, :install_and_run, [:docs, ~w(--watch)]},
     tailwind: {Tailwind, :install_and_run, [:reactive_proxy, ~w(--watch)]}
   ]
 

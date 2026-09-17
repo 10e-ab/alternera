@@ -61,6 +61,69 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   def needs_variables?(_), do: false
 
   @doc """
+  The operator `evaluate_condition/2` applies for a condition's stored
+  operator.
+
+  The test editor stores `"matches"` on every host and path condition it
+  builds (its placeholders are `*.example.com` and `/api/v1/*`, so a
+  wildcard is what the author meant) and offers `"matches"` as "matches
+  regex" on header and query conditions. `match_pattern?/3` never had a
+  `"matches"` branch, so those conditions fell through to exact equality.
+  Resolving the spelling here, in the one place that defines what an
+  operator means, keeps the interpreted matcher, the compiled modules and
+  the compiler's duplicate detection in agreement. Every other operator is
+  returned unchanged.
+  """
+  def canonical_operator(type, "matches") when type in ["host", "path"], do: "wildcard"
+  def canonical_operator(_type, "matches"), do: "regex"
+  def canonical_operator(_type, operator), do: operator
+
+  @doc """
+  The host a condition matches on, always as a string.
+
+  The API writes it under `"value"`, the test editor under `"pattern"`. Four
+  readers asked that question — this evaluator, `TestMatcher`'s per-request
+  host pre-filter, and `TestsCompiler`'s fingerprint and clause head — each
+  with its own copy of the key order and its own fallback, kept in step by a
+  comment. A test's `conditions` is an unvalidated `:map`, so a JSON write can
+  put a number or a list there, and whichever copy reached it first raised:
+  the pre-filter runs over every test on every request, so one such test
+  stopped mocks and spies matching for the whole tenant.
+
+  One accessor, one answer, and never anything but a binary.
+  """
+  @spec host_pattern(map()) :: String.t()
+  def host_pattern(condition) when is_map(condition) do
+    case Map.get(condition, "value") || Map.get(condition, "pattern") do
+      value when is_binary(value) -> value
+      value when is_number(value) -> to_string(value)
+      # Neither a host nor a pattern: matches nothing, which is what the
+      # comparison did before it was asked to do anything cleverer.
+      _other -> ""
+    end
+  end
+
+  def host_pattern(_condition), do: ""
+
+  @doc """
+  An empty expected value is no value.
+
+  The tests editor builds a header or query condition with `"value" => ""`
+  and lets the author fill in the field name alone, which means "the header
+  is present". Comparing against `""` instead asked for a header whose value
+  is the empty string, which real traffic never sends, so a name-only
+  condition matched nothing. `RoutingRuleMatcher` reads a blank the same way
+  for the rules engine.
+
+  Exactly `""`, not whitespace: `TestsCompiler.map_equals_head/2` bakes any
+  other binary into a clause head, so treating `" "` as absent here would
+  make a compiled tenant and an interpreted one disagree.
+  """
+  @spec blank_to_nil(term()) :: term()
+  def blank_to_nil(""), do: nil
+  def blank_to_nil(value), do: value
+
+  @doc """
   Evaluates a list of (already enabled-filtered) conditions against a request.
   All conditions must match. `var_scope` is `nil` (no variable substitution
   needed) or `{tenant_id, environment_id}` — variables are then loaded via
@@ -169,8 +232,8 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   end
 
   def evaluate_condition(%{"type" => "host"} = condition, request) do
-    operator = Map.get(condition, "operator", "equals")
-    value = Map.get(condition, "value", "")
+    operator = canonical_operator("host", Map.get(condition, "operator", "equals"))
+    value = host_pattern(condition)
     request_host = HttpUtils.get_host_from_request(request)
 
     if match_pattern?(request_host, value, operator) do
@@ -183,7 +246,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   def evaluate_condition(%{"type" => "path"} = condition, request) do
     # Support both "pattern" and "value" keys for path conditions
     pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
-    operator = Map.get(condition, "operator", "equals")
+    operator = canonical_operator("path", Map.get(condition, "operator", "equals"))
     # Use extract_path_from_request to handle both :path and :uri fields
     request_path = extract_path_from_request(request)
 
@@ -209,14 +272,14 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     # Support both "field" and "name" for backward compatibility
     header_name = Map.get(condition, "field") || Map.get(condition, "name", "")
     expected_value = Map.get(condition, "value")
-    operator = Map.get(condition, "operator", "equals")
+    operator = canonical_operator("header", Map.get(condition, "operator", "equals"))
 
     request_headers = HttpUtils.normalize_headers(request[:headers] || %{})
     normalized_name = String.downcase(header_name)
     actual_value = Map.get(request_headers, normalized_name)
 
     matched =
-      case expected_value do
+      case blank_to_nil(expected_value) do
         nil -> Map.has_key?(request_headers, normalized_name)
         value -> match_pattern?(actual_value || "", value, operator)
       end
@@ -232,13 +295,13 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     # Support both "field" and "name" for backward compatibility
     param_name = Map.get(condition, "field") || Map.get(condition, "name", "")
     expected_value = Map.get(condition, "value")
-    operator = Map.get(condition, "operator", "equals")
+    operator = canonical_operator("query", Map.get(condition, "operator", "equals"))
 
     query_params = HttpUtils.parse_query_string(request[:query_string] || "")
     actual_value = Map.get(query_params, param_name)
 
     matched =
-      case expected_value do
+      case blank_to_nil(expected_value) do
         nil -> Map.has_key?(query_params, param_name)
         value -> match_pattern?(actual_value || "", value, operator)
       end

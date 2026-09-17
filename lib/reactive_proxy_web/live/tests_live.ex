@@ -2049,6 +2049,10 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, put_flash(socket, :info, "Version restored successfully")}
   end
 
+  def handle_info({:version_restore_failed, _resource_id}, socket) do
+    {:noreply, notify_error(socket, "Failed to restore version")}
+  end
+
   # Handle TestsListTab navigation
   def handle_info({:tests_list_tab_navigate, :new, test_type}, socket) do
     url_params = socket.assigns.url_params || %{}
