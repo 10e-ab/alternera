@@ -292,7 +292,13 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
   defp normalize_method(method) when is_binary(method), do: String.upcase(method)
 
   defp normalize_body(nil), do: nil
-  defp normalize_body(""), do: nil
+
+  # NOT nil. Mint adds Content-Length for any binary body, including "", but
+  # adds no framing at all for nil (http1.ex add_content_length_or_transfer_encoding/2).
+  # Collapsing "" to nil sent a POST with neither Content-Length nor
+  # Transfer-Encoding, which strict origins answer with 411 — Req had sent
+  # Content-Length: 0 here.
+  defp normalize_body(""), do: ""
   defp normalize_body(body) when is_binary(body), do: body
 
   defp reason_text(%{__struct__: mod} = error) do
