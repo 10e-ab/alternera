@@ -46,9 +46,8 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   @doc """
   Extract the server certificate from a remote host.
 
-  Note: Due to limitations in the Erlang SSL API, only the server certificate
-  can be extracted. The full certificate chain (including intermediates and root CA)
-  is not available through :ssl.peercert/1.
+  Note: only the server's own certificate is returned. The rest of the chain
+  it presents (intermediates and root CA) is not.
 
   ## Parameters
     - host: Hostname to connect to
@@ -71,22 +70,37 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
          {:ok, cert_info} <- parse_certificate(cert_der) do
       {:ok, cert_info}
     else
-      {:error, reason} when is_atom(reason) or is_tuple(reason) ->
-        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
-        {:error, format_connection_error(reason)}
-
       {:error, reason} ->
         Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
-        {:error, reason}
+        {:error, describe_extraction_failure(reason)}
     end
   end
 
-  # Connect to host and retrieve the server certificate
+  # Connect to host and retrieve the server certificate.
+  #
+  # The certificate is captured DURING the handshake rather than read back
+  # off the socket afterwards. `:ssl.connect/4` returns for the client as
+  # soon as it has sent its Finished, so a server that closes the connection
+  # the moment its own handshake completes wins the race against
+  # `:ssl.peercert/1`: that is a gen_statem call into the client's TLS
+  # connection process, and once close_notify has terminated that process OTP
+  # answers the call with `{:error, :closed}`. `verify_fun` instead runs
+  # inside that process while the certificate is still in hand, and the
+  # messages it sends us arrive before `:ssl.connect/4` returns.
+  # `:ssl.peercert/1` stays as the fallback for a handshake that carried no
+  # certificate message at all, such as a resumed session.
   defp connect_and_get_cert(host, port, timeout) do
     host_charlist = String.to_charlist(host)
+    ref = make_ref()
 
     ssl_opts = [
       verify: :verify_none,
+      verify_fun: {peer_cert_capture_fun(self(), ref), :no_state},
+      # Nothing is ever read off this socket, and the caller is typically a
+      # LiveView: a passive socket keeps OTP's `{:ssl, _, _}`/`{:ssl_closed, _}`
+      # messages — which a server closing on us sends straight away — out of
+      # its mailbox.
+      active: false,
       server_name_indication: host_charlist,
       customize_hostname_check: [
         match_fun: fn _, _ -> true end
@@ -95,14 +109,71 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
 
     case :ssl.connect(host_charlist, port, ssl_opts, timeout) do
       {:ok, socket} ->
-        result = :ssl.peercert(socket)
+        result =
+          case take_captured_cert(ref) do
+            nil -> :ssl.peercert(socket)
+            cert_der -> {:ok, cert_der}
+          end
+
         :ssl.close(socket)
         result
 
       {:error, reason} ->
+        take_captured_cert(ref)
         {:error, reason}
     end
   end
+
+  # Mirrors OTP's own `verify_none` callback (`ssl_config:none_verify_fun/0`),
+  # which supplying a `verify_fun` replaces rather than augments: every
+  # certificate is accepted, including one carrying a critical extension we
+  # do not understand. The extractor deliberately takes whatever the host
+  # presents — judging it is the user's job once they can see it.
+  defp peer_cert_capture_fun(caller, ref) do
+    fn _otp_cert, cert_der, event, state ->
+      case event do
+        {:bad_cert, _reason} ->
+          send(caller, {ref, :chain, cert_der})
+          {:valid, state}
+
+        {:extension, _extension} ->
+          {:valid, state}
+
+        :valid ->
+          send(caller, {ref, :chain, cert_der})
+          {:valid, state}
+
+        :valid_peer ->
+          send(caller, {ref, :peer, cert_der})
+          {:valid, state}
+      end
+    end
+  end
+
+  # Takes the captured certificate, leaving no stray messages behind in what
+  # is usually a LiveView's mailbox. Path validation runs anchor-first, so the
+  # server's own certificate is the `:valid_peer` one; a self-signed
+  # certificate is its own unknown anchor and never reaches `:valid_peer`, and
+  # is then the last — and only — certificate seen.
+  defp take_captured_cert(ref, peer \\ nil, last \\ nil) do
+    receive do
+      {^ref, :peer, cert_der} -> take_captured_cert(ref, cert_der, cert_der)
+      {^ref, :chain, cert_der} -> take_captured_cert(ref, peer, cert_der)
+    after
+      0 -> peer || last
+    end
+  end
+
+  # Callers interpolate this into a message for the user, so it is always a
+  # string: `parse_certificate/1` hands back the rescued exception struct,
+  # which has no `String.Chars` implementation and raised `Protocol.Undefined`
+  # in the caller instead of showing the failure.
+  defp describe_extraction_failure(reason) when is_binary(reason), do: reason
+
+  defp describe_extraction_failure(reason) when is_exception(reason),
+    do: "Could not read the certificate: #{Exception.message(reason)}"
+
+  defp describe_extraction_failure(reason), do: format_connection_error(reason)
 
   @doc """
   Parse a DER-encoded certificate and extract information.
