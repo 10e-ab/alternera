@@ -45,7 +45,13 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   alias ReactiveProxyWeb.TenantAccess
 
   @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
-  @type refusal :: :forbidden | :insufficient_role | :invalid_tenant_id | :unavailable
+  @type refusal ::
+          :forbidden
+          | :insufficient_role
+          | :invalid_tenant_id
+          | :tenant_id_missing
+          | :tenant_id_required
+          | :unavailable
 
   @doc """
   `{:ok, tenant_id}` when `actor` may call an endpoint needing
@@ -97,28 +103,33 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   end
 
   @doc """
-  True for a tenant-less `super_admin` key whose user passes the licensed
+  True for a tenant-less key whose user passes the licensed super-admin
   bypass — the only caller allowed installation-wide effects outside test
-  mode.
+  mode, and the one that sees every tenant's pools.
+
+  The key's own role is deliberately not part of this: `authorize_installation/2`
+  has already required the endpoint's role of it, and asking for a literal
+  `:super_admin` role here as well let a tenant-less `tenant_admin` key pass
+  the role gate for `pool-stats` and then be shown nothing.
   """
-  @spec installation_super_admin?(map() | nil) :: boolean()
-  def installation_super_admin?(actor) do
+  @spec installation_wide?(map() | nil) :: boolean()
+  def installation_wide?(actor) do
     case api_key(actor) do
-      {:ok, %{tenant_id: nil, role: :super_admin}} -> SuperAdminCheck.match?(actor, %{}, [])
+      {:ok, %{tenant_id: nil}} -> SuperAdminCheck.match?(actor, %{}, [])
       _ -> false
     end
   end
 
   @doc """
   The tenants whose installation-wide data (`pool-stats`) this caller may
-  see: `:all` for an installation super admin, otherwise the key's own tenant.
+  see: `:all` for an installation-wide key, otherwise the key's own tenant.
   """
   @spec visible_tenant_ids(map() | nil) :: :all | [String.t()]
   def visible_tenant_ids(actor) do
     tenant_id = key_tenant_id(actor)
 
     cond do
-      installation_super_admin?(actor) -> :all
+      installation_wide?(actor) -> :all
       is_binary(tenant_id) -> [tenant_id]
       true -> []
     end
@@ -148,6 +159,19 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   def refusal_response(:invalid_tenant_id),
     do: {:bad_request, "tenant_id must be a UUID", "tenant_id must be a UUID"}
+
+  # Raised by a controller, not by authorize/3: the route names a tenant and
+  # the request did not.
+  def refusal_response(:tenant_id_missing),
+    do:
+      {:bad_request, "Missing required parameter: tenant_id",
+       "Missing required parameter: tenant_id"}
+
+  # An exchange read by a tenant-less key, which has no tenant to fall back on.
+  def refusal_response(:tenant_id_required),
+    do:
+      {:bad_request, "tenant_id required for keys without a tenant",
+       "tenant_id required for keys without a tenant"}
 
   def refusal_response(:unavailable),
     do: {:service_unavailable, "Could not verify tenant access", "Could not verify tenant access"}

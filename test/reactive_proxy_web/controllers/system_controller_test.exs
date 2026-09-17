@@ -282,6 +282,7 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
       conn = conn |> with_key(tenant_a, :tenant_admin) |> reset_mode(tenant_a)
 
       assert {conn.status, AuthRateLimiter.get_failure_count("203.0.113.77")} == {200, 0}
+      assert json_response(conn, 200)["auth_blocks_cleared"] == true
     end
 
     test "does not happen outside test mode for a tenant's key", %{
@@ -291,7 +292,12 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
       with_test_mode(false)
       conn = conn |> with_key(tenant_a, :tenant_admin) |> reset_mode(tenant_a)
 
+      body = json_response(conn, 200)
+
       assert {conn.status, AuthRateLimiter.get_failure_count("203.0.113.77")} == {200, 1}
+      # The caller is told, not left reading logs.
+      assert body["auth_blocks_cleared"] == false
+      assert body["message"] =~ "per-IP auth blocks kept"
     end
 
     test "happens outside test mode for an installation super admin", %{
@@ -343,6 +349,25 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
 
       assert ours.(with_key(conn, tenant_a, :log_viewer)) == [tenant_a.id]
       assert ours.(super_admin_conn(conn)) == Enum.sort([tenant_a.id, tenant_b.id])
+
+      # A tenant-less key of a licensed super admin whose own role is lower
+      # than super_admin passes the endpoint's role gate, so it must be shown
+      # the same inventory rather than an empty one.
+      Licensing.put_test_override(:pro, true)
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      user = create_user(%{is_super_admin: true})
+
+      key =
+        ApiKey
+        |> Ash.Changeset.for_create(:create, %{
+          user_id: user.id,
+          name: "Tenant-less admin key #{System.unique_integer([:positive])}",
+          role: :tenant_admin,
+          expires_at: DateTime.add(DateTime.utc_now(), 365, :day)
+        })
+        |> Ash.create!(authorize?: false)
+
+      assert ours.(authenticated(conn, key)) == Enum.sort([tenant_a.id, tenant_b.id])
     end
   end
 end

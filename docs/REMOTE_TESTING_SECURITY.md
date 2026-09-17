@@ -71,8 +71,10 @@ parameter):
 
 Two `/api/system` effects reach beyond one tenant and are restricted further:
 `reset-rate-limits` with `reset_mode` clears every client IP's failed-auth
-block only in test mode or for a super-admin key, and `pool-stats` lists only
-the key's own tenant's pools unless the key is a super admin's.
+block only in test mode or for a tenant-less key whose user holds the
+licensed super-admin bypass — and its response reports whether that happened,
+in `auth_blocks_cleared`. `pool-stats` lists only the key's own tenant's pools
+unless the key is tenant-less in the same sense.
 
 ### 4. Audit Logging
 

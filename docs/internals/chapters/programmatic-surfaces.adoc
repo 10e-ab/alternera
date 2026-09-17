@@ -214,10 +214,12 @@ behind a load balancer an MCP session must stick to one node.
   tenant-less key needs the licensed bypass. Two effects reach past one
   tenant and are narrowed further. `pool-stats` lists only the key's own
   tenant's pools, since every entry names a tenant and an upstream host,
-  unless the key is a tenant-less super-admin key under the bypass. And
+  unless the key is tenant-less and its user holds the licensed bypass. And
   `reset-rate-limits` with `reset_mode` clears `AuthRateLimiter`, which is
   keyed by client address and so holds every tenant's failed-authentication
-  blocks at once; that happens only in test mode or for such a key.
+  blocks at once; that happens only in test mode or for such a key, and the
+  response says which of the two it was, so a caller expecting a full reset
+  is not left reading the log.
   `health` needs only a valid key.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,

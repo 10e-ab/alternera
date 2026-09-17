@@ -54,18 +54,21 @@ defmodule ReactiveProxyWeb.SystemController do
     param = if action_name(conn) == :update_tenant, do: "id", else: "tenant_id"
 
     case conn.params[param] do
-      # The action answers a missing tenant_id with its own 400.
-      nil ->
-        conn
+      # Refused here rather than left to the action: a route in this list
+      # names a tenant, and passing the request on without one would make any
+      # future action that tolerates a missing tenant_id unauthorized.
+      nil -> refuse(conn, :tenant_id_missing)
+      tenant_id -> authorize_named_tenant(conn, tenant_id, required_role)
+    end
+  end
 
-      tenant_id ->
-        conn
-        |> Ash.PlugHelpers.get_actor()
-        |> OperationalApiAccess.authorize(tenant_id, required_role)
-        |> case do
-          {:ok, _tenant_id} -> conn
-          {:error, reason} -> refuse(conn, reason)
-        end
+  defp authorize_named_tenant(conn, tenant_id, required_role) do
+    conn
+    |> Ash.PlugHelpers.get_actor()
+    |> OperationalApiAccess.authorize(tenant_id, required_role)
+    |> case do
+      {:ok, _tenant_id} -> conn
+      {:error, reason} -> refuse(conn, reason)
     end
   end
 
@@ -410,20 +413,26 @@ defmodule ReactiveProxyWeb.SystemController do
   def reset_rate_limits(conn, %{"tenant_id" => tenant_id} = params) do
     reset_mode = Map.get(params, "reset_mode", false)
 
-    if reset_mode do
-      RateLimitManager.reset_tenant_all(tenant_id)
-      maybe_clear_auth_rate_limiter(conn, tenant_id)
-      Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
-    else
-      RateLimitManager.reset_tenant_counters(tenant_id)
-      Logger.info("[SystemController] Reset rate limit counters for tenant #{tenant_id}")
-    end
+    auth_blocks_cleared =
+      if reset_mode do
+        RateLimitManager.reset_tenant_all(tenant_id)
+        cleared? = maybe_clear_auth_rate_limiter(conn, tenant_id)
+        Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
+        cleared?
+      else
+        RateLimitManager.reset_tenant_counters(tenant_id)
+        Logger.info("[SystemController] Reset rate limit counters for tenant #{tenant_id}")
+        false
+      end
 
     json(conn, %{
       status: "ok",
-      message: if(reset_mode, do: "Rate limits fully reset", else: "Rate limit counters reset"),
+      message: reset_message(reset_mode, auth_blocks_cleared),
       tenant_id: tenant_id,
-      reset_mode: reset_mode
+      reset_mode: reset_mode,
+      # Whether the installation-wide per-IP failed-authentication blocks went
+      # with it, so a caller expecting a full reset is not left reading logs.
+      auth_blocks_cleared: auth_blocks_cleared
     })
   end
 
@@ -433,21 +442,31 @@ defmodule ReactiveProxyWeb.SystemController do
     |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
   end
 
+  defp reset_message(false, _cleared?), do: "Rate limit counters reset"
+  defp reset_message(true, true), do: "Rate limits fully reset"
+
+  defp reset_message(true, false),
+    do: "Rate limits reset for this tenant; per-IP auth blocks kept (installation-wide)"
+
   # `AuthRateLimiter` is keyed on client IP, not tenant, so clearing it lifts
   # the failed-authentication blocks of every client of every tenant. The
   # system-test bootstrap relies on it (its per-tenant reset loop also clears
   # per-IP blocks, idempotently), so it stays available in test mode; outside
-  # it only an installation super admin may, because a tenant's key would
-  # otherwise switch off brute-force protection for everyone.
+  # it only an installation-wide key may, because a tenant's key would
+  # otherwise switch off brute-force protection for everyone. Returns whether
+  # it ran, which the response reports.
   defp maybe_clear_auth_rate_limiter(conn, tenant_id) do
     if OperationalApiAccess.test_mode?() or
-         OperationalApiAccess.installation_super_admin?(Ash.PlugHelpers.get_actor(conn)) do
+         OperationalApiAccess.installation_wide?(Ash.PlugHelpers.get_actor(conn)) do
       AuthRateLimiter.clear_all()
+      true
     else
       Logger.info(
         "[SystemController] Kept per-IP auth rate-limit blocks while resetting tenant " <>
-          "#{tenant_id}: installation-wide, needs test mode or a super-admin key"
+          "#{tenant_id}: installation-wide, needs test mode or a tenant-less super-admin key"
       )
+
+      false
     end
   end
 

@@ -591,18 +591,17 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # while the super-admin bypass is licensed. Both choices are ordered, so the
   # same user is picked every run, and the grant is logged by name.
   defp find_setup_user(tenant_id) do
-    import Ash.Query
-
-    case UserTenantMembership
-         |> filter(tenant_id == ^tenant_id and role == :tenant_admin and disabled == false)
-         |> sort(joined_at: :asc)
-         |> limit(1)
-         |> Ash.read_one(authorize?: false) do
-      {:ok, %{user_id: user_id}} when not is_nil(user_id) ->
-        {:ok, user_id}
-
-      {:ok, nil} ->
-        find_super_admin_member(tenant_id)
+    # `:by_tenant` is the resource's own lookup, sorted by joined_at, so the
+    # earliest enabled tenant admin wins.
+    UserTenantMembership
+    |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        case Enum.find(memberships, &(&1.role == :tenant_admin and not &1.disabled)) do
+          %{user_id: user_id} when not is_nil(user_id) -> {:ok, user_id}
+          _none -> find_super_admin_member(tenant_id)
+        end
 
       {:error, error} ->
         {:error, error}
@@ -634,17 +633,15 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # lower role, or a disabled one, has it for a reason somebody chose; setup
   # leaves it alone and says what to do instead of overriding it.
   defp grant_missing_membership(user, tenant_id) do
-    import Ash.Query
-
     actor = ReactiveProxy.SystemActor.new()
 
-    case UserTenantMembership
-         |> filter(user_id == ^user.id and tenant_id == ^tenant_id)
-         |> Ash.read_one(actor: actor) do
-      {:ok, nil} ->
+    # `:by_user_and_tenant` deliberately sees disabled rows — which is the
+    # case this has to recognise rather than overwrite.
+    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: actor) do
+      {:ok, []} ->
         create_setup_membership(user, tenant_id, actor)
 
-      {:ok, membership} ->
+      {:ok, [membership | _]} ->
         state = if membership.disabled, do: "disabled #{membership.role}", else: membership.role
 
         reason =

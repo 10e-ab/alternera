@@ -113,9 +113,16 @@ defmodule ReactiveProxyWeb.TestController do
               :compile_and_activate,
               :deactivate_compiled,
               :pause_rate_limiting,
-              :resume_rate_limiting,
-              :force_refresh_ip_cache
+              :resume_rate_limiting
             ]
+
+  # force-refresh-ip-cache takes a tenant only to seed one entry; without one
+  # it resets the IP cache for every tenant, which is the installation-wide
+  # tier the routes below it sit in. Its own plug, so the tenant-scoped group
+  # above can refuse a request that names no tenant.
+  plug :authorize_optional_tenant,
+       {:tenant_admin, "tenant_id"}
+       when action in [:force_refresh_ip_cache]
 
   plug :authorize_tenant,
        {:log_viewer, "tenant_id"}
@@ -148,31 +155,30 @@ defmodule ReactiveProxyWeb.TestController do
 
   defp authorize_tenant(conn, {required_role, param}) do
     case conn.params[param] do
-      # No tenant named. Every action here that requires one answers that
-      # with its own 400 — except force-refresh-ip-cache, where tenant_id is
-      # optional: without it the action resets the IP authentication cache
-      # for every tenant and seeds nothing, an installation-wide cache reset
-      # that, like the other installation-wide routes, needs only a valid key.
-      nil ->
-        conn
-
-      tenant_id ->
-        conn
-        |> Ash.PlugHelpers.get_actor()
-        |> OperationalApiAccess.authorize(tenant_id, required_role)
-        |> case do
-          {:ok, _tenant_id} -> conn
-          {:error, reason} -> conn |> refuse(reason) |> halt()
-        end
+      # A route in this list names a tenant; without one there is nothing to
+      # authorize against, so it is refused here instead of being passed on.
+      nil -> conn |> refuse(:tenant_id_missing) |> halt()
+      tenant_id -> authorize_named_tenant(conn, tenant_id, required_role)
     end
   end
 
-  # The one refusal of this controller's own: an exchange read by a
-  # tenant-less key that names no tenant.
-  defp refuse(conn, :tenant_id_required) do
+  # For a route where the tenant is optional and its absence means
+  # installation-wide, which needs only a valid key.
+  defp authorize_optional_tenant(conn, {required_role, param}) do
+    case conn.params[param] do
+      nil -> conn
+      tenant_id -> authorize_named_tenant(conn, tenant_id, required_role)
+    end
+  end
+
+  defp authorize_named_tenant(conn, tenant_id, required_role) do
     conn
-    |> put_status(:bad_request)
-    |> json(%{error: "tenant_id required for keys without a tenant"})
+    |> Ash.PlugHelpers.get_actor()
+    |> OperationalApiAccess.authorize(tenant_id, required_role)
+    |> case do
+      {:ok, _tenant_id} -> conn
+      {:error, reason} -> conn |> refuse(reason) |> halt()
+    end
   end
 
   defp refuse(conn, reason) do
