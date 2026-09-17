@@ -31,6 +31,31 @@ defmodule ReactiveProxyWeb.UserDocsTest do
     dir
   end
 
+  describe "recompiling when a page or image is added" do
+    # `@external_resource` only watches the files that existed at compile
+    # time, so a new page stayed out of /docs until a forced compile.
+    test "discover_files/1 sees files added after compilation", %{tmp_dir: dir} do
+      File.write!(Path.join(dir, "README.md"), "the authoring guide, not a page")
+      File.write!(Path.join(dir, "b.md"), "")
+      compiled = Builder.discover_files(dir)
+
+      assert compiled == %{pages: [Path.join(dir, "b.md")], images: []}
+
+      File.write!(Path.join(dir, "a.md"), "")
+      File.mkdir_p!(Path.join(dir, "images"))
+      File.write!(Path.join([dir, "images", "shot-light.png"]), "")
+
+      assert Builder.discover_files(dir) == %{
+               pages: [Path.join(dir, "a.md"), Path.join(dir, "b.md")],
+               images: [Path.join([dir, "images", "shot-light.png"])]
+             }
+    end
+
+    test "the compiled guide asks for no recompile while the files are unchanged" do
+      refute UserDocs.__mix_recompile__?()
+    end
+  end
+
   describe "Builder.build_page/1" do
     test "reads the front matter and derives the slug from the file name", %{tmp_dir: dir} do
       page = build(dir, "sample", "Hello.")

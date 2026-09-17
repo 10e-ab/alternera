@@ -24,8 +24,6 @@ defmodule ReactiveProxy.Testing.Variable do
 
   require Logger
 
-  alias ReactiveProxy.Testing.VariableSubstitutor
-
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
@@ -93,10 +91,9 @@ defmodule ReactiveProxy.Testing.Variable do
       primary? true
       require_atomic? false
 
-      # Invalidate variable cache after deletion
-      change after_action(fn _changeset, record, _context ->
-               VariableSubstitutor.invalidate_cache(record.tenant_id)
+      change ReactiveProxy.Testing.Changes.InvalidateVariableCache
 
+      change after_action(fn _changeset, record, _context ->
                # Ensure timestamps are loaded for the JSON API response
                # If they're NotLoaded, use current time as fallback since record was just deleted
                record =
@@ -156,11 +153,7 @@ defmodule ReactiveProxy.Testing.Variable do
         end
       end
 
-      # Invalidate variable cache after creation
-      change after_action(fn changeset, record, _context ->
-               VariableSubstitutor.invalidate_cache(record.tenant_id)
-               {:ok, record}
-             end)
+      change ReactiveProxy.Testing.Changes.InvalidateVariableCache
     end
 
     update :update do
@@ -230,11 +223,7 @@ defmodule ReactiveProxy.Testing.Variable do
         end
       end
 
-      # Invalidate variable cache after update
-      change after_action(fn changeset, record, _context ->
-               VariableSubstitutor.invalidate_cache(record.tenant_id)
-               {:ok, record}
-             end)
+      change ReactiveProxy.Testing.Changes.InvalidateVariableCache
     end
 
     read :api_read do

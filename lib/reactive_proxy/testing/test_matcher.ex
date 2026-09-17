@@ -662,17 +662,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # A test with no host/URL condition is treated as matching any host.
   defp has_tests_for_host?(tests, host) do
     Enum.any?(tests, fn test ->
-      conditions = Map.values(test.conditions || %{})
+      # The evaluator's own filter, which reads `enabled` for truthiness. A
+      # strict `and` on the flag raised on `"enabled": null`, and this runs
+      # over every test before the full match, so that one test failed the
+      # request's matching for the whole tenant.
+      conditions = ConditionEvaluator.enabled_conditions(test.conditions)
 
-      url_cond =
-        Enum.find(conditions, fn c ->
-          is_map(c) and Map.get(c, "enabled", true) and c["type"] == "url"
-        end)
-
-      host_cond =
-        Enum.find(conditions, fn c ->
-          is_map(c) and Map.get(c, "enabled", true) and c["type"] == "host"
-        end)
+      url_cond = Enum.find(conditions, &(&1["type"] == "url"))
+      host_cond = Enum.find(conditions, &(&1["type"] == "host"))
 
       cond do
         url_cond ->
@@ -680,7 +677,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           test_host == :any or test_host == host
 
         host_cond ->
-          host_condition_could_match?(host_cond, host)
+          host_condition_could_match?(test, host_cond, host)
 
         # No host or URL condition — test can match any host
         true ->
@@ -693,7 +690,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # pre-check can never drop a test the evaluation would accept. A pattern
   # still carrying a `{{VAR}}` is substituted only during the full match, so
   # it may match here.
-  defp host_condition_could_match?(host_cond, host) do
+  defp host_condition_could_match?(test, host_cond, host) do
     pattern = ConditionEvaluator.host_pattern(host_cond)
 
     String.contains?(pattern, "{{") or
@@ -704,10 +701,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       # cannot read must cost that one test its pre-filter, not the tenant its
       # matching: say "could match" and let the full match, which skips a
       # single unreadable test, decide.
-      Logger.warning(
-        "Host pre-filter could not read a condition (#{inspect(error)}); " <>
-          "leaving the test to the full match"
-      )
+      if first_report_of_unreadable?(:host_prefilter, test) do
+        Logger.warning(
+          "Host pre-filter could not read a condition of test #{inspect(Map.get(test, :id))} " <>
+            "(#{inspect(error)}); leaving the test to the full match " <>
+            "(reported once per version of the test on this node)"
+        )
+      end
 
       true
   end
@@ -1090,27 +1090,54 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp find_first_match([], _request), do: :no_match
 
+  # The rescue lives in `evaluate_readable_test/2`, not here: around this
+  # clause it would also wrap the recursive call, costing a stack frame per
+  # non-matching test on every proxied request.
   defp find_first_match([test | rest], request) do
-    case evaluate_test_conditions(test, request) do
+    case evaluate_readable_test(test, request) do
       {:match, matched_conditions} ->
         {:ok, test, matched_conditions}
 
       :no_match ->
         find_first_match(rest, request)
     end
+  end
+
+  # `Test.conditions` is an unvalidated `:map`, so a JSON write can store a
+  # value no operator can read. That used to reach the rescue around the whole
+  # listing and answer `:list_failed` for the request, which stopped every mock
+  # and spy in the tenant from matching until someone found the offending test.
+  # Skip it; the rest of the list still runs.
+  defp evaluate_readable_test(test, request) do
+    evaluate_test_conditions(test, request)
   rescue
     error ->
-      # `Test.conditions` is an unvalidated `:map`, so a JSON write can store
-      # a value no operator can read. That used to reach the rescue around
-      # the whole listing and answer `:list_failed` for the request, which
-      # stopped every mock and spy in the tenant from matching until someone
-      # found the offending test. Skip it; the rest of the list still runs.
-      Logger.error(
-        "Skipping test #{inspect(Map.get(test, :id))} (#{inspect(Map.get(test, :name))}): " <>
-          "its conditions could not be evaluated: #{inspect(error)}"
-      )
+      if first_report_of_unreadable?(:full_match, test) do
+        Logger.error(
+          "Skipping test #{inspect(Map.get(test, :id))} (#{inspect(Map.get(test, :name))}): " <>
+            "its conditions could not be evaluated: #{inspect(error)} " <>
+            "(reported once per version of the test on this node)"
+        )
+      end
 
-      find_first_match(rest, request)
+      :no_match
+  end
+
+  # A test that cannot be read stays unreadable until someone edits it, and it
+  # is met on every request, so it is reported once per node per version of its
+  # conditions: an edit that is still unreadable is reported again. The host
+  # pre-filter and the full match each report their own failure, since an
+  # earlier test that matches can stop the full match from reaching this one.
+  # The marker shares the test-list table under a tuple key, like the
+  # generation counter.
+  defp first_report_of_unreadable?(where, test) do
+    key =
+      {:unreadable_conditions_reported, where, Map.get(test, :id),
+       :erlang.phash2(Map.get(test, :conditions))}
+
+    :ets.insert_new(@test_list_cache, {key, true})
+  rescue
+    ArgumentError -> true
   end
 
   # Evaluates a test's conditions against a request via the shared

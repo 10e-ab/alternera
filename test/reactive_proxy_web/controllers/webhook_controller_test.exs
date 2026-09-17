@@ -152,6 +152,26 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
              |> Ash.read(authorize?: false, tenant: tenant.id)
   end
 
+  test "a disabled tenant refuses its own key with 403, and the scenario does not run", %{
+    conn: conn,
+    tenant: tenant,
+    scenario: scenario
+  } do
+    # Disable Tenant no longer disables the tenant's API keys, so the key
+    # still authenticates; the webhook has to refuse the tenant itself.
+    Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
+
+    assert %{"error" => "This tenant is disabled"} =
+             json_response(trigger(conn, scenario.webhook_token), 403)
+
+    Process.sleep(200)
+
+    assert {:ok, []} =
+             ScenarioExecution
+             |> Ash.Query.filter(scenario_id == ^scenario.id)
+             |> Ash.read(authorize?: false, tenant: tenant.id)
+  end
+
   test "a super admin key runs a scenario in a tenant it has no membership in", %{
     conn: conn,
     tenant: tenant,

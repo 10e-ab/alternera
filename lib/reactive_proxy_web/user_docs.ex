@@ -56,20 +56,24 @@ defmodule ReactiveProxyWeb.UserDocs do
   alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page}
 
   @docs_dir Path.expand("../../docs/user", __DIR__)
-  # README.md is the authoring guide for this directory, not a page.
-  @paths Path.wildcard(Path.join(@docs_dir, "*.md"))
-         |> Enum.reject(&(Path.basename(&1) == "README.md"))
-         |> Enum.sort()
+  @discovered Builder.discover_files(@docs_dir)
+  @paths @discovered.pages
 
   for path <- @paths, do: @external_resource(path)
 
   # Ship the images with the app: docs/ is not part of a release, so the
   # static tree gets a copy at compile time (gitignored; digested with the
   # rest of priv/static). A changed image recompiles this module.
-  @images_src Path.join(@docs_dir, "images")
-  @image_paths Path.wildcard(Path.join(@images_src, "*"))
+  @image_paths @discovered.images
 
   for path <- @image_paths, do: @external_resource(path)
+
+  @doc false
+  # `@external_resource` recompiles this module when a listed file changes,
+  # but a page or image added or removed afterwards is on no list, so /docs
+  # and Help's compile-time topic check kept the old set until a forced
+  # compile. Mix asks this before every compile.
+  def __mix_recompile__?, do: Builder.discover_files(@docs_dir) != @discovered
 
   # The destination is a local, not an attribute: without images (they are
   # gitignored, so CI has none) the compiler drops this block and would

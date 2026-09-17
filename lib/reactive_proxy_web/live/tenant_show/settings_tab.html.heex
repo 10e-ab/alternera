@@ -2155,15 +2155,6 @@
               </span>
             <% end %>
           </:item>
-          <:item label="Streaming H1 Pool Size">
-            <%= if @tenant.streaming_h1_pool_size do %>
-              {@tenant.streaming_h1_pool_size}
-            <% else %>
-              <span class="text-gray-600 dark:text-gray-300 italic">
-                {ReactiveProxy.Proxy.Streaming.H1ConnectionPool.default_size()} (global default)
-              </span>
-            <% end %>
-          </:item>
           <:item label="HTTP/1.1 Pool Timeout">
             <%= if @tenant.http1_pool_timeout_ms do %>
               {@tenant.http1_pool_timeout_ms} ms

@@ -33,8 +33,8 @@ on every request.
 Super admins with the gate also get **Disable Tenant** / **Enable
 Tenant** and **Delete Tenant**. Disable writes the flag and nothing
 else: API keys and proxy users keep their own state, the tenant's traffic
-is refused from the next request, and Enable puts everything back as it
-was. Delete asks for confirmation and refuses while the tenant is still
+and the API requests for it are refused from the next request, and Enable
+puts everything back as it was. Delete asks for confirmation and refuses while the tenant is still
 enabled or still holds members, environments, variables, tests, rules,
 scenarios, saved searches, auth profiles, API keys, certificates or
 reverse sites; proxy users and all recorded traffic go with it. **← Back

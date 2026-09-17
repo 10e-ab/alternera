@@ -52,6 +52,16 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
         {event_type, tenant_id}
       )
 
+      # The tenant's own topic carries the same event for the rules page. A
+      # page subscribed to the global topic above received every write of every
+      # tenant only to discard it, so a 1,000-rule import in one tenant reached
+      # every open rules page in the installation 1,000 times.
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        "routing_rules:#{tenant_id}",
+        {event_type, tenant_id}
+      )
+
       # Clear the cache for this specific tenant
       # The RoutingRuleEngine will handle this via the PubSub message,
       # but we also call it directly for backward compatibility

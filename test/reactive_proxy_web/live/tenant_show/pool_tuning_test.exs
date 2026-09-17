@@ -213,10 +213,14 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
       html = render(view)
 
-      assert html =~ "Streaming H1 Pool Size"
       assert html =~ "Upstream Connect Timeout"
       assert html =~ "4321 ms"
       assert html =~ ~r/Streaming H1 Pool Size.*?7/s
+
+      # The row was added on a branch and on main at once, and the merge kept
+      # both copies.
+      assert length(Regex.scan(~r/Streaming H1 Pool Size/, html)) == 1
+      assert length(Regex.scan(~r/Upstream Connect Timeout/, html)) == 1
     end
   end
 

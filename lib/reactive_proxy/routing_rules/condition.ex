@@ -74,10 +74,12 @@ defmodule ReactiveProxy.RoutingRules.Condition do
   def changeset(condition, attrs) do
     # Pre-process attrs to convert non-string values to strings for casting
     attrs = normalize_string_fields(attrs)
+    {cast_fields, method_list} = method_value_list(attrs)
 
     condition
-    |> cast(attrs, [:type, :field, :operator, :value, :pattern, :case_sensitive, :negate])
+    |> cast(attrs, cast_fields)
     |> validate_required([:type])
+    |> validate_method_list(method_list)
     |> validate_change(:case_sensitive, fn
       :case_sensitive, true ->
         [case_sensitive: "is not supported: each operator has a fixed case behaviour"]
@@ -108,6 +110,35 @@ defmodule ReactiveProxy.RoutingRules.Condition do
         :negate,
         "must be true or false (got #{inspect(raw)}): the matchers read the stored value literally"
       )
+    end
+  end
+
+  @cast_fields [:type, :field, :operator, :value, :pattern, :case_sensitive, :negate]
+
+  # A method condition may name several methods. Both engines read a list
+  # `value` as "any of these": `RoutingRuleMatcher` directly, and the compiler
+  # leaves a list to it rather than building a head. The schema's `value` is a
+  # string and cannot cast a list, so a method list is kept out of the cast and
+  # checked here instead; refusing it made a stored rule with one impossible to
+  # save again once `:update` began validating conditions.
+  defp method_value_list(attrs) do
+    type = Map.get(attrs, "type", Map.get(attrs, :type))
+    value = Map.get(attrs, "value", Map.get(attrs, :value))
+
+    if type == "method" and is_list(value) do
+      {List.delete(@cast_fields, :value), value}
+    else
+      {@cast_fields, nil}
+    end
+  end
+
+  defp validate_method_list(changeset, nil), do: changeset
+
+  defp validate_method_list(changeset, methods) do
+    if methods != [] and Enum.all?(methods, &(is_binary(&1) and &1 != "")) do
+      changeset
+    else
+      add_error(changeset, :value, "must be a method name or a list of method names")
     end
   end
 

@@ -50,7 +50,8 @@ JSON:API scopes use `Plugs.CachedApiKeyAuth`, which caches a successful
 authentication in ETS for a short TTL and drops a user's entries when a
 key is revoked, because the MCP protocol makes many rapid requests;
 `/api/system`, `/api/test` and the export/import API use the stock
-API-key plug and hit the database every time. JSON:API additionally
+API-key plug and hit the database every time; `Plugs.RequireEnabledKeyTenant`
+follows it and refuses a key bound to a disabled tenant. JSON:API additionally
 accepts a session bearer token, since its pipeline loads one before it
 looks for a key. And the browser-facing downloads, `/export/*`,
 `/api/certificates/*` and the mock response bodies, are
@@ -200,7 +201,9 @@ behind a load balancer an MCP session must stick to one node.
   tenant — `ReactiveProxyWeb.TenantAccess`, the same rule the JSON:API
   router enforces: a tenant-bound key reaches its own tenant only, a
   personal key or session user needs an enabled membership, a super admin
-  reaches every tenant under the licensed bypass. `Scenario` is
+  reaches every tenant under the licensed bypass. A disabled tenant is then
+  403 for every caller, super admin included; asked only after the caller
+  is allowed in, it tells no outsider that the token exists. `Scenario` is
   attribute-multitenant, which is why the tenant has to be resolved before
   the read at all; the earlier tenant-less read failed on every call, and
   the loop that replaced it probed the token in every candidate tenant in

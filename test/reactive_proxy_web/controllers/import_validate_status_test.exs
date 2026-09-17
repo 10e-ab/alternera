@@ -31,10 +31,21 @@ defmodule ReactiveProxyWeb.ImportValidateStatusTest do
         "type" => "mock"
       })
 
-    conn = post(conn, "/api/tenants/#{tenant.id}/import/validate", %{"data" => yaml})
+    # Every other refusal is logged; this one left no trace. The test env
+    # mutes Logger, so the level is raised for the controller alone.
+    Logger.put_module_level(ReactiveProxyWeb.ImportController, :warning)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.ImportController) end)
 
-    assert %{"data" => %{"valid" => false, "errors" => [error]}} = json_response(conn, 422)
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn = post(conn, "/api/tenants/#{tenant.id}/import/validate", %{"data" => yaml})
+        send(self(), {:response, json_response(conn, 422)})
+      end)
+
+    assert_received {:response, %{"data" => %{"valid" => false, "errors" => [error]}}}
     assert error =~ "missing required field: name"
+    assert log =~ "Import refused for tenant #{tenant.id}"
+    assert log =~ "missing required field: name"
   end
 
   test "a valid file answers 200", %{conn: conn, tenant: tenant} do

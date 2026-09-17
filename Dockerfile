@@ -78,6 +78,10 @@ RUN mix compile
 
 COPY assets assets
 
+# `mix assets.deploy` runs the user guide's diagram-bundle size check after
+# esbuild; without it the step exits 127.
+COPY scripts/check_docs_bundle_size.sh scripts/
+
 # compile assets
 RUN mix assets.deploy
 

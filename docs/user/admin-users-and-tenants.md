@@ -150,7 +150,8 @@ for confirmation and then refuses the tenant's proxy traffic from the
 next request on (the authentication caches are refreshed immediately,
 not when they expire); nobody can switch into the tenant while it is
 disabled. Its data is untouched, and so are its API keys and proxy
-users: each keeps its own enabled state. Users whose current tenant it
+users: each keeps its own enabled state, but API requests for the
+tenant are refused until it is enabled again. Users whose current tenant it
 was are moved to their first enabled tenant the next time they open a
 page, and that move is saved, so **Enable Tenant** restores the tenant
 but not their choice — the confirmation says as much. Signed-in sessions

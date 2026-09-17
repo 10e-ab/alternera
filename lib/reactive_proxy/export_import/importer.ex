@@ -13,6 +13,22 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
 
+  @modes %{
+    "create_only" => :create_only,
+    "update_existing" => :update_existing,
+    "overwrite_all" => :overwrite_all
+  }
+
+  @doc """
+  The import mode a wire name stands for, `:error` for anything else.
+
+  The API and the import page both receive the mode as a string from the
+  client. Neither may turn it into an atom any other way: an unknown name
+  either raised or became an atom no import clause handles.
+  """
+  @spec mode_from_string(term()) :: {:ok, import_mode()} | :error
+  def mode_from_string(name), do: Map.fetch(@modes, name)
+
   @doc """
   Validates an import file (YAML string or ZIP binary) and returns a preview.
 
@@ -949,7 +965,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
     Map.split(storage, retention_keys)
   end
 
-  defp split_storage_settings(_storage), do: {%{}, nil}
+  defp split_storage_settings(nil), do: {%{}, nil}
+
+  # Anything else is handed on whole as the storage group's params, so the
+  # group loop names it ("storage settings: expected an object") like every
+  # other malformed section. Returning `nil` for it reported nothing at all.
+  defp split_storage_settings(storage), do: {%{}, storage}
 
   # A section the file states as something other than an object (`ssl: foo`)
   # used to reach `Map.merge/2` and raise. A malformed base is passed through

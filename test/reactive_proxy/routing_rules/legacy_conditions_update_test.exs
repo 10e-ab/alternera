@@ -74,6 +74,25 @@ defmodule ReactiveProxy.RoutingRules.LegacyConditionsUpdateTest do
     assert updated.name == "Renamed"
   end
 
+  test "a method condition naming several methods can be written again", %{
+    tenant_id: tenant_id,
+    rule: rule
+  } do
+    # The rule editor re-sends every condition on save, so a condition the
+    # matchers accept has to validate too, or renaming the rule fails.
+    conditions = [%{"type" => "method", "operator" => "equals", "value" => ["GET", "POST"]}]
+
+    assert {:ok, updated} =
+             rule
+             |> Ash.Changeset.for_update(:update, %{name: "Two methods", conditions: conditions},
+               authorize?: false,
+               tenant: tenant_id
+             )
+             |> Ash.update(tenant: tenant_id)
+
+    assert updated.conditions == conditions
+  end
+
   test "writing those conditions again is still refused", %{tenant_id: tenant_id, rule: rule} do
     assert {:error, %Ash.Error.Invalid{} = error} =
              rule

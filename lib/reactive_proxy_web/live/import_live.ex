@@ -48,27 +48,38 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
     user = socket.assigns.current_user
 
-    # The same rule as the tenant page whose Import button links here: an
+    # Access is the tenant page's rule (its Import button links here): an
     # enabled membership, or a super admin with the super_admin_bypass gate.
-    if LiveUserAuth.has_tenant_access?(user, tenant_id) do
-      tenant_name =
-        case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: user) do
-          {:ok, tenant} -> tenant.name
-          _ -> nil
-        end
+    # The bypass admits any id, so the tenant must also exist and be enabled,
+    # as the import API demands through `Plugs.AuthorizeTenant`; the bypass
+    # alone let a super admin preview and apply into a nil, malformed,
+    # deleted or disabled tenant.
+    case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user) do
+      {:ok, tenant} ->
+        {:noreply,
+         socket
+         |> assign(:import_tenant_id, tenant.id)
+         |> assign(:import_tenant_name, tenant.name)}
 
-      {:noreply,
-       socket
-       |> assign(:import_tenant_id, tenant_id)
-       |> assign(:import_tenant_name, tenant_name)}
-    else
-      Logger.warning("User #{user.id} attempted import to tenant #{tenant_id} without access")
-
-      {:noreply,
-       socket
-       |> put_flash(:error, "You do not have access to this tenant")
-       |> push_navigate(to: ~p"/tests")}
+      {:error, reason} ->
+        {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
     end
+  end
+
+  defp refuse_tenant(socket, user, tenant_id, reason) do
+    message =
+      case {reason, tenant_id} do
+        {:no_access, _} -> "You do not have access to this tenant"
+        {:disabled, _} -> "This tenant is disabled"
+        {:not_found, nil} -> "No tenant selected"
+        {:not_found, _} -> "Tenant not found"
+      end
+
+    Logger.warning("User #{user.id} refused import to tenant #{inspect(tenant_id)}: #{message}")
+
+    socket
+    |> put_flash(:error, message)
+    |> push_navigate(to: ~p"/tests")
   end
 
   @impl true
@@ -494,21 +505,36 @@ defmodule ReactiveProxyWeb.ImportLive do
   # what Apply will do — a record that is skipped under Create only is
   # rewritten under Overwrite all — so the preview is recomputed rather than
   # left describing the mode the page happened to start in.
+  #
+  # The mode arrives from the client, so only the three the importer knows
+  # are kept. Anything else used to be assigned as it came: a name with no
+  # atom crashed the page, and one with an atom (`"ok"`) previewed, then
+  # failed Apply halfway through with some records already created.
   @impl true
   def handle_event("set_import_mode", %{"mode" => mode}, socket) do
-    socket = assign(socket, :import_mode, mode)
+    case Importer.mode_from_string(mode) do
+      {:ok, _mode} ->
+        socket = assign(socket, :import_mode, mode)
 
-    case socket.assigns[:import_data] do
-      nil ->
-        {:noreply, socket}
+        case socket.assigns[:import_data] do
+          nil ->
+            {:noreply, socket}
 
-      data ->
-        validate_data(
-          socket,
-          data,
-          socket.assigns.import_tenant_id,
-          socket.assigns.current_user
+          data ->
+            validate_data(
+              socket,
+              data,
+              socket.assigns.import_tenant_id,
+              socket.assigns.current_user
+            )
+        end
+
+      :error ->
+        Logger.warning(
+          "User #{socket.assigns.current_user.id} sent an unknown import mode: #{inspect(mode)}"
         )
+
+        {:noreply, socket}
     end
   end
 
@@ -548,7 +574,7 @@ defmodule ReactiveProxyWeb.ImportLive do
   def handle_event("apply_import", _params, socket) do
     tenant_id = socket.assigns.import_tenant_id
     data = socket.assigns[:import_data]
-    mode = String.to_existing_atom(socket.assigns.import_mode)
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
 
     opts = [
       include_tests: socket.assigns.include_tests,
@@ -577,7 +603,8 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   defp validate_data(socket, data, tenant_id, actor) do
-    opts = [actor: actor, mode: String.to_existing_atom(socket.assigns.import_mode)]
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
+    opts = [actor: actor, mode: mode]
 
     case Importer.validate(data, tenant_id, opts) do
       {:ok, preview} ->

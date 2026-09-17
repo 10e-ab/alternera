@@ -976,10 +976,15 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   def text_scan?(_), do: false
 
+  # `enabled` is read for truthiness, as `apply_conditions/2` reads it: a
+  # saved query is JSON a client wrote, so the flag can be `nil` or a string,
+  # and a strict `and` raised on it instead of answering.
   defp text_scan_condition?(condition) when is_map(condition) do
-    Map.get(condition, "enabled", true) and
-      condition["field"] in @text_scan_fields and
-      condition["operator"] in @text_scan_operators
+    if Map.get(condition, "enabled", true) do
+      condition["field"] in @text_scan_fields and condition["operator"] in @text_scan_operators
+    else
+      false
+    end
   end
 
   defp text_scan_condition?(_), do: false

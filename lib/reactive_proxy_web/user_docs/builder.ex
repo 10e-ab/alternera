@@ -363,6 +363,27 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
   defp check_dark_twin!(_ctx, _light_src, _dark_src), do: :ok
 
+  @doc """
+  The files the guide is compiled from: the Markdown pages in `docs_dir`
+  (without `README.md`, the authoring guide for that directory) and every
+  file in its `images/` directory, each list sorted.
+
+  `ReactiveProxyWeb.UserDocs` compiles from this and compares it again in
+  `__mix_recompile__?/0`, so both must come from one function.
+  """
+  @spec discover_files(Path.t()) :: %{pages: [Path.t()], images: [Path.t()]}
+  def discover_files(docs_dir) do
+    pages =
+      Path.join(docs_dir, "*.md")
+      |> Path.wildcard()
+      |> Enum.reject(&(Path.basename(&1) == "README.md"))
+      |> Enum.sort()
+
+    images = Path.join([docs_dir, "images", "*"]) |> Path.wildcard() |> Enum.sort()
+
+    %{pages: pages, images: images}
+  end
+
   @doc "Where the app serves `docs/user/images/`; see `ReactiveProxyWeb.UserDocs`."
   @spec image_url_prefix() :: String.t()
   def image_url_prefix, do: "/images/docs/"

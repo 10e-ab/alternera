@@ -30,8 +30,14 @@ defmodule ReactiveProxyWeb.ImportController do
         {:ok, %{valid: true} = preview} ->
           json(conn, %{data: preview})
 
-        # The preview is still returned so the caller sees what is wrong.
+        # The preview is still returned so the caller sees what is wrong. Only
+        # its errors are logged: the diffs can be as large as the file.
         {:ok, preview} ->
+          Logger.warning(
+            "Import refused for tenant #{tenant_id} (#{conn.request_path}): " <>
+              "invalid file: #{inspect(preview.errors)}"
+          )
+
           conn |> put_status(422) |> json(%{data: preview})
 
         {:error, errors} ->
@@ -94,14 +100,8 @@ defmodule ReactiveProxyWeb.ImportController do
     conn |> put_status(status) |> json(body)
   end
 
-  @modes %{
-    "create_only" => :create_only,
-    "update_existing" => :update_existing,
-    "overwrite_all" => :overwrite_all
-  }
-
   defp parse_mode(mode_str) do
-    case Map.fetch(@modes, mode_str) do
+    case Importer.mode_from_string(mode_str) do
       {:ok, mode} ->
         {:ok, mode}
 

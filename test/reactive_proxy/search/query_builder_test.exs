@@ -372,6 +372,17 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
 
       refute QueryBuilder.text_scan?(QueryHelperDefault.default_query())
     end
+
+    test "reads a non-boolean enabled flag the way the query does, instead of raising" do
+      # A saved search written over the API can carry `"enabled": null` or a
+      # string; `apply_conditions` reads the flag for truthiness.
+      condition = fn enabled ->
+        %{"field" => "url", "operator" => "contains", "value" => "x", "enabled" => enabled}
+      end
+
+      refute QueryBuilder.text_scan?(%{"conditions" => [condition.(nil)]})
+      assert QueryBuilder.text_scan?(%{"conditions" => [condition.("true")]})
+    end
   end
 
   describe "supported_fields/0" do

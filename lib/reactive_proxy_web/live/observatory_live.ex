@@ -2131,7 +2131,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </div>
 
         <%!-- Configuration tab (targets, schedules, runner status) --%>
-        <div :if={@active_tab == "config"} class="flex justify-end -mb-4"></div>
         <.config_tab
           :if={@active_tab == "config"}
           runner_available?={@runner_available?}

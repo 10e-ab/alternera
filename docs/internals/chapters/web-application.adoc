@@ -175,7 +175,11 @@ accepted.
 literals in `ReactiveProxyWeb.UserDocs`: every `docs/user/*.md` file is an
 `@external_resource`, parsed by Earmark and highlighted by Makeup while
 `mix compile` runs (`UserDocs.Builder`, a separate module because a module
-cannot call its own functions while it is being defined). A release carries
+cannot call its own functions while it is being defined). An external
+resource only covers the files that existed when the module compiled, so
+`UserDocs.__mix_recompile__?/0` compares the page and image lists on disk
+with the compiled ones and asks for a recompile when a file was added or
+removed. A release carries
 the rendered HTML and needs neither the Markdown nor the renderers. The
 builder enforces the page format: the eight section names, a `verified:`
 release marker on every written page, `licensed:` naming a

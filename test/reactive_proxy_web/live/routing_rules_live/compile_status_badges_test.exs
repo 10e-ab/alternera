@@ -98,6 +98,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileStatusBadgesTest do
     refute html =~ "Rules changed"
   end
 
+  test "an interpreted tenant is never flagged, compiled versions or not", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    # With no version active every rule is served as saved, so nothing is
+    # stale; comparing against the latest compile raised a warning that
+    # recompiling could not clear.
+    compile_version(tenant, 1)
+    create_rule(tenant, "after v1, never activated")
+
+    {:ok, view, html} = live(conn, "/routing-rules")
+    refute html =~ "Rules changed"
+
+    create_rule(tenant, "written while the page is open")
+    refute render(view) =~ "Rules changed"
+  end
+
   test "activating a version through the page re-derives the flag", %{
     conn: conn,
     tenant: tenant
@@ -136,13 +153,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileStatusBadgesTest do
       assert render(view) =~ "Rules changed"
     end
 
-    test "another tenant's write leaves the badge alone", %{conn: conn} do
+    test "another tenant's write leaves the badge alone, and never reaches the page", %{
+      conn: conn
+    } do
       {:ok, view, _html} = live(conn, "/routing-rules")
 
       other = create_tenant(%{name: "Other #{System.unique_integer([:positive])}"})
+      :erlang.trace(view.pid, true, [:receive])
       create_rule(other, "not ours")
 
       refute render(view) =~ "Rules changed"
+      # The page listens on its own tenant's topic, so a write elsewhere costs
+      # it nothing; the global topic delivered every tenant's writes.
+      refute_received {:trace, _, :receive, {:rule_changed, _}}
     end
 
     test "a deletion, which updated_at cannot show", %{conn: conn, rule: rule} do

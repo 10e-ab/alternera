@@ -75,4 +75,16 @@ defmodule ReactiveProxy.ExportImport.ImportMalformedYamlTest do
     assert results.settings.failed == 1
     assert Enum.any?(results.settings.errors, &(&1 =~ "pool"))
   end
+
+  test "a storage section that is not an object is named too", %{tenant: tenant} do
+    # The storage section is split between two actions before the groups run,
+    # and the split dropped a non-object without a word: `updated: 0,
+    # failed: 0, errors: []`.
+    yaml = "format_version: 1\nresource_type: tenant_settings\nstorage: 500\n"
+
+    assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
+    assert results.settings.failed == 1
+    assert [error] = results.settings.errors
+    assert error =~ "storage settings: expected an object, got 500"
+  end
 end

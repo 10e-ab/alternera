@@ -60,13 +60,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Attach visibility hook and start timers if connected
     socket =
       if connected?(socket) do
-        # Every committed rule write, from any surface, for every tenant —
-        # ClearCacheAfterChange broadcasts it after the transaction. It is what
-        # keeps the "Rules changed" badge honest; see handle_info below. Global,
-        # so a tenant switch needs no resubscribe.
-        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:changes")
-
-        # Subscribe to routing rule updates
+        # The tenant's topic carries compilation results and every committed
+        # rule write, from any surface (ClearCacheAfterChange broadcasts it
+        # after the transaction); the writes keep the "Rules changed" badge
+        # honest, see handle_info below. A tenant switch resubscribes.
         if tenant_id do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
 
@@ -1463,7 +1460,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   # A rule written anywhere — another tab, MCP, the JSON:API, an import — after
-  # the commit. Other tenants' writes arrive on the same topic and are ignored.
+  # the commit. The topic is the tenant's own; the id is still compared, since a
+  # tenant switch unsubscribes the old topic and a message sent before that can
+  # already be in the mailbox.
   def handle_info({event, tenant_id}, socket)
       when event in [:rule_changed, :rules_deleted] do
     if tenant_id == socket.assigns[:tenant_id] do
@@ -2654,7 +2653,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # active that is the time its module was stored; `compiled_at` on the
   # status is the latest compile of any version, so compiling v5 while v4
   # stays active must not clear the badge. Without an active version the
-  # latest compile is the only reference there is.
+  # tenant is interpreted and serves every rule as it is saved, so there is
+  # nothing to be stale and no reference; comparing with the latest compile
+  # raised a warning that recompiling could not clear.
   defp rules_changed_since_compilation?(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
@@ -2669,12 +2670,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     status = socket.assigns[:compilation_status]
     active_version = socket.assigns[:active_version]
 
-    with %{} <- status,
-         version when is_integer(version) <- active_version,
-         {:ok, stored_at} <- Storage.version_compiled_at(socket.assigns.tenant_id, version) do
-      stored_at
-    else
-      _ -> status && status.compiled_at
+    case {status, active_version} do
+      {%{}, version} when is_integer(version) ->
+        case Storage.version_compiled_at(socket.assigns.tenant_id, version) do
+          {:ok, stored_at} ->
+            stored_at
+
+          # Storage logs a failed read; without the version's own time the
+          # latest compile is the nearest reference there is.
+          {:error, _reason} ->
+            status.compiled_at
+        end
+
+      _no_active_version ->
+        nil
     end
   end
 
@@ -2761,12 +2770,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               "[RoutingRulesLive] Switching tenant from #{current_tenant_id} to #{tenant.id}"
             )
 
-            # Unsubscribe from old tenant and subscribe to new one
-            if connected?(socket) and current_tenant_id do
-              Phoenix.PubSub.unsubscribe(
-                ReactiveProxy.PubSub,
-                "routing_rules:#{current_tenant_id}"
-              )
+            # Unsubscribe from old tenant and subscribe to new one. A page that
+            # mounted without a tenant has nothing to leave but must still
+            # join, or it would never hear the new tenant's rule writes.
+            if connected?(socket) do
+              if current_tenant_id do
+                Phoenix.PubSub.unsubscribe(
+                  ReactiveProxy.PubSub,
+                  "routing_rules:#{current_tenant_id}"
+                )
+              end
 
               Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant.id}")
             end
@@ -2824,10 +2837,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # that just committed is newer than any compile that exists. The view loaders
   # used to re-derive it too, which cost two queries on every filter, sort and
   # page change for an answer none of them could change — and could never see a
-  # deletion, which leaves no updated_at behind.
+  # deletion, which leaves no updated_at behind. Only a tenant with a version
+  # active can be stale; an interpreted one serves the write it just made.
   defp mark_rules_changed(socket) do
-    compiled? = not is_nil(Map.get(socket.assigns[:compilation_status] || %{}, :compiled_at))
-    assign(socket, :rules_changed_since_compilation, compiled?)
+    assign(socket, :rules_changed_since_compilation, is_integer(socket.assigns[:active_version]))
   end
 
   # The "Rules changed" reference follows the active version, so every
@@ -3172,11 +3185,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       <%= if !@compiling && @rules_changed do %>
         <span
           class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-          title={
-            if @active_version,
-              do: "A rule was saved after Version #{@active_version} was compiled",
-              else: "A rule was saved after the last compile"
-          }
+          title={"A rule was saved after Version #{@active_version} was compiled"}
         >
           <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
         </span>

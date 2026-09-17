@@ -347,8 +347,9 @@ warnings show whichever version is selected: **Last compile failed**
 (hover for the error; the **Last compiled** time keeps showing the last
 success) and **Rules changed**, meaning a rule was saved or deleted after
 the active version was compiled — that version keeps serving the old rules
-until you recompile. Without an active version the badge compares against
-the latest compile. The badge appears as soon as a rule changes, including
+until you recompile. Without an active version the badge does not appear:
+interpreted matching uses every rule as soon as it is saved, so there is
+nothing to recompile. The badge appears as soon as a rule changes, including
 a change made in another browser tab, over the API or through an import,
 without reloading the page. On a multi-instance installation another node picks up
 an activation within five minutes, through its own cache, rather than at
