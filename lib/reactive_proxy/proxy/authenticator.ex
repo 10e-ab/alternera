@@ -1121,6 +1121,15 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   worse again: the next refresh becomes a false cold start, which reloads the
   full table and clears the rate-limit counter of every cached IP.
 
+  `clear_ip_cache/0` is the other whole-table operation and deliberately does
+  the opposite: it drops the markers too and accepts the cold start, because
+  the reset endpoint it serves wants the table genuinely empty.
+
+  Synchronous and unbounded by the caller: a full-table query, plus up to
+  `#{@wait_timeout_ms}`ms spent waiting on another process's refresh when the
+  lock is held. Meant for an operator or test endpoint, never a per-request
+  path — those invalidate per proxy user or per tenant.
+
   Always returns `:ok`. A failed reload leaves the previous contents in place
   and is logged by `do_refresh_ip_cache/0`.
 
