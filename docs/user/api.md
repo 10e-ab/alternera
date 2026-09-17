@@ -13,12 +13,13 @@ endpoints and scenario webhooks.
 
 ## API keys
 
-Keys are created on **Settings → API & Integration** with **Generate API
-Key**. Fill in an optional **Key Name**, the **Tenant** it is for, its
-**Role**, and **Expires In**; the key is shown once — **Save this API
-key now. You won't be able to see it again.** — and only a hash is
-stored. Keys start with `apikey_`, and the **Client ID** shown in every
-list is the key's own id, embedded in the key material.
+Keys are created on
+[**Settings → API & Integration**](app:/settings?settings_tab=api) with
+**Generate API Key**. Fill in an optional **Key Name**, the **Tenant** it
+is for, its **Role**, and **Expires In**; the key is shown once — **Save
+this API key now. You won't be able to see it again.** — and only a hash
+is stored. Keys start with `apikey_`, and the **Client ID** shown in
+every list is the key's own id, embedded in the key material.
 
 | Field              | Meaning                                                                                              |
 |--------------------|------------------------------------------------------------------------------------------------------|
@@ -40,24 +41,26 @@ one. It asks "The old key is deleted immediately", takes a new
 one — same name, role, tenant and default tenant, a new secret shown
 once and a new client id; the old record is deleted, not kept.
 **Revoke** disables a key and keeps the record, shown as **Disabled**
-on both lists; **Delete** removes it. On the account page **Edit**
-changes the **Key Name**, the **Role** (again limited by your
-membership) and, for a super-admin key, the **Default Tenant**; the
-tenant is shown but cannot change — create a new key for another
-tenant.
+on both lists; **Delete** removes it. On
+[the account page](app:/settings?settings_tab=api) **Edit** changes the
+**Key Name**, the **Role** (again limited by your membership) and, for a
+super-admin key, the **Default Tenant**; the tenant is shown but cannot
+change — create a new key for another tenant.
 
-The tenant page's **API & Integration** tab (`?tenants_tab=api`, shown
-with the `multi_user` feature) lists every key bound to the tenant with
-its **Name** (with the creation date and the creator's email),
-**Client ID** with a copy button, **Tenant** (with the `multi_tenant`
-feature), **Expires**, **Role** (**Super Admin**, **Administrator**,
-**Test Admin**, **Log Viewer**), **Default Tenant** and **Status**
-(**Valid**, **Expired**, **Disabled**), newest first, ten per page. A
-super admin with the `super_admin_bypass` gate also sees the tenant-less
-super-admin keys of the tenant's members here, with the same actions;
-without the gate those keys are not listed at all. The actions are
-**Change Role** (the role only; a super-admin key's role cannot change),
-**Regenerate**, **Revoke** and **Delete**. An installation can also mint a key from a
+The tenant page's
+[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab
+(`?tenants_tab=api`, shown to tenant admins with the `multi_user`
+feature) lists every key bound to the tenant with its **Name** (with the
+creation date and the creator's email), **Client ID** with a copy
+button, **Tenant** (with the `multi_tenant` feature), **Expires**,
+**Role** (**Super Admin**, **Administrator**, **Test Admin**, **Log
+Viewer**), **Default Tenant** and **Status** (**Valid**, **Expired**,
+**Disabled**), newest first, ten per page. A super admin with the
+`super_admin_bypass` gate also sees the tenant-less super-admin keys of
+the tenant's members here, with the same actions; without the gate
+those keys are not listed at all. The actions are **Change Role** (the
+role only; a super-admin key's role cannot change), **Regenerate**,
+**Revoke** and **Delete**. An installation can also mint a key from a
 shell: `mix run scripts/create_mcp_api_key.exs <email> [name]` creates a
 tenant-less **Log Viewer** key valid for a year, prints it once and
 writes it to `mcp_api_key.txt` in the current directory.
@@ -155,8 +158,3 @@ mounted at `/gql` with a playground at `/gql/playground`, but its schema
 exposes no resources — only a placeholder `sayHello` query — and it
 authenticates with a browser session token, not an API key. Use the
 JSON:API or MCP instead.
-
-## Screenshots
-
-![Api keys](images/api-keys-light.png#gh-light-mode-only)
-![Api keys](images/api-keys-dark.png#gh-dark-mode-only)

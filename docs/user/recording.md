@@ -13,16 +13,23 @@ monitor shows them as they arrive.
 
 ## The monitor
 
-The **Live Monitor** page has one tab per kind of traffic:
+The [**Live Monitor**](app:/monitor) page has one tab per kind of
+traffic:
 
-- **HTTP** — exchanges, newest first. Click a row to expand it.
-- **WebSocket Sessions** and **WebSocket Messages** — upgraded
-  connections and the messages inside them.
-- **Connections** — inbound and outbound connections with TLS details.
-- **Passthrough** — hosts that are tunnelled without interception.
-- **SSL Errors** — handshakes that failed and why.
-- **Metrics** — throughput and latency graphs; shown only when the
-  installation is licensed for metrics.
+- [**HTTP**](app:/monitor?monitor_tab=http) — exchanges, newest first.
+  Click a row to expand it.
+- [**WebSocket Sessions**](app:/monitor?monitor_tab=websocket) and
+  [**WebSocket Messages**](app:/monitor?monitor_tab=websocket_messages)
+  — upgraded connections and the messages inside them.
+- [**Connections**](app:/monitor?monitor_tab=connections) — inbound and
+  outbound connections with TLS details.
+- [**Passthrough**](app:/monitor?monitor_tab=passthrough) — hosts that
+  are tunnelled without interception.
+- [**SSL Errors**](app:/monitor?monitor_tab=ssl_errors) — handshakes
+  that failed and why.
+- [**Metrics**](app:/monitor?monitor_tab=metrics) — throughput and
+  latency graphs; shown only when the installation is licensed for
+  metrics.
 
 The tabs other than HTTP are described in
 [the other monitor tabs](monitor-tabs.md). All of them share the time
@@ -35,9 +42,10 @@ current tenant's traffic only.
 Rows stream in live through a buffer that batches them, so under heavy
 load they arrive a few hundred milliseconds apart rather than one at a
 time and the page stays responsive. The **System Statistics** panel at
-the top of the HTTP tab shows that buffer at work. It has six cards,
-refreshed every five seconds, and collapses with the chevron in its
-header (the collapsed state is kept in the URL):
+the top of the [HTTP](app:/monitor?monitor_tab=http) tab shows that
+buffer at work. It has six cards, refreshed every five seconds, and
+collapses with the chevron in its header (the collapsed state is kept in
+the URL):
 
 | Card | Shows |
 |------|-------|
@@ -57,8 +65,9 @@ still recorded" while rows are being skipped.
 
 ## The HTTP tab
 
-The list shows 20 exchanges per page, newest first, and cannot be
-sorted; [search](search.md) is the sortable view. New rows are only
+The [list](app:/monitor?monitor_tab=http) shows 20 exchanges per page,
+newest first, and cannot be sorted; [search](search.md) is the sortable
+view. New rows are only
 inserted on page 1; on a later page a banner counts them and offers
 **Go to Page 1**. The banner counts every new exchange, including ones
 the current filters would hide.
@@ -174,9 +183,11 @@ full search. A query that takes longer than five seconds is abandoned
 with "Query timed out. Try a shorter time range or fewer filters."
 
 When any filter is active the query is capped to the tenant's most recent
-rows (**Max Scan Rows** in the tenant's **Monitor** settings, one million
-by default). If the cap cut the window short, a notice under the panel
-says from when, and links to [search](search.md) for the full history.
+rows (**Max Scan Rows** in the tenant's
+[**Monitor**](app:/tenants/{tenant}?tenants_tab=settings) settings, set
+by a tenant admin, one million by default). If the cap cut the window
+short, a notice under the panel says from when, and links to
+[search](search.md) for the full history.
 
 ## Bodies
 
@@ -187,10 +198,12 @@ stored in the database with the exchange. Beyond that the default is to
 keep the first 64 KiB and count the rest: the record is marked
 **truncated** with the true total size, and the client still receives the
 whole response. For domains listed under **Large Payload File Storage**
-in the tenant's Configuration tab the body is spilled to a file instead,
-and the expanded row offers **Download full content**. The row's
-**Actions** menu adds a host or domain to that list with **Store Large
-Payloads (Host)** or **(Domain)**.
+in the tenant's
+[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab (tenant
+admins) the body is spilled to a file instead, and the expanded row
+offers **Download full content**. The row's **Actions** menu adds a host
+or domain to that list with **Store Large Payloads (Host)** or
+**(Domain)**.
 
 A body larger than the tenant's **Max Body Size** (100 MiB by default) is not stored at all; the exchange is still recorded. A
 compressed body is decompressed before storage so that it can be searched,
@@ -233,8 +246,8 @@ expanded while still **Pending** spins until the response arrives.
   answered itself), **ALPN Protocol**, the **HTTP/2 Stream** id, the
   direction, a **Reverse Site ID** for inbound traffic, the
   [termination](#terminated-exchanges), and the inbound and outbound
-  connection ids with **Show →** buttons that switch to the Connections
-  tab.
+  connection ids with **Show →** buttons that switch to the
+  [Connections](app:/monitor?monitor_tab=connections) tab.
 - **Applied Routing Rules** — the rules that matched, with the
   evaluation mode (**COMPILED** or **INTERPRETED**), the total rule engine
   time and the compiled rules version. **Show** opens every rule
@@ -273,26 +286,30 @@ on the [Passthrough tab](monitor-tabs.md).
 
 Recorded data lives in partitions by tenant and time period (weekly by
 default; daily and monthly periods need the `advanced_retention` licence).
-Retention is set per tenant under the tenant's **Storage** tab, in
-periods, separately for HTTP exchanges, WebSocket sessions and messages,
-rule executions, test executions, passthrough statistics, certificate
-errors, performance metrics and inbound and outbound connections. The
-default is 4 weeks, `0` keeps data forever, and the installation bounds
-the range. A cleanup job runs every three hours and drops whole
-partitions past their retention, together with any body files they
-referenced. See [storage and retention](storage-and-retention.md).
+Retention is set per tenant under the tenant's
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab (tenant
+admins), in periods, separately for HTTP exchanges, WebSocket sessions
+and messages, rule executions, test executions, passthrough statistics,
+certificate errors, performance metrics and inbound and outbound
+connections. The default is 4 weeks, `0` keeps data forever, and the
+installation bounds the range. A cleanup job runs every three hours and
+drops whole partitions past their retention, together with any body
+files they referenced. See
+[storage and retention](storage-and-retention.md).
 
 ## Masking
 
 Header values, query parameters and body fragments that match the
-tenant's masking lists (**Data Masking Settings** in the Configuration
-tab: masked headers, masked query parameters and body patterns) are
-replaced by the mask token when displayed, in red monospace so a masked
-value is recognisable as one. Masking changes only what is shown: the
-exchange is stored in full, and anyone with access to the data can still
-read the original values. **Allow filtering on masked data** decides
-whether a search may still match the hidden values. Use masking to keep
-tokens and personal data out of screenshots and off shared screens.
+tenant's masking lists (**Data Masking Settings** in the
+[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab, for
+tenant admins: masked headers, masked query parameters and body
+patterns) are replaced by the mask token when displayed, in red
+monospace so a masked value is recognisable as one. Masking changes only
+what is shown: the exchange is stored in full, and anyone with access to
+the data can still read the original values. **Allow filtering on masked
+data** decides whether a search may still match the hidden values. Use
+masking to keep tokens and personal data out of screenshots and off
+shared screens.
 
 WebSocket message payloads are the exception: they are masked before they
 are written, so the stored payload is already the masked form.
@@ -302,8 +319,9 @@ are written, so the stored payload is already the masked form.
 Redaction removes data before the exchange is stored. A redacted value is
 gone from the record and cannot be recovered; the upstream still receives
 the original request. Enable it under **Data Redaction Settings** in the
-tenant's Configuration tab, with its own header, query-parameter and
-body-pattern lists, separate from masking.
+tenant's [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab
+(tenant admins), with its own header, query-parameter and body-pattern
+lists, separate from masking.
 
 Body redaction has one limit: a body spilled to a file and larger than
 32 MiB is stored exactly as the upstream sent it, because it is never
@@ -313,14 +331,3 @@ kept out of recording by scope — ignore the host, or switch the tenant to
 
 Continue with [the other monitor tabs](monitor-tabs.md) or
 [writing rules](writing-rules.md).
-
-## Screenshots
-
-![Monitor http](images/monitor-http-light.png#gh-light-mode-only)
-![Monitor http](images/monitor-http-dark.png#gh-dark-mode-only)
-
-![Monitor http filters](images/monitor-http-filters-light.png#gh-light-mode-only)
-![Monitor http filters](images/monitor-http-filters-dark.png#gh-dark-mode-only)
-
-![Monitor exchange detail](images/monitor-exchange-detail-light.png#gh-light-mode-only)
-![Monitor exchange detail](images/monitor-exchange-detail-dark.png#gh-dark-mode-only)

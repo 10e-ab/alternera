@@ -6,7 +6,9 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxyWeb.DocsLive
   alias ReactiveProxyWeb.UserDocs
+  alias ReactiveProxyWeb.UserDocs.Builder
 
   setup do
     tenant = create_tenant()
@@ -120,6 +122,77 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
                live(conn, "/docs/no-such-page")
 
       assert Phoenix.Flash.get(flash, :error) =~ "no-such-page"
+    end
+  end
+
+  describe "app links" do
+    setup %{conn: conn, user: user}, do: {:ok, conn: log_in_user(conn, user)}
+
+    # A page that links to the current tenant's page, whichever it is.
+    defp tenant_link_page do
+      placeholder = "/tenants/" <> Builder.tenant_placeholder()
+
+      Enum.find(UserDocs.all(), &String.contains?(&1.html, placeholder)) ||
+        flunk("no tenant link")
+    end
+
+    test "a tenant link carries the reader's current tenant and navigates live",
+         %{conn: conn, user: user} do
+      {:ok, view, _html} = live(conn, "/docs/#{tenant_link_page().slug}")
+
+      assert has_element?(
+               view,
+               "#docs-content a.docs-app-link[href^='/tenants/#{user.current_tenant_id}'][data-phx-link=redirect][data-phx-link-state=push]"
+             )
+
+      refute view |> element("#docs-content") |> render() =~ "{tenant}"
+    end
+
+    test "without a current tenant the tenant links are plain text", %{conn: conn} do
+      user =
+        create_user(%{email: "docs-no-tenant-#{System.unique_integer([:positive])}@test.com"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/docs/#{tenant_link_page().slug}")
+
+      content = view |> element("#docs-content") |> render()
+      refute has_element?(view, "#docs-content a[href^='/tenants/']")
+      refute content =~ "{tenant}"
+      assert has_element?(view, "#docs-content a[data-phx-link=redirect]")
+    end
+
+    test "a tenant chosen for the browser tab follows every app link", %{conn: conn, user: user} do
+      other = create_tenant()
+      create_membership(user, other)
+      {:ok, view, _html} = live(conn, "/docs/#{tenant_link_page().slug}?tenant_id=#{other.id}")
+
+      assert has_element?(view, "#docs-content a[href^='/tenants/#{other.id}?']")
+      refute has_element?(view, "#docs-content a[href^='/tenants/#{user.current_tenant_id}']")
+
+      doc = view |> element("#docs-content") |> render() |> LazyHTML.from_fragment()
+      hrefs = doc |> LazyHTML.query("a[data-phx-link=redirect]") |> LazyHTML.attribute("href")
+      assert hrefs != []
+      assert Enum.all?(hrefs, &String.contains?(&1, "tenant_id=#{other.id}"))
+    end
+
+    test "resolve_app_links/3 rewrites only app links" do
+      html =
+        ~s(<p><a href="/tenants/{tenant}?tenants_tab=proxy" data-phx-link="redirect" data-phx-link-state="push"><strong>Proxy Users</strong></a> ) <>
+          ~s(<a href="/monitor?monitor_tab=http&amp;x=1" data-phx-link="redirect" data-phx-link-state="push">HTTP</a> ) <>
+          ~s(<a href="/docs/other">other</a></p>)
+
+      assert DocsLive.resolve_app_links(html, "t-1", false) ==
+               String.replace(html, "{tenant}", "t-1")
+
+      assert DocsLive.resolve_app_links(html, nil, false) ==
+               ~s(<p><strong>Proxy Users</strong> ) <>
+                 ~s(<a href="/monitor?monitor_tab=http&amp;x=1" data-phx-link="redirect" data-phx-link-state="push">HTTP</a> ) <>
+                 ~s(<a href="/docs/other">other</a></p>)
+
+      assert DocsLive.resolve_app_links(html, "t-1", true) ==
+               ~s(<p><a href="/tenants/t-1?tenant_id=t-1&amp;tenants_tab=proxy" data-phx-link="redirect" data-phx-link-state="push"><strong>Proxy Users</strong></a> ) <>
+                 ~s(<a href="/monitor?monitor_tab=http&amp;tenant_id=t-1&amp;x=1" data-phx-link="redirect" data-phx-link-state="push">HTTP</a> ) <>
+                 ~s(<a href="/docs/other">other</a></p>)
     end
   end
 

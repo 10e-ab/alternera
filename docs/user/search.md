@@ -6,32 +6,36 @@ summary: Find exchanges across the whole history with filters or a condition tre
 verified: "0.1.0"
 ---
 
-The monitor shows what is arriving now. **Search History** (the
-**Search** page, `G S` from the keyboard) runs over everything the tenant
-still keeps: it has no live stream, every query is bounded by a time
-range, and the results come from a separate database pool with a longer
-statement timeout so a long search cannot starve the proxy. The result
-rows are the same as the monitor's: click one to expand it, and the
-**Actions** menu offers the same replay, mock and spy shortcuts described
-in [exchange detail](recording.md#exchange-detail), with two differences.
+The monitor shows what is arriving now.
+[**Search History**](app:/search) (the **Search** page, `G S` from the
+keyboard) runs over everything the tenant still keeps: it has no live
+stream, every query is bounded by a time range, and the results come
+from a separate database pool with a longer statement timeout so a long
+search cannot starve the proxy. The result rows are the same as the
+monitor's: click one to expand it, and the **Actions** menu offers the
+same replay, mock and spy shortcuts described in
+[exchange detail](recording.md#exchange-detail), with two differences.
 **Ignore Host** and **Ignore Domain** appear in **Record All** mode only,
 and there are no **Stop Recording** entries in **Record Selected** mode.
-The **Show →** links on a connection leave for the monitor's Connections
-tab.
+The **Show →** links on a connection leave for the monitor's
+[Connections](app:/monitor?monitor_tab=connections) tab.
 
-The page has two modes, switched with the **Search** / **Advanced
-Search** tabs in the filter panel, and two result views, **Table** and
-**Tree**. Above both sits the timeline chart. Switching mode, view or
-page, sorting, loading a saved search and **Search deeper** all run a
-query; only editing a filter waits for **Search**.
+The page has two modes, switched with the
+[**Search**](app:/search?search_tab=simple) /
+[**Advanced Search**](app:/search?search_tab=advanced) tabs in the
+filter panel, and two result views, **Table** and **Tree**. Above both
+sits the timeline chart. Switching mode, view or page, sorting, loading
+a saved search and **Search deeper** all run a query; only editing a
+filter waits for **Search**.
 
 ## Simple search
 
-Simple search is a flat form, the monitor's filter panel without its
-Direction and Termination fields: **Methods**, **URL**, **Body**,
-**Headers**, **Query Params**, **Status**, **Protocol (Server)**,
-**Client Protocol**, **Min Time (ms)** / **Max Time (ms)**, **Req Size**
-/ **Resp Size**, **Exchange ID**, **Connection ID** and **Time Range**.
+[Simple search](app:/search?search_tab=simple) is a flat form, the
+monitor's filter panel without its Direction and Termination fields:
+**Methods**, **URL**, **Body**, **Headers**, **Query Params**,
+**Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
+(ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Exchange
+ID**, **Connection ID** and **Time Range**.
 Fields combine with AND; inside a text field a bar separates
 alternatives (`shop|api`). The syntax is the monitor's (see
 [filtering exchanges](recording.md#filtering-exchanges)): **URL** matches
@@ -93,9 +97,10 @@ orders what has been scanned so far; scanning deeper refines it.
 
 ## Advanced search
 
-Advanced search builds a condition tree instead of a flat form. The root
-group holds conditions and nested groups; each group has an **AND** /
-**OR** combinator and a **NOT** toggle that negates the whole group.
+[Advanced search](app:/search?search_tab=advanced) builds a condition
+tree instead of a flat form. The root group holds conditions and nested
+groups; each group has an **AND** / **OR** combinator and a **NOT**
+toggle that negates the whole group.
 **+ Add Condition** (URL contains, until you change it) and **+ Add
 Group** extend a group, conditions can be dragged between groups and
 reordered within one, and the checkbox on a condition or a nested group
@@ -197,11 +202,11 @@ the other view's expansion.
 
 ## Opening one exchange
 
-**View Exchange** on a rule execution or a test execution opens Search
-with that exchange's id filled in and a **Custom Range** of one hour
-either side of the exchange's own timestamp, and runs it on arrival, so
-the preset range cannot hide an older exchange. **Clear** drops that
-range together with the id.
+**View Exchange** on a rule execution or a test execution opens
+[Search](app:/search) with that exchange's id filled in and a **Custom
+Range** of one hour either side of the exchange's own timestamp, and
+runs it on arrival, so the preset range cannot hide an older exchange.
+**Clear** drops that range together with the id.
 
 ## Sharing a search
 
@@ -231,11 +236,3 @@ text, method, status, size, response-time and date filters of simple
 search, and exchanges are readable through the JSON:API — see
 [the MCP tools reference](reference-mcp-tools.md) and
 [the JSON:API reference](reference-json-api.md).
-
-## Screenshots
-
-![Search simple](images/search-simple-light.png#gh-light-mode-only)
-![Search simple](images/search-simple-dark.png#gh-dark-mode-only)
-
-![Search advanced](images/search-advanced-light.png#gh-light-mode-only)
-![Search advanced](images/search-advanced-dark.png#gh-dark-mode-only)

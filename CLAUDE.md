@@ -285,19 +285,16 @@ otherwise. To leave a surface undocumented on purpose, add it to
 sanctioned escape hatch, and a blacklisted surface that no longer exists
 also fails the test. The Observatory and Scenarios/Probes are blacklisted
 today (off by default, aimed at whoever runs the proxy's own test
-infrastructure), so do not write user-guide pages for them.
-⚠️ A blacklisted feature must also be OFF on the instance the screenshots
-are captured from (`OBSERVATORY_ENABLED`, `SCENARIOS_ENABLED`,
-`PROBES_ENABLED` unset) — undocumented is not invisible: the Observatory
-puts a link in the navbar of EVERY page and the other two add tabs to the
-Tests page, so leaving one on puts a surface the guide never explains into
-dozens of images. Blacklisting a feature therefore means re-capturing the
-whole set, not just its own screenshots. The four `reference-*` pages are generated from the code: never
+infrastructure), so do not write user-guide pages for them or link to
+them. The guide has no screenshots: prose links to the screen it
+describes with `[**HTTP**](app:/monitor?monitor_tab=http)` (`{tenant}`
+for the current tenant's id), and
+`test/reactive_proxy_web/user_docs_app_links_test.exs` fails on a link to
+a route or tab that does not exist. The four `reference-*` pages are generated from the code: never
 edit their output, fix the attribute description, tool description or
 feature description at the source. Prose says "gate" or "licensing"; only
 the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front
-matter). Screenshots are a maintainer job (`scripts/docs_screenshots/`),
-never CI. Never run `.specify/scripts/bash/update-agent-context.sh`.
+matter). Never run `.specify/scripts/bash/update-agent-context.sh`.
 
 ## Connecting to Running Instance
 When the Phoenix server is started with `iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:

@@ -46,7 +46,9 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
   @required_keys ~w(title section order summary)
 
-  @default_images_dir Path.expand("../../../docs/user/images", __DIR__)
+  # The placeholder an `app:` link may carry for the current tenant's id;
+  # `ReactiveProxyWeb.DocsLive` fills it in when the page is shown.
+  @tenant_placeholder "{tenant}"
 
   @doc "The sections of the guide, in reading order."
   @spec section_names() :: [String.t()]
@@ -56,15 +58,18 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   @spec mermaid_keywords() :: [String.t()]
   def mermaid_keywords, do: @mermaid_keywords
 
+  @doc "The placeholder an `app:` link carries for the current tenant's id."
+  @spec tenant_placeholder() :: String.t()
+  def tenant_placeholder, do: @tenant_placeholder
+
   @doc """
   Reads, parses and renders the Markdown file at `path`. The slug is the
-  file name without `.md`; images resolve against `images/` next to it.
+  file name without `.md`.
   """
   @spec build_page(Path.t()) :: Page.t()
   def build_page(path) do
     build(Path.basename(path, ".md"), File.read!(path),
       source: path,
-      images_dir: Path.join(Path.dirname(path), "images"),
       generated_allowed?: false
     )
   end
@@ -72,13 +77,12 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   @doc """
   Renders Markdown a generator produced (`ReactiveProxyWeb.UserDocs.Generated`).
   Same rules as a file, except that the front matter may carry
-  `generated: true`. Images resolve against `docs/user/images`.
+  `generated: true`.
   """
   @spec build_page_from_string(String.t(), String.t()) :: Page.t()
   def build_page_from_string(slug, markdown) do
     build(slug, markdown,
       source: "generated page #{slug}",
-      images_dir: @default_images_dir,
       generated_allowed?: true
     )
   end
@@ -90,7 +94,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
     {:ok, ast, _messages} = EarmarkParser.as_ast(body, gfm_tables: true, breaks: false)
 
-    ctx = %{source: source, images_dir: Keyword.fetch!(opts, :images_dir)}
+    ctx = %{source: source}
     {rendered, {toc, _mermaid_count}} = walk(ast, {[], 0}, ctx)
     toc = Enum.reverse(toc)
 
@@ -226,7 +230,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   end
 
   # Post-order: children first, then the node itself, so a node built by
-  # transform_node/3 (the screenshot span, the highlighted pre) is final.
+  # transform_node/3 (the highlighted pre) is final.
   defp walk(nodes, acc, ctx) when is_list(nodes),
     do: Enum.map_reduce(nodes, acc, &walk_node(&1, &2, ctx))
 
@@ -283,46 +287,33 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     {{tag, [{"id", id} | atts], children, meta}, {[{level, id, text, pro?} | toc], n}}
   end
 
-  # Cross-page links stay relative in the Markdown so GitHub renders them too.
-  defp transform_node({"a", atts, children, meta}, acc, _ctx) do
+  # Cross-page links stay relative in the Markdown so GitHub renders them
+  # too. An `app:` link points into the application; see rewrite_href/2.
+  defp transform_node({"a", atts, children, meta}, acc, ctx) do
+    {href, other_atts} =
+      case List.keytake(atts, "href", 0) do
+        {{"href", href}, rest} -> {href, rest}
+        nil -> {nil, atts}
+      end
+
     atts =
-      Enum.map(atts, fn
-        {"href", href} -> {"href", rewrite_href(href)}
-        other -> other
-      end)
+      case href && rewrite_href(href, ctx) do
+        nil -> atts
+        {:page, href} -> [{"href", href} | other_atts]
+        {:app, href} -> app_link_atts(href) ++ other_atts
+      end
 
     {{"a", atts, children, meta}, acc}
   end
 
-  # Images live in docs/user/images and are written relatively so GitHub
-  # shows them; the app serves the same files under /images/docs. A
-  # `foo-light.<ext>` image implies `foo-dark.<ext>`, and both are emitted
-  # inside a `.docs-shot` span for the CSS to pick from. The GitHub-only
-  # `#gh-light-mode-only` / `#gh-dark-mode-only` suffixes are stripped, and
-  # a dark-only image is dropped outright: its light twin already carries it.
-  defp transform_node({"img", atts, [], meta}, acc, ctx) do
+  # The guide carries no images: a screenshot goes stale, and the reader is
+  # already in the application, so a page links to the screen instead.
+  defp transform_node({"img", atts, _children, _meta}, _acc, ctx) do
     src = atts |> List.keyfind("src", 0, {"src", ""}) |> elem(1)
 
-    case String.split(src, "#", parts: 2) do
-      [_dark, "gh-dark-mode-only"] ->
-        {"", acc}
-
-      [src | _suffix] ->
-        case Regex.run(~r/\A(.*)-light(\.[a-z0-9]+)\z/i, src) do
-          [_, base, ext] ->
-            dark_src = base <> "-dark" <> ext
-            check_dark_twin!(ctx, src, dark_src)
-            atts = List.keystore(atts, "src", 0, {"src", rewrite_image_src(src)})
-            light = {"img", [{"data-shot", "light"} | atts], [], meta}
-            dark_atts = List.keyreplace(atts, "src", 0, {"src", rewrite_image_src(dark_src)})
-            dark = {"img", [{"data-shot", "dark"} | dark_atts], [], meta}
-            {{"span", [{"class", "docs-shot"}], [light, dark], %{}}, acc}
-
-          nil ->
-            atts = List.keystore(atts, "src", 0, {"src", rewrite_image_src(src)})
-            {{"img", atts, [], meta}, acc}
-        end
-    end
+    raise ArgumentError,
+          "#{ctx.source}: images are not allowed in the user guide (found #{inspect(src)}); " <>
+            "link to the screen with an app: link instead, see docs/user/README.md"
   end
 
   defp transform_node(node, acc, _ctx), do: {node, acc}
@@ -344,59 +335,62 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     end
   end
 
-  # A half-captured pair is a real error; an absent one is not.
-  # `docs/user/images/` is not in version control (the captures are a
-  # maintainer artefact — see `.gitignore` and `scripts/docs_screenshots/`),
-  # so a clone builds the guide with no images at all and must not fail for
-  # it. Keying on the light twin's own presence draws the line exactly
-  # there: nothing captured, nothing to check.
-  defp check_dark_twin!(ctx, "images/" <> light_name = light_src, "images/" <> dark_name) do
-    light_path = Path.join(ctx.images_dir, light_name)
-    dark_path = Path.join(ctx.images_dir, dark_name)
-
-    if File.exists?(light_path) and not File.exists?(dark_path) do
-      raise ArgumentError,
-            "#{ctx.source}: #{light_src} needs its dark twin images/#{dark_name}, " <>
-              "but #{dark_path} does not exist"
-    end
-  end
-
-  defp check_dark_twin!(_ctx, _light_src, _dark_src), do: :ok
-
   @doc """
   The files the guide is compiled from: the Markdown pages in `docs_dir`
-  (without `README.md`, the authoring guide for that directory) and every
-  file in its `images/` directory, each list sorted.
+  (without `README.md`, the authoring guide for that directory), sorted.
 
   `ReactiveProxyWeb.UserDocs` compiles from this and compares it again in
   `__mix_recompile__?/0`, so both must come from one function.
   """
-  @spec discover_files(Path.t()) :: %{pages: [Path.t()], images: [Path.t()]}
+  @spec discover_files(Path.t()) :: [Path.t()]
   def discover_files(docs_dir) do
-    pages =
-      Path.join(docs_dir, "*.md")
-      |> Path.wildcard()
-      |> Enum.reject(&(Path.basename(&1) == "README.md"))
-      |> Enum.sort()
-
-    images = Path.join([docs_dir, "images", "*"]) |> Path.wildcard() |> Enum.sort()
-
-    %{pages: pages, images: images}
+    Path.join(docs_dir, "*.md")
+    |> Path.wildcard()
+    |> Enum.reject(&(Path.basename(&1) == "README.md"))
+    |> Enum.sort()
   end
 
-  @doc "Where the app serves `docs/user/images/`; see `ReactiveProxyWeb.UserDocs`."
-  @spec image_url_prefix() :: String.t()
-  def image_url_prefix, do: "/images/docs/"
-
-  defp rewrite_image_src("images/" <> rest), do: image_url_prefix() <> rest
-  defp rewrite_image_src(src), do: src
-
-  defp rewrite_href(href) do
-    case Regex.run(~r/\A([a-z0-9-]+)\.md(#.*)?\z/, href) do
-      [_, slug] -> "/docs/#{slug}"
-      [_, slug, anchor] -> "/docs/#{slug}#{anchor}"
-      nil -> href
+  # `other-page.md#x` → `/docs/other-page#x`; `app:/monitor?monitor_tab=http`
+  # → an in-app link (`/monitor?monitor_tab=http`, navigated live). `{tenant}`
+  # is allowed in an app: link only; the page is compiled to literals, so
+  # DocsLive substitutes the reader's tenant when it shows the page.
+  # `test/reactive_proxy_web/user_docs_app_links_test.exs` checks every
+  # app: link against the router and the tab ids the target accepts.
+  defp rewrite_href("app:" <> path, ctx) do
+    unless String.starts_with?(path, "/") do
+      raise ArgumentError,
+            "#{ctx.source}: an app: link must be an absolute path, got #{inspect("app:" <> path)}"
     end
+
+    {:app, path}
+  end
+
+  defp rewrite_href(href, ctx) do
+    if String.contains?(href, @tenant_placeholder) do
+      raise ArgumentError,
+            "#{ctx.source}: #{@tenant_placeholder} is only resolved in app: links, got #{inspect(href)}"
+    end
+
+    case Regex.run(~r/\A([a-z0-9-]+)\.md(#.*)?\z/, href) do
+      [_, slug] -> {:page, "/docs/#{slug}"}
+      [_, slug, anchor] -> {:page, "/docs/#{slug}#{anchor}"}
+      nil -> nil
+    end
+  end
+
+  # /docs and every page an app: link may target share one live_session
+  # (`:authenticated_routes` in the router), so the link is navigated live
+  # instead of reloading the page. The class draws the "opens in the
+  # application" arrow (app.css), so a jump into the app reads differently
+  # from a link to another page of the guide. The attribute order is fixed:
+  # DocsLive finds app links by `href="…" data-phx-link="redirect"`.
+  defp app_link_atts(href) do
+    [
+      {"href", href},
+      {"data-phx-link", "redirect"},
+      {"data-phx-link-state", "push"},
+      {"class", "docs-app-link"}
+    ]
   end
 
   # `## Heading [pro]` → children without the marker, the clean text, true.

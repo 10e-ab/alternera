@@ -6,25 +6,25 @@ summary: Create and disable user accounts and tenants from the Admin Panel, and 
 verified: "0.1.0"
 ---
 
-The **Admin Panel** (`/admin`, the **Admin** link in the navigation bar,
-shortcut `G A`) manages the installation as a whole: every user
-account, every tenant, the installation's own notifications and the
-licence key, on four tabs (`?admin_tab=users`, `tenants`,
+The [**Admin Panel**](app:/admin) (`/admin`, the **Admin** link in the
+navigation bar, shortcut `G A`) manages the installation as a whole:
+every user account, every tenant, the installation's own notifications
+and the licence key, on four tabs (`?admin_tab=users`, `tenants`,
 `notifications`, `license`). It opens only for a super admin on an
 installation where the `super_admin_bypass` feature is licensed; anyone
 else is sent to the monitor with "You must be a super admin to access
 this page" — see [Super admins](#super-admins). Everything a tenant
 admin manages inside one tenant (members, proxy users, settings) lives on
-the tenant's own page instead; see
+[the tenant's own page](app:/tenants/{tenant}) instead; see
 [Members and proxy users](members-and-proxy-users.md#members-and-roles).
 
 ## Users
 
-The **Users** tab lists every account, 20 per page, newest first. The
-**User**, **Created** and **Last Sign In** headers sort, the search box
-matches the email or the name as you type, and the panel above the
-table counts **Showing n of m users**; search, sort and page live in the
-URL. Each row shows:
+The [**Users**](app:/admin?admin_tab=users) tab lists every account, 20
+per page, newest first. The **User**, **Created** and **Last Sign In**
+headers sort, the search box matches the email or the name as you type,
+and the panel above the table counts **Showing n of m users**; search,
+sort and page live in the URL. Each row shows:
 
 | Column          | Meaning                                                            |
 |-----------------|--------------------------------------------------------------------|
@@ -44,7 +44,8 @@ Click a row to open [the user's page](#a-users-page).
 account is created immediately and can sign in with that password; it
 gets a **Confirm your email address** message and shows **Pending**
 until the link is used. It belongs to no tenant yet: add it from a
-tenant page's **Tenant Members** tab (see
+tenant page's
+[**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab (see
 [Members and proxy users](members-and-proxy-users.md)), or it signs in
 to an empty application. Creating users needs the `multi_user` feature;
 without it the button is not offered.
@@ -67,15 +68,17 @@ authentications for that user are revoked at the same time.
 
 ### Passwords
 
-Users change their own password under **Settings → Security** (see
+Users change their own password under
+[**Settings → Security**](app:/settings?settings_tab=security) (see
 [Your account](your-account.md#security)); the change signs them out of
-every session, the one they used included. From the Admin Panel, **Send
-Password Reset** on a user's page emails a reset link on a licensed
-installation. On a free-mode installation the button sends nothing and
-says so: "Email-based password reset is off on this installation. Reset
-the admin password from the server console instead". The public
-**Forgot your password?** form is absent in free mode, where the sign-in
-page names the console command instead.
+every session, the one they used included. From the
+[Admin Panel](app:/admin), **Send Password Reset** on a user's page
+emails a reset link on a licensed installation. On a free-mode
+installation the button sends nothing and says so: "Email-based password
+reset is off on this installation. Reset the admin password from the
+server console instead". The public **Forgot your password?** form is
+absent in free mode, where the sign-in page names the console command
+instead.
 
 ### The first sign-in and the console reset
 
@@ -111,12 +114,12 @@ session of that user, and marks the password as temporary: the next
 sign-in is forced through **Change password** before anything else is
 reachable. With more than one enabled super admin the email is required;
 the command lists the accounts, marks the one `admin` signs in as, and
-changes nothing until one is named. If no enabled super admin is left
-it re-enables the only disabled one before resetting; a disabled account
-named by email is re-enabled only when no enabled super admin remains,
-otherwise the command says to enable it from the Admin Panel first.
-Shell access already owns the installation, and a disabled sole admin
-must not be a permanent lockout.
+changes nothing until one is named. If no
+enabled super admin is left it re-enables the only disabled one before
+resetting; a disabled account named by email is re-enabled only when no
+enabled super admin remains, otherwise the command says to enable it
+from the [Admin Panel](app:/admin) first. Shell access already owns the
+installation, and a disabled sole admin must not be a permanent lockout.
 
 ## Tenants
 
@@ -127,35 +130,36 @@ admin. Working in more than one tenant needs the `multi_tenant` feature:
 without it members cannot be added or switched, and a user can only work
 in the first tenant they belong to.
 
-The **Tenants** tab lists tenants with **Tenant** (sortable), **Status**
-(**Active** / **Disabled**), **Members** and **Created** (sortable),
-newest first, 20 per page, with a search box on the name; click a row to
-open the tenant's page. The member count leaves disabled memberships
-out, like the tenant page. **New Tenant** asks for a **Tenant Name**,
-unique across the installation ("has already been taken"), and, with the
+The [**Tenants**](app:/admin?admin_tab=tenants) tab lists tenants with
+**Tenant** (sortable), **Status** (**Active** / **Disabled**),
+**Members** and **Created** (sortable), newest first, 20 per page, with
+a search box on the name; click a row to open the tenant's page. The
+member count leaves disabled memberships out, like the tenant page.
+**New Tenant** asks for a **Tenant Name**, unique across the
+installation ("has already been taken"), and, with the
 `advanced_retention` feature, a **Partition Interval** — **Weekly
 (default)**, **Daily (high-traffic tenants)** or **Monthly (low-traffic
 tenants)** — which decides how the tenant's recorded traffic is
 partitioned for retention and cleanup. Without the feature traffic is
-partitioned weekly and the dialog says so. A new tenant gets
-its own interception CA at creation, generated in the background, and
-no members: the creator adds them from the **Tenant Members** tab.
-Creating a tenant is a super-admin action and does not itself need
+partitioned weekly and the dialog says so. A new tenant gets its own
+interception CA at creation, generated in the background, and no
+members: the creator adds them from the new tenant's **Tenant Members**
+tab. Creating a tenant is a super-admin action and does not itself need
 `multi_tenant`.
 
 ### Disabling a tenant
 
-**Disable Tenant** on the tenant's page, offered to super admins, asks
-for confirmation and then refuses the tenant's proxy traffic from the
-next request on (the authentication caches are refreshed immediately,
-not when they expire); nobody can switch into the tenant while it is
-disabled. Its data is untouched, and so are its API keys and proxy
-users: each keeps its own enabled state, but API requests for the
-tenant are refused until it is enabled again. Users whose current tenant it
-was are moved to their first enabled tenant the next time they open a
-page, and that move is saved, so **Enable Tenant** restores the tenant
-but not their choice — the confirmation says as much. Signed-in sessions
-are not ended.
+**Disable Tenant** on [the tenant's page](app:/tenants/{tenant}),
+offered to super admins, asks for confirmation and then refuses the
+tenant's proxy traffic from the next request on (the authentication
+caches are refreshed immediately, not when they expire); nobody can
+switch into the tenant while it is disabled. Its data is untouched, and
+so are its API keys and proxy users: each keeps its own enabled state,
+but API requests for the tenant are refused until it is enabled again.
+Users whose current tenant it was are moved to their first enabled
+tenant the next time they open a page, and that move is saved, so
+**Enable Tenant** restores the tenant but not their choice — the
+confirmation says as much. Signed-in sessions are not ended.
 
 ### Deleting a tenant
 
@@ -184,9 +188,9 @@ never touched.
 ## Super admins [pro]
 
 The **Super Admin** flag on an account is installation-wide: a super admin
-reaches every tenant without holding a membership there, opens the Admin
-Panel, creates and deletes tenants and users, sees the installation's own
-notifications as a banner on every page (see
+reaches every tenant without holding a membership there, opens the
+[Admin Panel](app:/admin), creates and deletes tenants and users, sees
+the installation's own notifications as a banner on every page (see
 [System notifications](system-notifications.md#installation-notifications)).
 
 All of that depends on the `super_admin_bypass` feature. Where it is not
@@ -227,17 +231,20 @@ must be a super admin to access this page".
   switching tenants and by API keys.
 
 Roles are not changed here. A member's role is set on the tenant's
-**Tenant Members** tab — see
+[**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab — see
 [Members and roles](members-and-proxy-users.md#members-and-roles). API
-keys are likewise per tenant, under the tenant's **API & Integration**
-tab and the user's own settings; see [The API](api.md#api-keys).
+keys are likewise per tenant, under the tenant's
+[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab and
+[the user's own settings](app:/settings?settings_tab=api); see
+[The API](api.md#api-keys).
 
 ## The licence key
 
-The **License** tab holds the installation's key. Most of the proxy works
-without one — see [Licensed features](reference-licensing.md) for what a key
-turns on — and an installation with no key runs in free mode rather than in
-a crippled one.
+The [**License**](app:/admin?admin_tab=license) tab holds the
+installation's key. Most of the proxy works without one — see
+[Licensed features](reference-licensing.md) for what a key turns on —
+and an installation with no key runs in free mode rather than in a
+crippled one.
 
 Paste the key (they begin `RPL1-`) into **License key** and press
 **Verify** to check it without saving — "This key verifies. It is not
@@ -251,8 +258,9 @@ saved. **Remove license** appears once a key is stored; it asks "Remove
 the stored license key? Licensed features switch off at once on every
 instance." and returns the installation to free mode. Only a super admin
 sees those controls, on this tab and on the copy of the card on a
-tenant's Configuration tab, where the tab is not reachable without the
-Admin Panel. Everyone else sees the card read-only.
+tenant's [Configuration](app:/tenants/{tenant}?tenants_tab=settings)
+tab, where the tab is not reachable without the Admin Panel. Everyone
+else sees the card read-only.
 
 A saved key is stored in the database, applies at once on the instance
 that saved it and within a minute on the others sharing the database.
@@ -286,14 +294,3 @@ key every four hours and keeps one installation notification in the
 error from 7), **License expired** through the grace period and after
 it, **License key rejected** for a stored key that fails; see
 [system notifications](system-notifications.md).
-
-## Screenshots
-
-![The License tab](images/admin-license-light.png#gh-light-mode-only)
-![The License tab](images/admin-license-dark.png#gh-dark-mode-only)
-
-![Admin users](images/admin-users-light.png#gh-light-mode-only)
-![Admin users](images/admin-users-dark.png#gh-dark-mode-only)
-
-![Admin tenants](images/admin-tenants-light.png#gh-light-mode-only)
-![Admin tenants](images/admin-tenants-dark.png#gh-dark-mode-only)

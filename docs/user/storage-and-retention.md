@@ -10,14 +10,15 @@ Recorded traffic is the bulk of what a tenant stores. It lives in
 PostgreSQL tables partitioned per tenant and per time period, plus body
 files on disk for large payloads. Expiry drops whole partitions rather
 than deleting rows, so a busy tenant's retention costs the same as an
-idle one's. The **Storage** tab on the tenant page shows the figures
-and holds the retention policy.
+idle one's. The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage)
+tab on the tenant page shows the figures and holds the retention policy.
 
 ## The storage tab
 
-The tab opens with `?tenants_tab=storage`. The tenant page itself only
-admits tenant admins and licensed super admins, so everything on the tab
-is editable by whoever can see it. Two banners can sit above the cards:
+The [tab](app:/tenants/{tenant}?tenants_tab=storage) opens with
+`?tenants_tab=storage`. The tenant page itself only admits tenant admins
+and licensed super admins, so everything on the tab is editable by
+whoever can see it. Two banners can sit above the cards:
 **Loading storage statistics...** while the catalogue query runs, and an
 amber **Rows in default partitions** when rows have landed in a
 tenant's catch-all partition — those rows are safe but retention never
@@ -83,20 +84,23 @@ weeks, 0–365 days or 0–24 months.
 Without the `advanced_retention` feature the card offers one field,
 **Retention (weeks, 0 = keep forever)**, and that value drives every
 table; the read-only view then shows **Keep forever** or "N weeks,
-applied to all data". With it, **Edit Retention Policies** opens with
-**Cleanup Interval (hours)** (1–168, empty for the default of 1), the
-**Partition Interval** select — **Daily (retention in days)**, **Weekly
-(retention in weeks)** or **Monthly (retention in months)** — and a
-field per table, labelled with its unit: **HTTP Exchanges**, **WebSocket
-Sessions & Messages**, **Rule Executions**, **Passthrough Stats**,
-**Certificate Errors**, **Performance Metrics**, **Test Executions**,
-**Inbound Connections**, **Outbound Connections**. Changing the
-interval converts the retention numbers approximately (×7 between days
-and weeks, ×30 between days and months); `0` stays `0`, and a value past
-the new bound stays past it, so review every box before saving. **Compiled versions to keep** (default
-200, `0` keeps every version, no upper bound) is on the same card and is
-not gated; it also decides how many versions the version dropdowns on
-the Rules, Tests and proxy-user pages offer.
+applied to all data". With it,
+[**Edit Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
+opens with **Cleanup Interval (hours)** (1–168, empty for the default of
+1), the **Partition Interval** select — **Daily (retention in days)**,
+**Weekly (retention in weeks)** or **Monthly (retention in months)** —
+and a field per table, labelled with its unit: **HTTP Exchanges**,
+**WebSocket Sessions & Messages**, **Rule Executions**, **Passthrough
+Stats**, **Certificate Errors**, **Performance Metrics**, **Test
+Executions**, **Inbound Connections**, **Outbound Connections**.
+Changing the interval converts the retention numbers approximately (×7
+between days and weeks, ×30 between days and months); `0` stays `0`,
+and a value past the new bound stays past it, so review every box
+before saving. **Compiled versions to keep** (default 200, `0` keeps
+every version, no upper bound) is on the same card and is not gated; it
+also decides how many versions the version dropdowns on the
+[Rules](app:/routing-rules), [Tests](app:/tests) and
+[proxy-user](app:/tenants/{tenant}?tenants_tab=proxy) pages offer.
 
 **Save Retention Policies** refuses an empty retention box and a value
 outside the bounds, naming the field above the form. A successful save
@@ -134,7 +138,8 @@ period. A partition's name carries both — for example
 `http_exchanges_tenant_1a2b3c4d_2026w36` for ISO week 36 of a tenant
 whose id starts with `1a2b3c4d` (other tables use their own prefix,
 such as `ws_messages` or `rule_exec`); a daily partition ends in
-`_d20260907` and a monthly one in `_m202609`. The storage tab shows the
+`_d20260907` and a monthly one in `_m202609`. The
+[storage tab](app:/tenants/{tenant}?tenants_tab=storage) shows the
 period alone: `2026-W36`, `2026-09-07`, `2026-09` or `default`.
 
 The range key is the row id, a time-ordered UUID, so a row's partition
@@ -167,8 +172,3 @@ without it every tenant is weekly whatever the stored value says.
 The `get_partition_stats` MCP tool reports estimated row counts for the
 tenant's default partitions only — the rows the banner above is about,
 across all ten tables — not for the whole tables.
-
-## Screenshots
-
-![Storage tab](images/storage-tab-light.png#gh-light-mode-only)
-![Storage tab](images/storage-tab-dark.png#gh-dark-mode-only)
