@@ -167,33 +167,20 @@ defmodule ReactiveProxyWeb.TestController do
     end
   end
 
+  # The one refusal of this controller's own: an exchange read by a
+  # tenant-less key that names no tenant.
+  defp refuse(conn, :tenant_id_required) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "tenant_id required for keys without a tenant"})
+  end
+
   defp refuse(conn, reason) do
-    {status, body} =
-      case reason do
-        :forbidden ->
-          {:forbidden,
-           %{error: "Tenant access denied", message: "API key may not act on this tenant"}}
-
-        :insufficient_role ->
-          {:forbidden,
-           %{
-             error: "Insufficient role",
-             message: "API key role is not sufficient for this operation"
-           }}
-
-        :invalid_tenant_id ->
-          {:bad_request, %{error: "tenant_id must be a UUID"}}
-
-        :tenant_id_required ->
-          {:bad_request, %{error: "tenant_id required for keys without a tenant"}}
-
-        :unavailable ->
-          {:service_unavailable, %{error: "Could not verify tenant access"}}
-      end
+    {status, error, message} = OperationalApiAccess.refusal_response(reason)
 
     conn
     |> put_status(status)
-    |> json(body)
+    |> json(%{error: error, message: message})
   end
 
   defp audit_log_request(conn, _opts) do

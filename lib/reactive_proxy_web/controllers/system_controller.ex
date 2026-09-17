@@ -80,13 +80,7 @@ defmodule ReactiveProxyWeb.SystemController do
   end
 
   defp refuse(conn, reason) do
-    {status, message} =
-      case reason do
-        :forbidden -> {:forbidden, "API key may not act on this tenant"}
-        :insufficient_role -> {:forbidden, "API key role is not sufficient for this operation"}
-        :invalid_tenant_id -> {:bad_request, "tenant_id must be a UUID"}
-        :unavailable -> {:service_unavailable, "Could not verify tenant access"}
-      end
+    {status, _error, message} = OperationalApiAccess.refusal_response(reason)
 
     conn
     |> put_status(status)

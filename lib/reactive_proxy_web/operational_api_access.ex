@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   require Logger
 
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Accounts.{ApiKey, UserTenantMembership}
   alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxyWeb.TenantAccess
 
@@ -133,6 +133,25 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
     end
   end
 
+  @doc """
+  How a controller answers a refusal: `{status, error, message}`. `error` is
+  the short label `/api/test` has always sent; `/api/system` sends `message`.
+  One mapping for both, so a new refusal cannot be handled by one controller
+  and crash the other.
+  """
+  @spec refusal_response(refusal()) :: {atom(), String.t(), String.t()}
+  def refusal_response(:forbidden),
+    do: {:forbidden, "Tenant access denied", "API key may not act on this tenant"}
+
+  def refusal_response(:insufficient_role),
+    do: {:forbidden, "Insufficient role", "API key role is not sufficient for this operation"}
+
+  def refusal_response(:invalid_tenant_id),
+    do: {:bad_request, "tenant_id must be a UUID", "tenant_id must be a UUID"}
+
+  def refusal_response(:unavailable),
+    do: {:service_unavailable, "Could not verify tenant access", "Could not verify tenant access"}
+
   @doc "Whether the test-mode API, and the cross-tenant allowance with it, is on."
   @spec test_mode?() :: boolean()
   def test_mode?, do: Application.get_env(:reactive_proxy, :test_mode_enabled, false) == true
@@ -212,9 +231,9 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   end
 
   defp role_suffices(key, user_role, required_role, scope) do
-    effective = Enum.min_by([key.role, user_role], &weight/1)
+    effective = Enum.min_by([key.role, user_role], &ApiKey.role_weight/1)
 
-    if weight(effective) >= weight(required_role) do
+    if ApiKey.role_weight(effective) >= ApiKey.role_weight(required_role) do
       :ok
     else
       Logger.warning(
@@ -225,9 +244,4 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
       {:error, :insufficient_role}
     end
   end
-
-  defp weight(:super_admin), do: 4
-  defp weight(:tenant_admin), do: 3
-  defp weight(:test_admin), do: 2
-  defp weight(:log_viewer), do: 1
 end

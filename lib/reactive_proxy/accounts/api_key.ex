@@ -236,9 +236,17 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     end
   end
 
-  defp role_weight(:super_admin), do: 4
-  defp role_weight(:tenant_admin), do: 3
-  defp role_weight(:test_admin), do: 2
-  defp role_weight(:log_viewer), do: 1
-  defp role_weight(_), do: 0
+  @doc """
+  The rank of a key or membership role: `super_admin` over `tenant_admin`
+  over `test_admin` over `log_viewer`, and anything else `0`, so an unknown
+  role outranks nothing. The one ordering behind both the cap on a key's role
+  at creation and the effective role `ReactiveProxyWeb.OperationalApiAccess`
+  computes on every request.
+  """
+  @spec role_weight(atom()) :: 0..4
+  def role_weight(:super_admin), do: 4
+  def role_weight(:tenant_admin), do: 3
+  def role_weight(:test_admin), do: 2
+  def role_weight(:log_viewer), do: 1
+  def role_weight(_), do: 0
 end
