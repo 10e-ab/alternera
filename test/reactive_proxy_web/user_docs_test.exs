@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.UserDocsTest do
       assert page.verified == "0.1.0"
       assert page.licensed == nil
       assert page.generated == false
-      assert page.html =~ "<p>\nHello.</p>"
+      assert page.html =~ "<p>Hello.</p>"
     end
 
     test "refuses a file without front matter", %{tmp_dir: dir} do
@@ -115,6 +115,22 @@ defmodule ReactiveProxyWeb.UserDocsTest do
       assert page.html =~ ~s(<span class="nv">$P</span>)
       assert page.html =~ "&lt;b&gt;"
       refute page.html =~ "<b>"
+    end
+
+    # CVE-2026-48591: Earmark.Transform spliced attribute values in verbatim.
+    test "escapes a quote in a link URL and title instead of closing the attribute",
+         %{tmp_dir: dir} do
+      page =
+        build(
+          dir,
+          "xss",
+          ~s|[click](http://example.com/?a=x" onerror="alert(1) 't" onclick="x')\n|
+        )
+
+      assert page.html =~ ~s(href="http://example.com/?a=x&quot;)
+      assert page.html =~ ~s(title="t&quot; onclick=&quot;x")
+      refute page.html =~ ~s(" onerror=")
+      refute page.html =~ ~s(" onclick=")
     end
 
     test "turns a mermaid block into a hook element carrying the escaped source",

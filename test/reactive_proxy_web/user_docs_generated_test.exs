@@ -24,7 +24,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
   defp rows(html), do: Regex.scan(~r/<tr>.*?<\/tr>/s, html) |> List.flatten()
 
-  # Earmark renders `x` as <code class="inline">x</code>
+  # `x` renders as <code class="inline">x</code>
   defp code(text), do: ~s(<code class="inline">#{text}</code>)
   defp cell(text), do: ~r/>\s*#{Regex.escape(text)}\s*</
 

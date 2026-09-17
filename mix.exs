@@ -112,8 +112,9 @@ defmodule ReactiveProxy.MixProject do
       {:req, "~> 0.6"},
 
       # User documentation (docs/user/*.md) is compiled into ReactiveProxyWeb.UserDocs
-      # at build time: Earmark parses the Markdown, Makeup highlights code blocks.
-      {:earmark, "~> 1.4"},
+      # at build time: EarmarkParser parses the Markdown, Makeup highlights code blocks,
+      # ReactiveProxyWeb.UserDocs.Html writes the HTML.
+      {:earmark_parser, "~> 1.4.46"},
       {:makeup, "~> 1.2"},
       {:makeup_elixir, "~> 1.0"},
       {:makeup_json, "~> 1.0"},

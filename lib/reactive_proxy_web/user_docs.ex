@@ -2,8 +2,9 @@ defmodule ReactiveProxyWeb.UserDocs do
   @moduledoc """
   The user guide, compiled into this module at build time.
 
-  Every `docs/user/*.md` file is an `@external_resource`: Earmark parses it
-  and Makeup highlights its fenced code blocks while `mix compile` runs, so
+  Every `docs/user/*.md` file is an `@external_resource`: EarmarkParser parses
+  it, Makeup highlights its fenced code blocks and `UserDocs.Html` writes the
+  HTML while `mix compile` runs, so
   the release carries the rendered HTML as literals in this module and needs
   neither the Markdown files nor the renderers at runtime. Editing a page
   recompiles the module. Four more pages are not files at all: the

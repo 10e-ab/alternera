@@ -173,9 +173,12 @@ accepted.
 
 `/docs` and `/docs/:slug` are `DocsLive`, and the pages it shows are
 literals in `ReactiveProxyWeb.UserDocs`: every `docs/user/*.md` file is an
-`@external_resource`, parsed by Earmark and highlighted by Makeup while
-`mix compile` runs (`UserDocs.Builder`, a separate module because a module
-cannot call its own functions while it is being defined). An external
+`@external_resource`, parsed by EarmarkParser, highlighted by Makeup and
+written out as HTML by `UserDocs.Html` while `mix compile` runs
+(`UserDocs.Builder`, a separate module because a module cannot call its
+own functions while it is being defined). `UserDocs.Html` escapes
+attribute values as well as text; `Earmark.Transform`, which it replaces,
+did not (CVE-2026-48591). An external
 resource only covers the files that existed when the module compiled, so
 `UserDocs.__mix_recompile__?/0` compares the page and image lists on disk
 with the compiled ones and asks for a recompile when a file was added or

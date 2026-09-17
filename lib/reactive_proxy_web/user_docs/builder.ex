@@ -14,7 +14,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
   alias Makeup.Lexers.{ElixirLexer, JsonLexer}
   alias ReactiveProxy.Licensing
-  alias ReactiveProxyWeb.UserDocs.{Page, ShellLexer}
+  alias ReactiveProxyWeb.UserDocs.{Html, Page, ShellLexer}
 
   @lexers %{
     "elixir" => ElixirLexer,
@@ -88,10 +88,8 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     {meta, body} = split_front_matter(source, content)
     {verified, licensed, generated} = validate_front_matter(source, meta, opts)
 
-    {:ok, ast, _messages} = Earmark.as_ast(body, gfm_tables: true, breaks: false)
+    {:ok, ast, _messages} = EarmarkParser.as_ast(body, gfm_tables: true, breaks: false)
 
-    # Earmark.Transform.map_ast_with/4 keeps a replaced node's ORIGINAL
-    # children, so a node cannot be restructured through it; walk ourselves.
     ctx = %{source: source, images_dir: Keyword.fetch!(opts, :images_dir)}
     {rendered, {toc, _mermaid_count}} = walk(ast, {[], 0}, ctx)
     toc = Enum.reverse(toc)
@@ -105,7 +103,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
       verified: verified,
       licensed: licensed,
       generated: generated,
-      html: Earmark.Transform.transform(rendered),
+      html: Html.to_html(rendered),
       toc: toc,
       sections: search_entries(slug, meta["title"], ast)
     }
@@ -277,10 +275,9 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     id = slugify(text)
     level = if tag == "h2", do: 2, else: 3
 
-    # verbatim: Earmark pads a normal inline node with newlines and spaces.
     children =
       if pro?,
-        do: children ++ [{"span", [{"class", "docs-pro-badge"}], ["Pro"], %{verbatim: true}}],
+        do: children ++ [{"span", [{"class", "docs-pro-badge"}], ["Pro"], %{}}],
         else: children
 
     {{tag, [{"id", id} | atts], children, meta}, {[{level, id, text, pro?} | toc], n}}
