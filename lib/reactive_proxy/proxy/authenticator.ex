@@ -1095,15 +1095,17 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   Node-local, like `invalidate_proxy_user_cache/1`.
   """
-  @spec clear_auth_cache() :: :ok
+  @spec clear_auth_cache() :: :ok | {:error, :no_auth_cache}
   def clear_auth_cache do
     auth_table = auth_table_name()
 
     if table_exists?(auth_table) do
       :ets.delete_all_objects(auth_table)
+      :ok
+    else
+      Logger.warning("[Authenticator] clear_auth_cache/0 called before the auth cache existed")
+      {:error, :no_auth_cache}
     end
-
-    :ok
   end
 
   @doc """
@@ -1130,12 +1132,14 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   lock is held. Meant for an operator or test endpoint, never a per-request
   path — those invalidate per proxy user or per tenant.
 
-  Always returns `:ok`. A failed reload leaves the previous contents in place
-  and is logged by `do_refresh_ip_cache/0`.
+  Answers `:ok` once the reload has been attempted; a reload that fails leaves
+  the previous contents in place and is logged by `do_refresh_ip_cache/0`.
+  `{:error, :no_ip_cache}` means there was no table to reload, as in
+  `clear_ip_cache/0`.
 
   Node-local, like `invalidate_proxy_user_cache/1`.
   """
-  @spec refresh_ip_cache() :: :ok
+  @spec refresh_ip_cache() :: :ok | {:error, :no_ip_cache}
   def refresh_ip_cache do
     ip_table = ip_table_name()
 
@@ -1146,9 +1150,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
       # exists to handle. The lock is still respected: if another process is
       # mid-refresh we wait for theirs instead of running a second one.
       acquire_refresh_lock_and_refresh(ip_table, System.monotonic_time(:millisecond))
+      :ok
+    else
+      Logger.warning("[Authenticator] refresh_ip_cache/0 called before the IP cache existed")
+      {:error, :no_ip_cache}
     end
-
-    :ok
   end
 
   @doc """

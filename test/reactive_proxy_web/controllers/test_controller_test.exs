@@ -518,6 +518,25 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert :ets.lookup(global, :last_refresh) == [{:last_refresh, marker}]
     end
 
+    test "answers 503 when there are no cache tables to invalidate", %{
+      conn: conn,
+      raw_key: raw_key
+    } do
+      # Unreachable while the application is up — init_cache/0 creates the
+      # tables at boot — but reporting success for an invalidation that never
+      # happened is the failure mode this whole endpoint was fixed for.
+      # Deleting this process's isolated tables leaves the accessors pointing
+      # at references that no longer resolve, which is what a missing table
+      # looks like from inside.
+      :ets.delete(Authenticator.auth_table_name())
+      :ets.delete(Authenticator.ip_table_name())
+
+      response = post_invalidate(conn, raw_key, %{})
+
+      assert response.status == 503
+      assert Jason.decode!(response.resp_body)["error"] =~ "not available"
+    end
+
     test "rejects a proxy_user_id that is not a string", %{conn: conn, raw_key: raw_key} do
       response = post_invalidate(conn, raw_key, %{"proxy_user_id" => 42})
 

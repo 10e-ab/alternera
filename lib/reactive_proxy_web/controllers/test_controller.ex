@@ -1424,9 +1424,17 @@ defmodule ReactiveProxyWeb.TestController do
 
     case params["proxy_user_id"] do
       nil ->
-        Authenticator.clear_auth_cache()
-        Authenticator.refresh_ip_cache()
-        json(conn, %{success: true, message: "All proxy user caches invalidated"})
+        with :ok <- Authenticator.clear_auth_cache(),
+             :ok <- Authenticator.refresh_ip_cache() do
+          json(conn, %{success: true, message: "All proxy user caches invalidated"})
+        else
+          {:error, reason} ->
+            Logger.error("[TestController] Auth cache tables not available: #{inspect(reason)}")
+
+            conn
+            |> put_status(:service_unavailable)
+            |> json(%{error: "Auth cache tables not available"})
+        end
 
       proxy_user_id when is_binary(proxy_user_id) ->
         Authenticator.invalidate_proxy_user_cache(proxy_user_id)
