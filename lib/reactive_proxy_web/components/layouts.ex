@@ -293,7 +293,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
         <%= if @current_scope do %>
           <.link
-            navigate="/sign-out"
+            href="/sign-out"
             method="delete"
             data-palette-section="Actions"
             data-palette-order="999"
