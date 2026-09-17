@@ -67,9 +67,5 @@ the time taken, a note — *recorded as a new exchange*, *replayed
 through the proxy — not recorded* or *sent directly to upstream — not
 recorded* — and the response **Headers** and body with the same
 masking and pretty-printing as an exchange view. A recorded replay
-appears in the monitor as a new exchange.
-
-## Screenshots
-
-![Replay](images/replay-light.png#gh-light-mode-only)
-![Replay](images/replay-dark.png#gh-dark-mode-only)
+appears in the [monitor](app:/monitor?monitor_tab=http) as a new
+exchange.

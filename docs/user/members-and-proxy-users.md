@@ -11,20 +11,22 @@ that sign in to the web application and hold a role in the tenant.
 **Proxy users** are the identities a client presents on the proxy port
 so that its traffic is recorded under the right tenant. A member never
 authenticates proxy traffic, and a proxy user cannot sign in. Both live
-on the tenant page (`/tenants/<id>`), which opens only for a
-`tenant_admin` or a super admin with the `super_admin_bypass` gate; see
+on the [tenant page](app:/tenants/{tenant}) (`/tenants/<id>`), which
+opens only for a `tenant_admin` or a super admin with the
+`super_admin_bypass` gate; see
 [the tenant page](tenant-settings.md#the-tenant-page).
 
 ## Members and roles
 
-A membership joins one user to one tenant with a role. The **Tenant
-Members** tab (`?tenants_tab=members`) lists them with **User**,
-**Role**, **Joined** (in your timezone) and **Actions**, ten rows per
-page. The email is struck through when the membership is disabled, and
-under it the tab marks a **Super Admin** account, a **Disabled**
-membership and an **Unverified** account that has not yet followed the
-link in its invitation or confirmation email. Rows are in the order the
-members joined.
+A membership joins one user to one tenant with a role. The
+[**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab
+(`?tenants_tab=members`) lists them with **User**, **Role**, **Joined**
+(in your timezone) and **Actions**, ten rows per page. The email is
+struck through when the membership is disabled, and under it the tab
+marks a **Super Admin** account, a **Disabled** membership and an
+**Unverified** account that has not yet followed the link in its
+invitation or confirmation email. Rows are in the order the members
+joined.
 
 | Role           | Label in the list | May                                                                     |
 |----------------|-------------------|-------------------------------------------------------------------------|
@@ -94,7 +96,8 @@ A proxy user is the identity a connection on the proxy port resolves
 to. It carries a **Display Name** (up to 100 characters, shown in logs
 and on exchanges), a generated username of the form
 `proxy_user_<16 hex digits>`, an **Active** flag, and the
-authentication methods below. The **Proxy Users** tab
+authentication methods below. The
+[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab
 (`?tenants_tab=proxy`) lists them with **Name** (display name,
 username, **Active** or **Inactive**), **Authentication**, **Usage**
 (**Requests (24h)** and **Last used**) and **Actions**, by display
@@ -211,9 +214,10 @@ it connects to the proxy port over TLS. The proxy identifies it by its
 SHA-256 fingerprint, which must be unique across the whole
 installation, and never validates the chain — the issuer is irrelevant,
 so a self-signed certificate works. The **Access Certificates** section
-sits above the list on the **Proxy Users** tab, because certificates are
-registered first and assigned to a proxy user afterwards; an
-**Unassigned** certificate authenticates as nobody.
+sits above the list on the
+[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab, because
+certificates are registered first and assigned to a proxy user
+afterwards; an **Unassigned** certificate authenticates as nobody.
 
 There are two ways to get one, and both dialogs take a **Name**, a
 **Description** and an optional **Proxy User** (**Leave unassigned for
@@ -277,9 +281,9 @@ three for its own traffic, which is what lets one client try a new version
 while everyone else stays on the current one — a canary, or a rollback for
 a single integration.
 
-The row for each proxy user carries a **Mock:**, **Spy:** and **Rule:**
-selector, shown only for the types that actually have compiled versions.
-Each offers:
+The row for each [proxy user](app:/tenants/{tenant}?tenants_tab=proxy)
+carries a **Mock:**, **Spy:** and **Rule:** selector, shown only for the
+types that actually have compiled versions. Each offers:
 
 | Choice | Effect for this proxy user |
 |---|---|
@@ -297,11 +301,3 @@ Pinning is gated by the `compiled_proxy_users` licensing feature, and the
 selectors are not shown without it. Clearing a pin back to **Tenant
 Default** is deliberately left ungated, so an installation that loses the
 licence can still unpin its users.
-
-## Screenshots
-
-![Tenant members](images/tenant-members-light.png#gh-light-mode-only)
-![Tenant members](images/tenant-members-dark.png#gh-dark-mode-only)
-
-![Proxy users](images/proxy-users-light.png#gh-light-mode-only)
-![Proxy users](images/proxy-users-dark.png#gh-dark-mode-only)

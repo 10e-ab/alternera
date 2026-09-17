@@ -146,16 +146,18 @@
             class="underline"
           >licensed features</.link>.
         </p>
-        <%!-- Pre-rendered, trusted HTML from UserDocs. No phx-no-curly-interpolation:
-             that attribute makes `{` literal, and the formatter rewrites <%= %>
-             to `{...}` here, which would then print the expression as text. --%>
+        <%!-- Pre-rendered, trusted HTML from UserDocs, with the app links
+             resolved for this reader (DocsLive.resolve_app_links/3). No
+             phx-no-curly-interpolation: that attribute makes `{` literal, and
+             the formatter rewrites <%= %> to `{...}` here, which would then
+             print the expression as text. --%>
         <div
           id="docs-content"
           class="docs-prose mt-6"
           phx-hook="DocsHash"
           data-docs-js={~p"/assets/js/docs/docs.js"}
         >
-          {Phoenix.HTML.raw(@page.html)}
+          {Phoenix.HTML.raw(@page_html)}
         </div>
       <% else %>
         <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Docs</h1>

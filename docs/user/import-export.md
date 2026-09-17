@@ -29,18 +29,18 @@ member of the tenant may take one:
 
 | Where                                   | Button / URL                    | Produces                                     |
 |-----------------------------------------|---------------------------------|----------------------------------------------|
-| Test Management header                  | **Export** (`/export/tests`)    | `tests-export.zip`: every test, plus the settings |
-| Rules page header                       | **Export** (`/export/rules`)    | `rules-export.zip`: every rule, plus the settings |
-| Tenant page, Configuration tab          | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, rules and settings |
+| [Test Management](app:/tests) header    | **Export** (`/export/tests`)    | `tests-export.zip`: every test, plus the settings |
+| [Rules page](app:/routing-rules) header | **Export** (`/export/rules`)    | `rules-export.zip`: every rule, plus the settings |
+| [Tenant page](app:/tenants/{tenant}), [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, rules and settings |
 | Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/rules/<id>` | no button                    | One resource as `test-<name>.yaml` or `rule-<name>.yaml` |
 
 Every URL takes `?tenant_id=` to export another tenant you belong to
 (or any tenant, for a super admin with the `super_admin_bypass` gate);
 without it the export is of the tenant you are switched to. A tenant you
-may not act in sends you back to the Tests page with "You do not have
-access to this tenant". The ZIP is laid out for reading and for version
-control:
+may not act in sends you back to the [Tests page](app:/tests) with "You
+do not have access to this tenant". The ZIP is laid out for reading and
+for version control:
 
 ```
 meta.yaml              format version, export time, source tenant, counts
@@ -67,7 +67,8 @@ imports without that body, so use the ZIP when large or binary bodies
 matter.
 
 Settings are grouped by the same field groups the tenant page shows, one
-section each, so a file is readable next to the Configuration tab. Two
+section each, so a file is readable next to the
+[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab. Two
 groups are split for readability — **ssl** out of protocol, **redaction**
 out of masking — and rejoined on import.
 
@@ -79,10 +80,12 @@ answers `403` "You do not have access to this tenant".
 
 ## Importing
 
-**Import** on the Test Management and Rules page headers opens `/import`,
-a three-step page: **1. Upload**, **2. Preview**, **3. Results**. It
-imports into your current tenant; the tenant page's **Import** button
-links to it with `?tenant_id=` for another tenant. The page opens for
+[**Import**](app:/import) on the [Test Management](app:/tests) and
+[Rules page](app:/routing-rules) headers opens `/import`, a three-step
+page: **1. Upload**, **2. Preview**, **3. Results**. It imports into
+your current tenant; the [tenant page's](app:/tenants/{tenant})
+**Import** button links to it with `?tenant_id=` for another tenant. The
+page opens for
 whoever may open that tenant's page — an enabled member of any role, or a
 super admin with the `super_admin_bypass` gate; anyone else is sent to
 the Tests page with "You do not have access to this tenant" — but the
@@ -169,8 +172,3 @@ list. The Include checkboxes are the `include_tests`, `include_rules` and
 `include_settings` fields, `true` or `false`, each `true` when omitted so
 the default applies everything in the file; any other value answers
 `400`.
-
-## Screenshots
-
-![Import export](images/import-export-light.png#gh-light-mode-only)
-![Import export](images/import-export-dark.png#gh-dark-mode-only)

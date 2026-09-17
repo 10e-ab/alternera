@@ -593,6 +593,12 @@
 .docs-prose ol { @apply list-decimal pl-6; }
 .docs-prose li { @apply my-1; }
 .docs-prose a { @apply link link-primary; }
+/* An app: link (UserDocs.Builder) jumps into the application; a plain link
+   opens another page of the guide. The arrow is what tells them apart. */
+.docs-prose a.docs-app-link::after {
+  content: "";
+  @apply hero-arrow-top-right-on-square-mini inline-block w-3.5 h-3.5 ml-0.5 align-[-2px];
+}
 .docs-prose strong { @apply font-semibold; }
 /* The one place "Pro" appears: a gated page or section (UserDocs `licensed:` / `[pro]`). */
 .docs-pro-badge {
@@ -632,11 +638,3 @@
   @apply bg-transparent whitespace-normal;
 }
 .docs-prose pre.mermaid svg { max-width: 100%; height: auto; }
-.docs-prose img {
-  @apply rounded-lg border border-gray-200 dark:border-gray-700 my-4;
-}
-
-/* Theme-paired screenshots: UserDocs emits both images, CSS shows one. */
-.docs-shot img[data-shot="dark"] { display: none; }
-[data-theme="dark"] .docs-shot img[data-shot="light"] { display: none; }
-[data-theme="dark"] .docs-shot img[data-shot="dark"] { display: block; }

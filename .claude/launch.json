@@ -20,15 +20,6 @@
       ],
       "port": 4009,
       "autoPort": true
-    },
-    {
-      "name": "docs-screenshots",
-      "runtimeExecutable": "bash",
-      "runtimeArgs": [
-        "-c",
-        "export PATH=/opt/homebrew/bin:$PATH && . /opt/homebrew/opt/asdf/libexec/asdf.sh && DB_NAME=reactive_proxy_docs PORT=4009 REACTIVE_PROXY_PRO=true REVERSE_PROXY_ENABLED=true REACTIVE_PROXY_PORT=8890 REVERSE_PROXY_HTTP_PORT=18080 REVERSE_PROXY_TLS_PORT=18443 SSL_CERTS_DIR=priv/ssl_docs/certs CA_CERT_FILE=priv/ssl_docs/ca-cert.pem CA_SERIAL_FILE=priv/ssl_docs/ca-cert.srl CA_SERIAL_BACKUP_FILE=priv/ssl_docs/ca-cert.srl.backup BODY_STORAGE_DIR=priv/body_storage_docs mix phx.server"
-      ],
-      "port": 4009
     }
   ]
 }

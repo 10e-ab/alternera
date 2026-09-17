@@ -43,11 +43,13 @@ In free mode there is no email reset: the sign-in page shows the server
 console command that resets the admin password instead. A console reset
 prints a new password and forces you to replace it at the next sign-in,
 on `/change-password`, before anything else is reachable. Changing your
-password, whether forced or from **Settings → Security**, signs you out
-of every session, including the one you did it from.
+password, whether forced or from
+[**Settings → Security**](app:/settings?settings_tab=security), signs you
+out of every session, including the one you did it from.
 
 You land on your account's default tenant. A super admin who is not a
-member of the tenant they want can reach it through the Admin Panel; see
+member of the tenant they want can reach it through the
+[Admin Panel](app:/admin); see
 [Users and tenants](admin-users-and-tenants.md).
 
 ## Send the first request
@@ -60,7 +62,7 @@ curl -x http://localhost:8888 http://www.example.com/
 
 The proxy forwards the request upstream, returns the response to `curl`,
 and records both as one **exchange**. Open the [monitor](recording.md)
-(the **Live** link) and the exchange is the top row.
+(the [**Live**](app:/monitor) link) and the exchange is the top row.
 
 ```mermaid
 sequenceDiagram
@@ -88,12 +90,14 @@ certificate authority, so your client has to trust that CA once:
 curl -x http://localhost:8888 --cacert tenant-ca.pem https://www.example.com/
 ```
 
-Any member downloads the CA from **Settings → SSL Certificates** (see
-[Your account](your-account.md#ssl-certificates)); a tenant admin also
-finds it on the tenant's **Certificates** tab. Without it the handshake
-fails and `curl` reports an unknown issuer. [Connecting
-clients](connecting-clients.md) covers browsers, language runtimes and
-trusting the CA system-wide.
+Any member downloads the CA from
+[**Settings → SSL Certificates**](app:/settings?settings_tab=certificates)
+(see [Your account](your-account.md#ssl-certificates)); a tenant admin
+also finds it on the tenant's
+[**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab.
+Without it the handshake fails and `curl` reports an unknown issuer.
+[Connecting clients](connecting-clients.md) covers browsers, language
+runtimes and trusting the CA system-wide.
 
 ## How the proxy knows the tenant
 
@@ -115,14 +119,17 @@ known.
 
 ### The navigation bar
 
-The bar at the top of every page carries **Live** (the monitor),
-**Search**, **Tests**, **Rules**, **Settings**, **Docs** (this guide),
-**Admin** and **Sign Out**. On a narrow window the labels collapse to
-icons; hover for the name. **Admin** opens the Admin Panel for a super
-admin on an installation with the `super_admin_bypass` gate, and your
-current tenant's page otherwise; without a current tenant the link is
-not shown. The links keep the current page's query string, which is how
-a tenant chosen for one browser tab follows you from page to page.
+The bar at the top of every page carries [**Live**](app:/monitor) (the
+monitor), [**Search**](app:/search), [**Tests**](app:/tests),
+[**Rules**](app:/routing-rules), [**Settings**](app:/settings), **Docs**
+(this guide), **Admin** and **Sign Out**. On a narrow window the labels
+collapse to icons; hover for the name. **Admin** opens the
+[Admin Panel](app:/admin) for a super admin on an installation with the
+`super_admin_bypass` gate, and your current
+[tenant's page](app:/tenants/{tenant}) otherwise (its tabs need a tenant
+admin); without a current tenant the link is not shown. The links keep
+the current page's query string, which is how a tenant chosen for one
+browser tab follows you from page to page.
 
 ### The tenant switcher
 
@@ -164,12 +171,12 @@ Press **G**, then within one second a second key:
 
 | Keys      | Goes to                                          |
 |-----------|--------------------------------------------------|
-| `G L`     | Live                                             |
-| `G S`     | Search                                           |
-| `G T`     | Tests                                            |
-| `G R`     | Rules                                            |
+| `G L`     | [Live](app:/monitor)                             |
+| `G S`     | [Search](app:/search)                            |
+| `G T`     | [Tests](app:/tests)                              |
+| `G R`     | [Rules](app:/routing-rules)                      |
 | `G A`     | Admin (the same target as the link)              |
-| `G ,`     | Settings                                         |
+| `G ,`     | [Settings](app:/settings)                        |
 | `G 1`–`G 9` | The first to ninth tab of the current page     |
 
 Tab buttons show their `G N` hint. Shortcuts do nothing while a field

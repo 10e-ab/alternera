@@ -23,32 +23,18 @@ defmodule ReactiveProxyWeb.UserDocsTest do
     "---\n" <> Enum.map_join(keys, "\n", fn {k, v} -> "#{k}: #{v}" end) <> "\n---\n" <> markdown
   end
 
-  # Every `-light` image needs its `-dark` twin on disk (Builder checks).
-  defp touch_images(tmp_dir, names) do
-    dir = Path.join(tmp_dir, "images")
-    File.mkdir_p!(dir)
-    for name <- names, do: File.write!(Path.join(dir, name), "")
-    dir
-  end
-
-  describe "recompiling when a page or image is added" do
+  describe "recompiling when a page is added" do
     # `@external_resource` only watches the files that existed at compile
     # time, so a new page stayed out of /docs until a forced compile.
-    test "discover_files/1 sees files added after compilation", %{tmp_dir: dir} do
+    test "discover_files/1 sees pages added after compilation", %{tmp_dir: dir} do
       File.write!(Path.join(dir, "README.md"), "the authoring guide, not a page")
       File.write!(Path.join(dir, "b.md"), "")
-      compiled = Builder.discover_files(dir)
 
-      assert compiled == %{pages: [Path.join(dir, "b.md")], images: []}
+      assert Builder.discover_files(dir) == [Path.join(dir, "b.md")]
 
       File.write!(Path.join(dir, "a.md"), "")
-      File.mkdir_p!(Path.join(dir, "images"))
-      File.write!(Path.join([dir, "images", "shot-light.png"]), "")
 
-      assert Builder.discover_files(dir) == %{
-               pages: [Path.join(dir, "a.md"), Path.join(dir, "b.md")],
-               images: [Path.join([dir, "images", "shot-light.png"])]
-             }
+      assert Builder.discover_files(dir) == [Path.join(dir, "a.md"), Path.join(dir, "b.md")]
     end
 
     test "the compiled guide asks for no recompile while the files are unchanged" do
@@ -171,39 +157,38 @@ defmodule ReactiveProxyWeb.UserDocsTest do
       assert page.html =~ ~s(<a href="https://x.test/y.md">)
     end
 
-    test "serves relative images from the app path and pairs -light with -dark",
-         %{tmp_dir: dir} do
-      touch_images(dir, ~w(toggle-light.png toggle-dark.png plain.png))
-
-      page =
-        build(dir, "shots", "![Toggle](images/toggle-light.png)\n\n![Plain](images/plain.png)\n")
-
-      assert page.html =~ ~s(<span class="docs-shot">)
-
-      assert page.html =~
-               ~s(<img data-shot="light" src="/images/docs/toggle-light.png" alt="Toggle">)
-
-      assert page.html =~
-               ~s(<img data-shot="dark" src="/images/docs/toggle-dark.png" alt="Toggle">)
-
-      assert page.html =~ ~s(<img src="/images/docs/plain.png" alt="Plain">)
-      refute page.html =~ ~s(src="images/)
-    end
-
-    test "strips GitHub's theme suffixes and drops the dark-only twin", %{tmp_dir: dir} do
-      touch_images(dir, ~w(t-light.svg t-dark.svg))
-
+    test "turns app: links into live-navigated links into the application", %{tmp_dir: dir} do
       page =
         build(
           dir,
-          "gh",
-          "![T](images/t-light.svg#gh-light-mode-only)\n![T](images/t-dark.svg#gh-dark-mode-only)\n"
+          "app-links",
+          "[HTTP](app:/monitor?monitor_tab=http&x=1) and " <>
+            "[Proxy Users](app:/tenants/{tenant}?tenants_tab=proxy \"Title\")"
         )
 
-      assert page.html =~ ~s(<img data-shot="light" src="/images/docs/t-light.svg" alt="T">)
-      assert page.html =~ ~s(<img data-shot="dark" src="/images/docs/t-dark.svg" alt="T">)
-      assert length(Regex.scan(~r/<img /, page.html)) == 2
-      refute page.html =~ "gh-"
+      assert page.html =~
+               ~s(<a href="/monitor?monitor_tab=http&amp;x=1" data-phx-link="redirect" data-phx-link-state="push" class="docs-app-link">HTTP</a>)
+
+      assert page.html =~
+               ~s(<a href="/tenants/{tenant}?tenants_tab=proxy" data-phx-link="redirect" data-phx-link-state="push" class="docs-app-link" title="Title">Proxy Users</a>)
+    end
+
+    test "refuses an app: link that is not an absolute path", %{tmp_dir: dir} do
+      assert_raise ArgumentError, ~r/absolute path.*app:monitor/, fn ->
+        build(dir, "relative-app", "[x](app:monitor)")
+      end
+    end
+
+    test "refuses the tenant placeholder outside an app: link", %{tmp_dir: dir} do
+      assert_raise ArgumentError, ~r/\{tenant\}/, fn ->
+        build(dir, "stray-tenant", "[x](https://example.com/{tenant})")
+      end
+    end
+
+    test "refuses an image, naming the page", %{tmp_dir: dir} do
+      assert_raise ArgumentError, ~r/no-images\.md.*images are not allowed.*shot\.png/, fn ->
+        build(dir, "no-images", "![Shot](images/shot.png)\n")
+      end
     end
 
     test "refuses an unknown section", %{tmp_dir: dir} do
@@ -275,14 +260,6 @@ defmodule ReactiveProxyWeb.UserDocsTest do
       for keyword <- ~w(sequenceDiagram flowchart graph stateDiagram stateDiagram-v2) do
         page = build(dir, "ok-#{keyword}", "```mermaid\n#{keyword} LR\n  A-->B\n```\n")
         assert page.html =~ ~s(class="mermaid")
-      end
-    end
-
-    test "refuses a -light image whose -dark twin is missing", %{tmp_dir: dir} do
-      touch_images(dir, ~w(lonely-light.png))
-
-      assert_raise ArgumentError, ~r/lonely-dark\.png/, fn ->
-        build(dir, "lonely", "![L](images/lonely-light.png)\n")
       end
     end
 

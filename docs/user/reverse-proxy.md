@@ -25,24 +25,25 @@ disabled tenant's sites are off the air the same way.
 
 ## Sites
 
-The **Reverse Sites** tab (`?tenants_tab=reverse_sites`) exists only
-while the feature is licensed; without it the tab is gone and a direct
-link renders an empty tab body. It starts with the tenant's **Reverse
-Proxy** switch: an **Enabled** or **Disabled** pill, **Using n of m
-sites** against the tenant's `max_reverse_sites` (default 10), and
-**Enable Reverse Proxy** / **Disable Reverse Proxy**. Enabling turns on
-`reverse_proxy_enabled`, the third gate. The cap is checked only when a
-site is created, so lowering it under the current count keeps every
-existing site serving and the line reads, say, **Using 12 of 5 sites**.
-The switch and the cap follow the tenant record the page holds, so a
-save on the Configuration tab shows here at once; a change made over
-the API or by another user shows after a reload. Below it,
-**Reverse Sites** lists the sites with **Name**, **Hostnames**,
-**Upstream** (`scheme://host:port`), **Certificate** (**None**, the
-certificate's name, or **Unknown certificate**) and **Enabled**, oldest
-first, ten per page, with actions to **Disable** or **Enable**, **Edit**
-and **Delete**, which asks for confirmation. Writes need the
-`tenant_admin` role on the tenant you are switched to.
+The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
+tab (`?tenants_tab=reverse_sites`) exists only while the feature is
+licensed; without it the tab is gone and a direct link renders an empty
+tab body. It starts with the tenant's **Reverse Proxy** switch: an
+**Enabled** or **Disabled** pill, **Using n of m sites** against the
+tenant's `max_reverse_sites` (default 10), and **Enable Reverse Proxy**
+/ **Disable Reverse Proxy**. Enabling turns on `reverse_proxy_enabled`,
+the third gate. The cap is checked only when a site is created, so
+lowering it under the current count keeps every existing site serving
+and the line reads, say, **Using 12 of 5 sites**. The switch and the
+cap follow the tenant record the page holds, so a save on the
+[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab shows
+here at once; a change made over the API or by another user shows after
+a reload. Below it, **Reverse Sites** lists the sites with **Name**,
+**Hostnames**, **Upstream** (`scheme://host:port`), **Certificate**
+(**None**, the certificate's name, or **Unknown certificate**) and
+**Enabled**, oldest first, ten per page, with actions to **Disable** or
+**Enable**, **Edit** and **Delete**, which asks for confirmation. Writes
+need the `tenant_admin` role on the tenant you are switched to.
 
 **New Site** takes:
 
@@ -104,14 +105,15 @@ Rules and mocks see the request under the site's hostname, the identity
 the client used, while the dial goes to the site's fixed upstream; a
 rule that rewrites the host or URL wins over the site's upstream.
 
-In the monitor's HTTP tab a **Direction** filter (**Outbound
-(forward)** / **Inbound (reverse)**), the **Dir** column and a **Reverse
-Site ID** row in the expanded exchange appear whenever the installation
-has the listeners enabled. The MCP tools are `list_reverse_sites`,
-`get_reverse_site`, `create_reverse_site`, `update_reverse_site` (a
-`hostnames` value replaces the whole set) and `delete_reverse_site`,
-plus `update_tenant_reverse_proxy` for the switch and the cap; the
-JSON:API routes live under `/tenants/:tenant_id/reverse-sites`, with
+In the monitor's [HTTP](app:/monitor?monitor_tab=http) tab a
+**Direction** filter (**Outbound (forward)** / **Inbound (reverse)**),
+the **Dir** column and a **Reverse Site ID** row in the expanded
+exchange appear whenever the installation has the listeners enabled.
+The MCP tools are `list_reverse_sites`, `get_reverse_site`,
+`create_reverse_site`, `update_reverse_site` (a `hostnames` value
+replaces the whole set) and `delete_reverse_site`, plus
+`update_tenant_reverse_proxy` for the switch and the cap; the JSON:API
+routes live under `/tenants/:tenant_id/reverse-sites`, with
 `/:id/enable` and `/:id/disable`.
 
 ## Hostnames
@@ -141,12 +143,13 @@ with it; on the plain listener only the `Host` header routes.
 
 A site on the TLS listener needs a certificate to present, chosen by
 the site's **Server Certificate** field — there is no matching of SNI
-against certificate names. The **Server Certificates** section below
-the sites lists them with **Name / Source** (**Uploaded** or **Tenant
-CA**), **Subjects** (the CN and SANs, as a hint for choosing),
-**Expires** with a badge (**Valid**, **Expires in N days** under 30
-days, **Expired**) and the first 16 characters of the fingerprint with
-a copy button, oldest first, ten per page.
+against certificate names. The
+[**Server Certificates**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
+section below the sites lists them with **Name / Source** (**Uploaded**
+or **Tenant CA**), **Subjects** (the CN and SANs, as a hint for
+choosing), **Expires** with a badge (**Valid**, **Expires in N days**
+under 30 days, **Expired**) and the first 16 characters of the
+fingerprint with a copy button, oldest first, ten per page.
 
 - **Upload Certificate** takes a **Name**, the **Certificate (PEM)**,
   an optional **Intermediate Chain (PEM, optional)** and the **Private
@@ -183,8 +186,3 @@ certificate's metadata, never key material), `delete_server_certificate`,
 every one refused with `feature_not_licensed` while the feature is off;
 JSON:API under `/tenants/:tenant_id/server-certificates`, with
 `POST …/generate`.
-
-## Screenshots
-
-![Reverse sites](images/reverse-sites-light.png#gh-light-mode-only)
-![Reverse sites](images/reverse-sites-dark.png#gh-dark-mode-only)

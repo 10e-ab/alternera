@@ -42,15 +42,18 @@ defmodule ReactiveProxyWeb.UserDocs do
       `page.toc`. A heading ending in ` [pro]` describes a gated section: it
       renders a badge, and the marker is dropped from the id and the toc.
     * A link to `other-page.md#heading` is rewritten to `/docs/other-page#heading`.
-    * Images live in `docs/user/images/` and are referenced relatively
-      (`images/foo.png`) so GitHub shows them; at compile time they are
-      copied to `priv/static/images/docs/` and the `src` is rewritten to
-      that path. An image named `foo-light.<ext>` is emitted together with
-      its `foo-dark.<ext>` sibling (which must exist) inside
-      `<span class="docs-shot">`, and CSS shows the one matching the active
-      theme. For GitHub, write both with its `#gh-light-mode-only` /
-      `#gh-dark-mode-only` suffixes; the builder strips them and drops the
-      dark-only entry.
+    * A link to `app:/monitor?monitor_tab=http` points into the application:
+      it is rewritten to `/monitor?monitor_tab=http`, navigated live
+      (`data-phx-link`) and marked `class="docs-app-link"`, which the CSS
+      draws with an arrow so it reads differently from a link to another
+      page. `app:/tenants/{tenant}?tenants_tab=proxy` carries a
+      placeholder that `ReactiveProxyWeb.DocsLive` replaces with the reader's
+      current tenant when it shows the page, or renders as plain text when
+      there is none. `test/reactive_proxy_web/user_docs_app_links_test.exs`
+      resolves every such link against the router and the tab ids the target
+      accepts, so a renamed route or tab fails CI. There are no images: the
+      builder refuses an `![…]` (a screenshot goes stale; the reader is
+      already in the application, so the page links to the screen instead).
     * Every page and every heading becomes a search entry
       (`search_index/0`), queried by `ReactiveProxyWeb.UserDocs.Search`.
   """
@@ -58,36 +61,16 @@ defmodule ReactiveProxyWeb.UserDocs do
   alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page}
 
   @docs_dir Path.expand("../../docs/user", __DIR__)
-  @discovered Builder.discover_files(@docs_dir)
-  @paths @discovered.pages
+  @paths Builder.discover_files(@docs_dir)
 
   for path <- @paths, do: @external_resource(path)
 
-  # Ship the images with the app: docs/ is not part of a release, so the
-  # static tree gets a copy at compile time (gitignored; digested with the
-  # rest of priv/static). A changed image recompiles this module.
-  @image_paths @discovered.images
-
-  for path <- @image_paths, do: @external_resource(path)
-
   @doc false
   # `@external_resource` recompiles this module when a listed file changes,
-  # but a page or image added or removed afterwards is on no list, so /docs
-  # and Help's compile-time topic check kept the old set until a forced
-  # compile. Mix asks this before every compile.
-  def __mix_recompile__?, do: Builder.discover_files(@docs_dir) != @discovered
-
-  # The destination is a local, not an attribute: without images (they are
-  # gitignored, so CI has none) the compiler drops this block and would
-  # report an attribute that is set but never used.
-  if @image_paths != [] do
-    images_dest = Path.expand("../../priv/static" <> Builder.image_url_prefix(), __DIR__)
-    File.mkdir_p!(images_dest)
-
-    for path <- @image_paths do
-      File.cp!(path, Path.join(images_dest, Path.basename(path)))
-    end
-  end
+  # but a page added or removed afterwards is on no list, so /docs and
+  # Help's compile-time topic check kept the old set until a forced compile.
+  # Mix asks this before every compile.
+  def __mix_recompile__?, do: Builder.discover_files(@docs_dir) != @paths
 
   @light_style :tango_style
   @dark_style :one_dark_style

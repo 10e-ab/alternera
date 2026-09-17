@@ -180,17 +180,36 @@ own functions while it is being defined). `UserDocs.Html` escapes
 attribute values as well as text; `Earmark.Transform`, which it replaces,
 did not (CVE-2026-48591). An external
 resource only covers the files that existed when the module compiled, so
-`UserDocs.__mix_recompile__?/0` compares the page and image lists on disk
-with the compiled ones and asks for a recompile when a file was added or
-removed. A release carries
-the rendered HTML and needs neither the Markdown nor the renderers. The
-builder enforces the page format: the eight section names, a `verified:`
-release marker on every written page, `licensed:` naming a
+`UserDocs.__mix_recompile__?/0` compares the page list on disk with the
+compiled one and asks for a recompile when a page was added or removed. A
+release carries the rendered HTML and needs neither the Markdown nor the
+renderers. The builder enforces the page format: the eight section names,
+a `verified:` release marker on every written page, `licensed:` naming a
 `ReactiveProxy.Licensing` feature, a ` [pro]` heading suffix that renders
 the badge and is dropped from the heading id, a mermaid block limited to
 the diagram types the docs bundle is budgeted for
-(`scripts/check_docs_bundle_size.sh`), and a `-light` image whose `-dark`
-twin must exist. Four pages are not files: the generators under
+(`scripts/check_docs_bundle_size.sh`), and no images at all: an `![…]`
+fails the compile. Instead of screenshots the prose links to the screen it
+describes. `[text](app:/monitor?monitor_tab=http)` is rewritten to
+`/monitor?monitor_tab=http` with `data-phx-link="redirect"`, so LiveView
+navigates it live (`/docs` and every target share the
+`:authenticated_routes` live session), and with `class="docs-app-link"`,
+which `app.css` draws with an arrow icon after the text so a jump into
+the application is told apart from a link to another page of the guide.
+A link to the tenant page carries
+the `{tenant}` placeholder, because the HTML is a compile-time literal:
+`DocsLive.resolve_app_links/3` replaces it with the reader's current
+tenant when the page is shown, drops the anchor and keeps its text for a
+reader with no tenant, and, when the tenant came from `?tenant_id=`, adds
+that parameter to every app link's query as the navbar does. The builder
+knows nothing about the router (calling it from a module compiled this
+early would risk a compile cycle);
+`test/reactive_proxy_web/user_docs_app_links_test.exs` resolves every app
+link in every compiled page with `Phoenix.Router.route_info/4`, checks
+the tab parameter against the target template's `<:tab id="…">` literals
+(or `SettingsLive.tabs/0`) and refuses a surface in
+`Coverage.undocumented/0`, so a renamed route or tab fails CI. Four pages
+are not files: the generators under
 `UserDocs.Generated` emit Markdown from `Tenant.settings_field_groups/0`,
 `AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
 domains and `Licensing.features/0`, and it goes through the same builder,

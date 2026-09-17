@@ -6,9 +6,10 @@ summary: WebSocket sessions and messages, connections, passthrough hosts, SSL er
 verified: "0.1.0"
 ---
 
-The **HTTP** tab is covered in [recording and the monitor](recording.md).
-The other tabs of the **Live Monitor** page show the rest of what the
-proxy records. They share its mechanics: rows stream in live, 20 to a
+The [**HTTP**](app:/monitor?monitor_tab=http) tab is covered in
+[recording and the monitor](recording.md). The other tabs of the
+[**Live Monitor**](app:/monitor) page show the rest of what the proxy
+records. They share its mechanics: rows stream in live, 20 to a
 page, and new rows land on page 1 only (a banner on a later page counts
 them and offers **Go to Page 1**); **Pause** stops every tab at once;
 the **Time Range** selector (last 5 minutes to 7 days, default the last
@@ -28,9 +29,10 @@ from the keyboard (see
 
 ## WebSocket sessions
 
-A session row is written as **connecting** when a client starts an
-upgrade to WebSocket, becomes **connected** when the upgrade completes,
-and is updated while the connection lives. The **WebSocket Statistics**
+The [**WebSocket Sessions**](app:/monitor?monitor_tab=websocket) tab
+writes a session row as **connecting** when a client starts an upgrade
+to WebSocket, marks it **connected** when the upgrade completes, and
+updates it while the connection lives. The **WebSocket Statistics**
 panel counts **Active Sessions**, **Total Sessions**, **Messages Sent**
 and **Messages Received** for the window, narrowed by the URL, Status
 and Upstream Host filters.
@@ -56,8 +58,10 @@ disconnect times, **Close Code** and **Close Reason**, and the
 direction), **Headers & Metadata** (the upgrade request's query
 parameters and headers, and a collapsible metadata block) and a
 **Connection** line whose **Show →** opens the inbound connection on the
-Connections tab. **View Messages** switches to the WebSocket Messages
-tab with the session id already in its filter.
+[Connections](app:/monitor?monitor_tab=connections) tab. **View
+Messages** switches to the
+[WebSocket Messages](app:/monitor?monitor_tab=websocket_messages) tab
+with the session id already in its filter.
 
 Two fields appear only when recording fell behind the traffic.
 **Messages Not Recorded** counts messages the relay carried while the
@@ -71,7 +75,8 @@ both cases: only the recording stops.
 
 ## WebSocket messages
 
-Every completed text or binary message is recorded with its direction,
+The [**WebSocket Messages**](app:/monitor?monitor_tab=websocket_messages)
+tab records every completed text or binary message with its direction,
 size and a captured prefix of its payload. Control frames are consumed
 by the relay and are not recorded as messages.
 
@@ -109,8 +114,9 @@ to WebSocket traffic. See [masking](recording.md#masking).
 
 ## Connections
 
-The tab has two sub-tabs. **Inbound** lists connections from clients to
-the proxy; **Outbound** lists connections from the proxy to upstreams.
+The [**Connections**](app:/monitor?monitor_tab=connections) tab has two
+sub-tabs. **Inbound** lists connections from clients to the proxy;
+**Outbound** lists connections from the proxy to upstreams.
 The sub-tab buttons sit in the filter panel's header and stay there
 whether the panel is expanded or collapsed. Expanded rows are remembered
 per sub-tab.
@@ -167,14 +173,15 @@ the **Show →** links under **Transport** come back the other way.
 
 ## Passthrough
 
-A passthrough host is one the proxy tunnels without interception, so no
-exchange is recorded for it: hosts on the tenant's ignored list, every
-host not on the recorded list in **Record Selected** mode, plain-HTTP
-hosts that are proxied but not recorded, HTTPS connections that fell
-back to a tunnel because interception failed, and HTTP requests served
-while the tenant's recording rate limit was at its ceiling (forwarded in
-full, only the exchange row is skipped). The proxy keeps aggregate
-statistics instead of exchanges.
+The [**Passthrough**](app:/monitor?monitor_tab=passthrough) tab lists
+the hosts the proxy tunnels without interception, so that no exchange is
+recorded for them: hosts on the tenant's ignored list, every host not on
+the recorded list in **Record Selected** mode, plain-HTTP hosts that are
+proxied but not recorded, HTTPS connections that fell back to a tunnel
+because interception failed, and HTTP requests served while the tenant's
+recording rate limit was at its ceiling (forwarded in full, only the
+exchange row is skipped). The proxy keeps aggregate statistics instead
+of exchanges.
 
 The **Passthrough Traffic Statistics** panel splits the window into four
 cards, each with an empty message when it has nothing to show:
@@ -211,9 +218,10 @@ remove from the ignored list every entry the host or domain falls under.
 
 ## SSL errors
 
-A row is recorded for every TLS handshake that fails on either leg, so a
-client that rejects the tenant's CA and an upstream whose certificate the
-proxy will not accept both show up here.
+The [**SSL Errors**](app:/monitor?monitor_tab=ssl_errors) tab records a
+row for every TLS handshake that fails on either leg, so a client that
+rejects the tenant's CA and an upstream whose certificate the proxy will
+not accept both show up here.
 
 | Column            | Shows                                                          |
 |-------------------|----------------------------------------------------------------|
@@ -247,7 +255,9 @@ copy button and its **Certificate Chain**, when one was received.
 ### Fixing an upstream error from the row
 
 An expanded **Upstream** row carries an **Actions** menu with the three
-usual remedies, so the SSL Verification tab is rarely needed:
+usual remedies, so the tenant's
+[SSL Verification](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+tab (tenant admins) is rarely needed:
 
 - **Skip Verification for Host** adds the host to the tenant's skip list
   (see [SSL verification](certificates.md#ssl-verification)). It is not
@@ -265,10 +275,11 @@ the client does not trust the tenant CA; see
 
 ## Metrics [pro]
 
-The **Metrics** tab exists only when the installation is licensed for the
-`metrics` feature (see [licensing](reference-licensing.md)). There is no
-per-tenant toggle: unlicensed, the collector is not started, no
-snapshots are written and the tab is not shown.
+The [**Metrics**](app:/monitor?monitor_tab=metrics) tab exists only when
+the installation is licensed for the `metrics` feature (see
+[licensing](reference-licensing.md)). There is no per-tenant toggle:
+unlicensed, the collector is not started, no snapshots are written and
+the tab is not shown.
 
 Hot paths emit telemetry events; a collector aggregates them in memory
 and writes a snapshot every 60 seconds. Nothing on a request path waits
@@ -367,23 +378,3 @@ setting; installation-wide rows follow the installation default
 (`PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS`) and are pruned by the
 data-cleanup job. See `docs/METRICS.md` in the source tree for the full
 description of what each series measures.
-
-## Screenshots
-
-![Monitor websocket](images/monitor-websocket-light.png#gh-light-mode-only)
-![Monitor websocket](images/monitor-websocket-dark.png#gh-dark-mode-only)
-
-![Monitor websocket messages](images/monitor-websocket-messages-light.png#gh-light-mode-only)
-![Monitor websocket messages](images/monitor-websocket-messages-dark.png#gh-dark-mode-only)
-
-![Monitor connections](images/monitor-connections-light.png#gh-light-mode-only)
-![Monitor connections](images/monitor-connections-dark.png#gh-dark-mode-only)
-
-![Monitor passthrough](images/monitor-passthrough-light.png#gh-light-mode-only)
-![Monitor passthrough](images/monitor-passthrough-dark.png#gh-dark-mode-only)
-
-![Monitor ssl errors](images/monitor-ssl-errors-light.png#gh-light-mode-only)
-![Monitor ssl errors](images/monitor-ssl-errors-dark.png#gh-dark-mode-only)
-
-![Monitor metrics](images/monitor-metrics-light.png#gh-light-mode-only)
-![Monitor metrics](images/monitor-metrics-dark.png#gh-dark-mode-only)
