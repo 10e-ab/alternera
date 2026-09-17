@@ -148,8 +148,11 @@ defmodule ReactiveProxyWeb.TestController do
 
   defp authorize_tenant(conn, {required_role, param}) do
     case conn.params[param] do
-      # The action answers a missing tenant_id with its own 400
-      # (force-refresh-ip-cache without one seeds no tenant at all).
+      # No tenant named. Every action here that requires one answers that
+      # with its own 400 — except force-refresh-ip-cache, where tenant_id is
+      # optional: without it the action resets the IP authentication cache
+      # for every tenant and seeds nothing, an installation-wide cache reset
+      # that, like the other installation-wide routes, needs only a valid key.
       nil ->
         conn
 
@@ -1399,6 +1402,15 @@ defmodule ReactiveProxyWeb.TestController do
   POST /api/test/auth/force-refresh-ip-cache
 
   Force clear and optionally re-seed the IP authentication cache.
+
+  The reset is installation-wide: dropping `:last_refresh` makes the next
+  lookup reload every tenant's entries from the database. The entry wipe
+  itself matches a six-element tuple while `Proxy.Authenticator` now stores
+  nine-element entries, so it removes nothing, and an entry seeded here has
+  the old six-element shape too. With `tenant_id` (and `ip_address` and
+  `proxy_user_id`) the call seeds one entry for that tenant, which needs an
+  effective `tenant_admin` role there; without it any valid key may call
+  this, like the other installation-wide routes.
 
   ## Request Body
   ```json
