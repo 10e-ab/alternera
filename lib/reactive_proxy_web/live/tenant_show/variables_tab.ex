@@ -2,6 +2,17 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   @moduledoc """
   LiveComponent for managing environments and variables in tenant page.
   Handles environments, global variables, and environment-specific variables.
+
+  License gating: while the `:variables` licensed feature is off the parent
+  hides the tab — unless the tenant still holds variables or environments.
+  Those rows block deleting the tenant, and a move back to the free-tier
+  default is never gated, so the tab then renders in a delete-only mode
+  (`@licensed == false`): the lists and their delete buttons, a notice, and
+  nothing else. Reading a variable stays licence-gated for a normal actor, so
+  that mode loads its rows unauthorized — and therefore never selects a
+  variable's `value`; keys and ids are all a delete needs. The destroy itself
+  always runs as the real actor, so the role policy decides. Every create and
+  edit handler checks the gate itself.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -57,6 +68,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       socket
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:licensed, ReactiveProxy.Licensing.feature_enabled?(:variables))
 
     # Load environments and variables if not already loaded or if tenant changed
     socket =
@@ -74,8 +86,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   @impl true
   def handle_event("select_env_tab", %{"id" => env_id}, socket) do
-    current_user = socket.assigns.current_user
-    env_variables = load_env_variables(socket.assigns.tenant.id, env_id, current_user)
+    env_variables = load_env_variables(socket, env_id)
 
     socket =
       socket
@@ -106,39 +117,43 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   # Environment modal handlers
   def handle_event("show_create_environment_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_environment_modal, true)
-      |> assign(:editing_environment, nil)
-      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
-      |> assign(:environment_form_error, nil)
+    guard_licensed(socket, fn ->
+      socket =
+        socket
+        |> assign(:show_environment_modal, true)
+        |> assign(:editing_environment, nil)
+        |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
+        |> assign(:environment_form_error, nil)
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end)
   end
 
   def handle_event("edit_environment", %{"id" => env_id}, socket) do
-    tenant_id = socket.assigns.tenant.id
+    guard_licensed(socket, fn ->
+      tenant_id = socket.assigns.tenant.id
 
-    case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
-      {:ok, env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, true)
-          |> assign(:editing_environment, env)
-          |> assign(:environment_form, %{
-            "name" => env.name || "",
-            "description" => env.description || "",
-            "color" => env.color || "#6B7280"
-          })
-          |> assign(:environment_form_error, nil)
+      case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
+        {:ok, env} ->
+          socket =
+            socket
+            |> assign(:show_environment_modal, true)
+            |> assign(:editing_environment, env)
+            |> assign(:environment_form, %{
+              "name" => env.name || "",
+              "description" => env.description || "",
+              "color" => env.color || "#6B7280"
+            })
+            |> assign(:environment_form_error, nil)
 
-        {:noreply, socket}
+          {:noreply, socket}
 
-      {:error, error} ->
-        Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
-        notify_parent({:error, "Environment not found"})
-        {:noreply, socket}
-    end
+        {:error, error} ->
+          Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
+          notify_parent({:error, "Environment not found"})
+          {:noreply, socket}
+      end
+    end)
   end
 
   def handle_event("hide_environment_modal", _params, socket) do
@@ -150,31 +165,37 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   def handle_event("save_environment", %{"environment_form" => params}, socket) do
-    tenant_id = socket.assigns.tenant.id
+    guard_licensed(socket, fn ->
+      tenant_id = socket.assigns.tenant.id
 
-    case socket.assigns.editing_environment do
-      nil ->
-        create_environment(params, tenant_id, socket)
+      case socket.assigns.editing_environment do
+        nil ->
+          create_environment(params, tenant_id, socket)
 
-      env ->
-        update_environment(env, params, tenant_id, socket)
-    end
+        env ->
+          update_environment(env, params, tenant_id, socket)
+      end
+    end)
   end
 
+  # The two deletes are not behind `guard_licensed/2`: deleting is the one
+  # write that stays open after the licence lapses (see the moduledoc). The
+  # row is looked up the way this mode reads, then destroyed as the real
+  # actor so the role policy still decides.
   def handle_event("delete_environment", %{"id" => env_id}, socket) do
     tenant_id = socket.assigns.tenant.id
     current_user = socket.assigns.current_user
 
-    case Ash.get(Environment, env_id, tenant: tenant_id, actor: current_user) do
+    case Ash.get(Environment, env_id, read_opts(socket)) do
       {:ok, env} ->
         case Ash.destroy(env, tenant: tenant_id, actor: current_user) do
           :ok ->
-            environments = load_environments(tenant_id, current_user)
+            environments = load_environments(socket)
             selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
 
             env_variables =
               if selected_env_id,
-                do: load_env_variables(tenant_id, selected_env_id, current_user),
+                do: load_env_variables(socket, selected_env_id),
                 else: []
 
             socket =
@@ -204,52 +225,56 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   # Variable modal handlers
   def handle_event("show_create_variable_modal", params, socket) do
-    is_global = params["is-global"] == "true"
-    environment_id = params["environment-id"]
+    guard_licensed(socket, fn ->
+      is_global = params["is-global"] == "true"
+      environment_id = params["environment-id"]
 
-    socket =
-      socket
-      |> assign(:show_variable_modal, true)
-      |> assign(:editing_variable, nil)
-      |> assign(:variable_form, %{
-        "key" => "",
-        "value" => "",
-        "description" => "",
-        "is_secret" => "false",
-        "is_global" => to_string(is_global),
-        "environment_id" => environment_id
-      })
-      |> assign(:variable_form_error, nil)
+      socket =
+        socket
+        |> assign(:show_variable_modal, true)
+        |> assign(:editing_variable, nil)
+        |> assign(:variable_form, %{
+          "key" => "",
+          "value" => "",
+          "description" => "",
+          "is_secret" => "false",
+          "is_global" => to_string(is_global),
+          "environment_id" => environment_id
+        })
+        |> assign(:variable_form_error, nil)
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end)
   end
 
   def handle_event("edit_variable", %{"id" => var_id}, socket) do
-    tenant_id = socket.assigns.tenant.id
+    guard_licensed(socket, fn ->
+      tenant_id = socket.assigns.tenant.id
 
-    case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
-      {:ok, var} ->
-        socket =
-          socket
-          |> assign(:show_variable_modal, true)
-          |> assign(:editing_variable, var)
-          |> assign(:variable_form, %{
-            "key" => var.key || "",
-            "value" => if(var.is_secret, do: "", else: var.value || ""),
-            "description" => var.description || "",
-            "is_secret" => to_string(var.is_secret),
-            "is_global" => to_string(var.is_global),
-            "environment_id" => var.environment_id
-          })
-          |> assign(:variable_form_error, nil)
+      case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
+        {:ok, var} ->
+          socket =
+            socket
+            |> assign(:show_variable_modal, true)
+            |> assign(:editing_variable, var)
+            |> assign(:variable_form, %{
+              "key" => var.key || "",
+              "value" => if(var.is_secret, do: "", else: var.value || ""),
+              "description" => var.description || "",
+              "is_secret" => to_string(var.is_secret),
+              "is_global" => to_string(var.is_global),
+              "environment_id" => var.environment_id
+            })
+            |> assign(:variable_form_error, nil)
 
-        {:noreply, socket}
+          {:noreply, socket}
 
-      {:error, error} ->
-        Logger.error("Failed to load variable #{var_id}: #{inspect(error)}")
-        notify_parent({:error, "Variable not found"})
-        {:noreply, socket}
-    end
+        {:error, error} ->
+          Logger.error("Failed to load variable #{var_id}: #{inspect(error)}")
+          notify_parent({:error, "Variable not found"})
+          {:noreply, socket}
+      end
+    end)
   end
 
   def handle_event("hide_variable_modal", _params, socket) do
@@ -261,24 +286,26 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   def handle_event("save_variable", %{"variable_form" => params}, socket) do
-    tenant_id = socket.assigns.tenant.id
-    is_secret = params["is_secret"] == "true"
-    is_global = params["is_global"] == "true"
-    environment_id = if is_global, do: nil, else: params["environment_id"]
+    guard_licensed(socket, fn ->
+      tenant_id = socket.assigns.tenant.id
+      is_secret = params["is_secret"] == "true"
+      is_global = params["is_global"] == "true"
+      environment_id = if is_global, do: nil, else: params["environment_id"]
 
-    case socket.assigns.editing_variable do
-      nil ->
-        create_variable(params, is_secret, is_global, environment_id, tenant_id, socket)
+      case socket.assigns.editing_variable do
+        nil ->
+          create_variable(params, is_secret, is_global, environment_id, tenant_id, socket)
 
-      var ->
-        update_variable(var, params, is_secret, is_global, environment_id, tenant_id, socket)
-    end
+        var ->
+          update_variable(var, params, is_secret, is_global, environment_id, tenant_id, socket)
+      end
+    end)
   end
 
   def handle_event("delete_variable", %{"id" => var_id}, socket) do
     tenant_id = socket.assigns.tenant.id
 
-    case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
+    case Ash.get(Variable, var_id, read_opts(socket)) do
       {:ok, var} ->
         case Ash.destroy(var, tenant: tenant_id, actor: socket.assigns.current_user) do
           :ok ->
@@ -304,6 +331,37 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   defp notify_parent(msg) do
     send(self(), {:variables_tab_notify, msg})
   end
+
+  defp guard_licensed(socket, fun) do
+    if socket.assigns.licensed do
+      fun.()
+    else
+      Logger.warning(
+        "Refused variables write for tenant #{socket.assigns.tenant.id}: :variables feature not licensed"
+      )
+
+      notify_parent({:error, "Licensing does not cover variables for this installation"})
+
+      {:noreply, socket}
+    end
+  end
+
+  # Licensed, every read runs as the user. Delete-only mode cannot: reading a
+  # variable is licence-gated for a normal actor, so the rows that must stay
+  # deletable would come back empty. The tenant page only mounts for a tenant
+  # admin or a super admin, and `variable_fields/1` keeps values out of it.
+  defp read_opts(socket) do
+    if socket.assigns.licensed do
+      [tenant: socket.assigns.tenant.id, actor: socket.assigns.current_user]
+    else
+      [tenant: socket.assigns.tenant.id, authorize?: false]
+    end
+  end
+
+  defp variable_fields(%{assigns: %{licensed: true}}),
+    do: [:id, :key, :value, :description, :is_secret]
+
+  defp variable_fields(_socket), do: [:id, :key, :description, :is_secret]
 
   defp create_environment(params, tenant_id, socket) do
     create_attrs = %{
@@ -438,13 +496,11 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   defp reload_variables(socket) do
-    tenant_id = socket.assigns.tenant.id
-    current_user = socket.assigns.current_user
-    global_variables = load_global_variables(tenant_id, current_user)
+    global_variables = load_global_variables(socket)
 
     env_variables =
       if socket.assigns.selected_env_id,
-        do: load_env_variables(tenant_id, socket.assigns.selected_env_id, current_user),
+        do: load_env_variables(socket, socket.assigns.selected_env_id),
         else: []
 
     socket
@@ -455,10 +511,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   defp load_environments_and_variables(socket) do
-    tenant_id = socket.assigns.tenant.id
-    current_user = socket.assigns.current_user
-    environments = load_environments(tenant_id, current_user)
-    global_variables = load_global_variables(tenant_id, current_user)
+    environments = load_environments(socket)
+    global_variables = load_global_variables(socket)
 
     # Select first environment if any exist
     selected_env_id =
@@ -469,7 +523,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
     env_variables =
       if selected_env_id,
-        do: load_env_variables(tenant_id, selected_env_id, current_user),
+        do: load_env_variables(socket, selected_env_id),
         else: []
 
     socket
@@ -483,7 +537,9 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     |> assign(:selected_env_id, selected_env_id)
   end
 
-  defp load_environments(tenant_id, current_user) do
+  defp load_environments(socket) do
+    tenant_id = socket.assigns.tenant.id
+
     # Only select fields needed for display
     query =
       Environment
@@ -491,7 +547,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       |> Ash.Query.sort(name: :asc)
       |> Ash.Query.select([:id, :name, :description, :color])
 
-    case Ash.read(query, tenant: tenant_id, actor: current_user) do
+    case Ash.read(query, read_opts(socket)) do
       {:ok, environments} ->
         environments
 
@@ -501,15 +557,17 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end
   end
 
-  defp load_global_variables(tenant_id, current_user) do
+  defp load_global_variables(socket) do
+    tenant_id = socket.assigns.tenant.id
+
     # Only select fields needed for display, filter by is_global
     query =
       Variable
       |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
       |> Ash.Query.sort(key: :asc)
-      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
+      |> Ash.Query.select(variable_fields(socket))
 
-    case Ash.read(query, tenant: tenant_id, actor: current_user) do
+    case Ash.read(query, read_opts(socket)) do
       {:ok, variables} ->
         variables
 
@@ -522,15 +580,15 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end
   end
 
-  defp load_env_variables(tenant_id, environment_id, current_user) do
+  defp load_env_variables(socket, environment_id) do
     # Only select fields needed for display
     query =
       Variable
       |> Ash.Query.filter(environment_id == ^environment_id)
       |> Ash.Query.sort(key: :asc)
-      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
+      |> Ash.Query.select(variable_fields(socket))
 
-    case Ash.read(query, tenant: tenant_id, actor: current_user) do
+    case Ash.read(query, read_opts(socket)) do
       {:ok, variables} ->
         variables
 

@@ -1,4 +1,16 @@
-<div class="space-y-6">
+<div id="reverse-sites-tab" class="space-y-6">
+  <%!-- Delete-only mode. One notice for the whole tab: the Server
+        Certificates section below belongs to the same feature. --%>
+  <.reactive_alert_box
+    :if={!@licensed}
+    id="reverse-sites-delete-only-notice"
+    variant="warning"
+    icon="hero-exclamation-triangle"
+    border
+  >
+    Licensing no longer covers the reverse proxy, so this tenant's sites are not served. The reverse sites and server certificates that remain can only be deleted, and they block deleting this tenant until they are gone. Delete a site before the certificate it uses.
+  </.reactive_alert_box>
+
   <.reactive_section
     title="Reverse Proxy"
     description="Tenant-level master switch for serving reverse-proxy sites. Individual sites below are only served while this is enabled."
@@ -29,6 +41,7 @@
         </span>
       </div>
       <.reactive_button
+        :if={@licensed}
         type="button"
         id="toggle-reverse-proxy"
         variant={if @rp_enabled, do: "secondary", else: "primary"}
@@ -46,6 +59,7 @@
   >
     <:action>
       <.reactive_button
+        :if={@licensed}
         type="button"
         id="new-reverse-site"
         variant="primary"
@@ -103,6 +117,7 @@
       <:col :let={site} label="Actions" class="w-28 flex-shrink-0">
         <div class="flex items-center space-x-2">
           <button
+            :if={@licensed}
             type="button"
             id={"toggle-site-#{site.id}"}
             phx-click="toggle_site"
@@ -114,6 +129,7 @@
             <.icon name={if site.enabled, do: "hero-pause", else: "hero-play"} class="w-4 h-4" />
           </button>
           <button
+            :if={@licensed}
             type="button"
             id={"edit-site-#{site.id}"}
             phx-click="edit_site"
@@ -153,6 +169,7 @@
 
   <%!-- Site Modal (create/edit) --%>
   <.reactive_modal
+    :if={@licensed}
     id="reverse-site-modal"
     show={@show_site_modal}
     title={if @editing_site, do: "Edit Reverse Site", else: "New Reverse Site"}

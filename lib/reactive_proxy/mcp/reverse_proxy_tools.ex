@@ -269,6 +269,11 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
+          # Unlike every write tool above, this one is NOT gated by the
+          # reverse_proxy licence: ReverseSite's own destroy action carries
+          # no FeatureLicensed validation (see that resource's policy
+          # block) — deleting a site moves the tenant toward the free-tier
+          # default and must stay possible after a licence lapse.
           case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Reverse site not found"}
@@ -496,25 +501,31 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          with :ok <- require_reverse_proxy_license() do
-            case Ash.get(ServerCertificate, input.arguments[:certificate_id], get_opts(opts)) do
-              {:ok, nil} ->
-                {:error, "Server certificate not found"}
+          # Deliberately NOT gated by require_reverse_proxy_license/0 (unlike
+          # every other tool in this module): deleting a certificate moves
+          # the tenant toward the free-tier default (no server
+          # certificates) and must stay possible after a licence lapse —
+          # see ReactiveProxy.SSL.ServerCertificate's policy block and
+          # TenantDeletion's `server_certificates` blocker. The tenant_admin
+          # role requirement (enforced by this module's `policies do ... end`)
+          # is unchanged.
+          case Ash.get(ServerCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Server certificate not found"}
 
-              {:ok, cert} ->
-                case Ash.destroy(cert, opts) do
-                  :ok ->
-                    {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
+            {:ok, cert} ->
+              case Ash.destroy(cert, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
 
-                  {:error, error} ->
-                    Logger.error("Failed to delete server certificate: #{inspect(error)}")
-                    {:error, "Failed to delete server certificate: #{inspect(error)}"}
-                end
+                {:error, error} ->
+                  Logger.error("Failed to delete server certificate: #{inspect(error)}")
+                  {:error, "Failed to delete server certificate: #{inspect(error)}"}
+              end
 
-              {:error, error} ->
-                Logger.error("Failed to get server certificate: #{inspect(error)}")
-                {:error, "Failed to get server certificate: #{inspect(error)}"}
-            end
+            {:error, error} ->
+              Logger.error("Failed to get server certificate: #{inspect(error)}")
+              {:error, "Failed to get server certificate: #{inspect(error)}"}
           end
         rescue
           error ->

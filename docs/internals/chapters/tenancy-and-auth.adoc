@@ -184,6 +184,11 @@ Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:
 
 * `FeatureEnabled` forbids an action unless a named license feature is on.
+  The resources whose rows block tenant deletion (`ReverseSite`,
+  `ServerCertificate`, `Variable`, `Environment`, `AuthProfile`) gate
+  create and update (and read, where read was gated) but never
+  `:destroy`, which keeps only its role policy: a delete moves toward the
+  free tier, and a gated destroy left a lapsed tenant undeletable.
 * `SuperAdminCheck` is true only for a super admin *on a licensed
   installation*. On the free tier a super admin is an ordinary tenant
   admin.
@@ -370,11 +375,14 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   list is truncated to one.
 
 | `compiled_rules`
-| Compiling rules and tests into versioned modules. Evaluation is free and
-  interpreted.
+| Compiling rules and tests into versioned modules, and activating one.
+  Evaluation is free and interpreted. Nothing on the proxy path checks the
+  licence, so an active version keeps serving after a lapse; activating
+  `nil` and deleting a version stay open in the LiveViews and over MCP.
 
 | `compiled_proxy_users`
-| Pinning a proxy user to rule, mock and spy versions.
+| Pinning a proxy user to rule, mock and spy versions. Clearing a pin is
+  never gated (policy, proxy-users tab, MCP `clear_version_pins`).
 
 | `protocol_bridging`
 | Writing `protocol_bridging` or `allowed_protocol_bridges` to a
@@ -383,7 +391,10 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   stays allowed.
 
 | `rate_limiting`
-| The rate-limit settings card. The engine enforces whatever is configured.
+| The rate-limit settings card. The engine enforces whatever is
+  configured, so a lapsed licence leaves stored limits in force; the card
+  then renders read-only with a reset to the defaults, as the protocol
+  card does for a stored bridging policy.
 
 | `scheduled_probes`, `scheduled_scenarios`
 | The cron workers. Manual, webhook and API runs are free.

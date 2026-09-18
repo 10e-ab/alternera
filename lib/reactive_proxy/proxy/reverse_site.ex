@@ -188,8 +188,12 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       primary? true
       require_atomic? false
 
-      validate {FeatureLicensed, []}
-
+      # Deliberately NOT gated by FeatureLicensed: destroying a site moves
+      # the tenant toward the free-tier default (no reverse-proxy sites),
+      # and must stay possible after a licence lapse — a tenant holding
+      # sites would otherwise be permanently stuck on TenantDeletion's
+      # `reverse_sites` blocker. See the `policies do ... end` block below
+      # for the matching policy split.
       change {RefreshChange, []}
     end
   end
@@ -203,9 +207,24 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       authorize_if always()
     end
 
-    policy action_type([:create, :update, :destroy]) do
+    policy action_type([:create, :update]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :reverse_proxy}
 
+      authorize_if expr(
+                     tenant.id == ^actor(:current_tenant_id) and
+                       exists(
+                         tenant.memberships,
+                         user_id == ^actor(:id) and role == :tenant_admin
+                       )
+                   )
+    end
+
+    # :destroy is deliberately NOT covered by the licensing gate above (see
+    # the destroy action's comment) — only the tenant_admin role
+    # requirement carries over. Declared as its own policy (rather than
+    # folded into the block above) so that requirement isn't accidentally
+    # lost if the gate is ever restructured.
+    policy action_type(:destroy) do
       authorize_if expr(
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(

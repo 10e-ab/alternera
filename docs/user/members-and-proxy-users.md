@@ -302,6 +302,10 @@ is done. **Tenant Default** clears one.
 
 Pinning is gated by the `compiled_proxy_users` licensing feature, and the
 selectors are not shown without it. A pin set earlier keeps applying
-after a licence lapse. Clearing one (setting the version to null) is
-deliberately left ungated, but with the selectors hidden it has to be
-done through the JSON:API `PATCH` of the proxy user.
+after a licence lapse, and clearing one is never gated: a notice appears
+above the table while any user still holds a pin, and each pinned user's
+row keeps a reduced selector per pin, showing the pinned version and
+offering only **Tenant Default (clear pin)**. A user without a pin shows
+nothing, and a new pin cannot be set. The JSON:API `PATCH` of the proxy
+user clears a pin too (set the version to null), and so does the MCP
+tool `update_proxy_user` with `clear_version_pins`.

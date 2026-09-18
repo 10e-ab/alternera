@@ -107,11 +107,13 @@ everything except reading the tenant record and the settings-group
 re-enabled over the API.
 
 Resources of a gated feature answer `403` without it: variables and
-writes to environments (`variables`), auth profiles (`auth_profiles`)
+writes to environments (`variables`), auth profiles (`auth_profiles`),
 setting a proxy user's pinned versions (`compiled_proxy_users`;
 clearing one is always allowed), version reads (`version_history`) and
-every reverse-site and server-certificate write (`reverse_proxy`,
-`feature_not_licensed`). Gated tenant settings follow the rule
+creating or updating a reverse site or a server certificate
+(`reverse_proxy`, `feature_not_licensed`). A `DELETE` on any of these
+is never gated, only held to its usual role, because the rows block
+deleting the tenant. Gated tenant settings follow the rule
 under [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 List the tests of tenant Acme:

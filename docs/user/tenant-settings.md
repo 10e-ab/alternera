@@ -65,10 +65,18 @@ The tabs, with their `?tenants_tab=` ids and the gate that hides them:
 | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
 
 No tab is hidden by role; what a tab lets you change is. Tabs that do
-not fit collapse into a **More** menu. A gated tab's id in the URL
-without the gate shows an empty page (Variables says "Variables are not
-available on your current plan."), and an unknown id shows "Unknown
-tab".
+not fit collapse into a **More** menu. **Reverse Sites**, **Variables**
+and **Authorization** outlive their gate for as long as the tenant
+still holds their rows — sites or server certificates, variables or
+environments, auth profiles — because those rows
+[block deleting the tenant](admin-users-and-tenants.md#deleting-a-tenant). In that state
+the tab is delete-only: a notice, the list without values, credentials
+or token status, and **Delete**; every create, edit, toggle, upload,
+generate and token fetch is gone and refused. When the last row goes,
+so does the tab, and the page returns to **Settings**, which is also
+where the id of one of these three tabs in the URL leads without the
+gate and without rows. The id of another gated tab without its gate
+shows an empty page, and an unknown id shows "Unknown tab".
 
 ## Settings groups
 
@@ -116,8 +124,8 @@ Four sets of fields are gated by licensing: the rate limits
 list (`protocol_bridging`), per-table retention with the partition
 interval and cleanup cadence (`advanced_retention`), and the staleness
 knobs (`advanced_staleness`). The **Rate Limiting** card is not rendered
-without its feature; the other gated fields are hidden inside their
-card. A fifth gate is a validation rather than a field gate: turning
+without its feature unless the tenant still stores a limit; the other
+gated fields are hidden inside their card. A fifth gate is a validation rather than a field gate: turning
 `reverse_proxy_enabled` on needs `reverse_proxy`.
 
 The gate only refuses a change that moves a field *away from* its
@@ -126,10 +134,17 @@ default still goes through and a downgraded tenant is never locked into
 settings it can no longer edit. What a lapse does to the values
 already stored differs: per-table retention, the cleanup cadence and
 the partition interval stop applying until the feature is back, while
-stored rate limits and a stored bridging policy stay in force although
-the page no longer shows them — put those back to their defaults with
-`update_tenant_rate_limits` or `update_tenant_protocol`, the API or an
-import. The MCP tools and the importer strip the
+stored rate limits and a stored bridging policy stay in force. For as
+long as one of them is stored the page shows it read-only with a notice:
+the **Rate Limiting** card comes back without its **Edit** button and
+with **Reset to defaults**, which turns rate limiting off, removes every
+limit and clears the persisted-counter flags; the protocol card shows
+the stored policy with **Reset bridging policy**, which allows all
+bridging again and empties the explicit bridge list. Both ask for
+confirmation, neither value can be set again without the feature, and
+once everything is back at its default the card or the item is gone.
+`update_tenant_rate_limits`, `update_tenant_protocol`, the API and an
+import do the same. The MCP tools and the importer strip the
 gated fields that are not at their default and apply the rest, noting
 what they dropped only in the server log; the one exception is
 `update_tenant_rate_limits`, which refuses the whole call with "Rate
