@@ -118,5 +118,31 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
 
       refute response.status == 403
     end
+
+    test "the same tenant in two letter cases is one tenant, not a decoy", %{
+      conn: conn,
+      mine: mine
+    } do
+      # The gate cast only the parameter the route declares, and `Ecto.UUID.cast/1`
+      # downcases; comparing the raw strings made a client that attaches
+      # `tenant_id` beside the path `id` in a different case look like it had
+      # named two tenants, and refused it.
+      upper = String.upcase(mine.id)
+
+      decoy_upper =
+        post(conn, "/api/system/invalidate-settings-cache", %{
+          "id" => upper,
+          "tenant_id" => mine.id
+        })
+
+      decoy_lower =
+        post(conn, "/api/system/invalidate-settings-cache", %{
+          "id" => mine.id,
+          "tenant_id" => upper
+        })
+
+      refute decoy_upper.status == 403
+      refute decoy_lower.status == 403
+    end
   end
 end

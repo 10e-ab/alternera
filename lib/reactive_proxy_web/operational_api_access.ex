@@ -9,17 +9,18 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   An endpoint that names a tenant asks two questions:
 
-    * **Reach** — `ReactiveProxyWeb.TenantAccess.allows?/2`, the rule the
-      JSON:API router and the webhook use. A tenant-bound key reaches its own
-      tenant only; a tenant-less key reaches every tenant under the licensed
-      super-admin bypass, otherwise the tenants its user is an enabled member
-      of.
+    * **Reach** — `ReactiveProxyWeb.TenantAccess.reach/2`, the rule the
+      JSON:API router and the webhook use (they ask it as `allows?/2`). A
+      tenant-bound key reaches its own tenant only; a tenant-less key reaches
+      every tenant under the licensed super-admin bypass, otherwise the
+      tenants its user is an enabled member of.
     * **Role** — the *effective* role, the lower of the key's role and its
       user's role in that tenant, must reach the endpoint's required role. The
       user's role is their enabled membership's, or `:super_admin` under the
       licensed bypass. A key's role is capped by its creator's membership only
       when it is created, so without this read a key outlives a demotion or a
-      removal from the tenant.
+      removal from the tenant. Where the membership is what granted reach,
+      `reach/2` hands that row over rather than let this read it again.
 
   One exception, and only while `:test_mode_enabled` is true: a tenant-bound
   key may reach another tenant. The role question still applies, answered by
@@ -183,11 +184,15 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   # The licensed super-admin bypass, asked the same way as everywhere else.
   defp super_admin_bypass?(actor), do: SuperAdminCheck.match?(actor, %{}, [])
 
-  defp api_key(%{__metadata__: %{api_key: %{role: _} = key}}), do: {:ok, key}
+  defp api_key(actor) do
+    case ApiKey.from_actor(actor) do
+      %{role: _} = key ->
+        {:ok, key}
 
-  defp api_key(_actor) do
-    Logger.warning("[OperationalApiAccess] Request without an API key actor refused")
-    {:error, :forbidden}
+      _ ->
+        Logger.warning("[OperationalApiAccess] Request without an API key actor refused")
+        {:error, :forbidden}
+    end
   end
 
   defp cast_tenant_id(tenant_id) do
@@ -208,7 +213,7 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
     if bound_elsewhere?(key, tenant_id) and test_mode?() do
       {:ok, :test_mode_allowance}
     else
-      tenant_access(actor, tenant_id)
+      TenantAccess.reach(actor, tenant_id)
     end
   end
 
@@ -217,14 +222,20 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   defp bound_elsewhere?(_key, _tenant_id), do: false
 
-  defp tenant_access(actor, tenant_id) do
-    with :ok <- TenantAccess.allows?(actor, tenant_id), do: {:ok, :tenant_access}
-  end
-
   # Reached through the test-mode allowance, only a membership counts.
   defp user_role(actor, tenant_id, :test_mode_allowance), do: membership_role(actor, tenant_id)
 
-  defp user_role(actor, tenant_id, :tenant_access) do
+  # Reached *by* that membership: the row `TenantAccess` read to answer reach
+  # is the one `membership_role/2` would fetch, so the request reads it once.
+  # A licensed super admin never arrives here — the bypass answers reach
+  # before the membership is looked at — so this does not shadow `:super_admin`.
+  defp user_role(_actor, _tenant_id, {:membership, membership}), do: {:ok, membership.role}
+
+  defp user_role(_actor, _tenant_id, :super_admin_bypass), do: {:ok, :super_admin}
+
+  # Pinned by its own key. The user may still hold the licensed bypass, which
+  # outranks whatever membership they have here.
+  defp user_role(actor, tenant_id, :key_pinned) do
     if super_admin_bypass?(actor) do
       {:ok, :super_admin}
     else

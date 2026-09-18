@@ -249,4 +249,24 @@ defmodule ReactiveProxy.Accounts.ApiKey do
   def role_weight(:test_admin), do: 2
   def role_weight(:log_viewer), do: 1
   def role_weight(_), do: 0
+
+  @doc """
+  The API key an actor authenticated with, or `nil` when it did not come from
+  one. `AshAuthentication.Strategy.ApiKey` hangs the key's record on the
+  user's `__metadata__`, and the tenant and role every surface judges a
+  request by are read off it.
+
+  The one place that knows that shape. Four surfaces had matched it by hand —
+  this module's callers, `ReactiveProxyWeb.TenantAccess`,
+  `ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant` and
+  `ReactiveProxy.Checks.ApiKeyRole` — each in a slightly different way, so a
+  change to how the key rides along meant finding all four. Callers still say
+  what they need of the key (a `role`, a binary `tenant_id`); what they no
+  longer repeat is where to find it.
+  """
+  @spec from_actor(term()) :: map() | nil
+  def from_actor(%{__metadata__: metadata}) when is_map(metadata),
+    do: Map.get(metadata, :api_key)
+
+  def from_actor(_actor), do: nil
 end

@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant do
   import Phoenix.Controller, only: [json: 2]
   import Plug.Conn, only: [halt: 1, put_status: 2]
 
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxyWeb.TenantAccess
 
   @impl Plug
@@ -43,11 +44,12 @@ defmodule ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant do
     end
   end
 
-  defp key_tenant_id(%{__metadata__: %{api_key: %{tenant_id: tenant_id}}})
-       when is_binary(tenant_id),
-       do: tenant_id
-
-  defp key_tenant_id(_actor), do: nil
+  defp key_tenant_id(actor) do
+    case ApiKey.from_actor(actor) do
+      %{tenant_id: tenant_id} when is_binary(tenant_id) -> tenant_id
+      _ -> nil
+    end
+  end
 
   # TenantAccess has already logged the refusal. The messages match
   # `Plugs.AuthorizeTenant`, so an export or import request reads the same

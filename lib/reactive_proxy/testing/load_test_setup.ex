@@ -585,11 +585,11 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # The key is a tenant_admin key, and the test API caps a key's role at its
   # user's role in the tenant on every call (OperationalApiAccess), so the
   # user must hold an enabled tenant_admin membership. Prefers the earliest
-  # such member. Otherwise it takes the earliest super admin — on a Free
-  # installation the only user — and gives them a membership only if they
-  # have none in this tenant at all: without one the key would work only
-  # while the super-admin bypass is licensed. Both choices are ordered, so the
-  # same user is picked every run, and the grant is logged by name.
+  # such member. Otherwise it walks the super admins in insertion order — on a
+  # Free installation there is one — and gives a membership to the first that
+  # has none in this tenant at all: without one the key would work only while
+  # the super-admin bypass is licensed. Both choices are ordered, so the same
+  # user is picked every run, and the grant is logged by name.
   defp find_setup_user(tenant_id) do
     # `:by_tenant` is the resource's own lookup, sorted by joined_at, so the
     # earliest enabled tenant admin wins.
@@ -611,21 +611,36 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   defp find_super_admin_member(tenant_id) do
     import Ash.Query
 
-    with {:ok, %{} = user} <-
-           ReactiveProxy.Accounts.User
-           |> filter(is_super_admin == true)
-           |> sort(inserted_at: :asc)
-           |> limit(1)
-           |> Ash.read_one(authorize?: false),
-         :ok <- grant_missing_membership(user, tenant_id) do
-      {:ok, user.id}
-    else
-      {:ok, nil} ->
+    ReactiveProxy.Accounts.User
+    |> filter(is_super_admin == true)
+    |> sort(inserted_at: :asc)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, []} ->
         {:error,
          "no user found — create a user with Load Test tenant membership or a super admin first"}
 
+      {:ok, users} ->
+        grant_to_first_free(users, tenant_id)
+
       {:error, error} ->
         {:error, error}
+    end
+  end
+
+  # A super admin whose membership here somebody chose deliberately is left
+  # alone, so try the next one: with two super admins, one holding a disabled
+  # or lower-role membership, setup used to stop and ask for a manual grant
+  # while the other could have taken the key. Only the last refusal is
+  # reported, since it is the one that leaves nothing else to try.
+  defp grant_to_first_free([user], tenant_id) do
+    with :ok <- grant_missing_membership(user, tenant_id), do: {:ok, user.id}
+  end
+
+  defp grant_to_first_free([user | rest], tenant_id) do
+    case grant_missing_membership(user, tenant_id) do
+      :ok -> {:ok, user.id}
+      {:error, _reason} -> grant_to_first_free(rest, tenant_id)
     end
   end
 

@@ -70,10 +70,27 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
 
   # Query params merge into `conn.params`, so both identifiers can arrive on
   # any of these routes whichever one it reads.
+  #
+  # Compared in canonical form. `Ecto.UUID.cast/1` downcases, and the route's
+  # own parameter is only cast later, in `OperationalApiAccess`; comparing the
+  # raw strings made one tenant spelled in two letter cases — a client that
+  # attaches `tenant_id` beside a path `:id` — look like two, and refused it.
   defp decoy?(conn, tenant_id) do
+    judged = canonical(tenant_id)
+
     ["id", "tenant_id"]
     |> Enum.map(&conn.params[&1])
-    |> Enum.any?(&(not is_nil(&1) and &1 != tenant_id))
+    |> Enum.any?(&(not is_nil(&1) and canonical(&1) != judged))
+  end
+
+  # A value that is not a UUID stands for itself: it still names something
+  # other than the tenant being judged, and the route's own parameter is
+  # refused as invalid a step later either way.
+  defp canonical(value) do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} -> uuid
+      :error -> value
+    end
   end
 
   @doc """
