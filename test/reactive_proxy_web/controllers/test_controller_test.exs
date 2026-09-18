@@ -480,6 +480,32 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert allowed.status == 200, allowed.resp_body
     end
 
+    test "a low-role key cannot lift an address's failed-authentication block", %{
+      conn: conn,
+      tenant: tenant,
+      raw_key: raw_key
+    } do
+      # `AuthRateLimiter` is keyed on client address, so the block is not the
+      # caller's tenant's to lift — the same reason `reset-rate-limits` will
+      # not touch the table at all. Judged installation-wide, at the bar
+      # `force-refresh-ip-cache` uses.
+      {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
+      body = %{"ip" => "203.0.113.64"}
+
+      refused = post(viewer_conn, "/api/test/auth/clear-rate-limit", body)
+
+      assert refused.status == 403
+      assert Jason.decode!(refused.resp_body)["error"] == "Insufficient role"
+
+      allowed =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/test/auth/clear-rate-limit", body)
+
+      assert allowed.status == 200, allowed.resp_body
+    end
+
     test "a tenant_admin key whose user was demoted cannot compile rules", %{
       conn: conn,
       tenant: tenant

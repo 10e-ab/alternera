@@ -76,11 +76,14 @@ is tenant-less and its user holds the licensed super-admin bypass.
 failed-authentication blocks are not tenant state and are left alone.
 
 An endpoint whose effect is installation-wide is judged installation-wide
-even when it names no tenant: `refresh-settings` and
-`force-refresh-ip-cache` need `tenant_admin` in the key's own tenant, or the
+even when it names no tenant: `refresh-settings`, `force-refresh-ip-cache`
+and `clear-rate-limit` need `tenant_admin` in the key's own tenant, or the
 licensed bypass for a tenant-less key. `force-refresh-ip-cache` accepts a
 `tenant_id` only to reseed one address; the reset itself clears every
 tenant's cached IP entries and the failed-authentication counters with them.
+`clear-rate-limit` lifts one address's block — `AuthRateLimiter` is keyed on
+the client address, so that block is not tenant state, which is also why
+`reset-rate-limits` leaves the table alone entirely.
 
 The other side of the same rule: an endpoint that names a tenant confines its
 effect to that tenant. `invalidate-all-caches` reloads the named tenant's

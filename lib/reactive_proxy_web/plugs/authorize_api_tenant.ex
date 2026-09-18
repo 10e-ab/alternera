@@ -60,17 +60,31 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
 
   defp without_tenant(conn, opts) do
     case Keyword.get(opts, :without_tenant, :refuse) do
-      :refuse ->
-        refuse(conn, :tenant_id_missing, opts[:envelope])
+      :refuse -> refuse(conn, :tenant_id_missing, opts[:envelope])
+      {:installation, role} -> authorize_installation(conn, role, opts[:envelope])
+    end
+  end
 
-      {:installation, role} ->
-        conn
-        |> Ash.PlugHelpers.get_actor()
-        |> OperationalApiAccess.authorize_installation(role)
-        |> case do
-          :ok -> conn
-          {:error, reason} -> refuse(conn, reason, opts[:envelope])
-        end
+  @doc """
+  The installation-wide judgement, for a route that names no tenant at all:
+  the key's own tenant must trust it with `required_role`, or its user must
+  hold the licensed super-admin bypass.
+
+  Both controllers reach this through a one-line function plug of their own,
+  since a function plug takes a single option and the envelope is the second.
+  It lived in `SystemController` alone until `/api/test` needed it for
+  `clear-rate-limit`, and a second copy of a refusal path is how the two
+  surfaces drift apart.
+  """
+  @spec authorize_installation(Plug.Conn.t(), OperationalApiAccess.role(), :error | :status) ::
+          Plug.Conn.t()
+  def authorize_installation(conn, required_role, envelope) do
+    conn
+    |> Ash.PlugHelpers.get_actor()
+    |> OperationalApiAccess.authorize_installation(required_role)
+    |> case do
+      :ok -> conn
+      {:error, reason} -> refuse(conn, reason, envelope)
     end
   end
 

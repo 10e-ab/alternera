@@ -26,11 +26,13 @@ defmodule ReactiveProxyWeb.TestController do
      set); `test_admin` to mint test identities or read the tenant CA; any
      role to read exchanges, rule executions, compilation state and
      rate-limit stats. The installation-wide endpoints (metrics, engine stats,
-     auth and proxy-user caches, passthrough flush) name no tenant and need
-     only a valid key — except `force-refresh-ip-cache`, whose reset empties
-     every tenant's IP cache and auth rate limits, and which is therefore
-     judged installation-wide (`tenant_admin` in the key's own tenant, or the
-     licensed super-admin bypass) when it names none.
+     the proxy-user cache, passthrough flush) name no tenant and need only a
+     valid key. Two of them do not, because what they clear belongs to every
+     tenant at once: `force-refresh-ip-cache`, whose reset empties every
+     tenant's IP cache and the per-address auth rate limits with it, and
+     `clear-rate-limit`, which lifts one address's failed-authentication
+     block. Both are judged installation-wide — `tenant_admin` in the key's
+     own tenant, or the licensed super-admin bypass.
 
   All authorised requests are audit-logged with IP and user-agent.
 
@@ -137,6 +139,14 @@ defmodule ReactiveProxyWeb.TestController do
        ]
        when action in [:force_refresh_ip_cache]
 
+  # `AuthRateLimiter` is keyed on client address, not tenant, so clearing an
+  # address's failed-authentication block reaches past every tenant — the same
+  # effect `SystemController.reset_rate_limits/2` refuses a `tenant_admin` key
+  # outright. The system tests need it (they provoke the block on purpose and
+  # then clear it), so it is gated rather than removed, at the bar its
+  # neighbours use.
+  plug :authorize_installation, :tenant_admin when action in [:clear_auth_rate_limit]
+
   plug AuthorizeApiTenant,
        [role: :log_viewer, param: "tenant_id", envelope: @envelope]
        when action in [
@@ -147,6 +157,11 @@ defmodule ReactiveProxyWeb.TestController do
             ]
 
   plug :audit_log_request
+
+  # Names no tenant: the key's own is the scope. See
+  # `AuthorizeApiTenant.authorize_installation/3`.
+  defp authorize_installation(conn, required_role),
+    do: AuthorizeApiTenant.authorize_installation(conn, required_role, @envelope)
 
   # ============================================================================
   # Security Plugs
@@ -1287,6 +1302,14 @@ defmodule ReactiveProxyWeb.TestController do
   POST /api/test/auth/clear-rate-limit
 
   Clear authentication rate limit for a specific IP address.
+
+  Judged installation-wide: `tenant_admin` in the key's own tenant, or the
+  licensed super-admin bypass. `AuthRateLimiter` is keyed on client address,
+  so the block this lifts is not tenant state and is not the caller's to lift
+  on a role its tenant did not grant — the same reasoning that keeps
+  `SystemController.reset_rate_limits/2` away from the table entirely. The
+  bar is the one `force-refresh-ip-cache` uses, so the two ways to clear an
+  address's block cost the same.
 
   ## Request Body
   ```json

@@ -57,15 +57,8 @@ defmodule ReactiveProxyWeb.SystemController do
 
   # Named no tenant, so there is nothing for `AuthorizeApiTenant` to read: the
   # key's own tenant is the scope.
-  defp authorize_installation(conn, required_role) do
-    case OperationalApiAccess.authorize_installation(
-           Ash.PlugHelpers.get_actor(conn),
-           required_role
-         ) do
-      :ok -> conn
-      {:error, reason} -> AuthorizeApiTenant.refuse(conn, reason, @envelope)
-    end
-  end
+  defp authorize_installation(conn, required_role),
+    do: AuthorizeApiTenant.authorize_installation(conn, required_role, @envelope)
 
   @doc """
   Refresh the settings cache and authenticator cache.
