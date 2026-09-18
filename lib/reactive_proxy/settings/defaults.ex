@@ -666,7 +666,10 @@ defmodule ReactiveProxy.Settings.Defaults do
   def max_total_connections, do: proxy_setting(:max_total_connections, 10_000)
 
   @doc "Per-IP connection limit — prevents a single client from consuming all capacity"
-  def max_connections_per_ip, do: proxy_setting(:max_connections_per_ip, 5_000)
+  # Fallback must match config.exs's `max_connections_per_ip` and stay well below
+  # `max_total_connections` — an equal value makes the per-IP limiter unreachable
+  # because the node cap refuses first. See the comment in config/config.exs.
+  def max_connections_per_ip, do: proxy_setting(:max_connections_per_ip, 1_000)
 
   # Auth rate limiting defaults
 

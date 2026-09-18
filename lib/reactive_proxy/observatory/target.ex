@@ -70,6 +70,7 @@ defmodule ReactiveProxy.Observatory.Target do
         :phoenix_host,
         :phoenix_port,
         :system_tenant_id,
+        :system_tenant_2_id,
         :load_tenant_id,
         :telemetry_node,
         :enabled,
@@ -77,6 +78,11 @@ defmodule ReactiveProxy.Observatory.Target do
       ]
 
       argument :system_api_key, :string do
+        allow_nil? true
+        sensitive? true
+      end
+
+      argument :system_api_key_2, :string do
         allow_nil? true
         sensitive? true
       end
@@ -104,6 +110,7 @@ defmodule ReactiveProxy.Observatory.Target do
         :phoenix_host,
         :phoenix_port,
         :system_tenant_id,
+        :system_tenant_2_id,
         :load_tenant_id,
         :telemetry_node,
         :enabled,
@@ -111,6 +118,11 @@ defmodule ReactiveProxy.Observatory.Target do
       ]
 
       argument :system_api_key, :string do
+        allow_nil? true
+        sensitive? true
+      end
+
+      argument :system_api_key_2, :string do
         allow_nil? true
         sensitive? true
       end
@@ -195,6 +207,10 @@ defmodule ReactiveProxy.Observatory.Target do
       description "Tenant on the target instance used by system tests (not a local FK — the tenant may live in a remote DB)"
     end
 
+    attribute :system_tenant_2_id, :uuid do
+      description "Second tenant on the target instance, used by the system suite's multi-tenant isolation tests (connection pooling, redaction, certificate errors). Optional — absent means those tests cannot configure a second tenant. Each tenant needs its OWN key: an API key carries a single tenant_id, so a key scoped to the first tenant is correctly refused when it targets this one."
+    end
+
     attribute :load_tenant_id, :uuid do
       description "Tenant on the target instance used by load tests (not a local FK — the tenant may live in a remote DB)"
     end
@@ -202,6 +218,12 @@ defmodule ReactiveProxy.Observatory.Target do
     attribute :encrypted_system_api_key, :binary do
       public? false
       description "Vault-encrypted API key used for system tests"
+    end
+
+    attribute :encrypted_system_api_key_2, :binary do
+      public? false
+
+      description "Vault-encrypted API key for `system_tenant_2_id`. Scoped to that tenant, NOT a privileged key — cross-tenant reach would need super_admin, which a test harness has no business holding."
     end
 
     attribute :encrypted_load_api_key, :binary do
@@ -247,6 +269,16 @@ defmodule ReactiveProxy.Observatory.Target do
     do: decrypt_if_present(target.encrypted_system_api_key, "system API key")
 
   @doc """
+  Get the decrypted API key for the target's SECOND system-test tenant.
+
+  Same contract as `get_decrypted_system_api_key/1`; `{:ok, nil}` when the
+  target has no second tenant configured, which is the normal case for a
+  target whose suites never exercise cross-tenant isolation.
+  """
+  def get_decrypted_system_api_key_2(target),
+    do: decrypt_if_present(target.encrypted_system_api_key_2, "second system API key")
+
+  @doc """
   Get the decrypted load-test API key for a target.
 
   Same contract as `get_decrypted_system_api_key/1`. For executor use only,
@@ -276,6 +308,7 @@ defmodule ReactiveProxy.Observatory.Target do
   defp encrypt_secrets(changeset, _context) do
     changeset
     |> encrypt_argument(:system_api_key, :encrypted_system_api_key)
+    |> encrypt_argument(:system_api_key_2, :encrypted_system_api_key_2)
     |> encrypt_argument(:load_api_key, :encrypted_load_api_key)
   end
 

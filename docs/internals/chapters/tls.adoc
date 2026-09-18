@@ -66,10 +66,16 @@ interception path materialises the tenant CA key and the leaves it signs
 as plaintext files under the SSL storage path, where `openssl` and the
 listener read them (the CA key is written `0600`). Reverse-site, endpoint
 and upstream client keys are encrypted directly with the Cloak vault
-(AES-GCM, key from `CLOAK_KEY`); tenant CA keys use a tenant-keyed
-envelope in `SSL.CertificateHelper`. A raw key crosses the API exactly
-once, as a write-only create argument, and is never echoed back, never
-logged, and absent from every read. For upstream client identities the
+(AES-GCM, key from `CLOAK_KEY`), and so are tenant CA keys.
+`SSL.CertificateHelper.decrypt_private_key/2` still reads the older
+`secret_key_base`-derived envelope those rows used to carry, dispatching
+on Cloak's tag header, so a database written before the migration keeps
+working; `scripts/reencrypt_vault_rows.exs` moves them across. A key that
+cannot be decrypted does not fail the connection — the tenant falls back
+to passthrough — so it raises a persistent `ca_key_undecryptable`
+notification rather than degrading quietly. A raw key crosses the API
+exactly once, as a write-only create argument, and is never echoed back,
+never logged, and absent from every read. For upstream client identities the
 key is also normalised on the way in: `SSL.ClientKeyDecryptor` accepts a
 plaintext PEM, a traditional encrypted PEM or PKCS#8 PBES2 with PBKDF2,
 decrypts it with the write-only `key_password` argument and re-encodes it

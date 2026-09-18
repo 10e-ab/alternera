@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HTTPError
+  alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Settings
 
   # Helper to get inbound timeout configuration (client -> proxy)
@@ -418,46 +419,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   def format_error_reason(%HTTPError{reason: reason}),
     do: "HTTP protocol error - #{inspect(reason)}"
 
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :nxdomain}),
-    do: "DNS resolution failed - Could not resolve the upstream server hostname"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :econnrefused}),
-    do: "Connection refused - The upstream server is not accepting connections"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
-    timeout_ms = get_outbound_timeout(:read_timeout_ms, 600_000)
-    timeout_seconds = div(timeout_ms, 1000)
-
-    """
-    Gateway Timeout - The upstream server did not respond within the timeout period.
-
-    Timeout: #{timeout_seconds} seconds (#{div(timeout_seconds, 60)} minutes)
-
-    Possible causes:
-    - Upstream server is overloaded or unresponsive
-    - Network issues between proxy and upstream server
-    - Long-running operation on upstream server
-    - Deadlock or infinite loop in upstream application
-
-    Consider:
-    - Retrying the request
-    - Checking upstream server health
-    - Breaking down long operations into smaller chunks
-    """
-  end
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :ehostunreach}),
-    do: "Host unreachable - Cannot reach the upstream server"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :enotconn}),
-    do: "Not connected - The connection to the upstream server was lost"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :closed}),
-    do: "Connection closed - The upstream server closed the connection unexpectedly"
-
-  def format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: reason}),
-    do: format_error_reason(reason)
-
   def format_error_reason(%RuntimeError{message: message}) when is_binary(message) do
     cond do
       String.contains?(message, "Finch was unable to provide a connection") ->
@@ -519,107 +480,24 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   def format_error_reason({:timeout, _}),
     do: "Request timeout - The upstream server took too long to respond"
 
-  # Handle connection_failed with detailed error from Mint
-  def format_error_reason({:connection_failed, %Mint.TransportError{reason: reason}}) do
-    format_connection_failed_reason(reason)
-  end
+  # A TLS handshake failure carries the concrete certificate reason. Without
+  # this clause the alert tuple fell through to the catch-all and every real
+  # TLS failure rendered as "An unexpected error occurred", hiding an expired
+  # cert, a hostname mismatch and an unknown CA behind one useless string.
+  # `UpstreamFailure` owns the classification; it also unwraps the dial
+  # wrappers, so a reason that arrives still wrapped is described too.
+  def format_error_reason({:tls_alert, _} = reason), do: UpstreamFailure.describe(reason)
 
-  def format_error_reason({:connection_failed, reason}) do
-    """
-    Connection Failed - Could not establish connection to the upstream server.
+  def format_error_reason({:tls_connect_failed, _} = reason),
+    do: UpstreamFailure.describe(reason)
 
-    #{format_connection_failed_reason(reason)}
-    """
-  end
-
-  def format_error_reason(:connection_failed) do
-    """
-    Connection Failed - Could not establish connection to the upstream server.
-
-    This may be due to:
-    - SSL/TLS certificate verification failure
-    - Network connectivity issues
-    - Firewall blocking the connection
-    - Invalid proxy configuration
-
-    Check the proxy logs for more details.
-    """
-  end
+  def format_error_reason({:connect_failed, _} = reason), do: UpstreamFailure.describe(reason)
 
   def format_error_reason(reason) when is_atom(reason), do: "Network error - #{reason}"
   def format_error_reason(reason) when is_binary(reason), do: "Error - #{reason}"
 
   def format_error_reason(_reason),
     do: "An unexpected error occurred while connecting to the upstream server"
-
-  def format_connection_failed_reason({:tls_alert, {:bad_certificate, message}})
-      when is_list(message) do
-    msg_str = List.to_string(message)
-
-    cond do
-      String.contains?(msg_str, "selfsigned_peer") ->
-        """
-        SSL Certificate Error - Self-signed certificate rejected
-
-        The server presented a self-signed certificate that could not be verified.
-
-        To resolve this:
-        1. Add the server's CA certificate to your tenant's trusted certificates
-        2. Or configure the tenant to skip verification for this hostname
-        3. Or use a certificate signed by a trusted Certificate Authority
-
-        Server certificate details are logged in the proxy error log.
-        """
-
-      String.contains?(msg_str, "unknown_ca") ->
-        """
-        SSL Certificate Error - Unknown Certificate Authority
-
-        The server's certificate was signed by an unknown or untrusted CA.
-
-        To resolve this:
-        1. Add the signing CA certificate to your tenant's trusted certificates
-        2. Or configure the tenant to skip verification for this hostname
-        3. Verify the server is using the correct certificate
-
-        Server certificate details are logged in the proxy error log.
-        """
-
-      true ->
-        """
-        SSL Certificate Error - #{msg_str}
-
-        The server's SSL/TLS certificate could not be verified.
-
-        To resolve this:
-        1. Check the certificate is valid and not expired
-        2. Add required CA certificates to your tenant's trusted certificates
-        3. Or configure the tenant to skip verification for this hostname
-
-        Server certificate details are logged in the proxy error log.
-        """
-    end
-  end
-
-  def format_connection_failed_reason({:tls_alert, alert}) do
-    """
-    SSL/TLS Handshake Failed - #{inspect(alert)}
-
-    The SSL/TLS connection could not be established due to a handshake error.
-
-    Common causes:
-    - Protocol version mismatch
-    - Cipher suite incompatibility
-    - Certificate verification failure
-    - Invalid server configuration
-
-    Check the proxy logs for more details.
-    """
-  end
-
-  def format_connection_failed_reason(reason) do
-    "Underlying error: #{inspect(reason)}"
-  end
 
   def determine_error_content_type(headers) when is_map(headers) do
     accept_header = Map.get(headers, "Accept") || Map.get(headers, "accept") || "text/plain"
@@ -691,15 +569,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
             details: %{
               max_size: "100MB",
               hint: "Compress or split the request into smaller chunks"
-            }
-          })
-
-        %ReactiveProxy.Proxy.TransportError{reason: :timeout} ->
-          Map.merge(base_error, %{
-            reason: "Gateway Timeout",
-            details: %{
-              timeout: "600 seconds",
-              hint: "The upstream server took too long to respond"
             }
           })
 

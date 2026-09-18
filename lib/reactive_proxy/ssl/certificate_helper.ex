@@ -300,61 +300,80 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
     end
   end
 
+  # Legacy envelope framing: IV ++ GCM tag ++ ciphertext, both 16 bytes.
+  @legacy_iv_bytes 16
+  @legacy_tag_bytes 16
+
   @doc """
-  Encrypt a private key using AES-256-GCM.
+  Encrypt a tenant CA private key with the Cloak vault.
+
+  The ciphertext is whatever `ReactiveProxy.Vault.encrypt!/1` produces — the
+  same envelope, under the same `CLOAK_KEY`, that already protects every other
+  private key in the product (reverse-site, endpoint and upstream client keys).
+
+  `tenant_id` is accepted for call-site symmetry and is deliberately unused. It
+  used to derive the encryption key as `sha256("\#{secret_key_base}:\#{tenant_id}")`,
+  which read as per-tenant isolation but was not: every derived key is
+  computable from one shared `secret_key_base`, so anyone holding the database
+  and that secret held all of them. What it did buy was a silent catastrophe —
+  rotating `SECRET_KEY_BASE`, whose lifecycle is the cookie-signing secret's and
+  not a CA's, left every tenant CA key permanently undecryptable.
   """
-  def encrypt_private_key(key_pem, tenant_id) do
-    # Generate encryption key based on tenant ID and app secret
-    secret_key_base =
-      Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint)[:secret_key_base]
-
-    key = :crypto.hash(:sha256, "#{secret_key_base}:#{tenant_id}")
-
-    # Generate random IV
-    iv = :crypto.strong_rand_bytes(16)
-
-    # Encrypt the key
-    {ciphertext, tag} =
-      :crypto.crypto_one_time_aead(
-        :aes_256_gcm,
-        key,
-        iv,
-        key_pem,
-        "",
-        true
-      )
-
-    # Combine IV, tag, and ciphertext
-    iv <> tag <> ciphertext
+  @spec encrypt_private_key(binary(), String.t()) :: binary()
+  def encrypt_private_key(key_pem, _tenant_id) when is_binary(key_pem) do
+    ReactiveProxy.Vault.encrypt!(key_pem)
   end
 
   @doc """
-  Decrypt a private key encrypted with encrypt_private_key/2.
+  Decrypt a tenant CA private key, in either envelope.
+
+  Reads both formats, dispatching on the tag header Cloak prepends:
+
+    * `<<1, len>> <> "AES.GCM.V" <> _` — a vault ciphertext, the format
+      `encrypt_private_key/2` writes today.
+    * anything else — the legacy `secret_key_base`-derived envelope, decrypt
+      only, for rows written before the vault migration.
+
+  The dispatch is safe rather than a guess: a legacy blob opens with 16 random
+  IV bytes, so hitting Cloak's fixed header by chance is a ~2^-96 event. Once
+  `scripts/reencrypt_vault_rows.exs` reports no legacy rows on an instance, the
+  fallback clause can go.
+
+  Never raises. A `nil`, empty or truncated blob comes back as an error tuple:
+  every caller is on the HTTPS interception path, and the previous bare binary
+  match turned a malformed row into a `MatchError` mid-request.
   """
-  def decrypt_private_key(encrypted_key, tenant_id) do
-    # Generate decryption key
+  @spec decrypt_private_key(binary() | nil, String.t()) :: {:ok, binary()} | {:error, atom()}
+  def decrypt_private_key(nil, _tenant_id), do: {:error, :no_key_material}
+
+  def decrypt_private_key(<<1, _len, "AES.GCM.V", _rest::binary>> = ciphertext, _tenant_id) do
+    ReactiveProxy.Vault.safe_decrypt(ciphertext)
+  end
+
+  def decrypt_private_key(encrypted_key, tenant_id) when is_binary(encrypted_key) do
+    legacy_decrypt_private_key(encrypted_key, tenant_id)
+  end
+
+  def decrypt_private_key(_other, _tenant_id), do: {:error, :malformed_envelope}
+
+  defp legacy_decrypt_private_key(
+         <<iv::binary-size(@legacy_iv_bytes), tag::binary-size(@legacy_tag_bytes),
+           ciphertext::binary>>,
+         tenant_id
+       )
+       when byte_size(ciphertext) > 0 do
     secret_key_base =
       Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint)[:secret_key_base]
 
     key = :crypto.hash(:sha256, "#{secret_key_base}:#{tenant_id}")
 
-    # Extract IV, tag, and ciphertext
-    <<iv::binary-size(16), tag::binary-size(16), ciphertext::binary>> = encrypted_key
-
-    # Decrypt
-    case :crypto.crypto_one_time_aead(
-           :aes_256_gcm,
-           key,
-           iv,
-           ciphertext,
-           "",
-           tag,
-           false
-         ) do
+    case :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, ciphertext, "", tag, false) do
       plaintext when is_binary(plaintext) -> {:ok, plaintext}
-      :error -> {:error, "Decryption failed"}
+      :error -> {:error, :decrypt_failed}
     end
   end
+
+  defp legacy_decrypt_private_key(_malformed, _tenant_id), do: {:error, :malformed_envelope}
 
   # Private helper functions
 

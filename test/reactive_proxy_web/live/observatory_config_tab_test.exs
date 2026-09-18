@@ -17,6 +17,8 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  require Ash.Query
+
   alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestRun
 
@@ -71,6 +73,48 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
 
     assert has_element?(view, "#target-form")
     assert has_element?(view, "#target-form-submit")
+  end
+
+  test "the target form round-trips the second system tenant and its own key", %{conn: conn} do
+    # The isolation tests need a SECOND tenant, and an API key carries one
+    # tenant_id — so the operator configures a second scoped key here rather
+    # than the harness holding one privileged key spanning both tenants.
+    tenant_2 = Ash.UUID.generate()
+    {:ok, view, _html} = live(conn, "/observatory?tab=config")
+
+    view |> element("#new-target-button") |> render_click()
+
+    view
+    |> form("#target-form", %{
+      "target" => %{
+        "name" => "two-tenant-target",
+        "proxy_host" => "203.0.113.9",
+        "proxy_port" => "8888",
+        "phoenix_scheme" => "http",
+        "phoenix_host" => "127.0.0.1",
+        "phoenix_port" => "4000",
+        "system_tenant_id" => Ash.UUID.generate(),
+        "system_tenant_2_id" => tenant_2,
+        "system_api_key" => "sys-key",
+        "system_api_key_2" => "sys-key-2",
+        "test_auth_mode" => "auto",
+        "enabled" => "true"
+      }
+    })
+    |> render_submit()
+
+    target =
+      Target
+      |> Ash.Query.filter(name == "two-tenant-target")
+      |> Ash.read_one!(authorize?: false)
+
+    assert target.system_tenant_2_id == tenant_2
+    assert {:ok, "sys-key-2"} = Target.get_decrypted_system_api_key_2(target)
+    # Still its own key, not a copy of the first tenant's.
+    assert {:ok, "sys-key"} = Target.get_decrypted_system_api_key(target)
+
+    # The typed secret must never come back in the rendered HTML.
+    refute render(view) =~ "sys-key-2"
   end
 
   test "opens the schedule creation modal", %{conn: conn} do

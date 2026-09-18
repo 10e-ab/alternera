@@ -82,6 +82,57 @@ defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
       refute Map.has_key?(env, "LOAD_TEST_TENANT_ID")
     end
 
+    test "a configured second tenant exports its id and its OWN key" do
+      # An API key carries one tenant_id, so the isolation tests cannot reach
+      # tenant 2 with the tenant 1 key — each tenant ships its own scoped key
+      # rather than one privileged key spanning both.
+      tenant_2 = Ash.UUID.generate()
+
+      target =
+        create_target(%{system_tenant_2_id: tenant_2, system_api_key_2: "sys-key-2"})
+
+      env = env_map(target, :system, @opts)
+
+      assert env["TEST_TENANT_2_ID"] == tenant_2
+      assert env["TEST_API_KEY_2"] == "sys-key-2"
+      assert env["TEST_TENANT_ID"] == target.system_tenant_id
+      assert env["TEST_API_KEY"] == "sys-key"
+    end
+
+    test "a target with no second tenant exports neither variable" do
+      env = env_map(create_target(%{}), :system, @opts)
+
+      refute Map.has_key?(env, "TEST_TENANT_2_ID")
+      refute Map.has_key?(env, "TEST_API_KEY_2")
+    end
+
+    test "a second tenant without a key exports the id alone, and still builds" do
+      # Deliberately not an error: the second tenant is optional, and every
+      # suite's bootstrap resets both tenants, so a hard failure here would
+      # take down the whole run instead of the tests that need the key.
+      tenant_2 = Ash.UUID.generate()
+      target = create_target(%{system_tenant_2_id: tenant_2})
+
+      env = env_map(target, :system, @opts)
+
+      assert env["TEST_TENANT_2_ID"] == tenant_2
+      refute Map.has_key?(env, "TEST_API_KEY_2")
+    end
+
+    test "non-system runs never see the second tenant" do
+      target =
+        create_target(%{system_tenant_2_id: Ash.UUID.generate(), system_api_key_2: "sys-key-2"})
+
+      for test_type <- [:load, :conformance, :download] do
+        env = env_map(target, test_type, @opts)
+
+        refute Map.has_key?(env, "TEST_TENANT_2_ID"),
+               "#{test_type} runs must not receive the second system tenant"
+
+        refute Map.has_key?(env, "TEST_API_KEY_2")
+      end
+    end
+
     test "conformance runs need the SYSTEM key — its absence is the reported error" do
       target = create_target(%{system_api_key: nil})
 

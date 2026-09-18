@@ -86,11 +86,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # client's proxy credentials (or an internal replay token), `proxy-connection`
   # is a hop-control header. Names are compared lowercased (the parsed header
   # list is already lowercased; the raw block is downcased per-line).
-  # `upgrade`/`http2-settings` are stripped so an h2c-upgrade request that fell
-  # through (tenant disallows inbound h2c, or arrived over TLS) reaches the
-  # upstream as plain HTTP/1.1 — otherwise an h2c-capable upstream could honor
-  # the Upgrade and start speaking H2 while this forwarder still frames H1.
+  # This list is scrubbed EARLY, before the parsed head is built, so nothing
+  # downstream can read a credential the proxy hop owns.
   @upstream_strip_request_headers ~w(proxy-authorization proxy-connection)
+
+  # Upgrade-offer headers, stripped LATE — at the wire send, not at parse.
+  #
+  # These must not reach the origin: an h2c-upgrade request that fell through
+  # to plain forwarding (tenant disallows inbound h2c, or it arrived over TLS)
+  # would otherwise let an h2c-capable upstream honour the Upgrade and start
+  # speaking H2 while this forwarder still frames H1 — and a `101` answer put a
+  # protocol-switched socket back in the tenant-shared pool for the next
+  # client's request to inherit. (`H1Connection` retiring the worker on a
+  # relayed `101` is the other half, for an upstream that switches unbidden.)
+  #
+  # But the proxy must still READ them: `handle_parsed_request/2` dispatches on
+  # `parsed.ws_upgrade?` and `H2cUpgrade.detect_upgrade?(parsed.headers)`, both
+  # computed from the parsed list AFTER the early scrub. Stripping these there
+  # made every WebSocket and h2c upgrade at the forward door undetectable —
+  # dispatch silently fell through to plain H1 forwarding. Hence two lists with
+  # two timings: own it at the hop, strip it at the wire.
+  @upstream_strip_at_send_headers ~w(upgrade http2-settings)
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -2687,8 +2703,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp stripped_request_header_line?(line) do
+    header_line_named?(line, @upstream_strip_request_headers)
+  end
+
+  # Drop the upgrade offer from the assembled wire block, at the last moment
+  # before the upstream send. Deliberately NOT done at parse time — the
+  # dispatch predicates read those headers; see
+  # `@upstream_strip_at_send_headers`. Operates on the block (not the parsed
+  # list) because this is the single point the forward verbatim path and the
+  # reverse rewrite path both funnel through.
+  defp strip_upgrade_offer_lines(headers_block) do
+    headers_block
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reject(&header_line_named?(&1, @upstream_strip_at_send_headers))
+    |> Enum.join("\r\n")
+  end
+
+  defp header_line_named?(line, names) do
     case :binary.split(line, ":") do
-      [name, _rest] -> String.downcase(String.trim(name)) in @upstream_strip_request_headers
+      [name, _rest] -> String.downcase(String.trim(name)) in names
       _ -> false
     end
   end
@@ -3064,6 +3097,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp reverse_apply_host_policy(lines, _reverse, _fixed), do: lines
 
   defp reverse_host_value(%{scheme: scheme, host: host, port: port}) do
+    host = bracket_ipv6(host)
     if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
   end
 
@@ -3126,6 +3160,116 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (case-insensitive), keeping the original key bytes exactly as sent.
   # Returns `{:replaced, lines}` or `:not_found`. Lines starting with
   # SP/HT are obs-fold continuations, never a header start.
+  # RFC 9112 §3.2.2, the proxy clause: "When a proxy receives a request with an
+  # absolute-form of request-target, the proxy MUST ignore the received Host
+  # header field (if any) and instead REPLACE it with the host information of
+  # the request-target."
+  #
+  # `upstream_target/3` already implements the "ignore" half — routing takes the
+  # target's authority and disregards Host (N2, and correct). This is the
+  # "replace" half, which was missing.
+  #
+  # It matters because `upstream_request_line/4` rewrites the absolute-form
+  # request line to origin-form before the send. Once the authority leaves the
+  # request line, the Host header is the ONLY authority the origin sees — and an
+  # unreconciled one names a host we did not dial, which is vhost selection and
+  # cache-key poisoning on the origin. On the H1→H2 bridge the same value becomes
+  # `:authority`, which in H2 IS the routing authority (there is no separate Host
+  # field), so the upstream sees an authority contradicting the connection it
+  # arrived on. Having stripped the authoritative half ourselves, relaying a
+  # contradicting one is exactly the "cannot faithfully represent" case the
+  # forward door refuses elsewhere.
+  #
+  # The predicate is `original_target`, NOT `target`: `build_request_target/2`
+  # collapses an absolute-form target to origin-form on ANY rule match, even a
+  # header-only one, so a `target`-based test would silently stop firing as soon
+  # as a tenant had a rule. The VALUE comes from the final `parsed.host`/`port`,
+  # so a `rewrite_host`/`rewrite_url` rule's target still wins over the client's
+  # original authority.
+  #
+  # Both representations are updated because the two paths read different ones:
+  # the H1→H2 bridge takes `parsed.headers`, the pooled H1 send takes
+  # `parsed.headers_block`. A request with no Host at all (absolute-form
+  # HTTP/1.0) is left alone rather than injected into — the bridge already
+  # supplies the dialled authority via its `authority_fallback`, and HTTP/1.1
+  # clients using absolute-form must send Host anyway.
+  #
+  # Scope: the two forwarding paths. The WebSocket and h2c handoffs dispatch
+  # before forwarding and are not covered here.
+  defp reconcile_absolute_form_host(state, parsed) do
+    original_target = Map.get(parsed, :original_target) || parsed.target
+
+    # Forward door only. RFC 9112 §3.2.2's replace clause addresses the proxy
+    # role, where the request-target IS the dial target. In reverse mode the
+    # dial target comes from the site's fixed upstream and the Host the origin
+    # sees is the site's `host_header_policy` — an explicit operator choice.
+    # Reconciling here ran BEFORE `reverse_upstream_headers_block/2` and wrote
+    # straight into `headers_block`, so a site configured `:preserve` had the
+    # client's Host replaced anyway, silently overriding its own policy.
+    if is_nil(Map.get(state, :reverse)) and absolute_target_scheme(original_target) do
+      authority =
+        authority_header_value(
+          upstream_scheme_for(state, parsed),
+          parsed.host,
+          parsed.port
+        )
+
+      %{
+        parsed
+        | headers: replace_host_in_headers(parsed.headers, authority),
+          headers_block: replace_host_in_block(parsed.headers_block, authority)
+      }
+    else
+      parsed
+    end
+  end
+
+  # Port elided when it is the scheme default, matching both what clients send
+  # and `reverse_host_value/1` on the reverse path.
+  #
+  # An IPv6 literal is re-bracketed: `URI.parse/1` returns the address without
+  # its brackets, so interpolating it directly produced `::1:8080`, which is
+  # invalid per RFC 3986 §3.2.2 and which `host_from_value/2` on the next hop
+  # re-reads as an empty host. `host_from_value/2` already handles the
+  # bracketed form on the way in; this is the matching half on the way out.
+  defp authority_header_value(scheme, host, port) do
+    host = bracket_ipv6(host)
+    if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
+  end
+
+  defp bracket_ipv6(host) when is_binary(host) do
+    if String.contains?(host, ":") and not String.starts_with?(host, "["),
+      do: "[" <> host <> "]",
+      else: host
+  end
+
+  defp bracket_ipv6(host), do: host
+
+  # Parsed-list names are lowercased by `parse_headers/1`, and a duplicate Host
+  # was already rejected at parse (`duplicate_host?/1`), so at most one matches.
+  defp replace_host_in_headers(headers, authority) do
+    Enum.map(headers, fn
+      {"host", _old} -> {"host", authority}
+      other -> other
+    end)
+  end
+
+  # Same block shape as `reverse_upstream_headers_block/2`: split off the
+  # terminating blank line so the rejoin keeps the exact trailing bytes, and
+  # replace the value under the EXISTING key so the header's original casing
+  # survives (project rule: never manipulate header case).
+  defp replace_host_in_block(headers_block, authority) do
+    {header_lines, tail} =
+      headers_block
+      |> :binary.split("\r\n", [:global])
+      |> Enum.split_while(&(&1 != ""))
+
+    case replace_header_line_value(header_lines, "host", fn _old -> authority end) do
+      {:replaced, lines} -> Enum.join(lines ++ tail, "\r\n")
+      :not_found -> headers_block
+    end
+  end
+
   defp replace_header_line_value(lines, lname, value_fun) do
     do_replace_header_line_value(lines, lname, value_fun, [])
   end
@@ -3426,6 +3570,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # reports, no SETTINGS broadcast — those are H2-only); it only
   # consumes/releases slots against the shared budget.
   defp claim_and_forward(state, parsed, bridge_setting, bridging?, outbound_protocol) do
+    parsed = reconcile_absolute_form_host(state, parsed)
+
     case StreamBudget.claim_stream(state.tenant_id) do
       :ok ->
         try do
@@ -4817,6 +4963,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     :chunk_size_line_too_long,
     :missing_chunk_crlf,
     :malformed_trailer,
+    # A field forbidden in a trailer section (RFC 9110 §6.5.1). Request-side
+    # that is the client's fault (400); the same reason off the response body
+    # is the upstream's (502), which the untagged path already answers.
+    :forbidden_trailer_field,
     :trailer_section_too_long
   ]
 
@@ -4879,7 +5029,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # path re-enters here with the same `parsed`, recomputing an identical
     # block. Identity when `state.reverse` is nil (forward path: the
     # original `parsed.headers_block` bytes go out verbatim).
-    upstream_headers_block = reverse_upstream_headers_block(state, parsed)
+    upstream_headers_block =
+      state
+      |> reverse_upstream_headers_block(parsed)
+      |> strip_upgrade_offer_lines()
 
     # The first `send_request_head` is the canonical "is this socket
     # still alive?" probe. If it fails with a transient transport
@@ -5577,7 +5730,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # `keep-alive` while `finalize_exchange` then closed the socket (upstream
     # sent `Connection: close`), so the client's next reused request hit a reset.
     conn_header =
-      if keep_alive? and response_keep_alive?(resp_headers), do: "keep-alive", else: "close"
+      if keep_alive? and response_keep_alive?(resp_headers, status),
+        do: "keep-alive",
+        else: "close"
 
     block =
       Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} ->
@@ -5851,7 +6006,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case H1Connection.confirm_drain(conn) do
       :ok ->
         decision =
-          if parsed.keep_alive? and response_keep_alive?(resp_headers) do
+          if parsed.keep_alive? and response_keep_alive?(resp_headers, status) do
             :keep_alive
           else
             :close
@@ -6382,7 +6537,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp response_keep_alive?(headers) do
+  # A relayed `101` is terminal on this path, not interim: past it the socket is
+  # no longer HTTP/1.1 framed in either direction, so the inbound connection
+  # must close rather than loop reading another request from a client that
+  # believes it now owns a tunnel. Status-blind, this returned `true` for a 101
+  # via the catch-all (`Connection: upgrade` is not `close`) and the loop
+  # carried on.
+  defp response_keep_alive?(_headers, 101), do: false
+
+  defp response_keep_alive?(headers, _status) do
     case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do
       "close" -> false
       _ -> true

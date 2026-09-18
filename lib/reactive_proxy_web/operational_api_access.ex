@@ -28,10 +28,10 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   not the user's permissions. The super-admin bypass does not count here: as
   in `TenantAccess`, it never carries a tenant-bound key out of its tenant,
   and without that a licensed super admin's bound key would reach every
-  tenant in test mode. The system tests
-  need it: their runner key is bound to "System Test" and resets
-  "System Test 2" before every file. Test mode is off by default and never
-  meant for production; with it off there is no exception.
+  tenant in test mode. The system tests need it: their runner key is bound to
+  "System Test", while a test that wants a tenant of its own creates one and
+  then configures it through these routes. Test mode is off by default and
+  never meant for production; with it off there is no exception.
 
   Endpoints that name no tenant (`refresh-settings`, `pool-stats`) are judged
   by `authorize_installation/2`: a tenant-bound key in its own tenant, a
@@ -146,9 +146,9 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   @doc """
   How a controller answers a refusal: `{status, error, message}`. `error` is
-  the short label `/api/test` has always sent; `/api/system` sends `message`.
-  One mapping for both, so a new refusal cannot be handled by one controller
-  and crash the other.
+  the short label, `message` the sentence; each controller renders them in
+  its own envelope. One mapping for both, so a new refusal cannot be handled
+  by one controller and crash the other.
   """
   @spec refusal_response(refusal()) :: {atom(), String.t(), String.t()}
   def refusal_response(:forbidden),

@@ -204,22 +204,20 @@ behind a load balancer an MCP session must stick to one node.
   applies there, answered by an enabled membership alone: the licensed
   bypass never carries a bound key out of its tenant, as in `TenantAccess`,
   so a super admin's bound key reaches only the tenants its user is a member
-  of. The system tests depend on the allowance, since their runner key is bound
-  to System Test and resets System Test 2 before every file. The named
+  of. The system tests depend on the allowance: their runner key is bound to
+  System Test, while a test that needs a tenant of its own creates one and
+  configures it through these routes. The named
   tenant may be disabled, which is how the `PATCH` can re-enable one;
   `Plugs.RequireEnabledKeyTenant` has already refused a key bound to a
   disabled tenant.
   `refresh-settings` and `pool-stats` name no tenant and are judged in the
   key's own tenant, needing `tenant_admin` and any role respectively; a
-  tenant-less key needs the licensed bypass. Two effects reach past one
-  tenant and are narrowed further. `pool-stats` lists only the key's own
-  tenant's pools, since every entry names a tenant and an upstream host,
-  unless the key is tenant-less and its user holds the licensed bypass. And
-  `reset-rate-limits` with `reset_mode` clears `AuthRateLimiter`, which is
-  keyed by client address and so holds every tenant's failed-authentication
-  blocks at once; that happens only in test mode or for such a key, and the
-  response says which of the two it was, so a caller expecting a full reset
-  is not left reading the log.
+  tenant-less key needs the licensed bypass. `pool-stats` reaches past one
+  tenant and is narrowed further: it lists only the key's own tenant's pools,
+  since every entry names a tenant and an upstream host, unless the key is
+  tenant-less and its user holds the licensed bypass. `reset-rate-limits`
+  resets only what belongs to the tenant; `AuthRateLimiter` is keyed by
+  client address, so a per-tenant reset deliberately leaves it alone.
   `health` needs only a valid key.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,

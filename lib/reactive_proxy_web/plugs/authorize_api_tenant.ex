@@ -20,15 +20,24 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
       `true` where the absent tenant means something else the route defines,
       as on `force-refresh-ip-cache`, whose reset is installation-wide.
     * `:envelope` — `:error` for `/api/test`'s `%{error:, message:}`,
-      `:status` for `/api/system`'s `%{status: "error", message:}`. Each
-      controller answers everything else in its own shape, so a refusal
+      `:status` for `/api/system`'s `%{status: "error", error:, message:}`.
+      Each controller answers everything else in its own shape, so a refusal
       follows the shape around it.
+
+  A request carrying a *second* tenant identifier that disagrees with the one
+  the route is judged on is refused outright. Authorizing the parameter the
+  action reads already makes a decoy harmless — the other one is never read —
+  but the older gate checked `id || tenant_id` and could be satisfied by an
+  `id` while the action worked on the `tenant_id` beside it, so a request that
+  names two different tenants is treated as what it is.
   """
 
   @behaviour Plug
 
   import Phoenix.Controller, only: [json: 2]
   import Plug.Conn, only: [halt: 1, put_status: 2]
+
+  require Logger
 
   alias ReactiveProxyWeb.OperationalApiAccess
 
@@ -42,8 +51,29 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
     case {conn.params[param], Keyword.get(opts, :optional?, false)} do
       {nil, true} -> conn
       {nil, false} -> refuse(conn, :tenant_id_missing, opts[:envelope])
-      {tenant_id, _optional?} -> authorize(conn, tenant_id, opts)
+      {tenant_id, _optional?} -> authorize_one_tenant(conn, tenant_id, opts)
     end
+  end
+
+  defp authorize_one_tenant(conn, tenant_id, opts) do
+    if decoy?(conn, tenant_id) do
+      Logger.warning(
+        "[AuthorizeApiTenant] Refused #{conn.method} #{conn.request_path}: it names " <>
+          "#{inspect(tenant_id)} where the route is judged and a different tenant beside it"
+      )
+
+      refuse(conn, :forbidden, opts[:envelope])
+    else
+      authorize(conn, tenant_id, opts)
+    end
+  end
+
+  # Query params merge into `conn.params`, so both identifiers can arrive on
+  # any of these routes whichever one it reads.
+  defp decoy?(conn, tenant_id) do
+    ["id", "tenant_id"]
+    |> Enum.map(&conn.params[&1])
+    |> Enum.any?(&(not is_nil(&1) and &1 != tenant_id))
   end
 
   @doc """
@@ -71,6 +101,8 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
     end
   end
 
-  defp body(:status, _error, message), do: %{status: "error", message: message}
+  defp body(:status, error, message),
+    do: %{status: "error", error: error, message: message}
+
   defp body(:error, error, message), do: %{error: error, message: message}
 end

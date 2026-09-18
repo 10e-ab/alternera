@@ -269,8 +269,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     # `confirm_drain/1` → `:discard` → the pool drops the worker.
     # Interim (1xx) heads never carry connection disposition for
     # the final response — leave them alone.
+    #
+    # `101` is the exception: it is not interim but terminal, and past it the
+    # upstream socket is no longer HTTP/1.1 framed — it is an H2 connection or
+    # a tunnel. Returning such a worker to the pool hands the next request on
+    # this tenant a socket the origin has stopped speaking H1 on, and any
+    # frames the upstream coalesced after the `101` would be parsed as that
+    # request's response head (cross-request response smuggling, the hazard
+    # `mark_response_bodyless/1` guards for a bodyless response). The H1
+    # forwarder strips `upgrade`/`http2-settings` so no upgrade should be
+    # offered upstream at all; this retires the worker if one switches anyway.
     discard? =
-      conn.discard? or
+      conn.discard? or status == 101 or
         (status not in 100..199 and
            not response_head_keep_alive?(version, headers))
 

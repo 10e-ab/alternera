@@ -75,11 +75,11 @@ contamination is not possible, and all recorded traffic from a run is
 visible in the monitor afterwards.
 
 Remote runs need `TEST_MODE_ENABLED` on the target, which unlocks
-`/api/test` (<<programmatic-surfaces>>), and a `tenant_admin` API key for
-the System Test tenant whose user is also a tenant admin of System Test 2:
-the bootstrap resets both tenants through `/api/system` with that one key,
-which reaches the second tenant only through the test-mode allowance and
-only by that membership. `system_test/setup_tenants.exs` creates both. Full
+`/api/test` (<<programmatic-surfaces>>), and a `tenant_admin` API key per
+test tenant — each tenant is reset through `/api/system` with its own key.
+A tenant a test creates instead borrows the runner key, which reaches it
+through the test-mode allowance and the membership the harness mirrors onto
+it. `system_test/setup_tenants.exs` creates the seeded keys. Full
 sweeps are slow and are never run casually; the affected files plus one
 or two related ones are the norm. The `system-load-testing` skill holds
 the runbook.

@@ -66,15 +66,14 @@ parameter):
 - **Test-mode allowance.** While `test_mode_enabled` is true, a tenant-bound
   key may also reach another tenant where its user holds the required role
   through an enabled membership; the super-admin bypass does not count here.
-  The system-test runner key relies on this to reset "System Test 2". With
-  test mode off there is no such exception.
+  The system-test runner key relies on this for the tenants the tests create
+  themselves. With test mode off there is no such exception.
 
-Two `/api/system` effects reach beyond one tenant and are restricted further:
-`reset-rate-limits` with `reset_mode` clears every client IP's failed-auth
-block only in test mode or for a tenant-less key whose user holds the
-licensed super-admin bypass — and its response reports whether that happened,
-in `auth_blocks_cleared`. `pool-stats` lists only the key's own tenant's pools
-unless the key is tenant-less in the same sense.
+One `/api/system` read reaches beyond a single tenant and is restricted
+further: `pool-stats` lists only the key's own tenant's pools unless the key
+is tenant-less and its user holds the licensed super-admin bypass.
+`reset-rate-limits` resets only the named tenant's own counters — the per-IP
+failed-authentication blocks are not tenant state and are left alone.
 
 ### 4. Audit Logging
 

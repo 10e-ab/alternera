@@ -27,6 +27,7 @@ defmodule ReactiveProxy.SSL.Changes.GenerateFromTenantCa do
 
   require Logger
 
+  alias ReactiveProxy.SSL.CaNotifications
   alias ReactiveProxy.SSL.CertificateHelper
   alias ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata
   alias ReactiveProxy.SSL.Errors.CertificateGenerationFailed
@@ -95,19 +96,25 @@ defmodule ReactiveProxy.SSL.Changes.GenerateFromTenantCa do
     end
   end
 
-  # The tenant CA key uses CertificateHelper's AES-256-GCM envelope (keyed on
-  # secret_key_base + tenant_id), NOT the Cloak vault that protects the
-  # minted leaf key. Two distinct crypto systems — do not cross them.
+  # The tenant CA key and the minted leaf key now share one crypto system: the
+  # Cloak vault. `CertificateHelper.decrypt_private_key/2` additionally reads
+  # the retired secret_key_base-derived envelope for rows written before the
+  # migration, so this call site does not care which format a row carries.
   defp decrypt_ca_key(%{ca_key_pem_encrypted: encrypted}, tenant_id)
        when is_binary(encrypted) do
     case CertificateHelper.decrypt_private_key(encrypted, tenant_id) do
       {:ok, pem} ->
+        CaNotifications.clear_undecryptable_key(tenant_id)
         {:ok, pem}
 
       {:error, reason} ->
         Logger.error(
           "[GenerateFromTenantCa] could not decrypt CA key for tenant #{tenant_id}: #{inspect(reason)}"
         )
+
+        # Surfaces as :no_active_ca to the caller, i.e. passthrough. Raise the
+        # notification so that degradation is visible to an operator.
+        CaNotifications.flag_undecryptable_key(tenant_id)
 
         {:error, :decrypt_failed}
     end

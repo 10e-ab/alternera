@@ -269,7 +269,7 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
     end
   end
 
-  describe "reset-rate-limits clearing every client IP's auth block" do
+  describe "reset-rate-limits" do
     setup do
       AuthRateLimiter.clear_all()
       on_exit(fn -> AuthRateLimiter.clear_all() end)
@@ -277,37 +277,16 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
       :ok
     end
 
-    test "happens in test mode", %{conn: conn, tenant_a: tenant_a} do
-      with_test_mode(true)
-      conn = conn |> with_key(tenant_a, :tenant_admin) |> reset_mode(tenant_a)
-
-      assert {conn.status, AuthRateLimiter.get_failure_count("203.0.113.77")} == {200, 0}
-      assert json_response(conn, 200)["auth_blocks_cleared"] == true
-    end
-
-    test "does not happen outside test mode for a tenant's key", %{
+    test "resets the tenant's own state and leaves every client IP's auth block alone", %{
       conn: conn,
       tenant_a: tenant_a
     } do
-      with_test_mode(false)
       conn = conn |> with_key(tenant_a, :tenant_admin) |> reset_mode(tenant_a)
 
-      body = json_response(conn, 200)
-
+      # `AuthRateLimiter` is keyed on client IP, not tenant, so a per-tenant
+      # reset must not touch it — whoever holds a tenant's key would otherwise
+      # lift every client's failed-authentication block.
       assert {conn.status, AuthRateLimiter.get_failure_count("203.0.113.77")} == {200, 1}
-      # The caller is told, not left reading logs.
-      assert body["auth_blocks_cleared"] == false
-      assert body["message"] =~ "per-IP auth blocks kept"
-    end
-
-    test "happens outside test mode for an installation super admin", %{
-      conn: conn,
-      tenant_a: tenant_a
-    } do
-      with_test_mode(false)
-      conn = conn |> super_admin_conn() |> reset_mode(tenant_a)
-
-      assert {conn.status, AuthRateLimiter.get_failure_count("203.0.113.77")} == {200, 0}
     end
   end
 

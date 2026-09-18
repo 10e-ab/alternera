@@ -8,6 +8,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   require Logger
   use GenServer
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.CaNotifications
   alias ReactiveProxy.SSL.CertificateHelper
   alias ReactiveProxy.SSL.TenantCertificate
 
@@ -613,10 +614,22 @@ defmodule ReactiveProxy.SSL.CertificateManager do
             File.write!(ca_key_path, decrypted_key)
             File.chmod!(ca_key_path, 0o600)
 
+            CaNotifications.clear_undecryptable_key(tenant_id)
+
             :ok
 
           {:error, reason} ->
-            Logger.error("Failed to decrypt CA key for cert #{cert_id}: #{inspect(reason)}")
+            # Returning :error here means the CA never reaches disk, so signing
+            # falls back to passthrough for this tenant. Nothing downstream
+            # reports that, and reconcile/1 sees a healthy active row, so raise
+            # the notification from here.
+            Logger.error(
+              "Failed to decrypt CA key for cert #{cert_id} (tenant #{tenant_id}): " <>
+                "#{inspect(reason)} — HTTPS will pass through unintercepted for this tenant"
+            )
+
+            CaNotifications.flag_undecryptable_key(tenant_id)
+
             :error
         end
 
@@ -925,26 +938,43 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         # Write certificate files
         File.write!(ca_cert_path, tenant_cert.ca_cert_pem)
 
-        # Decrypt and write key
-        tenant_iding = tenant_id
+        # Decrypt and write key. This used to be a bare `{:ok, _} = ...` bind,
+        # so an undecryptable key crashed activation with a MatchError instead
+        # of reporting why.
+        case CertificateHelper.decrypt_private_key(
+               tenant_cert.ca_key_pem_encrypted,
+               tenant_id
+             ) do
+          {:ok, decrypted_key} ->
+            File.write!(ca_key_path, decrypted_key)
+            File.chmod!(ca_key_path, 0o600)
 
-        {:ok, decrypted_key} =
-          CertificateHelper.decrypt_private_key(
-            tenant_cert.ca_key_pem_encrypted,
-            tenant_iding
-          )
+            CaNotifications.clear_undecryptable_key(tenant_id)
 
-        File.write!(ca_key_path, decrypted_key)
-        File.chmod!(ca_key_path, 0o600)
+            # Refresh settings cache to include the newly activated certificate
+            Settings.refresh()
 
-        # Refresh settings cache to include the newly activated certificate
-        Settings.refresh()
+            Logger.info(
+              "Successfully activated certificate #{certificate_id} for tenant #{tenant_id}"
+            )
 
-        Logger.info(
-          "Successfully activated certificate #{certificate_id} for tenant #{tenant_id}"
-        )
+            :ok
 
-        :ok
+          {:error, reason} ->
+            # The row stays active and HTTPS falls back to passthrough, so the
+            # operator has to be told: nothing else on this path would surface
+            # it (CaNotifications.reconcile/1 sees the active row and reports
+            # the tenant healthy).
+            Logger.error(
+              "Failed to decrypt CA key while activating certificate #{certificate_id} " <>
+                "for tenant #{tenant_id}: #{inspect(reason)} — HTTPS will pass through " <>
+                "unintercepted for this tenant"
+            )
+
+            CaNotifications.flag_undecryptable_key(tenant_id)
+
+            {:error, {:ca_key_undecryptable, reason}}
+        end
 
       _ ->
         Logger.error("Certificate #{certificate_id} not found for tenant #{tenant_id}")

@@ -23,7 +23,6 @@ defmodule ReactiveProxyWeb.SystemController do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
   alias ReactiveProxy.RateLimiting.RateLimitManager
@@ -390,26 +389,26 @@ defmodule ReactiveProxyWeb.SystemController do
   def reset_rate_limits(conn, %{"tenant_id" => tenant_id} = params) do
     reset_mode = Map.get(params, "reset_mode", false)
 
-    auth_blocks_cleared =
-      if reset_mode do
-        RateLimitManager.reset_tenant_all(tenant_id)
-        cleared? = maybe_clear_auth_rate_limiter(conn, tenant_id)
-        Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
-        cleared?
-      else
-        RateLimitManager.reset_tenant_counters(tenant_id)
-        Logger.info("[SystemController] Reset rate limit counters for tenant #{tenant_id}")
-        false
-      end
+    if reset_mode do
+      RateLimitManager.reset_tenant_all(tenant_id)
+      # NOTE: this deliberately does NOT clear `AuthRateLimiter`. That table is
+      # keyed on client IP, not tenant, so clearing it here was an
+      # installation-wide wipe of every IP's failed-auth block reachable by any
+      # tenant-scoped key — a direct assist to brute-forcing the proxy front
+      # door. A per-IP block is not tenant state and does not belong to a
+      # per-tenant reset; an operator who genuinely needs it cleared can
+      # restart or add a super-admin-only route.
+      Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
+    else
+      RateLimitManager.reset_tenant_counters(tenant_id)
+      Logger.info("[SystemController] Reset rate limit counters for tenant #{tenant_id}")
+    end
 
     json(conn, %{
       status: "ok",
-      message: reset_message(reset_mode, auth_blocks_cleared),
+      message: if(reset_mode, do: "Rate limits fully reset", else: "Rate limit counters reset"),
       tenant_id: tenant_id,
-      reset_mode: reset_mode,
-      # Whether the installation-wide per-IP failed-authentication blocks went
-      # with it, so a caller expecting a full reset is not left reading logs.
-      auth_blocks_cleared: auth_blocks_cleared
+      reset_mode: reset_mode
     })
   end
 
@@ -417,34 +416,6 @@ defmodule ReactiveProxyWeb.SystemController do
     conn
     |> put_status(:bad_request)
     |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
-  defp reset_message(false, _cleared?), do: "Rate limit counters reset"
-  defp reset_message(true, true), do: "Rate limits fully reset"
-
-  defp reset_message(true, false),
-    do: "Rate limits reset for this tenant; per-IP auth blocks kept (installation-wide)"
-
-  # `AuthRateLimiter` is keyed on client IP, not tenant, so clearing it lifts
-  # the failed-authentication blocks of every client of every tenant. The
-  # system-test bootstrap relies on it (its per-tenant reset loop also clears
-  # per-IP blocks, idempotently), so it stays available in test mode; outside
-  # it only an installation-wide key may, because a tenant's key would
-  # otherwise switch off brute-force protection for everyone. Returns whether
-  # it ran, which the response reports.
-  defp maybe_clear_auth_rate_limiter(conn, tenant_id) do
-    if OperationalApiAccess.test_mode?() or
-         OperationalApiAccess.installation_wide?(Ash.PlugHelpers.get_actor(conn)) do
-      AuthRateLimiter.clear_all()
-      true
-    else
-      Logger.info(
-        "[SystemController] Kept per-IP auth rate-limit blocks while resetting tenant " <>
-          "#{tenant_id}: installation-wide, needs test mode or a tenant-less super-admin key"
-      )
-
-      false
-    end
   end
 
   @doc """
