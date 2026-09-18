@@ -414,30 +414,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
       {pos, 2} ->
         line = binary_part(bin, 0, pos)
         rest = binary_part(bin, pos + 2, byte_size(bin) - pos - 2)
+        scan_complete_trailer_line(line, rest, pos)
+    end
+  end
 
-        cond do
-          bare_cr_or_lf?(line) or Http1Head.invalid_field_line?(line) ->
-            :error
+  # Split out of `scan_trailer_line/1` only to keep each function under the
+  # cyclomatic-complexity bar; the decision order is unchanged.
+  defp scan_complete_trailer_line(line, rest, pos) do
+    cond do
+      bare_cr_or_lf?(line) or Http1Head.invalid_field_line?(line) ->
+        :error
 
-          # RFC 9110 §6.5.1 forbids framing, routing, request-modifier, auth
-          # and payload-processing fields in a trailer section. The H1 -> H1
-          # path replays the raw chunked stream — trailers included — so we
-          # cannot drop the field the way the H2 bridge's `TrailerTranslator`
-          # does; forwarding it lets a trailer-merging next hop re-derive
-          # framing from the trailer and desync from this one, which is the
-          # smuggling / response-splitting primitive. Refuse what we cannot
-          # faithfully represent, the answer F25 already gave the malformed
-          # trailer section. Its own tag so the failure names itself rather
-          # than hiding inside `:malformed_trailer`.
-          H1Grammar.forbidden_trailer_field?(line) ->
-            :forbidden_trailer_field
+      # RFC 9110 §6.5.1 forbids framing, routing, request-modifier, auth
+      # and payload-processing fields in a trailer section. The H1 -> H1
+      # path replays the raw chunked stream — trailers included — so we
+      # cannot drop the field the way the H2 bridge's `TrailerTranslator`
+      # does; forwarding it lets a trailer-merging next hop re-derive
+      # framing from the trailer and desync from this one, which is the
+      # smuggling / response-splitting primitive. Refuse what we cannot
+      # faithfully represent, the answer F25 already gave the malformed
+      # trailer section. Its own tag so the failure names itself rather
+      # than hiding inside `:malformed_trailer`.
+      H1Grammar.forbidden_trailer_field?(line) ->
+        :forbidden_trailer_field
 
-          true ->
-            case scan_trailer_section(rest) do
-              :error -> :error
-              :forbidden_trailer_field -> :forbidden_trailer_field
-              {:ok, validated} -> {:ok, pos + 2 + validated}
-            end
+      true ->
+        case scan_trailer_section(rest) do
+          :error -> :error
+          :forbidden_trailer_field -> :forbidden_trailer_field
+          {:ok, validated} -> {:ok, pos + 2 + validated}
         end
     end
   end
