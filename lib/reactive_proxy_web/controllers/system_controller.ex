@@ -28,7 +28,6 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
-  alias ReactiveProxyWeb.OperationalApiAccess
   alias ReactiveProxyWeb.Plugs.AuthorizeApiTenant
 
   @envelope :status
@@ -95,10 +94,12 @@ defmodule ReactiveProxyWeb.SystemController do
   including per-tenant pool counts and HTTP/2 connection statistics.
 
   Every entry names its tenant and upstream host, so the lists are cut to the
-  tenants the caller may see (`OperationalApiAccess.visible_tenant_ids/1`).
+  tenants the caller may see. The `:authorize_installation` plug assigns them:
+  deciding who may call this and deciding what they see is one question, and
+  answering it twice left two places to disagree.
   """
   def pool_stats(conn, _params) do
-    visible = OperationalApiAccess.visible_tenant_ids(Ash.PlugHelpers.get_actor(conn))
+    visible = conn.assigns.visible_tenant_ids
     pools = visible_only(PoolStats.get_stats().pools, visible)
     http2_stats = PoolStats.get_http2_connection_stats()
     http2_hosts = visible_only(http2_stats.hosts, visible)

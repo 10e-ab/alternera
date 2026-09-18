@@ -39,7 +39,7 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
   @behaviour Plug
 
   import Phoenix.Controller, only: [json: 2]
-  import Plug.Conn, only: [halt: 1, put_status: 2]
+  import Plug.Conn, only: [assign: 3, halt: 1, put_status: 2]
 
   require Logger
 
@@ -75,6 +75,11 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
   It lived in `SystemController` alone until `/api/test` needed it for
   `clear-rate-limit`, and a second copy of a refusal path is how the two
   surfaces drift apart.
+
+  On success it assigns `:visible_tenant_ids` — the tenants the caller may be
+  shown, which `OperationalApiAccess` decided on its way to allowing the
+  request. `pool-stats` reads it there rather than asking the actor a second
+  time. Most routes behind this plug have nothing to narrow and ignore it.
   """
   @spec authorize_installation(Plug.Conn.t(), OperationalApiAccess.role(), :error | :status) ::
           Plug.Conn.t()
@@ -83,7 +88,7 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
     |> Ash.PlugHelpers.get_actor()
     |> OperationalApiAccess.authorize_installation(required_role)
     |> case do
-      :ok -> conn
+      {:ok, visible} -> assign(conn, :visible_tenant_ids, visible)
       {:error, reason} -> refuse(conn, reason, envelope)
     end
   end

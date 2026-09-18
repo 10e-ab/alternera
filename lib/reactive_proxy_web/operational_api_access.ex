@@ -36,7 +36,9 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   Endpoints that name no tenant (`refresh-settings`, `pool-stats`) are judged
   by `authorize_installation/2`: a tenant-bound key in its own tenant, a
-  tenant-less key only under the licensed bypass.
+  tenant-less key only under the licensed bypass. It answers with the
+  tenants the caller may be shown, since deciding that is the same branch,
+  and `pool-stats` is narrowed to them.
   """
 
   require Logger
@@ -46,6 +48,12 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   alias ReactiveProxyWeb.TenantAccess
 
   @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
+
+  @typedoc """
+  The tenants an installation-wide caller may be shown: every one, or the
+  single tenant its key is bound to.
+  """
+  @type visibility :: :all | [String.t()]
   @type refusal ::
           :forbidden
           | :insufficient_role
@@ -76,19 +84,34 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
   end
 
   @doc """
-  `:ok` when `actor` may call an installation-wide endpoint needing
-  `required_role`. A tenant-bound key is judged in its own tenant; a
+  `{:ok, visibility}` when `actor` may call an installation-wide endpoint
+  needing `required_role`. A tenant-bound key is judged in its own tenant; a
   tenant-less key needs the licensed super-admin bypass.
+
+  `visibility` is the tenants whose installation-wide data the caller may be
+  shown — `:all` for the tenant-less key under the bypass, its own tenant for
+  a bound one — because that is the branch this took, not a second question.
+  `pool-stats` used to re-derive it from the actor after the plug had already
+  decided, asking the bypass twice per request and leaving two places to
+  disagree about who sees everything.
+
+  Note what does *not* belong in the visibility: the key's own role. This
+  function has already required the endpoint's role of it, and an extra test
+  for a literal `:super_admin` once let a tenant-less `tenant_admin` key pass
+  the role gate for `pool-stats` and then be shown nothing.
   """
-  @spec authorize_installation(map() | nil, role()) :: :ok | {:error, refusal()}
+  @spec authorize_installation(map() | nil, role()) ::
+          {:ok, visibility()} | {:error, refusal()}
   def authorize_installation(actor, required_role) do
     case api_key(actor) do
       {:ok, %{tenant_id: tenant_id}} when is_binary(tenant_id) ->
-        with {:ok, _tenant_id} <- authorize(actor, tenant_id, required_role), do: :ok
+        with {:ok, tenant_id} <- authorize(actor, tenant_id, required_role),
+             do: {:ok, [tenant_id]}
 
       {:ok, key} ->
         if super_admin_bypass?(actor) do
-          role_suffices(key, :super_admin, required_role, :installation)
+          with :ok <- role_suffices(key, :super_admin, required_role, :installation),
+               do: {:ok, :all}
         else
           Logger.warning(
             "[OperationalApiAccess] Tenant-less API key of user #{actor.id} refused an " <>
@@ -100,39 +123,6 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
       {:error, reason} ->
         {:error, reason}
-    end
-  end
-
-  @doc """
-  True for a tenant-less key whose user passes the licensed super-admin
-  bypass — the only caller allowed installation-wide effects outside test
-  mode, and the one that sees every tenant's pools.
-
-  The key's own role is deliberately not part of this: `authorize_installation/2`
-  has already required the endpoint's role of it, and asking for a literal
-  `:super_admin` role here as well let a tenant-less `tenant_admin` key pass
-  the role gate for `pool-stats` and then be shown nothing.
-  """
-  @spec installation_wide?(map() | nil) :: boolean()
-  def installation_wide?(actor) do
-    case api_key(actor) do
-      {:ok, %{tenant_id: nil}} -> super_admin_bypass?(actor)
-      _ -> false
-    end
-  end
-
-  @doc """
-  The tenants whose installation-wide data (`pool-stats`) this caller may
-  see: `:all` for an installation-wide key, otherwise the key's own tenant.
-  """
-  @spec visible_tenant_ids(map() | nil) :: :all | [String.t()]
-  def visible_tenant_ids(actor) do
-    tenant_id = key_tenant_id(actor)
-
-    cond do
-      installation_wide?(actor) -> :all
-      is_binary(tenant_id) -> [tenant_id]
-      true -> []
     end
   end
 
