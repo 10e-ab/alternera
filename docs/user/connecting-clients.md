@@ -179,8 +179,10 @@ Note the two trust anchors: `--proxy-cacert` for the hop to the proxy,
 `--cacert` for the intercepted site. A `CONNECT` inside the TLS leg is
 intercepted under exactly the same conditions as on the plain port, so
 the tenant CA is still needed. The TLS leg negotiates HTTP/1.1 with the
-client, plus the relay channel where that is licensed, and the tunnels
-it intercepts are HTTP/1.1 too; on the plain port an intercepted tunnel
+client, plus the companion relay's channel (`rpsr/1`) with the
+`secure_relay` feature — without it a relay still connects as an
+ordinary HTTP/1.1 client but loses its channel identity and real-client
+attribution — and the tunnels it intercepts are HTTP/1.1 too; on the plain port an intercepted tunnel
 may negotiate HTTP/2 and a client may open cleartext HTTP/2 with prior
 knowledge.
 
@@ -205,6 +207,28 @@ PKCS#12 for Java, .NET and OS keystores. A certificate authenticates
 nobody until it is attached to a proxy user that has the
 client-certificate method enabled. See
 [access certificates](members-and-proxy-users.md#access-certificates).
+
+### Setting up certificate authentication end to end
+
+1. On the tenant's
+   [**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab press
+   **Generate Certificate** under **Access Certificates**, and save the
+   certificate and key from the dialog — the key is shown only then
+   ([registering or generating a certificate](members-and-proxy-users.md#registering-or-generating-a-certificate)).
+   A client that made its own key pair uses **Register Certificate**
+   instead.
+2. Create the proxy user, or **Edit proxy user**: tick **Client
+   certificate** and pick the certificate. Choose **All selected
+   methods (AND)** to require the certificate, in which case the user
+   can only connect over TLS.
+3. Download the endpoint certificate from
+   `/api/certificates/endpoint/download` for `--proxy-cacert`.
+4. Run the command below.
+5. On the monitor's [Connections](app:/monitor?monitor_tab=connections)
+   tab the connection's **Auth Method** reads `cert`. A refused
+   certificate is listed on the
+   [SSL errors tab](monitor-tabs.md#ssl-errors) as
+   `proxy_client_cert_rejected`.
 
 ```bash
 curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \

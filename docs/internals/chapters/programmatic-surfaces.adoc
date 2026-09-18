@@ -149,7 +149,9 @@ policies do not run at all on this path; that is why licence gates are
 restated on this path rather than inherited, in two shapes. `:variables`
 and `:auth_profiles` are `forbid_unless {Policies.FeatureEnabled, ...}`
 clauses in `AdminTools`'s own policy block, so an unlicensed call is a
-policy refusal. `:multi_tenant`, `:secure_ingress`, `:compiled_rules`,
+policy refusal; `delete_variable` and `delete_auth_profile` sit in
+role-only policies of their own, because a delete is never gated.
+`:multi_tenant`, `:secure_ingress`, `:compiled_rules`,
 `:rate_limiting` and `:protocol_bridging` are checked inside the action
 bodies instead, a raise or an error tuple that each action's rescue clause
 turns into a tool error. Either way, changing a resource policy does not
@@ -187,7 +189,13 @@ behind a load balancer an MCP session must stick to one node.
   connection-count resets, and `PATCH /api/system/tenants/:id`, which
   writes tenant settings with `authorize?: false`. No policy stands behind
   these actions, so `ReactiveProxyWeb.OperationalApiAccess`, shared with
-  `TestController`, is the whole check. An action that names a tenant, by
+  `TestController`, is the whole check. The tenant's licence policies do
+  not run either, so the `PATCH` gates itself: it passes its parameters
+  through `Tenant.strip_unlicensed_settings/1`, which reads the same table
+  (`Tenant.licensed_settings_gates/0`) those policies do, rather than a
+  hand-copied list that once let the per-table retention fields through.
+  Only a non-default value is dropped, so a tenant whose licence has
+  lapsed can still revert a gated setting. An action that names a tenant, by
   the `:id` segment of the `PATCH` or by `tenant_id` everywhere else, is
   judged in that tenant, and each action is judged on the parameter it
   reads rather than on whichever one is present, so a caller cannot pass

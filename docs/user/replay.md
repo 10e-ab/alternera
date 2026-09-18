@@ -24,15 +24,22 @@ empty response panel on the right.
 - **Record this replay** — in proxy mode, whether the replay is stored
   as a new exchange.
 - Query parameters, headers and the body, on three tabs. Each parameter
-  and header row can be disabled or removed.
+  and header row can be disabled or removed, and **Add query param** and
+  **Add header** append a new row.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
-  matches the host, the modal names it and offers **Re-authorize before
+  matches the host (gated by `auth_profiles`), the modal names it and offers **Re-authorize before
   sending (replaces recorded Authorization header)**, on by default; it
   fetches a token and writes it over the recorded credential.
 
+### Replacing a masked value
+
 Masked values stay masked: a header or query value the tenant masks is
 shown as the mask token in a disabled field and the replay sends the
-recorded value, which never leaves the server. A body that contains
+recorded value, which never leaves the server. To send a fresh value
+instead — a current session cookie, a new token — press the pencil
+button on a masked header row ("Override — send a new value instead of
+the recorded one") and type it; the same button discards the override.
+Query parameters have no override. A body that contains
 maskable content, a binary body, or a body over 1 MiB is read-only and
 sent as recorded; the modal says which. A compressed request body is
 inflated for editing (up to 10 MiB) and compressed again to match the
@@ -49,7 +56,8 @@ is authenticated, processed by [rules](writing-rules.md#order-and-versions),
 [mocks and spies](mocks.md#mock-responses), and recorded if the box is
 ticked. The replay uses the original inbound protocol — HTTP/1.1 for an
 HTTP/1.1 exchange, HTTP/2 for HTTP/2 — keeps header names in their
-recorded casing and order, and keeps the recorded `Host` and
+recorded casing (their original order on the wire is not recorded, so
+the order may differ from the original request), and keeps the recorded `Host` and
 `User-Agent`. `Content-Length` is recomputed for the body you send;
 `Transfer-Encoding`, `Connection`, `Proxy-Authorization` and the other
 hop-by-hop headers are dropped.
@@ -69,3 +77,19 @@ recorded* — and the response **Headers** and body with the same
 masking and pretty-printing as an exchange view. A recorded replay
 appears in the [monitor](app:/monitor?monitor_tab=http) as a new
 exchange.
+
+### Reproducing a failing request with a change
+
+1. Find the failing exchange in [Search](app:/search) — by status, URL
+   or time — and expand it.
+2. **Actions → Replay**, leave **Through proxy** and tick **Record this
+   replay**.
+3. Change what you suspect: disable a header, edit the body, or replace
+   an expired credential with the pencil button
+   ([replacing a masked value](#replacing-a-masked-value)) or
+   re-authorization.
+4. **Send** and read the response in the modal.
+5. The recorded replay is a new exchange at the top of the
+   [monitor](app:/monitor?monitor_tab=http); expand it next to the
+   original to compare the two, and repeat from the new exchange for
+   the next attempt.

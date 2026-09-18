@@ -28,18 +28,19 @@ someone claims it. The form takes an optional **License key** (verified
 as you type; a key that does not verify blocks the claim, and one that
 does is saved when you finish), then the login it creates:
 
-- Without a full key the installation runs in free mode. The
-  **Username** is fixed to `admin` and cannot be changed.
-- With a full key you sign in by email. The **Email (your login)** field
-  is pre-filled with a placeholder address to replace with your own.
+- Without the `multi_user` feature — no key, or a key that leaves it
+  out — the **Username** is fixed to `admin` and cannot be changed.
+- With `multi_user` you sign in by email. The **Email (your login)**
+  field is pre-filled with a placeholder address to replace with your
+  own.
 
 Set the **Administrator password** (at least 8 characters), confirm it
 and click **Set password and finish setup**. The key can also be pasted
 later on the tenant page; see [Licensing](admin-users-and-tenants.md).
 
 After that, `/sign-in` asks for the username or email and the password.
-On a licensed installation **Forgot your password?** emails a reset link.
-In free mode there is no email reset: the sign-in page shows the server
+With the `multi_user` feature **Forgot your password?** emails a reset
+link. Without it there is no email reset: the sign-in page shows the server
 console command that resets the admin password instead. A console reset
 prints a new password and forces you to replace it at the next sign-in,
 on `/change-password`, before anything else is reachable. Changing your
@@ -97,7 +98,9 @@ also finds it on the tenant's
 [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab.
 Without it the handshake fails and `curl` reports an unknown issuer.
 [Connecting clients](connecting-clients.md) covers browsers, language
-runtimes and trusting the CA system-wide.
+runtimes and trusting the CA system-wide, and
+[troubleshooting HTTPS](troubleshooting-https.md) what to check when a
+host is not recorded or a handshake fails.
 
 ## How the proxy knows the tenant
 
@@ -142,6 +145,20 @@ unchanged. The Live, Search, Tests, Rules and Settings pages accept
 `?tenant_id=` for a tenant you are a member of; a tenant you cannot
 access falls back to the default. The list is read when the page loads,
 so a membership added meanwhile appears after a reload.
+
+### Changing your default tenant
+
+Your account also has a default tenant: the one you land in at sign-in,
+and the one the plain download links — the CA and the domain-certificate
+bundle — are bound to, which is why they answer 403 when the tab is on
+another tenant. The switcher never changes it and no button does: open
+`/switch-tenant/<tenant id>` in the browser, with the id from the
+`?tenant_id=` the switcher put in the address bar. It needs the
+`multi_tenant` feature and an enabled membership in an enabled tenant —
+the super-admin bypass is not enough — and answers "Switched tenant
+successfully" before returning to the page you came from. A default
+that is disabled or revoked is replaced by your next enabled membership
+at the next page load.
 
 ### The command palette
 

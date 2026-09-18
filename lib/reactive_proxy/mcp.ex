@@ -231,7 +231,13 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :update_proxy_user, ReactiveProxy.Mcp.AdminTools, :update_proxy_user do
-      description "Update a proxy user's display name, active status, or auth mode."
+      description """
+      Update a proxy user's display name, active status, or auth mode.
+      Also pins the compiled mock/spy/rule version served to this user
+      (mock_version/spy_version/rule_version; setting a non-nil value
+      requires the compiled_proxy_users license) or clears pins back to
+      the tenant default via clear_version_pins, which is never gated.
+      """
     end
 
     tool :delete_proxy_user, ReactiveProxy.Mcp.AdminTools, :delete_proxy_user do
@@ -277,7 +283,7 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :delete_variable, ReactiveProxy.Mcp.AdminTools, :delete_variable do
-      description "Delete a variable."
+      description "Delete a variable. Always available, even without a licence."
     end
 
     # Admin tools - Auth Profiles
@@ -301,7 +307,7 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :delete_auth_profile, ReactiveProxy.Mcp.AdminTools, :delete_auth_profile do
-      description "Delete an auth profile. Requires tenant_admin role."
+      description "Delete an auth profile. Requires tenant_admin role. Always available, even without a licence."
     end
 
     tool :set_auth_profile_token, ReactiveProxy.Mcp.AdminTools, :set_auth_profile_token do
@@ -356,15 +362,23 @@ defmodule ReactiveProxy.Mcp do
       Fields: outbound/inbound_protocol_preference, websocket_enabled,
       allowed_inbound/outbound_protocols, protocol_bridging, retry_policy,
       ssl_verification_mode, ssl_skip_verification_hostnames.
+      protocol_bridging and allowed_protocol_bridges need the
+      protocol_bridging licensed feature; without it a non-default value
+      is dropped and the rest applies.
       """
     end
 
     tool :update_tenant_retention, ReactiveProxy.Mcp.SettingsTools, :update_tenant_retention do
       description """
-      Update data retention settings (periods in weeks).
+      Update data retention settings (periods in the tenant's partition
+      unit, weeks unless the interval was changed).
       Fields: http_exchanges_retention, websocket_sessions_retention,
       rule/test_executions_retention, passthrough_stats_retention,
       certificate_errors_retention, max storage MB, cleanup_interval_hours.
+      Every retention field except http_exchanges_retention, and
+      cleanup_interval_hours, need the advanced_retention licensed
+      feature; without it a non-default value is dropped, the rest applies
+      and http_exchanges_retention drives every table.
       """
     end
 
@@ -375,6 +389,8 @@ defmodule ReactiveProxy.Mcp do
       Update rate limiting configuration.
       Toggle with rate_limit_enabled. Set per-protocol limits
       (rate_limit_http_per_second, etc.). Set to null to remove a limit.
+      Refused without the rate_limiting licensed feature, except to put
+      values back to their defaults.
       """
     end
 
@@ -603,7 +619,7 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :delete_reverse_site, ReactiveProxy.Mcp.ReverseProxyTools, :delete_reverse_site do
-      description "Delete a reverse-proxy site."
+      description "Delete a reverse-proxy site. Always available, even without a licence."
     end
 
     tool :list_server_certificates,
@@ -642,7 +658,7 @@ defmodule ReactiveProxy.Mcp do
     tool :delete_server_certificate,
          ReactiveProxy.Mcp.ReverseProxyTools,
          :delete_server_certificate do
-      description "Delete a server certificate (refused while referenced by a reverse site)."
+      description "Delete a server certificate (refused while referenced by a reverse site). Always available, even without a licence."
     end
 
     # Super admin tools

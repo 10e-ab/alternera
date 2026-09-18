@@ -9,6 +9,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @page_size 20
 
+  @unlicensed_activation_message "Compiled rules are not covered by the current licence. " <>
+                                   "Only None (Use Interpreted) can be activated."
+
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
@@ -118,6 +121,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:version_names, %{})
       |> assign(:active_version, nil)
       |> assign(:selected_version, nil)
+      |> assign(:compiled_rules_licensed, compiled_rules_licensed?())
       |> assign(:compiling, false)
       |> assign(:show_compile_modal, false)
       |> assign(:compile_options, %{
@@ -577,7 +581,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   def handle_event("show_compile_modal", _params, socket) do
-    {:noreply, assign(socket, :show_compile_modal, true)}
+    %{current_user: current_user, tenant_id: tenant_id} = socket.assigns
+
+    if has_compile_permission?(current_user, tenant_id) do
+      {:noreply, assign(socket, :show_compile_modal, true)}
+    else
+      log_compile_refusal("show_compile_modal", current_user, tenant_id)
+
+      {:noreply,
+       notify_error(socket, compile_refusal_message(current_user, tenant_id, "compile rules"))}
+    end
   end
 
   def handle_event("close_compile_modal", _params, socket) do
@@ -938,7 +951,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     current_user = socket.assigns.current_user
     options = socket.assigns.compile_options
 
-    # Check if user has permission (must be tenant admin)
+    # Compiling needs the tenant-admin role AND the compiled_rules licence.
     if has_compile_permission?(current_user, tenant_id) do
       socket =
         socket
@@ -983,7 +996,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       socket = assign(socket, :compilation_task, task)
       {:noreply, socket}
     else
-      {:noreply, notify_error(socket, "You don't have permission to compile rules")}
+      log_compile_refusal("compile_rules", current_user, tenant_id)
+
+      {:noreply,
+       notify_error(socket, compile_refusal_message(current_user, tenant_id, "compile rules"))}
     end
   end
 
@@ -1017,12 +1033,24 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           socket = put_flash(socket, :error, "Source code not available for version #{version}")
           {:noreply, socket}
 
-        {:error, _reason} ->
+        {:error, reason} ->
+          Logger.error(
+            "Failed to retrieve source for version #{version} of tenant #{tenant_id}: #{inspect(reason)}"
+          )
+
           socket = put_flash(socket, :error, "Failed to retrieve source for version #{version}")
           {:noreply, socket}
       end
     else
-      socket = put_flash(socket, :error, "You don't have permission to download source code")
+      log_compile_refusal("download_source", current_user, tenant_id)
+
+      socket =
+        put_flash(
+          socket,
+          :error,
+          compile_refusal_message(current_user, tenant_id, "download source code")
+        )
+
       {:noreply, socket}
     end
   end
@@ -1043,7 +1071,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    if has_compile_permission?(current_user, tenant_id) do
+    # Role check only: deleting a stored version (which reverts to interpreted
+    # mode when it is the active one) moves towards the free tier, so it stays
+    # open after the compiled_rules licence lapses.
+    if compile_role?(current_user, tenant_id) do
       version = String.to_integer(version_str)
 
       # If we're deleting the active version, switch to interpreted mode first
@@ -1068,6 +1099,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           {:noreply, socket}
       end
     else
+      Logger.warning("delete_version refused for tenant #{tenant_id}: user is not a tenant admin")
+
       socket = put_flash(socket, :error, "You don't have permission to delete versions")
       {:noreply, socket}
     end
@@ -1085,13 +1118,34 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       "Version extracted: #{inspect(version)}, is_binary: #{is_binary(version)}, byte_size: #{if is_binary(version), do: byte_size(version), else: "N/A"}"
     )
 
-    if has_compile_permission?(current_user, tenant_id) do
-      active_version = parse_version_param(version)
-      Logger.info("Parsed active_version: #{inspect(active_version)}")
-      {:noreply, do_set_active_version(socket, tenant_id, active_version)}
-    else
-      {:noreply,
-       put_flash(socket, :error, "You don't have permission to change the active version")}
+    active_version = parse_version_param(version)
+    Logger.info("Parsed active_version: #{inspect(active_version)}")
+
+    # Mirrors the MCP tool: the role is always required, the licence only for
+    # a non-nil version. Reverting to interpreted mode (nil) is the free-tier
+    # default and must stay open after the compiled_rules licence lapses.
+    cond do
+      not compile_role?(current_user, tenant_id) ->
+        Logger.warning(
+          "set_active_version refused for tenant #{tenant_id}: user is not a tenant admin"
+        )
+
+        {:noreply,
+         put_flash(socket, :error, "You don't have permission to change the active version")}
+
+      not is_nil(active_version) and not compiled_rules_licensed?() ->
+        Logger.warning(
+          "set_active_version refused for tenant #{tenant_id}: activating version " <>
+            "#{active_version} is not covered by the current licence"
+        )
+
+        {:noreply,
+         socket
+         |> put_flash(:error, @unlicensed_activation_message)
+         |> load_compilation_status()}
+
+      true ->
+        {:noreply, do_set_active_version(socket, tenant_id, active_version)}
     end
   end
 
@@ -2854,6 +2908,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
+    # Re-read with every status load (mount and after each compile, activate
+    # or delete) so the bar follows a licence that lapses while the page is
+    # open. The handlers never trust this assign; they ask Licensing again.
+    socket = assign(socket, :compiled_rules_licensed, compiled_rules_licensed?())
+
     # CompilationStatus uses attribute-strategy multitenancy: without tenant:
     # the read raises and every compiled version disappears from the UI.
     case RoutingRules.get_compilation_status_by_tenant(tenant_id,
@@ -2915,10 +2974,45 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
+  # Role AND licence: what compiling, activating a compiled version and
+  # downloading its source need.
   defp has_compile_permission?(user, tenant_id) do
-    # Compilation requires the compiled_rules feature (PRO by default)
-    ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) &&
-      user && (user.is_super_admin || tenant_admin?(user, tenant_id))
+    compiled_rules_licensed?() and compile_role?(user, tenant_id)
+  end
+
+  # Role only (super admin or tenant admin). Enough for the writes that move
+  # back towards the free tier: switching to interpreted mode and deleting
+  # stored versions.
+  defp compile_role?(nil, _tenant_id), do: false
+
+  defp compile_role?(user, tenant_id) do
+    user.is_super_admin == true or tenant_admin?(user, tenant_id)
+  end
+
+  defp compiled_rules_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_rules)
+
+  # The bar stays visible without the licence while anything compiled is
+  # stored or active. There is no data-plane licence check, so an active
+  # version keeps serving after a lapse and the tenant must still be able to
+  # switch back to interpreted mode.
+  defp show_compilation_bar?(user, tenant_id, licensed, active_version, available_versions) do
+    compile_role?(user, tenant_id) and
+      (licensed or not is_nil(active_version) or available_versions != [])
+  end
+
+  defp log_compile_refusal(event, user, tenant_id) do
+    reason =
+      if compile_role?(user, tenant_id),
+        do: "compiled rules are not covered by the current licence",
+        else: "user is not a tenant admin"
+
+    Logger.warning("#{event} refused for tenant #{tenant_id}: #{reason}")
+  end
+
+  defp compile_refusal_message(user, tenant_id, action) do
+    if compile_role?(user, tenant_id),
+      do: "Compiled rules are not covered by the current licence",
+      else: "You don't have permission to #{action}"
   end
 
   defp tenant_admin?(user, tenant_id), do: TenantRole.tenant_admin?(user, tenant_id)
@@ -2975,12 +3069,37 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   attr :compilation_status, :map, default: nil
   attr :rules_changed, :boolean, default: false
 
+  attr :licensed, :boolean,
+    default: true,
+    doc: """
+    false renders the lapsed mode: no Compile or Source button, and only
+    None (Use Interpreted) can be applied. Deleting stored versions stays.
+    """
+
   def compilation_status_bar(assigns) do
     ~H"""
-    <div data-palette-section="Actions" class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4">
+    <div
+      id="compilation-status-bar"
+      data-palette-section="Actions"
+      data-licensed={to_string(@licensed)}
+      class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4"
+    >
       <div class="p-4">
+        <p
+          :if={!@licensed}
+          id="compiled-rules-lapsed-notice"
+          class="mb-3 text-sm text-amber-800 dark:text-amber-200"
+        >
+          <.icon name="hero-exclamation-triangle" class="h-4 w-4 mr-1 inline" />
+          <%= if @active_version do %>
+            Licensing no longer covers compiled rules. Version {@active_version} keeps serving until you switch to None (Use Interpreted).
+          <% else %>
+            Licensing no longer covers compiled rules. Rules are served interpreted; stored versions can only be deleted.
+          <% end %>
+        </p>
         <div class="flex flex-wrap items-center gap-3">
           <button
+            :if={@licensed}
             id="compile-rules-button"
             phx-click="show_compile_modal"
             disabled={@compiling || @enabled_rules_count == 0}
@@ -3037,9 +3156,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 </option>
               <% end %>
             </select>
-            <%= if @selected_version != @active_version do %>
+            <%!-- Without the licence only None can be applied. The other
+                  versions stay selectable so they can be deleted. --%>
+            <%= if @selected_version != @active_version and (@licensed or is_nil(@selected_version)) do %>
               <button
                 type="button"
+                id="activate-version-button"
                 phx-click="set_active_version"
                 phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
                 class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
@@ -3055,6 +3177,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             <%= if @selected_version do %>
               <button
                 type="button"
+                id="delete-version-button"
                 phx-click="delete_version"
                 phx-value-version={@selected_version}
                 data-confirm={"Are you sure you want to delete Version #{@selected_version}? This cannot be undone."}
@@ -3066,8 +3189,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             <% end %>
           </form>
 
-          <%= if @selected_version do %>
+          <%= if @licensed && @selected_version do %>
             <button
+              id="download-source-button"
               phx-click="download_source"
               phx-value-version={@selected_version}
               class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"

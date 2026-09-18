@@ -28,7 +28,7 @@ Every notification carries a **severity** — `info`, `warning` or
 
 The certificate check covers the active tenant CA, every upstream CA,
 active upstream client certificates, active access certificates and,
-where the reverse proxy is licensed, server certificates; each
+with the `reverse_proxy` feature, server certificates; each
 notification names the certificate type and links to the tab that holds
 it with **View Certificates**. Both the certificate and the API-key
 checks run every four hours; the certificate one keeps a twenty-hour
@@ -81,7 +81,7 @@ acknowledged, and by whom. The row's actions are **Acknowledge** and
 50 at a time, and everything with `include_acknowledged`; the JSON:API
 lists and reads them under `/tenants/:tenant_id/notifications`.
 
-## Acknowledging
+## Acknowledging and deleting
 
 Acknowledging records that a person has seen the notification and takes
 it off the banner for everyone. It sets `acknowledged`, the time and the

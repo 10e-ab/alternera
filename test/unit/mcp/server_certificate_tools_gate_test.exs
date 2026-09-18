@@ -3,18 +3,23 @@ defmodule ReactiveProxy.Mcp.ServerCertificateToolsGateTest do
   The MCP server-certificate write tools refused calls without the
   `reverse_proxy` licensed feature, but `list_server_certificates` and
   `get_server_certificate` answered regardless. All five tools now share the
-  gate.
+  gate — except `delete_server_certificate`, which is deliberately exempt
+  (see `ReactiveProxy.Mcp.ReverseProxyTools.delete_server_certificate` and
+  `ReactiveProxy.SSL.ServerCertificate`'s policy block): deleting a
+  certificate moves the tenant toward the free-tier default and must stay
+  possible after a licence lapse.
   """
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Mcp.ReverseProxyTools
+  alias ReactiveProxy.SSL.ServerCertificate
   alias ReactiveProxy.TestHelpers
 
-  defp actor, do: %{__metadata__: %{api_key: %{role: :tenant_admin}}}
+  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
 
-  defp run(action, args, tenant) do
+  defp run(action, args, tenant, role \\ :tenant_admin) do
     ReverseProxyTools
-    |> Ash.ActionInput.for_action(action, args, actor: actor(), tenant: tenant.id)
+    |> Ash.ActionInput.for_action(action, args, actor: actor(role), tenant: tenant.id)
     |> Ash.run_action()
   end
 
@@ -53,5 +58,60 @@ defmodule ReactiveProxy.Mcp.ServerCertificateToolsGateTest do
              run(:get_server_certificate, %{certificate_id: Ash.UUID.generate()}, tenant)
 
     assert Exception.message(error) =~ "feature_not_licensed"
+  end
+
+  test "delete_server_certificate answers regardless of the feature (unlike list/get)", %{
+    tenant: tenant
+  } do
+    put_reverse_proxy_feature(true)
+    cert = create_cert!(tenant)
+
+    put_reverse_proxy_feature(false)
+
+    assert {:ok, %{deleted: true}} =
+             run(:delete_server_certificate, %{certificate_id: cert.id}, tenant)
+  end
+
+  test "delete_server_certificate still requires the tenant_admin role when unlicensed", %{
+    tenant: tenant
+  } do
+    put_reverse_proxy_feature(true)
+    cert = create_cert!(tenant)
+
+    put_reverse_proxy_feature(false)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             run(:delete_server_certificate, %{certificate_id: cert.id}, tenant, :test_admin)
+  end
+
+  defp create_cert!(tenant) do
+    today = Date.utc_today()
+    validity = {Date.to_erl(Date.add(today, -1)), Date.to_erl(Date.add(today, 365))}
+    hostname = "gate-#{System.unique_integer([:positive])}.example.com"
+
+    suite =
+      :public_key.pkix_test_data(%{
+        root: [{:key, {:rsa, 2048, 65_537}}],
+        peer: [
+          {:key, {:rsa, 2048, 65_537}},
+          {:validity, validity},
+          {:extensions,
+           [{:Extension, {2, 5, 29, 17}, false, [{:dNSName, String.to_charlist(hostname)}]}]}
+        ]
+      })
+
+    {key_type, key_der} = suite[:key]
+
+    ServerCertificate
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        name: "Gate cert #{System.unique_integer([:positive])}",
+        cert_pem: :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}]),
+        key_pem: :public_key.pem_encode([{key_type, key_der, :not_encrypted}])
+      },
+      tenant: tenant.id
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 end

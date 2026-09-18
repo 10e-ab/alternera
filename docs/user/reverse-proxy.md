@@ -23,12 +23,38 @@ licensing, the tenant's switch and the site's own switch — and a site
 failing any of them is indistinguishable from one that never existed. A
 disabled tenant's sites are off the air the same way.
 
+## Publishing the first site
+
+The gates open in this order:
+
+1. The operator sets `REVERSE_PROXY_ENABLED=true` and, with the
+   `reverse_proxy` feature licensed, restarts: the listeners open only
+   at boot.
+2. On the tenant's
+   [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
+   tab press **Enable Reverse Proxy**.
+3. For HTTPS, add a [server certificate](#server-certificates) first —
+   **Upload Certificate**, or **Generate from tenant CA** for internal
+   clients — so the site can name it.
+4. **New Site**: the hostnames clients will use, the upstream, and the
+   certificate ([creating a site](#creating-a-site)).
+5. Point DNS for the hostname at the proxy, or test before DNS moves:
+   `curl --resolve api.example.com:8443:<proxy address> https://api.example.com:8443/`.
+6. The exchange appears in the monitor's
+   [HTTP](app:/monitor?monitor_tab=http) tab with direction **reverse**.
+   A `421`, or a cancelled handshake, means one of the gates or the
+   hostname does not match; see [Sites](#sites).
+
 ## Sites
 
 The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-tab (`?tenants_tab=reverse_sites`) exists only while the feature is
-licensed; without it the tab is gone and a direct link renders an empty
-tab body. It starts with the tenant's **Reverse Proxy** switch: an
+tab (`?tenants_tab=reverse_sites`) exists while the feature is
+licensed. Without it the tab is gone and a direct link lands on
+**Settings** — unless the tenant still holds a site or a server
+certificate, when the tab stays in a delete-only form: a notice, both
+lists and their **Delete** buttons, and nothing else. The sites are not
+served in that state; they are kept visible because they block deleting
+the tenant. Delete a site before the certificate it uses. It starts with the tenant's **Reverse Proxy** switch: an
 **Enabled** or **Disabled** pill, **Using n of m sites** against the
 tenant's `max_reverse_sites` (default 10), and **Enable Reverse Proxy**
 / **Disable Reverse Proxy**. Enabling turns on `reverse_proxy_enabled`,
@@ -44,6 +70,8 @@ a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 **Enabled**, oldest first, ten per page, with actions to **Disable** or
 **Enable**, **Edit** and **Delete**, which asks for confirmation. Writes
 need the `tenant_admin` role on the tenant you are switched to.
+
+### Creating a site
 
 **New Site** takes:
 
@@ -66,10 +94,17 @@ scheme), and `X-Forwarded-Host` carries the client's original `Host`.
 Recording always attributes the exchange to the observed peer address,
 never to a client-supplied header.
 
+### Editing, disabling and deleting a site
+
+**Edit** opens the same form; **Disable** takes one site off the air
+without touching the others, and **Delete** asks for confirmation.
+
 A change to a site is live on the node that made it before the save
 returns and on the other nodes within 30 seconds; connections already
 open keep the configuration they resolved, so deleting a site does not
 cut them.
+
+### How a request is served and refused
 
 ```mermaid
 sequenceDiagram
@@ -151,6 +186,8 @@ choosing), **Expires** with a badge (**Valid**, **Expires in N days**
 under 30 days, **Expired**) and the first 16 characters of the
 fingerprint with a copy button, oldest first, ten per page.
 
+### Uploading or generating a server certificate
+
 - **Upload Certificate** takes a **Name**, the **Certificate (PEM)**,
   an optional **Intermediate Chain (PEM, optional)** and the **Private
   Key (PEM)**. The key must match the leaf ("the provided key does not
@@ -174,6 +211,8 @@ fingerprint with a copy button, oldest first, ten per page.
   result, which makes it a fit for internal consumers and test rigs,
   not for the public internet.
 
+### Rotating a server certificate
+
 Certificate material is immutable and a certificate in use by a site
 cannot be deleted ("certificate is still referenced by a reverse site"):
 to rotate, upload the new one, point the site at it, then delete the
@@ -183,6 +222,9 @@ which links to this tab, are the warning. MCP:
 `list_server_certificates`, `get_server_certificate`,
 `upload_server_certificate`, `generate_server_certificate` (returns the
 certificate's metadata, never key material), `delete_server_certificate`,
-every one refused with `feature_not_licensed` while the feature is off;
+every one refused with `feature_not_licensed` while the feature is off
+except the deletes — `delete_server_certificate` and
+`delete_reverse_site` stay open, as do the JSON:API `DELETE`s and the
+tab's own **Delete**, so what a lapse leaves behind can still be removed;
 JSON:API under `/tenants/:tenant_id/server-certificates`, with
 `POST …/generate`.

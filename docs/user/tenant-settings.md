@@ -37,8 +37,8 @@ and the API requests for it are refused from the next request, and Enable
 puts everything back as it was. Delete asks for confirmation and refuses while the tenant is still
 enabled or still holds members, environments, variables, tests, rules,
 scenarios, saved searches, auth profiles, API keys, certificates or
-reverse sites; proxy users and all recorded traffic go with it. **← Back
-to Tenants** returns to the admin page's
+reverse sites; proxy users and all recorded traffic go with it. With the
+`multi_tenant` feature **← Back to Tenants** returns to the admin page's
 [Tenants](app:/admin?admin_tab=tenants) tab, and while you are here the
 navbar's **Admin** link comes back to this tenant.
 
@@ -65,10 +65,18 @@ The tabs, with their `?tenants_tab=` ids and the gate that hides them:
 | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
 
 No tab is hidden by role; what a tab lets you change is. Tabs that do
-not fit collapse into a **More** menu. A gated tab's id in the URL
-without the gate shows an empty page (Variables says "Variables are not
-available on your current plan."), and an unknown id shows "Unknown
-tab".
+not fit collapse into a **More** menu. **Reverse Sites**, **Variables**
+and **Authorization** outlive their gate for as long as the tenant
+still holds their rows — sites or server certificates, variables or
+environments, auth profiles — because those rows
+[block deleting the tenant](admin-users-and-tenants.md#deleting-a-tenant). In that state
+the tab is delete-only: a notice, the list without values, credentials
+or token status, and **Delete**; every create, edit, toggle, upload,
+generate and token fetch is gone and refused. When the last row goes,
+so does the tab, and the page returns to **Settings**, which is also
+where the id of one of these three tabs in the URL leads without the
+gate and without rows. The id of another gated tab without its gate
+shows an empty page, and an unknown id shows "Unknown tab".
 
 ## Settings groups
 
@@ -116,14 +124,27 @@ Four sets of fields are gated by licensing: the rate limits
 list (`protocol_bridging`), per-table retention with the partition
 interval and cleanup cadence (`advanced_retention`), and the staleness
 knobs (`advanced_staleness`). The **Rate Limiting** card is not rendered
-without its feature; the other gated fields are hidden inside their
-card. A fifth gate is a validation rather than a field gate: turning
+without its feature unless the tenant still stores a limit; the other
+gated fields are hidden inside their card. A fifth gate is a validation rather than a field gate: turning
 `reverse_proxy_enabled` on needs `reverse_proxy`.
 
 The gate only refuses a change that moves a field *away from* its
 default, so after a licence lapse a write that puts a field back to its
 default still goes through and a downgraded tenant is never locked into
-settings it can no longer edit. The MCP tools and the importer strip the
+settings it can no longer edit. What a lapse does to the values
+already stored differs: per-table retention, the cleanup cadence and
+the partition interval stop applying until the feature is back, while
+stored rate limits and a stored bridging policy stay in force. For as
+long as one of them is stored the page shows it read-only with a notice:
+the **Rate Limiting** card comes back without its **Edit** button and
+with **Reset to defaults**, which turns rate limiting off, removes every
+limit and clears the persisted-counter flags; the protocol card shows
+the stored policy with **Reset bridging policy**, which allows all
+bridging again and empties the explicit bridge list. Both ask for
+confirmation, neither value can be set again without the feature, and
+once everything is back at its default the card or the item is gone.
+`update_tenant_rate_limits`, `update_tenant_protocol`, the API and an
+import do the same. The MCP tools and the importer strip the
 gated fields that are not at their default and apply the rest, noting
 what they dropped only in the server log; the one exception is
 `update_tenant_rate_limits`, which refuses the whole call with "Rate
@@ -132,6 +153,8 @@ stripped: a version that carries a gated value the licence no longer
 covers fails as a whole.
 
 ## Basic
+
+### Renaming a tenant
 
 The [**Basic Information**](app:/tenants/{tenant}?tenants_tab=settings)
 card holds the tenant's **Name** — required, at most 255 characters and
@@ -220,7 +243,8 @@ Refusal Action** (a 502, or for HTTP/2 clients an `RST_STREAM` asking
 them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
 **Protocol Bridging** policy — allow all, same version only, upgrades
 only, or an explicit list of eight inbound → outbound pairs — appears
-only with `protocol_bridging`. An "HTTP/2 Support is Experimental"
+only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2
+itself is never gated, only restricting it is. An "HTTP/2 Support is Experimental"
 warning sits in the edit form. Three protocol fields have no card:
 `outbound_protocol_preference` (one of the triggers that engages the
 H1 → H2 bridge automatically), `inbound_protocol_preference` and
@@ -250,7 +274,7 @@ export do not carry it. Mechanics:
 [storage and retention](storage-and-retention.md#retention-policies).
 Fields: [Retention](reference-settings.md#retention).
 
-## Rate limits
+## Rate limits [pro]
 
 The [**Rate Limiting**](app:/tenants/{tenant}?tenants_tab=settings)
 card is shown only when `rate_limiting` is licensed. Behind
@@ -293,6 +317,8 @@ upload below it while the proxy is waiting on the client is answered
 HTTP/1.1 pool size and the HTTP/2 call and queue timeouts, retries and
 back-off were retired: the columns remain for stored rows, but they are
 no longer shown, exported or read.
+
+### Applying pool changes
 
 Saving changes what the card's amber note says: requests arriving after
 the save use pools created with the new values, the existing pools
@@ -400,7 +426,11 @@ recording the fields that changed and the action that changed them —
 made the change is recorded but not shown. Each row shows the action,
 how many fields changed and when, as a UTC timestamp; expanding it lists
 the changed fields with their new values, long strings cut at 200
-characters. **Restore this version** inside the expanded row writes those
+characters.
+
+### Restoring and comparing versions
+
+**Restore this version** inside the expanded row writes those
 values back through a normal update — a new version, not a rewind — and
 confirms with "Version restored successfully" or "Failed to restore
 version". Tick two rows and **Compare Selected** shows how the two change

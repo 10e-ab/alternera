@@ -267,8 +267,13 @@ defmodule ReactiveProxy.Testing.Variable do
       authorize_if always()
     end
 
-    # Feature gate: variables resource is only accessible when the
-    # :variables licensing feature is enabled.
+    # Feature gate: variables resource is accessible when the :variables
+    # licensing feature is enabled, EXCEPT for `:destroy` — deleting a
+    # variable moves the tenant toward the free-tier default (no stored
+    # variables) and must stay possible after a licence lapse, so a tenant
+    # holding variables is never permanently stuck on TenantDeletion's
+    # `variables` blocker. The tenant_admin/test_admin role requirement for
+    # destroy is unchanged — see the `[:update, :destroy]` policy below.
     #
     # NOTE: the three `bypass` policies above (AshAuthentication interaction,
     # super_admin via SuperAdminCheck, system actors) short-circuit before
@@ -296,7 +301,7 @@ defmodule ReactiveProxy.Testing.Variable do
     # explicit role policy below, this pattern is safe; on a resource where
     # some action paths are unguarded, `authorize_if always()` here would
     # over-authorize — a footgun if this pattern is copied elsewhere.
-    policy always() do
+    policy action_type([:create, :read, :update]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
       authorize_if always()
     end

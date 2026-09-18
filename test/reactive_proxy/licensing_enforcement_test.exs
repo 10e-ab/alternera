@@ -15,17 +15,30 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   (disable rate limiting, bridging policy → :any, clear a version pin, remove a
   member, deactivate compiled rules) must stay allowed with the feature off, so
   a downgraded install is never locked into licensed settings.
+
+  Also covers the same inverse guarantee for `:destroy` on every resource
+  TenantDeletion's `@blockers` names as gated: `ReverseSite`,
+  `ReactiveProxy.SSL.ServerCertificate` (both `:reverse_proxy`), `Variable`,
+  `Environment` (both `:variables`), and `AuthProfile` (`:auth_profiles`).
+  Deleting one of these rows moves the tenant toward its free-tier default,
+  so it must stay possible after a licence lapse — otherwise a tenant
+  holding one could never be deleted (see `ReactiveProxy.Accounts.TenantDeletion`).
   """
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Licensing
-  alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
+  alias ReactiveProxy.Mcp.{AdminTools, ReverseProxyTools, RulesTools, SettingsTools}
+  alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.RoutingRules.CompilationSupervisor
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SSL.ServerCertificate
   alias ReactiveProxy.TestHelpers
   alias ReactiveProxy.Testing.AuthHostMatcher
+  alias ReactiveProxy.Testing.AuthProfile
+  alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.TestUpdateCandidate
+  alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Workers.TestStalenessChecker
 
   # Run `fun` with a single licensing feature forced off. Preserves any other
@@ -301,6 +314,59 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
 
         assert is_nil(cleared.mock_version)
       end)
+    end
+
+    test "MCP update_proxy_user refuses to SET a pin when disabled", %{tenant: tenant} do
+      proxy_user = TestHelpers.create_proxy_user(tenant)
+
+      with_feature_disabled(:compiled_proxy_users, fn ->
+        assert {:error, _} =
+                 run_mcp(
+                   AdminTools,
+                   :update_proxy_user,
+                   %{proxy_user_id: proxy_user.id, mock_version: 3},
+                   tenant,
+                   :tenant_admin
+                 )
+
+        {:ok, reloaded} =
+          Ash.get(ReactiveProxy.Accounts.ProxyUser, proxy_user.id, authorize?: false)
+
+        refute reloaded.mock_version == 3
+      end)
+    end
+
+    test "MCP update_proxy_user CLEARS a pin when disabled (revert to free tier)", %{
+      tenant: tenant
+    } do
+      proxy_user = TestHelpers.create_proxy_user(tenant)
+
+      {:ok, pinned} =
+        Ash.update(proxy_user, %{spy_version: 2}, authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:compiled_proxy_users, fn ->
+        assert {:ok, %{spy_version: nil}} =
+                 run_mcp(
+                   AdminTools,
+                   :update_proxy_user,
+                   %{proxy_user_id: pinned.id, clear_version_pins: [:spy]},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+    end
+
+    test "MCP update_proxy_user sets a pin when licensed", %{tenant: tenant} do
+      proxy_user = TestHelpers.create_proxy_user(tenant)
+
+      assert {:ok, %{rule_version: 5}} =
+               run_mcp(
+                 AdminTools,
+                 :update_proxy_user,
+                 %{proxy_user_id: proxy_user.id, rule_version: 5},
+                 tenant,
+                 :tenant_admin
+               )
     end
   end
 
@@ -753,6 +819,407 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         refute reloaded.websocket_sessions_retention == 9
       end)
     end
+  end
+
+  describe "variables (destroy exemption)" do
+    test "creating a variable is still blocked when disabled (positive control)", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      with_feature_disabled(:variables, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Variable
+                 |> Ash.Changeset.for_create(
+                   :create,
+                   %{key: "STILL_BLOCKED", value: "v", is_global: true},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.create(actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying a variable stays allowed for tenant_admin when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      {:ok, var} =
+        Variable
+        |> Ash.Changeset.for_create(:create, %{key: "TO_DROP", value: "v", is_global: true},
+          tenant: tenant.id
+        )
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:variables, fn ->
+        assert :ok = Variable.destroy(var, actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying a variable is still refused for a log_viewer when disabled", %{
+      tenant: tenant
+    } do
+      viewer = TestHelpers.create_user()
+      TestHelpers.create_membership(viewer, tenant, "log_viewer")
+
+      {:ok, var} =
+        Variable
+        |> Ash.Changeset.for_create(:create, %{key: "STAYS", value: "v", is_global: true},
+          tenant: tenant.id
+        )
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:variables, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 var
+                 |> Ash.Changeset.for_destroy(:destroy, %{}, actor: viewer, tenant: tenant.id)
+                 |> Ash.destroy(actor: viewer, tenant: tenant.id)
+      end)
+    end
+
+    test "MCP delete_variable stays allowed when disabled", %{tenant: tenant} do
+      {:ok, _} =
+        run_mcp(
+          AdminTools,
+          :create_variable,
+          %{key: "MCP_DROP", value: "v"},
+          tenant,
+          :tenant_admin
+        )
+
+      {:ok, %{variables: [%{id: var_id}]}} =
+        run_mcp(AdminTools, :list_variables, %{}, tenant, :tenant_admin)
+
+      with_feature_disabled(:variables, fn ->
+        assert {:ok, %{deleted: true}} =
+                 run_mcp(
+                   AdminTools,
+                   :delete_variable,
+                   %{variable_id: var_id},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+    end
+  end
+
+  describe "environments (destroy exemption, shares :variables feature)" do
+    test "creating an environment is still blocked when disabled (positive control)", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      with_feature_disabled(:variables, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Environment
+                 |> Ash.Changeset.for_create(:create, %{name: "Still blocked"},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.create(actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying an environment stays allowed for test_admin when disabled", %{
+      tenant: tenant
+    } do
+      user = TestHelpers.create_user()
+      TestHelpers.create_membership(user, tenant, "test_admin")
+
+      {:ok, env} =
+        Environment
+        |> Ash.Changeset.for_create(:create, %{name: "To drop"}, tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:variables, fn ->
+        assert :ok = Environment.destroy(env, actor: user, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying an environment is still refused for a log_viewer when disabled", %{
+      tenant: tenant
+    } do
+      viewer = TestHelpers.create_user()
+      TestHelpers.create_membership(viewer, tenant, "log_viewer")
+
+      {:ok, env} =
+        Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Stays"}, tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:variables, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 env
+                 |> Ash.Changeset.for_destroy(:destroy, %{}, actor: viewer, tenant: tenant.id)
+                 |> Ash.destroy(actor: viewer, tenant: tenant.id)
+      end)
+    end
+  end
+
+  describe "auth_profiles (destroy exemption)" do
+    test "destroying an auth profile stays allowed for tenant_admin when disabled", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      {:ok, profile} =
+        AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "To drop",
+            host_pattern: "drop-#{System.unique_integer([:positive])}.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant: tenant.id
+        )
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:auth_profiles, fn ->
+        assert :ok = AuthProfile.destroy(profile, actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying an auth profile is still refused for a test_admin when disabled", %{
+      tenant: tenant
+    } do
+      user = TestHelpers.create_user()
+      TestHelpers.create_membership(user, tenant, "test_admin")
+
+      {:ok, profile} =
+        AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Stays",
+            host_pattern: "stays-#{System.unique_integer([:positive])}.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant: tenant.id
+        )
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:auth_profiles, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 profile
+                 |> Ash.Changeset.for_destroy(:destroy, %{}, actor: user, tenant: tenant.id)
+                 |> Ash.destroy(actor: user, tenant: tenant.id)
+      end)
+    end
+
+    test "MCP delete_auth_profile stays allowed when disabled", %{tenant: tenant} do
+      {:ok, %{id: profile_id}} =
+        run_mcp(
+          AdminTools,
+          :create_auth_profile,
+          %{
+            name: "MCP drop",
+            host_pattern: "mcp-drop-#{System.unique_integer([:positive])}.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant,
+          :tenant_admin
+        )
+
+      with_feature_disabled(:auth_profiles, fn ->
+        assert {:ok, %{deleted: true}} =
+                 run_mcp(
+                   AdminTools,
+                   :delete_auth_profile,
+                   %{auth_profile_id: profile_id},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+    end
+  end
+
+  describe "reverse_proxy (destroy exemption)" do
+    test "creating a reverse site is still blocked when disabled (positive control)", %{
+      tenant: tenant
+    } do
+      admin = actor_in_tenant(tenant, "tenant_admin")
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 ReverseSite
+                 |> Ash.Changeset.for_create(:create, reverse_site_attrs(),
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.create(actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying a reverse site stays allowed for tenant_admin when disabled", %{
+      tenant: tenant
+    } do
+      admin = actor_in_tenant(tenant, "tenant_admin")
+
+      {:ok, site} =
+        ReverseSite
+        |> Ash.Changeset.for_create(:create, reverse_site_attrs(), tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert :ok = ReverseSite.destroy(site, actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying a reverse site is still refused for a test_admin when disabled", %{
+      tenant: tenant
+    } do
+      user = actor_in_tenant(tenant, "test_admin")
+
+      {:ok, site} =
+        ReverseSite
+        |> Ash.Changeset.for_create(:create, reverse_site_attrs(), tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 site
+                 |> Ash.Changeset.for_destroy(:destroy, %{}, actor: user, tenant: tenant.id)
+                 |> Ash.destroy(actor: user, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying a server certificate stays allowed for tenant_admin when disabled", %{
+      tenant: tenant
+    } do
+      admin = actor_in_tenant(tenant, "tenant_admin")
+
+      {:ok, cert} =
+        ServerCertificate
+        |> Ash.Changeset.for_create(:create, server_certificate_attrs(), tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert :ok = ServerCertificate.destroy(cert, actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying a server certificate is still refused for a test_admin when disabled", %{
+      tenant: tenant
+    } do
+      user = actor_in_tenant(tenant, "test_admin")
+
+      {:ok, cert} =
+        ServerCertificate
+        |> Ash.Changeset.for_create(:create, server_certificate_attrs(), tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 cert
+                 |> Ash.Changeset.for_destroy(:destroy, %{}, actor: user, tenant: tenant.id)
+                 |> Ash.destroy(actor: user, tenant: tenant.id)
+      end)
+    end
+
+    test "MCP delete_reverse_site stays allowed when disabled", %{tenant: tenant} do
+      {:ok, site} =
+        ReverseSite
+        |> Ash.Changeset.for_create(:create, reverse_site_attrs(), tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert {:ok, %{deleted: true}} =
+                 run_mcp(
+                   ReverseProxyTools,
+                   :delete_reverse_site,
+                   %{reverse_site_id: site.id},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+    end
+
+    test "MCP delete_server_certificate stays allowed when disabled", %{tenant: tenant} do
+      {:ok, cert} =
+        ServerCertificate
+        |> Ash.Changeset.for_create(:create, server_certificate_attrs(), tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert {:ok, %{deleted: true}} =
+                 run_mcp(
+                   ReverseProxyTools,
+                   :delete_server_certificate,
+                   %{certificate_id: cert.id},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+    end
+
+    test "MCP list/get server certificate tools stay blocked when disabled (unaffected by the delete exemption)",
+         %{tenant: tenant} do
+      with_feature_disabled(:reverse_proxy, fn ->
+        assert {:error, error} =
+                 run_mcp(ReverseProxyTools, :list_server_certificates, %{}, tenant, :tenant_admin)
+
+        assert Exception.message(error) =~ "feature_not_licensed"
+      end)
+    end
+  end
+
+  # A tenant member whose `current_tenant_id` is also set to `tenant.id` —
+  # ReverseSite's policy checks `actor(:current_tenant_id)` in addition to
+  # membership (unlike Variable/Environment/AuthProfile, which only check
+  # membership). `TestHelpers.create_user(%{current_tenant_id: ...})`
+  # already creates its own tenant_admin membership, so calling
+  # `create_membership/3` afterward for the SAME role double-inserts and
+  # violates the unique constraint — go through `:set_current_tenant`
+  # instead, after creating the membership with the role this test wants.
+  defp actor_in_tenant(tenant, role) do
+    user = TestHelpers.create_user()
+    TestHelpers.create_membership(user, tenant, role)
+
+    user
+    |> Ash.Changeset.for_update(:set_current_tenant, %{current_tenant_id: tenant.id})
+    |> Ash.update!(authorize?: false)
+  end
+
+  defp reverse_site_attrs do
+    %{
+      name: "Site #{System.unique_integer([:positive])}",
+      hostnames: ["site-#{System.unique_integer([:positive])}.example.com"],
+      upstream_scheme: :http,
+      upstream_host: "10.0.0.9",
+      upstream_port: 8080
+    }
+  end
+
+  defp server_certificate_attrs do
+    today = Date.utc_today()
+    validity = {Date.to_erl(Date.add(today, -1)), Date.to_erl(Date.add(today, 365))}
+    hostname = "cert-#{System.unique_integer([:positive])}.example.com"
+
+    suite =
+      :public_key.pkix_test_data(%{
+        root: [{:key, {:rsa, 2048, 65_537}}],
+        peer: [
+          {:key, {:rsa, 2048, 65_537}},
+          {:validity, validity},
+          {:extensions,
+           [{:Extension, {2, 5, 29, 17}, false, [{:dNSName, String.to_charlist(hostname)}]}]}
+        ]
+      })
+
+    {key_type, key_der} = suite[:key]
+
+    %{
+      name: "Cert #{System.unique_integer([:positive])}",
+      cert_pem: :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}]),
+      key_pem: :public_key.pem_encode([{key_type, key_der, :not_encrypted}])
+    }
   end
 
   defp create_versioned_test(tenant, user) do

@@ -129,6 +129,10 @@
     data-palette-section="Navigation"
     class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
   >
+    <%!-- Reverse Sites, Variables and Authorization stay visible without
+          their licensed feature for as long as the tenant holds rows of that
+          kind (delete-only mode): those rows block deleting the tenant. See
+          `@lapsable_tabs` in the LiveView. --%>
     <.reactive_tabs
       id="tenant-tabs"
       active={@active_tab}
@@ -151,17 +155,17 @@
       <:tab id="ssl_verification" label="SSL Verification" />
       <:tab id="client_certificates" label="Client Certificates" />
       <:tab
-        :if={ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy)}
+        :if={@tab_modes.reverse_sites != :hidden}
         id="reverse_sites"
         label="Reverse Sites"
       />
       <:tab
-        :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}
+        :if={@tab_modes.variables != :hidden}
         id="variables"
         label="Variables"
       />
       <:tab
-        :if={ReactiveProxy.Licensing.feature_enabled?(:auth_profiles)}
+        :if={@tab_modes.authorization != :hidden}
         id="authorization"
         label="Authorization"
       />
@@ -270,7 +274,7 @@
         current_user={@current_user}
       />
     <% "reverse_sites" -> %>
-      <%= if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do %>
+      <%= if @tab_modes.reverse_sites != :hidden do %>
         <div class="space-y-6">
           <.live_component
             module={ReverseSitesTab}
@@ -289,22 +293,16 @@
         </div>
       <% end %>
     <% "variables" -> %>
-      <%= if ReactiveProxy.Licensing.feature_enabled?(:variables) do %>
+      <%= if @tab_modes.variables != :hidden do %>
         <.live_component
           module={VariablesTab}
           id="variables-tab"
           tenant={@tenant}
           current_user={@current_user}
         />
-      <% else %>
-        <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
-          <p class="text-sm text-gray-500 dark:text-gray-300">
-            Variables are not available on your current plan.
-          </p>
-        </div>
       <% end %>
     <% "authorization" -> %>
-      <%= if ReactiveProxy.Licensing.feature_enabled?(:auth_profiles) do %>
+      <%= if @tab_modes.authorization != :hidden do %>
         <.live_component
           module={AuthorizationTab}
           id="authorization-tab"

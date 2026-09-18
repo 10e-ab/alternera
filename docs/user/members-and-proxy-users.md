@@ -18,6 +18,15 @@ opens only for a `tenant_admin` or a super admin with the
 
 ## Members and roles
 
+The roles below apply on every installation, but managing members is
+gated: the tab is shown only with the `multi_tenant` feature, and adding
+a member, changing a role and enabling or disabling one are refused
+without it. Removing a member is never gated at the API (the
+`remove_tenant_member` MCP tool, a JSON:API `DELETE`), so a tenant can
+shrink back to a single user after a licence lapse although the tab is
+gone. A direct link to the tab on an installation without the feature
+renders an empty tab body.
+
 A membership joins one user to one tenant with a role. The
 [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab
 (`?tenants_tab=members`) lists them with **User**, **Role**, **Joined**
@@ -39,11 +48,7 @@ Routing rules are open to every member regardless of role. A
 whose policy authorises both roles; the MCP proxy-user tools need a
 tenant-admin key.
 
-The tab is shown only with the `multi_tenant` feature, and adding a
-member, changing a role and enabling or disabling one are refused
-without it. Removing a member is never gated, so a tenant can shrink
-back to a single user after a licence lapse. A direct link to the tab
-on an installation without the feature renders an empty tab body.
+### Adding or inviting a member
 
 **Add Member** opens a dialog with **Email Address** and **Role**; the
 role select lists **Log Viewer**, **Test Admin** and **Tenant Admin**
@@ -62,12 +67,14 @@ Viewer**. The button is **Add/Invite Member**:
   in one step. Creating an account is a super-admin action, so a tenant
   admin who is not a super admin can add existing users but not invite
   new addresses; the dialog answers "You don't have permission to
-  perform this action". Invitations exist on licensed installations only: a free-mode
-  installation creates no accounts from here and sends no password
-  emails (see [admin users and tenants](admin-users-and-tenants.md)).
+  perform this action". Invitations need the `multi_user` feature (and,
+  being a super-admin action, the `super_admin_bypass` gate): without
+  them no account is created from here and no password email is sent (see [admin users and tenants](admin-users-and-tenants.md)).
 
 "User is already a member of this tenant" is the one error the dialog
 checks for before saving.
+
+### Changing a role, disabling and removing a member
 
 Each row's actions are **Resend invitation email** (unverified accounts
 only), **Edit role**, **Disable member** / **Enable member** and
@@ -113,6 +120,8 @@ over TLS to the proxy port" for a user that requires a certificate under
 **All**. The certificate count includes deactivated and expired
 certificates, which the proxy refuses all the same.
 
+### Creating a proxy user
+
 **New Proxy User** asks for the display name and the methods;
 **Password** is ticked by default and **Method Matching** is **Any
 selected method (OR)**. Ticking **Client certificate** reveals a picker
@@ -125,8 +134,16 @@ created! Save these credentials - the password won't be shown again."
 with the username, the masked password (eye to reveal, button to copy)
 and an **Authentication** summary such as "all of: Password + Cert".
 The hash is stored; the password is not, and there is no way to read it
-back. **Regenerate password** in the row mints a new one, again shown
-once.
+back.
+
+### Regenerating a lost password
+
+**Regenerate password** in the row mints a new password, shown once in
+the same credentials box, and retires the old one. It is the
+only remedy for a lost password, since the stored hash cannot be read
+back.
+
+### Editing, deactivating and deleting a proxy user
 
 **Edit proxy user** can rename the user and add or remove methods.
 Removing **Password** retires the stored hash, so a forgotten or leaked
@@ -141,6 +158,8 @@ served a request cannot be deleted — "Cannot delete proxy user that has
 been used. Please disable it instead to preserve audit trail." — so
 Deactivate is the way to retire one. Deleting an unused user deletes its
 addresses; its access certificates survive as **Unassigned**.
+
+### Allowing a client by IP address
 
 With **IP address** ticked, **Manage IP addresses** opens the list of
 source addresses that resolve to this user, each with an optional
@@ -219,6 +238,8 @@ sits above the list on the
 certificates are registered first and assigned to a proxy user
 afterwards; an **Unassigned** certificate authenticates as nobody.
 
+### Registering or generating a certificate
+
 There are two ways to get one, and both dialogs take a **Name**, a
 **Description** and an optional **Proxy User** (**Leave unassigned for
 now** is the first choice):
@@ -246,10 +267,19 @@ The table lists **Name / Status**, **Proxy User** (or **Unassigned**),
 days** under 30 days, **Expired**) and the first 16 characters of the
 fingerprint with a copy button for the whole value, oldest first, ten
 per page. **Deactivate** keeps the row but stops the certificate from
-authenticating; **Delete** removes it. A proxy user binds a certificate
-either here, through the **Proxy User** select, or through the **Client
-certificate** picker in its own create or edit dialog, which lists the
-unassigned certificates plus the ones already bound to that user.
+authenticating; **Delete** removes it.
+
+### Assigning a certificate to a proxy user
+
+A new certificate can be bound while it is created, through the **Proxy
+User** select of the Register and Generate dialogs. A certificate that
+already exists has no such select: open **Edit proxy user** on the
+[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) list and tick
+it in the **Client certificate** picker, which lists the unassigned
+certificates plus the ones already bound to that user. Unticking one
+releases it back to **Unassigned**; it is not deleted.
+
+### Revoking and rotating a certificate
 
 Certificate material is immutable: to rotate, register or generate a
 new certificate and delete the old one. A change takes effect at once
@@ -298,6 +328,11 @@ does not move a pinned user, so pins are worth clearing once a rollout
 is done. **Tenant Default** clears one.
 
 Pinning is gated by the `compiled_proxy_users` licensing feature, and the
-selectors are not shown without it. Clearing a pin back to **Tenant
-Default** is deliberately left ungated, so an installation that loses the
-licence can still unpin its users.
+selectors are not shown without it. A pin set earlier keeps applying
+after a licence lapse, and clearing one is never gated: a notice appears
+above the table while any user still holds a pin, and each pinned user's
+row keeps a reduced selector per pin, showing the pinned version and
+offering only **Tenant Default (clear pin)**. A user without a pin shows
+nothing, and a new pin cannot be set. The JSON:API `PATCH` of the proxy
+user clears a pin too (set the version to null), and so does the MCP
+tool `update_proxy_user` with `clear_version_pins`.

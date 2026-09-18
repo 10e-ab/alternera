@@ -82,8 +82,9 @@ Which tenant a tool works in is resolved per request:
    rather than operating on it.
 
 The session tools **`list_my_tenants`**, **`get_current_tenant`** and
-**`switch_tenant`** let a super-admin key move between tenants; the choice
-is remembered per MCP session (the `mcp-session-id` header the client
+**`switch_tenant`** let a super-admin key move between tenants
+(`switch_tenant` is gated by `multi_tenant` and refused without it with
+"Tenant switching requires a license"); the choice is remembered per MCP session (the `mcp-session-id` header the client
 sends). Set **Default Tenant** when
 [generating the key](app:/settings?settings_tab=api) so the assistant
 starts in the right place.
@@ -91,7 +92,12 @@ starts in the right place.
 Tools run as the key's user with the key's role, through the same
 authorization policies the UI and the JSON:API enforce. A tool the role may
 not call returns an error naming the missing permission rather than
-silently doing less.
+silently doing less. The one exception is licensing on the settings
+tools: `update_tenant_rate_limits` is refused without `rate_limiting`,
+while the other `update_tenant_<group>` tools drop their gated fields
+(the bridging policy, per-table retention and the cleanup cadence, the
+staleness knobs) and apply the rest, as described under
+[gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 ## Tools
 
@@ -105,16 +111,36 @@ The full list, with every argument, is generated from the code on
 | Routing rules             | `list_rules`, `create_rule`, `compile_rules`, `set_active_rule_version`          | Writes need `test_admin` or above            |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | `tenant_admin`                               |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
-| Members, proxy users, variables, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_variable`, `create_auth_profile` | `tenant_admin`             |
+| Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
+| Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
 | Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
 | Observatory               | `run_system_tests`, `run_load_test`, `run_conformance_tests`, `run_download_test`, `list_test_runs` | Reads any role; runs `test_admin` or above; a remote target needs `super_admin` |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 
-`log_viewer` reads; `test_admin` also writes tests, rules and scenarios;
+`log_viewer` reads; `test_admin` also writes tests, rules, scenarios and
+variables;
 `tenant_admin` also changes the tenant's configuration and its people and
 certificates; `super_admin` passes every check. A key's role can never
 exceed the role its owner holds in the tenant, so the assistant cannot do
 more than the person who set it up.
+
+A tool that belongs to a gated feature is refused without it, whatever
+the role: `compile_rules` and `set_active_rule_version` with a version
+(`compiled_rules`), the variable tools (`variables`), the auth-profile
+tools (`auth_profiles`), configuration overrides in a rule's
+`metadata` (`rule_overrides`), `add_tenant_member` and
+`update_member_role` (`multi_tenant`), the version tools
+(`version_history`), the server-certificate tools (`reverse_proxy`) and
+`create_user` (`multi_user`), and `update_proxy_user` with a
+`mock_version`, `spy_version` or `rule_version` (`compiled_proxy_users`).
+What undoes a gated feature stays open: `deactivate_rules` and
+`set_active_rule_version` with a null version, so a tenant can always
+return to interpreted matching; `update_proxy_user` with
+`clear_version_pins`, which unpins the named kinds (`mock`, `spy`,
+`rule`); and the delete tools — `delete_variable`,
+`delete_auth_profile`, `delete_reverse_site`,
+`delete_server_certificate` — since those rows block deleting the
+tenant.
 
 A refused or failed call comes back as a tool error carrying the reason
 (`Rule not found`, a policy refusal, a validation message) rather than a

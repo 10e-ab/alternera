@@ -1,4 +1,16 @@
-<div>
+<div id="authorization-tab">
+  <%!-- Delete-only mode: the feature is unlicensed and profiles are left. --%>
+  <.reactive_alert_box
+    :if={!@licensed}
+    id="authorization-delete-only-notice"
+    variant="warning"
+    icon="hero-exclamation-triangle"
+    class="mb-6"
+    border
+  >
+    Licensing no longer covers authorization profiles, so they no longer authorize requests. The profiles that remain can only be deleted, and they block deleting this tenant until they are gone. Credentials and token status are not shown.
+  </.reactive_alert_box>
+
   <.reactive_section
     title="Authorization Profiles"
     description="Bind a hostname pattern to OAuth2 or static-token credentials so probe/replay requests to that host are automatically authorized."
@@ -6,7 +18,8 @@
     <:action>
       <.help_link topic={:auth_profiles} />
       <.reactive_button
-        :if={@is_admin}
+        :if={@is_admin and @licensed}
+        id="new-auth-profile"
         type="button"
         variant="primary"
         phx-click="show_create_profile_modal"
@@ -47,7 +60,7 @@
           Disabled
         </.reactive_badge>
       </:col>
-      <:col :let={profile} label="Token Status" class="flex-1 min-w-0">
+      <:col :let={profile} :if={@licensed} label="Token Status" class="flex-1 min-w-0">
         <span class="text-sm text-gray-500 dark:text-gray-300">
           {token_status_label(Map.get(@token_statuses, profile.id))}
         </span>
@@ -55,6 +68,7 @@
       <:col :let={profile} label="Actions" class="w-40">
         <div class="flex items-center space-x-2">
           <button
+            :if={@licensed}
             type="button"
             id={"fetch-token-#{profile.id}"}
             phx-click="fetch_token_now"
@@ -70,7 +84,7 @@
             />
           </button>
           <button
-            :if={@is_admin}
+            :if={@is_admin and @licensed}
             type="button"
             id={"toggle-profile-#{profile.id}"}
             phx-click="toggle_enabled"
@@ -85,7 +99,7 @@
             />
           </button>
           <button
-            :if={@is_admin}
+            :if={@is_admin and @licensed}
             type="button"
             id={"edit-profile-#{profile.id}"}
             phx-click="edit_profile"
@@ -125,7 +139,7 @@
 
   <%!-- Profile Modal (create/edit) --%>
   <.reactive_modal
-    :if={@is_admin}
+    :if={@is_admin and @licensed}
     id="auth-profile-modal"
     show={@show_profile_modal}
     title={

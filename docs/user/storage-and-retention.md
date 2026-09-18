@@ -13,6 +13,14 @@ than deleting rows, so a busy tenant's retention costs the same as an
 idle one's. The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage)
 tab on the tenant page shows the figures and holds the retention policy.
 
+Everything on this page works without a licence except one set of
+controls: a retention period per table, a daily or monthly partition
+interval and the cleanup cadence are gated by `advanced_retention` and
+described under
+[Per-table retention, partition interval and cleanup cadence](#per-table-retention-partition-interval-and-cleanup-cadence).
+Without the gate a tenant has one retention value in weeks, weekly
+partitions and the default cadence.
+
 ## The storage tab
 
 The [tab](app:/tenants/{tenant}?tenants_tab=storage) opens with
@@ -24,6 +32,8 @@ amber **Rows in default partitions** when rows have landed in a
 tenant's catch-all partition — those rows are safe but retention never
 expires them, and the banner lists the affected tables with an
 estimated count.
+
+### Running cleanup by hand
 
 **Manual Cleanup** has **Run Cleanup Now**, which queues the tenant's
 data cleanup job at once instead of waiting for its hourly schedule; the
@@ -38,7 +48,7 @@ the same job. **Refresh Stats** on this card reloads the database
 figures only, without re-analysing the tables, so a stale estimate
 stays stale.
 
-**Retention Policies** is described in the next section.
+### Deleting stored body files
 
 **Storage Cleanup** shows **Storage Usage** for body files on disk:
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
@@ -51,8 +61,11 @@ deletes every body file of the tenant. It removes files only — the
 exchange rows stay, with their body pointers dangling — and it cannot be
 undone. This card's own **Refresh Stats** re-reads the file figures.
 
+### Reading the database figures
+
 **Database Storage** appears once the figures have loaded. Its header
-carries a **Weekly partitions** (or Daily / Monthly) pill and the note
+carries a **Weekly partitions** pill (Daily or Monthly only with the
+gated partition interval) and the note
 "Estimated counts from PostgreSQL catalog"; three tiles give **Total
 Rows (est.)**, **Database Size** and **Tables with Data**, and a
 **Total** row closes the table. The table lists the ten partitioned
@@ -60,9 +73,13 @@ tables with **Rows (est.)**, **Disk Size** and **Retention**. The
 counts are catalogue estimates, not `COUNT(*)`, which is why
 they carry a `~`; after a drop or truncate from this tab the tenant's
 tables are analysed so the estimate catches up. Retention shows the
-period that applies, or `—` for a table kept forever; on a free
-installation that is the HTTP exchanges value, in weeks, for every
-table. Clicking a table expands its partitions, newest first, each
+period that applies, or `—` for a table kept forever; without
+`advanced_retention` that is the one retention value, in weeks, for
+every table.
+
+### Dropping or truncating a partition
+
+Clicking a table expands its partitions, newest first, each
 with its own estimate, size and, where one applies, an action: a
 partition before the current period gets a trash icon, **Drop**, and
 the current and the pre-created future periods get an archive icon,
@@ -74,31 +91,20 @@ file says so in its toast.
 
 ## Retention policies
 
-Retention is a number of periods per table, counted in the partition
-unit — weeks unless the interval was changed — and `0` keeps data
-forever. Defaults come from the installation: 4 weeks
-(`RETENTION_DEFAULT_WEEKS`), 30 days or 1 month, with a
-per-table `*_RETENTION_DEFAULT_WEEKS` override; the bounds are 0–12
-weeks, 0–365 days or 0–24 months.
+Retention is a number of partition periods, and `0` keeps data forever.
+The [**Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
+card offers one field, **Retention (weeks, 0 = keep forever)**, from 0
+to 12, and that value drives all ten tables; the read-only view shows
+**Keep forever** or "N weeks, applied to all data". The field is the
+tenant's HTTP exchanges retention, and its default comes from the
+installation: 4 weeks unless `RETENTION_DEFAULT_WEEKS` says otherwise.
+Partitions are weekly and the cleanup cadence is the default of one
+hour. A retention period per table, another partition interval and
+another cadence are [gated](#per-table-retention-partition-interval-and-cleanup-cadence).
 
-Without the `advanced_retention` feature the card offers one field,
-**Retention (weeks, 0 = keep forever)**, and that value drives every
-table; the read-only view then shows **Keep forever** or "N weeks,
-applied to all data". With it,
-[**Edit Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
-opens with **Cleanup Interval (hours)** (1–168, empty for the default of
-1), the **Partition Interval** select — **Daily (retention in days)**,
-**Weekly (retention in weeks)** or **Monthly (retention in months)** —
-and a field per table, labelled with its unit: **HTTP Exchanges**,
-**WebSocket Sessions & Messages**, **Rule Executions**, **Passthrough
-Stats**, **Certificate Errors**, **Performance Metrics**, **Test
-Executions**, **Inbound Connections**, **Outbound Connections**.
-Changing the interval converts the retention numbers approximately (×7
-between days and weeks, ×30 between days and months); `0` stays `0`,
-and a value past the new bound stays past it, so review every box
-before saving. **Compiled versions to keep** (default 200, `0` keeps
-every version, no upper bound) is on the same card and is not gated; it
-also decides how many versions the version dropdowns on the
+**Compiled versions to keep** (default 200, `0` keeps every version, no
+upper bound) is on the same card and is not gated; it also decides how
+many versions the version dropdowns on the
 [Rules](app:/routing-rules), [Tests](app:/tests) and
 [proxy-user](app:/tenants/{tenant}?tenants_tab=proxy) pages offer.
 
@@ -106,11 +112,41 @@ also decides how many versions the version dropdowns on the
 outside the bounds, naming the field above the form. A successful save
 toasts "Retention policies updated successfully".
 
+### Per-table retention, partition interval and cleanup cadence [pro]
+
+With the `advanced_retention` feature
+[**Edit Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
+replaces the single field with **Cleanup Interval (hours)** (1–168,
+empty for the default of 1), the **Partition Interval** select —
+**Daily (retention in days)**, **Weekly (retention in weeks)** or
+**Monthly (retention in months)** — and a field per table, labelled
+with its unit: **HTTP Exchanges**, **WebSocket Sessions & Messages**,
+**Rule Executions**, **Passthrough Stats**, **Certificate Errors**,
+**Performance Metrics**, **Test Executions**, **Inbound Connections**,
+**Outbound Connections**. The read-only view lists the same values.
+
+A period is counted in the partition unit. The bounds are 0–12 weeks,
+0–365 days or 0–24 months, and the installation defaults are 4 weeks
+(`RETENTION_DEFAULT_WEEKS`, with a per-table
+`*_RETENTION_DEFAULT_WEEKS` override), 30 days or 1 month. Changing the
+interval converts the retention numbers approximately (×7 between days
+and weeks, ×30 between days and months); `0` stays `0`, and a value
+past the new bound stays past it, so review every box before saving.
+When the new interval takes effect is described under
+[Changing the partition interval](#changing-the-partition-interval).
+
+Without the feature a write that moves one of these fields away from
+its default is refused on the page and through the API; the
+`update_tenant_retention` MCP tool and the importer drop the gated
+fields and apply the rest. The rule is described under
+[tenant settings](tenant-settings.md#gated-groups-and-a-licence-lapse).
 After a licence lapse the stored per-table values remain but stop
 applying: the cleanup worker reads the HTTP exchanges value for every
 table, runs on the default cadence and treats the interval as weekly,
-and the tab shows those effective values. The gate itself is described under
-[tenant settings](tenant-settings.md#retention).
+and the tab goes back to the single field and shows those effective
+values.
+
+### Storage caps and the cleanup worker
 
 The two storage caps in megabytes on the same settings group are stored
 and shown but not enforced: size-based cleanup is not implemented.
@@ -161,14 +197,17 @@ flowchart LR
     R -- end date older than retention --> X[DROP TABLE]
 ```
 
-Time partitions cannot overlap, so a new interval only starts once the
-partitions already created under the old one run out. Until then the
-Retention Policies card shows **Partition interval change not yet in
-effect**, naming the old interval, the date its partitions cover and
-the date the new interval begins, and new data keeps landing in the
-existing partitions. Interval changes require `advanced_retention`;
-without it every tenant is weekly whatever the stored value says.
-
 The `get_partition_stats` MCP tool reports estimated row counts for the
 tenant's default partitions only — the rows the banner above is about,
 across all ten tables — not for the whole tables.
+
+### Changing the partition interval [pro]
+
+Interval changes require `advanced_retention`; without it every tenant
+is weekly whatever the stored value says, and a tenant that never had
+the feature only ever has weekly partitions. Time partitions cannot
+overlap, so a new interval only starts once the partitions already
+created under the old one run out. Until then the Retention Policies card shows **Partition
+interval change not yet in effect**, naming the old interval, the date
+its partitions cover and the date the new interval begins, and new data
+keeps landing in the existing partitions.

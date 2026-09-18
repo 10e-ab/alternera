@@ -13,6 +13,8 @@ endpoints and scenario webhooks.
 
 ## API keys
 
+### Creating an API key
+
 Keys are created on
 [**Settings → API & Integration**](app:/settings?settings_tab=api) with
 **Generate API Key**. Fill in an optional **Key Name**, the **Tenant** it
@@ -28,12 +30,19 @@ every list is the key's own id, embedded in the key material.
 | **Default Tenant** | Super-admin keys only: where an MCP session starts                                                   |
 | **Expires In**     | 7, 30 (the default), 90 or 180 days or 1 year; an expired key is refused                             |
 
+The **Tenant** select and **Default Tenant** need the `multi_tenant`
+feature; without it the form has neither and the key is bound to your
+current tenant. A tenant-less **Super Admin** key additionally needs the
+`super_admin_bypass` gate.
+
 The role select offers only what your membership in the chosen tenant
 allows, and the server checks the same: "role exceeds your membership
 level in this tenant", "a tenant must be selected" for a non-super-admin
 key without one, "only super admins can create super admin keys", and a
 super-admin key cannot be scoped to a tenant. A key belongs to the user
 who created it and stops working the moment that user is disabled.
+
+### Extending, regenerating, revoking and deleting a key
 
 A key's expiry cannot be changed: **Regenerate** is the way to extend
 one. It asks "The old key is deleted immediately", takes a new
@@ -46,6 +55,8 @@ on both lists; **Delete** removes it. On
 **Key Name**, the **Role** (again limited by your membership) and, for a
 super-admin key, the **Default Tenant**; the tenant is shown but cannot
 change — create a new key for another tenant.
+
+### Managing a tenant's keys
 
 The tenant page's
 [**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab
@@ -64,6 +75,26 @@ role only; a super-admin key's role cannot change), **Regenerate**,
 shell: `mix run scripts/create_mcp_api_key.exs <email> [name]` creates a
 tenant-less **Log Viewer** key valid for a year, prints it once and
 writes it to `mcp_api_key.txt` in the current directory.
+
+### A key for automation
+
+For a CI job or another unattended client:
+
+1. Decide whose key it is. A key belongs to the user who created it and
+   dies with that account, so a job that must outlive a person's
+   employment wants an account of its own, added to the tenant with the
+   smallest role that does the job — **Log Viewer** to read traffic,
+   **Test Admin** to write tests and rules.
+2. Signed in as that user, **Generate API Key** with the tenant, that
+   role and an **Expires In** the job's owner will remember. Copy the
+   key at once; it is shown only then.
+3. Store it in the job's secret store and check it with the `curl` line
+   below: a `200` proves the key, the tenant and the role together.
+4. Before it expires — an **API key expiring** [notification](notifications.md#tenant-notifications)
+   warns the tenant 30 and 7 days ahead — **Regenerate** it and replace the stored secret;
+   the old key stops working in the same step.
+
+### Using a key
 
 Send the key as a bearer token:
 
@@ -100,6 +131,16 @@ found". A disabled tenant answers `403` "This tenant is disabled" for
 everything except reading the tenant record and the settings-group
 `PATCH` routes such as `/tenants/:id/basic`, which is how it is
 re-enabled over the API.
+
+Resources of a gated feature answer `403` without it: variables and
+writes to environments (`variables`), auth profiles (`auth_profiles`),
+setting a proxy user's pinned versions (`compiled_proxy_users`;
+clearing one is always allowed), version reads (`version_history`) and
+creating or updating a reverse site or a server certificate
+(`reverse_proxy`, `feature_not_licensed`). A `DELETE` on any of these
+is never gated, only held to its usual role, because the rows block
+deleting the tenant. Gated tenant settings follow the rule
+under [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 List the tests of tenant Acme:
 
