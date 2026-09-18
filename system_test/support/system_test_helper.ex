@@ -361,6 +361,89 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  @doc """
+  Returns the API key scoped to the SECOND system-test tenant.
+
+  An API key carries a single `tenant_id`, so the primary key is correctly
+  refused (403) when it targets tenant 2 — the isolation tests configure both
+  tenants and therefore need both keys. Deliberately two scoped keys rather
+  than one privileged key spanning both: a `super_admin` key would give the
+  harness installation-wide reach, which is exactly the ambient privilege the
+  `/api/system/*` tenant check was added to remove.
+
+  Raises when the key is unavailable. Callers that must tolerate an
+  unconfigured second tenant use `fetch_system_test_api_key_2/0` instead.
+  """
+  def get_system_test_api_key_2 do
+    case fetch_system_test_api_key_2() do
+      {:ok, api_key} -> api_key
+      :error -> raise_api_key_2_missing_error()
+    end
+  end
+
+  @doc """
+  Looks up the second tenant's API key, returning `:error` when it is absent.
+
+  Sources, in order, mirroring `get_system_test_api_key/0`:
+  1. `TEST_API_KEY_2` env var — how Observatory passes the target's second key.
+  2. The `.system_test_2_api_key` file in the project root.
+
+  The second tenant is genuinely optional: a target that never runs the
+  isolation tests has no reason to configure one, and every suite's bootstrap
+  resets both tenants, so a hard failure here would take down the whole run
+  rather than the handful of tests that actually need the key.
+  """
+  def fetch_system_test_api_key_2 do
+    case Process.get(:system_test_2_api_key) do
+      nil ->
+        result =
+          case System.get_env("TEST_API_KEY_2") do
+            key when is_binary(key) and key != "" -> {:ok, key}
+            _ -> read_api_key_2_file()
+          end
+
+        Process.put(:system_test_2_api_key, result)
+        result
+
+      cached ->
+        cached
+    end
+  end
+
+  defp api_key_2_file, do: Path.join(File.cwd!(), ".system_test_2_api_key")
+
+  defp read_api_key_2_file do
+    case File.read(api_key_2_file()) do
+      {:ok, content} ->
+        case String.trim(content) do
+          "" -> :error
+          api_key -> {:ok, api_key}
+        end
+
+      {:error, :enoent} ->
+        :error
+
+      {:error, reason} ->
+        raise "Failed to read API key file #{api_key_2_file()}: #{inspect(reason)}"
+    end
+  end
+
+  defp raise_api_key_2_missing_error do
+    raise """
+    Second system test API key not found!
+
+    The isolation tests configure BOTH system-test tenants, and an API key is
+    scoped to one tenant — so tenant 2 needs its own key.
+
+    Fix: run `mix run system_test/setup_tenants.exs`, which mints it and writes
+    it to .system_test_2_api_key.
+
+    For a scheduled run, set the target's "System Tenant 2 ID" and
+    "System API Key 2" in the Observatory target form; they arrive as
+    TEST_TENANT_2_ID / TEST_API_KEY_2.
+    """
+  end
+
   defp load_api_key_from_file do
     case File.read(api_key_file()) do
       {:ok, content} ->
@@ -1233,6 +1316,36 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  # An API key carries ONE tenant_id, and `/api/system/*` refuses a key whose
+  # tenant does not match the request's (system_controller.ex). The isolation
+  # tests configure both system-test tenants, so the key must follow the
+  # target tenant. Anything unrecognised keeps today's behaviour — the primary
+  # key — rather than guessing.
+  #
+  # An unconfigured second tenant falls back to the primary key, which the
+  # server then refuses with a 403: the isolation tests fail exactly as they
+  # did before the second key existed, instead of taking the whole run down
+  # from every suite's bootstrap.
+  defp api_key_for_tenant(@system_test_2_tenant_id) do
+    case fetch_system_test_api_key_2() do
+      {:ok, api_key} ->
+        api_key
+
+      :error ->
+        Logger.warning(
+          "No API key configured for system test tenant 2 " <>
+            "(#{@system_test_2_tenant_id}); falling back to the tenant 1 key, " <>
+            "which /api/system/* will refuse with 403. " <>
+            "Run `mix run system_test/setup_tenants.exs`, or set the Observatory " <>
+            "target's \"System API Key 2\"."
+        )
+
+        get_system_test_api_key()
+    end
+  end
+
+  defp api_key_for_tenant(_tenant_id), do: get_system_test_api_key()
+
   @doc """
   Update tenant settings via the HTTP API.
   This calls the running server's API endpoint to update tenant settings,
@@ -1245,7 +1358,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Returns `{:ok, response_body}` or `{:error, reason}`.
   """
   def update_tenant_via_api(tenant_id, params) do
-    api_key = get_system_test_api_key()
+    api_key = api_key_for_tenant(tenant_id)
 
     # Convert values for JSON encoding:
     # - atom values (except nil) → string (e.g. :http2 → "http2")
@@ -2731,7 +2844,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   to ensure a clean slate.
   """
   def reset_rate_limit_counters(tenant_id) do
-    api_key = get_system_test_api_key()
+    api_key = api_key_for_tenant(tenant_id)
 
     body = Jason.encode!(%{"tenant_id" => tenant_id, "reset_mode" => true})
 

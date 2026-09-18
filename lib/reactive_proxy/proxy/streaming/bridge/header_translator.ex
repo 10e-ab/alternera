@@ -23,8 +23,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # proxy-internal credentials plus the RFC 9113 §8.2.2 connection-specific
   # set. `te` is handled separately — it survives when its value is exactly
   # "trailers".
+  # `http2-settings` belongs here with `upgrade`: it is the other half of an
+  # h2c upgrade offer and is named by `Connection`, so it is connection-specific
+  # and must not cross into H2. The H1 wire path drops both in
+  # `strip_upgrade_offer_lines/1`, but that operates on `headers_block`, which
+  # this bridge never reads — it takes `parsed.headers`. Without it here, an
+  # h2c request that fell through to bridging still carried HTTP2-Settings to
+  # the H2 upstream.
   @h2_request_scrub ~w(proxy-authorization proxy-connection connection
-                       keep-alive transfer-encoding upgrade)
+                       keep-alive transfer-encoding upgrade http2-settings)
 
   # RFC 7230 §3.2.6 token: the set of characters allowed in an HTTP method.
   # Notably excludes SP, CR, LF and other separators — the chars that would

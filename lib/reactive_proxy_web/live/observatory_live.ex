@@ -1209,7 +1209,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         # Never round-trip the write-only API keys back into the rendered
         # password inputs — a failed save must not leak the typed plaintext
         # into the HTML/socket diff (operator retypes the key instead).
-        safe_params = Map.drop(params, ["system_api_key", "load_api_key"])
+        safe_params = Map.drop(params, ["system_api_key", "system_api_key_2", "load_api_key"])
         socket = assign(socket, target_form: to_form(safe_params, as: :target, errors: errors))
 
         socket =
@@ -1581,6 +1581,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "phoenix_host" => "",
       "phoenix_port" => "4000",
       "system_tenant_id" => "",
+      "system_tenant_2_id" => "",
       "load_tenant_id" => "",
       "telemetry_node" => "",
       "test_auth_mode" => "auto",
@@ -1597,6 +1598,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "phoenix_host" => target.phoenix_host,
       "phoenix_port" => to_string(target.phoenix_port),
       "system_tenant_id" => target.system_tenant_id || "",
+      "system_tenant_2_id" => target.system_tenant_2_id || "",
       "load_tenant_id" => target.load_tenant_id || "",
       "telemetry_node" => target.telemetry_node || "",
       "test_auth_mode" => to_string(target.test_auth_mode),
@@ -1613,12 +1615,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       phoenix_host: String.trim(params["phoenix_host"] || ""),
       phoenix_port: params["phoenix_port"],
       system_tenant_id: blank_to_nil(params["system_tenant_id"]),
+      system_tenant_2_id: blank_to_nil(params["system_tenant_2_id"]),
       load_tenant_id: blank_to_nil(params["load_tenant_id"]),
       telemetry_node: blank_to_nil(params["telemetry_node"]),
       test_auth_mode: params["test_auth_mode"] || "auto",
       enabled: params["enabled"] == "true"
     }
     |> maybe_put_secret(:system_api_key, params["system_api_key"])
+    |> maybe_put_secret(:system_api_key_2, params["system_api_key_2"])
     |> maybe_put_secret(:load_api_key, params["load_api_key"])
   end
 
@@ -4461,6 +4465,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <td class="px-4 py-2 text-sm">
                 <div class="flex items-center gap-1">
                   <.key_indicator label="sys" set?={is_binary(target.encrypted_system_api_key)} />
+                  <.key_indicator
+                    label="sys2"
+                    set?={is_binary(target.encrypted_system_api_key_2)}
+                  />
                   <.key_indicator label="load" set?={is_binary(target.encrypted_load_api_key)} />
                 </div>
               </td>
@@ -4837,6 +4845,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               placeholder="Tenant UUID on the target instance"
             />
             <.reactive_input
+              label="System Tenant 2 ID"
+              type="text"
+              id={@form[:system_tenant_2_id].id}
+              name={@form[:system_tenant_2_id].name}
+              value={@form[:system_tenant_2_id].value}
+              error={field_error(@form[:system_tenant_2_id])}
+              placeholder="Second tenant UUID — needed for isolation tests"
+            />
+            <.reactive_input
               label="Load Tenant ID"
               type="text"
               id={@form[:load_tenant_id].id}
@@ -4854,6 +4871,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               error={field_error(@form[:system_api_key])}
               autocomplete="new-password"
               placeholder={if(@editing, do: "unchanged", else: nil)}
+            />
+            <.reactive_input
+              label="System API Key 2"
+              type="password"
+              id={@form[:system_api_key_2].id}
+              name={@form[:system_api_key_2].name}
+              value={@form[:system_api_key_2].value}
+              error={field_error(@form[:system_api_key_2])}
+              autocomplete="new-password"
+              placeholder={if(@editing, do: "unchanged", else: "Key scoped to System Tenant 2")}
             />
             <.reactive_input
               label="Load API Key"

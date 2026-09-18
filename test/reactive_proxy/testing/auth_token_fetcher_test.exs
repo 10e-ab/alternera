@@ -2,25 +2,23 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
   @moduledoc """
   Contract tests for `AuthTokenFetcher` (025 FR-012 / FR-014).
 
-  The token endpoint is stubbed in-process via `Req.Test` (the `:body` egress
-  through the real proxy is covered by the integration test). These tests
-  assert the request shape per grant, client-auth style, `{{VAR}}` resolution,
-  expiry defaulting, normalized errors (secret-free), and the static-token
-  branch.
+  The proxy dial is substituted by `ReactiveProxy.Test.StubInternalHttpClient`,
+  so these tests assert the *shape* of the outgoing request — grant params,
+  client-auth style, `{{VAR}}` resolution — plus expiry defaulting, normalized
+  errors (secret-free), and the static-token branch. That the request really
+  crosses the proxy over Mint is covered end-to-end by
+  `system_test/probe_host_auth_test.exs`, not here.
   """
   use ReactiveProxy.DataCase, async: false
 
+  alias ReactiveProxy.Test.StubInternalHttpClient, as: Stub
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenFetcher
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Variable
 
   setup do
-    Application.put_env(:reactive_proxy, :auth_token_fetcher_req_options,
-      plug: {Req.Test, AuthTokenFetcherTest}
-    )
-
-    on_exit(fn -> Application.delete_env(:reactive_proxy, :auth_token_fetcher_req_options) end)
+    Stub.install()
 
     tenant = ReactiveProxy.TestHelpers.create_tenant()
     {:ok, tenant_id: tenant.id}
@@ -34,23 +32,19 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     |> Ash.create!(tenant: tenant_id, authorize?: false)
   end
 
-  defp read_form(conn) do
-    {:ok, body, conn} = Plug.Conn.read_body(conn)
-    {URI.decode_query(body), conn}
-  end
-
   describe "oauth2_client_credentials" do
     test "sends client credentials in the body (:body) and returns the token", %{
       tenant_id: tenant_id
     } do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {params, conn} = read_form(conn)
-        assert conn.method == "POST"
+      Stub.stub(fn req ->
+        params = Stub.form_params(req)
+        assert req.method == "POST"
+        assert Stub.header(req, "content-type") == "application/x-www-form-urlencoded"
         assert params["grant_type"] == "client_credentials"
         assert params["client_id"] == "demo"
         assert params["client_secret"] == "s3cret"
         assert params["scope"] == "openid"
-        Req.Test.json(conn, %{"access_token" => "tok-1", "expires_in" => 60})
+        Stub.json(%{"access_token" => "tok-1", "expires_in" => 60})
       end)
 
       profile =
@@ -72,12 +66,12 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     test "sends client credentials as a Basic header (:basic_header), not in the body", %{
       tenant_id: tenant_id
     } do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {params, conn} = read_form(conn)
+      Stub.stub(fn req ->
+        params = Stub.form_params(req)
         refute Map.has_key?(params, "client_secret")
-        {"authorization", "Basic " <> b64} = List.keyfind(conn.req_headers, "authorization", 0)
+        "Basic " <> b64 = Stub.header(req, "authorization")
         assert Base.decode64!(b64) == "demo:s3cret"
-        Req.Test.json(conn, %{"access_token" => "tok-basic"})
+        Stub.json(%{"access_token" => "tok-basic"})
       end)
 
       profile =
@@ -95,12 +89,12 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
 
   describe "password + refresh_token grants" do
     test "password grant sends username + password", %{tenant_id: tenant_id} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {params, conn} = read_form(conn)
+      Stub.stub(fn req ->
+        params = Stub.form_params(req)
         assert params["grant_type"] == "password"
         assert params["username"] == "alice"
         assert params["password"] == "hunter2"
-        Req.Test.json(conn, %{"access_token" => "tok-pw", "expires_in" => 30})
+        Stub.json(%{"access_token" => "tok-pw", "expires_in" => 30})
       end)
 
       profile =
@@ -116,11 +110,11 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     end
 
     test "refresh_token grant sends the refresh token", %{tenant_id: tenant_id} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {params, conn} = read_form(conn)
+      Stub.stub(fn req ->
+        params = Stub.form_params(req)
         assert params["grant_type"] == "refresh_token"
         assert params["refresh_token"] == "rt-long-lived"
-        Req.Test.json(conn, %{"access_token" => "tok-rt", "expires_in" => 30})
+        Stub.json(%{"access_token" => "tok-rt", "expires_in" => 30})
       end)
 
       profile =
@@ -135,11 +129,11 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     end
 
     test "persists a rotated refresh token returned by the IdP", %{tenant_id: tenant_id} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {params, conn} = read_form(conn)
+      Stub.stub(fn req ->
+        params = Stub.form_params(req)
         assert params["refresh_token"] == "rt-original"
 
-        Req.Test.json(conn, %{
+        Stub.json(%{
           "access_token" => "tok-rt",
           "refresh_token" => "rt-rotated",
           "expires_in" => 30
@@ -163,10 +157,8 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     test "does not rewrite the refresh token when the IdP returns the same one", %{
       tenant_id: tenant_id
     } do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {_params, conn} = read_form(conn)
-
-        Req.Test.json(conn, %{
+      Stub.stub(fn _req ->
+        Stub.json(%{
           "access_token" => "tok-rt",
           "refresh_token" => "rt-original",
           "expires_in" => 30
@@ -209,12 +201,12 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
         |> Ash.create!(tenant: tenant_id, authorize?: false)
       end
 
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        {params, conn} = read_form(conn)
-        assert conn.host == "idp.example.com"
+      Stub.stub(fn req ->
+        params = Stub.form_params(req)
+        assert Stub.uri(req).host == "idp.example.com"
         assert params["client_id"] == "resolved-client"
         assert params["scope"] == "api.read"
-        Req.Test.json(conn, %{"access_token" => "tok-var"})
+        Stub.json(%{"access_token" => "tok-var"})
       end)
 
       profile =
@@ -232,9 +224,9 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     test "unresolvable placeholder errors WITHOUT any HTTP call", %{tenant_id: tenant_id} do
       test_pid = self()
 
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
+      Stub.stub(fn _req ->
         send(test_pid, :http_called)
-        Req.Test.json(conn, %{"access_token" => "should-not-happen"})
+        Stub.json(%{"access_token" => "should-not-happen"})
       end)
 
       profile =
@@ -255,9 +247,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
 
   describe "expiry defaulting" do
     test "missing expires_in defaults to +300s", %{tenant_id: tenant_id} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        Req.Test.json(conn, %{"access_token" => "tok-noexp"})
-      end)
+      Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-noexp"}) end)
 
       profile =
         create_profile(tenant_id, %{
@@ -290,9 +280,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     end
 
     test "non-2xx", %{tenant_id: tenant_id, profile: profile} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        Plug.Conn.send_resp(conn, 401, "unauthorized")
-      end)
+      Stub.stub(fn _req -> Stub.text(401, "unauthorized") end)
 
       assert {:error, %{type: :auth_token_fetch_failed, detail: detail}} =
                AuthTokenFetcher.fetch(profile, tenant_id, nil)
@@ -302,10 +290,8 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     end
 
     test "non-2xx surfaces the RFC 6749 error body", %{tenant_id: tenant_id, profile: profile} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        conn
-        |> Plug.Conn.put_status(401)
-        |> Req.Test.json(%{
+      Stub.stub(fn _req ->
+        Stub.json(401, %{
           "error" => "unauthorized_client",
           "error_description" => "Invalid client or Invalid client credentials"
         })
@@ -320,18 +306,14 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     end
 
     test "non-JSON 2xx", %{tenant_id: tenant_id, profile: profile} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        Plug.Conn.send_resp(conn, 200, "<html>not json</html>")
-      end)
+      Stub.stub(fn _req -> Stub.text(200, "<html>not json</html>") end)
 
       assert {:error, %{type: :auth_token_fetch_failed}} =
                AuthTokenFetcher.fetch(profile, tenant_id, nil)
     end
 
     test "missing access_token", %{tenant_id: tenant_id, profile: profile} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        Req.Test.json(conn, %{"token_type" => "Bearer"})
-      end)
+      Stub.stub(fn _req -> Stub.json(%{"token_type" => "Bearer"}) end)
 
       assert {:error, %{type: :auth_token_fetch_failed, detail: detail}} =
                AuthTokenFetcher.fetch(profile, tenant_id, nil)
@@ -340,13 +322,12 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     end
 
     test "connection refused", %{tenant_id: tenant_id, profile: profile} do
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        Req.Test.transport_error(conn, :econnrefused)
-      end)
+      Stub.stub(fn _req -> {:error, {:unreachable, :econnrefused}} end)
 
       assert {:error, %{type: :auth_token_fetch_failed, detail: detail}} =
                AuthTokenFetcher.fetch(profile, tenant_id, nil)
 
+      assert detail =~ "unreachable"
       refute detail =~ "s3cret"
     end
   end
@@ -396,9 +377,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
 
       on_exit(fn -> :telemetry.detach(handler_id) end)
 
-      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
-        Req.Test.json(conn, %{"access_token" => "tok-tel"})
-      end)
+      Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-tel"}) end)
 
       profile =
         create_profile(tenant_id, %{

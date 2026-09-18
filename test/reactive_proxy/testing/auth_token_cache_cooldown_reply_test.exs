@@ -6,14 +6,17 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheCooldownReplyTest do
   """
   use ReactiveProxy.DataCase, async: false
 
+  alias ReactiveProxy.Test.StubInternalHttpClient, as: Stub
   alias ReactiveProxy.Testing.{AuthProfile, AuthTokenCache}
 
   setup do
-    Application.put_env(:reactive_proxy, :auth_token_fetcher_req_options,
-      plug: {Req.Test, AuthTokenCacheCooldownReplyTest}
-    )
-
-    on_exit(fn -> Application.delete_env(:reactive_proxy, :auth_token_fetcher_req_options) end)
+    # AuthTokenFetcher dials the token endpoint THROUGH the proxy over Mint, so
+    # there is no Req pipeline left to stub here — an unstubbed run makes a real
+    # proxy dial and comes back 407. StubInternalHttpClient substitutes that
+    # dial, and is global rather than process-scoped on purpose: the refresh
+    # runs in a task under the AuthTokenCache GenServer, where a process-scoped
+    # seam would be invisible (this is what Req.Test.allow/3 was doing before).
+    Stub.install()
 
     tenant = ReactiveProxy.TestHelpers.create_tenant()
 
@@ -35,11 +38,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheCooldownReplyTest do
 
     on_exit(fn -> AuthTokenCache.invalidate_profile(profile.id) end)
 
-    Req.Test.stub(AuthTokenCacheCooldownReplyTest, fn conn ->
-      Req.Test.json(conn, %{"access_token" => "tok", "expires_in" => 3600})
-    end)
-
-    Req.Test.allow(AuthTokenCacheCooldownReplyTest, self(), Process.whereis(AuthTokenCache))
+    Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok", "expires_in" => 3600}) end)
 
     %{tenant_id: tenant.id, profile: profile}
   end

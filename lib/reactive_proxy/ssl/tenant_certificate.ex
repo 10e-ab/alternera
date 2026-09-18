@@ -244,7 +244,8 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
     attribute :ca_key_pem_encrypted, :binary do
       allow_nil? true
       public? false
-      description "Encrypted PEM-encoded CA private key"
+      sensitive? true
+      description "Vault(Cloak AES-GCM)-encrypted CA private key. NEVER exposed via any API."
     end
 
     attribute :active, :boolean do

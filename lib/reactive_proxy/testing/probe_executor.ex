@@ -9,8 +9,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   require Logger
 
   alias ReactiveProxy.BodyStorage
-  alias ReactiveProxy.Proxy.HttpProxyServer
-  alias ReactiveProxy.Proxy.InternalAuth
+  alias ReactiveProxy.Proxy.InternalHttpClient
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthHostMatcher
@@ -24,23 +23,12 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   # execution record (and tests) can identify them (025 FR-019).
   @auth_token_fetch_failed "auth_token_fetch_failed"
 
-  @proxy_host "127.0.0.1"
   @default_timeout 30_000
 
-  # Known HTTP methods (RFC 9110 + RFC 5789) - prevents atom table exhaustion
-  # Req accepts only lowercase method atoms (:get, :post, ...) — an uppercase
-  # atom raises ArgumentError inside Req and fails the probe.
-  @known_methods %{
-    "GET" => :get,
-    "HEAD" => :head,
-    "POST" => :post,
-    "PUT" => :put,
-    "DELETE" => :delete,
-    "CONNECT" => :connect,
-    "OPTIONS" => :options,
-    "TRACE" => :trace,
-    "PATCH" => :patch
-  }
+  # Known HTTP methods (RFC 9110 + RFC 5789). An unrecognized method falls back
+  # to GET rather than being forwarded verbatim, so a malformed `target_method`
+  # can never reach the wire.
+  @known_methods ~w(GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH)
 
   @doc """
   Executes a request test and records the results.
@@ -229,7 +217,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   defp execute_request(test, tenant_id, timeout, scenario_execution_id) do
     url = test.target_url
-    method = Map.get(@known_methods, String.upcase(test.target_method || "GET"), :get)
+    method = known_method(test.target_method)
 
     # Build headers with identification
     base_headers =
@@ -250,31 +238,13 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
     # Attribute the probe to the test's tenant via a single-use loopback token
     # (`Proxy-Authorization: Internal <token>`). Loopback IP auth would attribute
-    # the probe to whoever owns 127.0.0.1, not the test's tenant. Sent via Mint's
-    # `:proxy_headers` so it rides the CONNECT for https and the absolute-form
-    # request for http; the proxy consumes it and never forwards it upstream.
-    token = InternalAuth.issue(tenant_id, record_exchange: true)
-
-    # Configure Req to use proxy
-    # Use decode_body: false to get raw response body as string
-    # (Req auto-decodes JSON to maps otherwise, breaking our assertions)
-    req_opts = [
-      method: method,
-      url: url,
-      headers: headers,
-      body: body,
-      connect_options:
-        [
-          proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
-          proxy_headers: [{"proxy-authorization", "Internal " <> token}],
-          timeout: timeout
-        ] ++ inner_tls_opts(url),
-      receive_timeout: timeout,
-      retry: false,
-      decode_body: false
-    ]
-
-    case Req.request(req_opts) do
+    # the probe to whoever owns 127.0.0.1, not the test's tenant. The token, the
+    # proxy dial and the inner-TLS posture all live in `InternalHttpClient`.
+    case InternalHttpClient.request(method, url, headers, body,
+           tenant_id: tenant_id,
+           record_exchange: true,
+           timeout: timeout
+         ) do
       {:ok, response} ->
         Logger.debug(
           "[ProbeExecutor] Response received: status=#{response.status}, " <>
@@ -283,29 +253,28 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
         {:ok, response}
 
-      {:error, %Req.TransportError{reason: :timeout}} ->
+      {:error, :timeout} ->
         {:error, :timeout, "Request timed out after #{timeout}ms"}
 
-      {:error, %Req.TransportError{reason: reason}} ->
-        {:error, :error, "Transport error: #{inspect(reason)}"}
-
-      {:error, error} ->
-        {:error, :error, "Request failed: #{inspect(error)}"}
+      {:error, reason} ->
+        {:error, :error, InternalHttpClient.format_error(reason)}
     end
   end
 
-  # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
-  # MITM leaf, which can never verify against public roots — skip verification.
-  # This is only safe because the proxy FORCES interception of internal traffic
-  # (`Connect.should_intercept_connect?/3` returns true for `method: "internal"`
-  # regardless of the tenant's ignored_hosts/record_selected config), so this
-  # request can never fall through to a raw passthrough tunnel where verify_none
-  # would apply to the real upstream and expose the injected credentials. The
-  # real upstream certificate is verified on the proxy→upstream leg per the
-  # tenant's `ssl_verification_mode`. TLS-only options would error on the
-  # plain-TCP transport, so add them only for https.
-  defp inner_tls_opts("https://" <> _rest), do: [transport_opts: [verify: :verify_none]]
-  defp inner_tls_opts(_url), do: []
+  defp known_method(method) do
+    upcased = String.upcase(method || "GET")
+    if upcased in @known_methods, do: upcased, else: "GET"
+  end
+
+  # Mint returns response headers as a `[{name, value}]` list with duplicates
+  # intact; the assertion layer expects the `%{name => [values]}` shape Req
+  # produced (`Req.Fields.new_without_normalize_with_duplicates/1`). Grouping
+  # rather than `Map.new/1` keeps multi-value headers — `set-cookie` above all
+  # — which `Map.new/1` would silently collapse to the last one. Names arrive
+  # already lowercased from `Mint.Core.Headers.lower_raw/1`.
+  defp group_headers(headers) do
+    Enum.group_by(headers, fn {name, _value} -> name end, fn {_name, value} -> value end)
+  end
 
   defp get_request_body(test) do
     cond do
@@ -346,9 +315,11 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     # - :response_text_body (ResponseBodyAssertion)
     # - :headers (ResponseHeaderAssertion)
     # - :response_time_us (ResponseTimeAssertion)
+    headers = group_headers(response.headers)
+
     response_map = %{
       status: response.status,
-      headers: Map.new(response.headers),
+      headers: headers,
       response_text_body: response.body,
       response_time_us: 0
     }
@@ -356,7 +327,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     # Build response snapshot for debugging
     response_snapshot = %{
       status_code: response.status,
-      headers: Map.new(response.headers),
+      headers: headers,
       body_preview: truncate_body(response.body, 1000)
     }
 

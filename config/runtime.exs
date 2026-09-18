@@ -74,6 +74,11 @@ cloak_key =
   System.get_env("CLOAK_KEY") ||
     if config_env() in [:dev, :test] do
       # Fixed dev/test-only key — NOT a secret, never use in production.
+      #
+      # NOTE: reaching this fallback means secrets at rest are encrypted under a
+      # key committed to this repository, i.e. not confidential against anyone
+      # holding a clone plus the database. It is a dev convenience, not a
+      # security posture. Set CLOAK_KEY in .env even in dev.
       "ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc="
     else
       raise """
@@ -82,13 +87,88 @@ cloak_key =
       """
     end
 
-config :reactive_proxy, ReactiveProxy.Vault,
-  ciphers: [
+# The key that EXISTING ciphertexts were written under, kept decrypt-only so a
+# CLOAK_KEY rotation does not strand them. On a deployment migrating off the
+# dev fallback this is that fallback — spelled out rather than read from the
+# environment because it is not a secret, it is what we are migrating away
+# from. Set RETIRED_CLOAK_KEY when rotating away from a real key instead.
+retired_cloak_key =
+  System.get_env("RETIRED_CLOAK_KEY") ||
+    if config_env() in [:dev, :test] do
+      # dev/test data predating the V2 tag was written under the committed
+      # fallback below, which is what a dev instance is migrating OFF.
+      "ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc="
+    else
+      # Anywhere else, data predating the V2 tag was written under the CURRENT
+      # key — the V1 tag was the only tag that ever existed, so no rotation has
+      # happened. The retired cipher MUST therefore use `cloak_key`, or every
+      # existing ciphertext becomes undecryptable (Cloak.MissingCipher, since
+      # cipher lookup matches on the tag) the moment this config deploys.
+      # Set RETIRED_CLOAK_KEY explicitly only when genuinely rotating away from
+      # a previous key.
+      cloak_key
+    end
+
+# Cipher ORDER matters. `Cloak.Vault.encrypt/2` takes the list HEAD
+# (deps/cloak/lib/cloak/vault.ex:307) — the `default:` label does not select the
+# encryptor, position does — so the first entry encrypts every new write.
+# Decryption is tag-keyed instead: `AES.GCM.encrypt/2` prepends its `tag` to the
+# ciphertext (ciphers/aes_gcm.ex:42-49) and the vault picks whichever cipher's
+# `can_decrypt?/2` matches that tag (vault.ex:371-375), erroring with
+# `Cloak.MissingCipher` if none does. So V2 first + V1 retained means new writes
+# use the new key while old V1 ciphertexts keep decrypting.
+#
+# This is why rotating a key WITHOUT a new tag is unsafe: `can_decrypt?` still
+# matches on the old tag, the cipher is selected, and the AEAD check then fails
+# inside decrypt — the `{:ok, :error}` case `Vault.safe_decrypt/1` exists to
+# catch. Never change a key in place; add a tag.
+#
+# Drop the retired entry once nothing in the database decrypts as V1.
+# The tags are configurable so a SECOND rotation is possible without a code
+# change. Rotating with `RETIRED_CLOAK_KEY` alone is only safe the first time:
+# every write since this config landed carries `AES.GCM.V2`, so pointing V2 at
+# a new key would select the V2 cipher for those existing rows and then fail
+# the AEAD check — every secret in the database unreadable at once. A rotation
+# is therefore always "new key, NEW tag":
+#
+#   CLOAK_KEY=<new>  CLOAK_TAG=AES.GCM.V3
+#   RETIRED_CLOAK_KEY=<old>  RETIRED_CLOAK_TAG=AES.GCM.V2
+cloak_tag = System.get_env("CLOAK_TAG") || "AES.GCM.V2"
+retired_cloak_tag = System.get_env("RETIRED_CLOAK_TAG") || "AES.GCM.V1"
+
+if retired_cloak_key && cloak_tag == retired_cloak_tag do
+  raise """
+  CLOAK_TAG and RETIRED_CLOAK_TAG are both "#{cloak_tag}".
+
+  Two ciphers cannot share a tag: decryption is selected BY the tag, so the
+  active key would be chosen for ciphertexts written under the retired one and
+  fail authentication — every encrypted column unreadable.
+
+  When rotating, give the new key a new tag (e.g. CLOAK_TAG=AES.GCM.V3) and set
+  RETIRED_CLOAK_TAG to the tag the existing rows carry. See
+  docs/CLOAK_KEY_MIGRATION_RUNBOOK.md.
+  """
+end
+
+vault_ciphers =
+  [
     default: {
       Cloak.Ciphers.AES.GCM,
-      tag: "AES.GCM.V1", key: Base.decode64!(cloak_key), iv_length: 12
+      tag: cloak_tag, key: Base.decode64!(cloak_key), iv_length: 12
     }
-  ]
+  ] ++
+    if retired_cloak_key do
+      [
+        retired: {
+          Cloak.Ciphers.AES.GCM,
+          tag: retired_cloak_tag, key: Base.decode64!(retired_cloak_key), iv_length: 12
+        }
+      ]
+    else
+      []
+    end
+
+config :reactive_proxy, ReactiveProxy.Vault, ciphers: vault_ciphers
 
 # Bearer token for the /health monitoring endpoint. When unset, /health
 # rejects every request (fail closed) — dev/test set a fixed token in

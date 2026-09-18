@@ -330,7 +330,12 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
         )
 
       assert response.status == 200
-      assert response.body =~ "Upgrade: invalid-protocol"
+
+      # `Upgrade` is hop-by-hop: the proxy terminates the offer and does not
+      # relay it, so the upstream sees no upgrade header at all. The point of
+      # this test is that an unrecognised upgrade token degrades to an ordinary
+      # HTTP request instead of failing the hop.
+      assert response.body =~ "Upgrade: missing"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil

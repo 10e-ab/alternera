@@ -154,6 +154,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
       :error ->
         {:error, :malformed_trailer}
 
+      # A field RFC 9110 §6.5.1 forbids in a trailer section. Separate from
+      # `:malformed_trailer` because the line is well-formed — it is the field
+      # IDENTITY we refuse — and an operator reading the log wants to know
+      # which of the two it was.
+      :forbidden_trailer_field ->
+        {:error, :forbidden_trailer_field}
+
       {:ok, advanced} ->
         d = %{d | trailer_scan_pos: scanned + advanced}
         trailers_after_scan(d, bytes, consumed, full)
@@ -408,13 +415,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         line = binary_part(bin, 0, pos)
         rest = binary_part(bin, pos + 2, byte_size(bin) - pos - 2)
 
-        if bare_cr_or_lf?(line) or Http1Head.invalid_field_line?(line) do
-          :error
-        else
-          case scan_trailer_section(rest) do
-            :error -> :error
-            {:ok, validated} -> {:ok, pos + 2 + validated}
-          end
+        cond do
+          bare_cr_or_lf?(line) or Http1Head.invalid_field_line?(line) ->
+            :error
+
+          # RFC 9110 §6.5.1 forbids framing, routing, request-modifier, auth
+          # and payload-processing fields in a trailer section. The H1 -> H1
+          # path replays the raw chunked stream — trailers included — so we
+          # cannot drop the field the way the H2 bridge's `TrailerTranslator`
+          # does; forwarding it lets a trailer-merging next hop re-derive
+          # framing from the trailer and desync from this one, which is the
+          # smuggling / response-splitting primitive. Refuse what we cannot
+          # faithfully represent, the answer F25 already gave the malformed
+          # trailer section. Its own tag so the failure names itself rather
+          # than hiding inside `:malformed_trailer`.
+          H1Grammar.forbidden_trailer_field?(line) ->
+            :forbidden_trailer_field
+
+          true ->
+            case scan_trailer_section(rest) do
+              :error -> :error
+              :forbidden_trailer_field -> :forbidden_trailer_field
+              {:ok, validated} -> {:ok, pos + 2 + validated}
+            end
         end
     end
   end

@@ -85,23 +85,6 @@ defmodule ReactiveProxy.Proxy.ProtocolDetector do
     has_h2c_upgrade?(headers)
   end
 
-  @doc """
-  Filters headers to include only those needed for protocol upgrade.
-  """
-  def filter_upgrade_headers(headers) when is_list(headers) do
-    headers_map = headers_to_map(headers)
-
-    if has_h2c_upgrade?(headers_map) do
-      # Include upgrade-related headers
-      Enum.filter(headers, fn {key, _value} ->
-        lower_key = String.downcase(key)
-        lower_key in ["upgrade", "connection", "http2-settings"]
-      end)
-    else
-      []
-    end
-  end
-
   # Private functions
 
   defp headers_to_map(headers) do

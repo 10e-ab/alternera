@@ -2767,46 +2767,18 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  # Legacy function for backward compatibility
+  # Every call site sends a bodyless status line: the detailed-body arities
+  # this used to carry were only ever reached with a nil reason, so the
+  # formatting branch was dead. Detailed 502 bodies for a failed dial are
+  # built by `ProxyHelpers.send_error_response/5` on the plaintext path.
   defp send_ssl_error_response(ssl_socket, status_code, status_text) do
-    send_ssl_error_response(ssl_socket, status_code, status_text, %{})
-  end
+    response =
+      "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
+        "Content-Length: 0\r\n" <>
+        "Connection: keep-alive\r\n" <>
+        "\r\n"
 
-  # New function with headers support
-  defp send_ssl_error_response(ssl_socket, status_code, status_text, headers) do
-    send_ssl_error_response(ssl_socket, status_code, status_text, headers, nil)
-  end
-
-  # Full function with error details
-  defp send_ssl_error_response(ssl_socket, status_code, status_text, headers, error_reason) do
-    # Send detailed error body for client and server errors that we handle
-    detailed_error_codes = [400, 413, 414, 431, 408, 502, 504, 507]
-
-    if error_reason && status_code in detailed_error_codes do
-      # Format error body based on Accept header
-      {content_type, format} = ProxyHelpers.determine_error_content_type(headers)
-      body = ProxyHelpers.format_error_body(status_code, status_text, error_reason, format)
-      body_size = byte_size(body)
-
-      response =
-        "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
-          "Content-Type: #{content_type}; charset=utf-8\r\n" <>
-          "Content-Length: #{body_size}\r\n" <>
-          "Connection: keep-alive\r\n" <>
-          "\r\n" <>
-          body
-
-      :ssl.send(ssl_socket, response)
-    else
-      # No error details or unsupported code, send empty response
-      response =
-        "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
-          "Content-Length: 0\r\n" <>
-          "Connection: keep-alive\r\n" <>
-          "\r\n"
-
-      :ssl.send(ssl_socket, response)
-    end
+    :ssl.send(ssl_socket, response)
   end
 
   def should_record_exchange(_request_data, tenant_id) do

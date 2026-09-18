@@ -151,9 +151,17 @@ flowchart TD
 ....
 endif::[]
 
-"Verbatim" is the default, not an absolute. Three things change between
+"Verbatim" is the default, not an absolute. Four things change between
 the inbound head and the upstream one. An absolute-form request target is
-rewritten to origin form, which is what an origin server expects.
+rewritten to origin form, which is what an origin server expects. Its
+`Host` is replaced with the request-target's authority, the half of RFC
+9112 §3.2.2 that pairs with routing by that authority: the rewrite above
+has just taken the authority out of the request line, so a relayed `Host`
+would be the only authority the origin sees and would name a host the
+proxy never dialled. On the H1→H2 bridge the same value becomes
+`:authority`, which in HTTP/2 is the routing authority itself. The
+replacement uses the target actually dialled, so a `rewrite_host` rule
+still wins.
 `proxy-authorization` and `proxy-connection` are dropped: the proxy is
 their sole consumer. And `Expect: 100-continue` is answered at the proxy
 boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself
@@ -388,10 +396,24 @@ monitor and the wire agree.
 
 The one case that is *not* a 502 is a chunked-framing error in the
 client's own request body: invalid chunk size, missing CRLF, malformed
-trailer. Those are answered 400. Blaming a named backend for bytes the
+trailer, or a field RFC 9110 §6.5.1 forbids in a trailer section. Those
+are answered 400. Blaming a named backend for bytes the
 client sent makes a client-side defect read as an infrastructure
 incident, and the 502 body would quote the upstream's address on a
 failure it had no part in.
+
+The forbidden-trailer refusal (`:forbidden_trailer_field`, distinct from
+`:malformed_trailer` because the line is well formed and it is the field
+identity being refused) exists because the H1 -> H1 path replays the raw
+chunked stream, trailers included. A framing field carried in a trailer
+lets a hop that merges trailers into the header set re-derive the message
+length and desync from the hop that did not — a smuggling and
+response-splitting primitive — and an `authorization` trailer bypasses
+rule, mock and spy evaluation entirely, since all of those run at head
+time, long before a trailer arrives. There is nothing to drop a field
+into when the bytes are being replayed verbatim, so the only faithful
+answer is refusal. `H1ChunkedDecoder` also parses upstream response
+bodies, so the same rule answers 502 in that direction.
 
 The request-body deadline is one value that bounds two things. The idle
 bound is the tenant's `read_timeout_ms` (a matched rule's `timeout_ms`
@@ -558,6 +580,13 @@ lenient downstream would otherwise re-read as framing and desync on; and
 any name or value carrying CR, LF or NUL, which would inject a line into
 the H1 trailer block or draw a `GOAWAY(PROTOCOL_ERROR)` from a strict H2
 upstream.
+
+The forbidden-field list itself lives in `H1Grammar`
+(`forbidden_trailer_fields/0`), shared so the bridge's strip set and the
+H1 -> H1 refusal cannot drift apart. The two paths answer differently on
+purpose: the bridge is rewriting the trailer section into the other
+protocol and can drop a field, while H1 -> H1 replays the raw bytes and
+therefore refuses the message instead.
 
 Response-side backpressure on an H2-to-H1 bridge uses watermarks: the
 codec pauses the translator once 1 MiB is queued toward a slow inbound

@@ -12,12 +12,108 @@ defmodule ReactiveProxyWeb.SystemController do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
+
+  # The :tenant_api pipeline only proves the caller holds *some* valid user API
+  # key — it says nothing about which tenant that key may act on. Without this
+  # gate, every tenant-scoped action below took its tenant id straight from the
+  # request and ran with `authorize?: false`, so any key could reconfigure any
+  # tenant (including `ssl_verification_mode` and `redaction_enabled`, i.e.
+  # disabling a victim tenant's upstream TLS verification and its redaction of
+  # recorded credentials). Mirrors TestController's `verify_tenant_access`.
+  plug :verify_tenant_access
+       when action in [
+              :update_tenant,
+              :invalidate_settings_cache,
+              :invalidate_routing_rules_cache,
+              :invalidate_tests_cache,
+              :invalidate_all_caches,
+              :reset_rate_limits,
+              :reset_connection_count,
+              :tenant_connection_stats
+            ]
+
+  # ============================================================================
+  # Security Plugs
+  # ============================================================================
+
+  defp verify_tenant_access(conn, _opts) do
+    {key_tenant_id, role} = actor_tenant_and_role(conn)
+
+    # EVERY tenant identifier in the request must match, not the first one
+    # found: `update_tenant` takes the tenant as `id` while the cache and reset
+    # actions take it as `tenant_id`, so checking `id || tenant_id` let a
+    # request carry a decoy — `{"id": "<own>", "tenant_id": "<victim>"}` passed
+    # the gate on `id` and then acted on `tenant_id`. Query params are merged
+    # into `conn.params`, so the same trick worked on the path-param actions.
+    requested_tenant_ids =
+      [conn.params["id"], conn.params["tenant_id"]]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    cond do
+      is_nil(role) ->
+        forbid(conn, "Tenant-scoped API key required", "API key has no tenant role")
+
+      # Writes are never a log_viewer's job. Reads (GET) stay allowed, subject
+      # to the same-tenant check below.
+      role == :log_viewer and conn.method != "GET" ->
+        Logger.warning(
+          "System API write denied: log_viewer key for tenant #{inspect(key_tenant_id)}"
+        )
+
+        forbid(conn, "Insufficient role", "log_viewer keys cannot perform write operations")
+
+      # A super_admin key cannot be scoped to a tenant (enforced in
+      # ApiKey.validate_role_and_tenant/3), so cross-tenant reach is its purpose.
+      role == :super_admin ->
+        conn
+
+      # No tenant id in the request: let the action return its own
+      # missing-parameter error rather than masking it as an access failure.
+      requested_tenant_ids == [] ->
+        conn
+
+      is_nil(key_tenant_id) or Enum.any?(requested_tenant_ids, &(&1 != key_tenant_id)) ->
+        Logger.warning(
+          "System API tenant access denied: API key belongs to tenant " <>
+            "#{inspect(key_tenant_id)}, but request targets " <>
+            "#{Enum.join(requested_tenant_ids, ", ")}"
+        )
+
+        forbid(conn, "Tenant access denied", "API key does not have access to this tenant")
+
+      true ->
+        conn
+    end
+  end
+
+  defp forbid(conn, error, message) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{status: "error", error: error, message: message})
+    |> halt()
+  end
+
+  defp actor_tenant_and_role(conn) do
+    actor = Ash.PlugHelpers.get_actor(conn)
+
+    cond do
+      is_struct(actor, ReactiveProxy.Accounts.User) ->
+        api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+        {api_key && api_key.tenant_id, api_key && api_key.role}
+
+      is_struct(actor, ReactiveProxy.Accounts.Tenant) ->
+        {actor.id, :tenant_admin}
+
+      true ->
+        {nil, nil}
+    end
+  end
 
   @doc """
   Refresh the settings cache and authenticator cache.
@@ -325,11 +421,13 @@ defmodule ReactiveProxyWeb.SystemController do
 
     if reset_mode do
       RateLimitManager.reset_tenant_all(tenant_id)
-      # `AuthRateLimiter` is keyed on client IP, not tenant — clearing
-      # it here makes the system-test bootstrap's per-tenant reset loop
-      # also clear per-IP failed-auth blocks. Idempotent: subsequent
-      # calls in the same loop are no-ops on an empty table.
-      AuthRateLimiter.clear_all()
+      # NOTE: this deliberately does NOT clear `AuthRateLimiter`. That table is
+      # keyed on client IP, not tenant, so clearing it here was an
+      # installation-wide wipe of every IP's failed-auth block reachable by any
+      # tenant-scoped key — a direct assist to brute-forcing the proxy front
+      # door. A per-IP block is not tenant state and does not belong to a
+      # per-tenant reset; an operator who genuinely needs it cleared can
+      # restart or add a super-admin-only route.
       Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
     else
       RateLimitManager.reset_tenant_counters(tenant_id)

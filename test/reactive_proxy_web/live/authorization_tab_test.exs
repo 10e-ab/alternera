@@ -64,8 +64,6 @@ defmodule ReactiveProxyWeb.AuthorizationTabTest do
 
     create_membership(viewer, tenant, "log_viewer")
 
-    on_exit(fn -> Application.delete_env(:reactive_proxy, :auth_token_fetcher_req_options) end)
-
     {:ok, tenant: tenant, admin: admin, viewer: viewer}
   end
 
