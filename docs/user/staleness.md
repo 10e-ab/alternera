@@ -12,6 +12,24 @@ gone through the proxy since, and puts what it finds in the mock's
 **Updates Available** list on the [tests list](tests.md#the-tests-list),
 where the **Update** badge and **Review N updates** point at it.
 
+## In practice
+
+1. On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab
+   press **Check Staleness** on a mock, or on a group to check every
+   mock under it ([checking a mock now](#checking-a-mock-now)). With the
+   gated [automatic scan](#automatic-scanning) this happens hourly on
+   its own.
+2. A mock whose recorded response no longer matches live traffic gets an
+   **Update** badge, and its group an amber count.
+3. Press **Review N updates** to step through the findings.
+4. For each one, either take the new value into the mock (**Change this
+   mock to …**, **Update mock headers**, the body update) or tell the
+   checker the difference does not matter with an ignore rule
+   ([accepting and ignoring](#accepting-and-ignoring)).
+5. A field that changes on every response — a timestamp, a request id —
+   belongs in an ignore rule, per mock or tenant-wide, so it stops
+   raising findings.
+
 ## Findings
 
 A check reads the tenant's HTTP exchanges from the last
@@ -24,6 +42,8 @@ exchanges are then scored for similarity (method, path, query keys,
 header names and status family) against the mock; only those at or above
 `staleness_similarity_threshold` (default 0.7) go further, and a run looks
 at no more than 1,000 of them.
+
+### Checking a mock now
 
 It runs in two ways:
 
@@ -139,6 +159,8 @@ warns **Low evidence — based on N responses** below 5 samples.
 In this build every check, including the free on-demand one, produces the
 drift finding; what the `advanced_staleness` gate decides is whether the
 automated scan runs at all, which is how findings normally arrive.
+
+### Acting on a drift finding
 
 The finding offers **Dismiss** and **Ignore this path** per path. Below
 the paths it shows one **Representative response** — the newest sample

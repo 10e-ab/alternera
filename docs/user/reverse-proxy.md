@@ -23,6 +23,28 @@ licensing, the tenant's switch and the site's own switch — and a site
 failing any of them is indistinguishable from one that never existed. A
 disabled tenant's sites are off the air the same way.
 
+## Publishing the first site
+
+The gates open in this order:
+
+1. The operator sets `REVERSE_PROXY_ENABLED=true` and, with the
+   `reverse_proxy` feature licensed, restarts: the listeners open only
+   at boot.
+2. On the tenant's
+   [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
+   tab press **Enable Reverse Proxy**.
+3. For HTTPS, add a [server certificate](#server-certificates) first —
+   **Upload Certificate**, or **Generate from tenant CA** for internal
+   clients — so the site can name it.
+4. **New Site**: the hostnames clients will use, the upstream, and the
+   certificate ([creating a site](#creating-a-site)).
+5. Point DNS for the hostname at the proxy, or test before DNS moves:
+   `curl --resolve api.example.com:8443:<proxy address> https://api.example.com:8443/`.
+6. The exchange appears in the monitor's
+   [HTTP](app:/monitor?monitor_tab=http) tab with direction **reverse**.
+   A `421`, or a cancelled handshake, means one of the gates or the
+   hostname does not match; see [Sites](#sites).
+
 ## Sites
 
 The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
@@ -45,6 +67,8 @@ a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 **Enable**, **Edit** and **Delete**, which asks for confirmation. Writes
 need the `tenant_admin` role on the tenant you are switched to.
 
+### Creating a site
+
 **New Site** takes:
 
 | Field                   | Meaning                                                              |
@@ -66,10 +90,17 @@ scheme), and `X-Forwarded-Host` carries the client's original `Host`.
 Recording always attributes the exchange to the observed peer address,
 never to a client-supplied header.
 
+### Editing, disabling and deleting a site
+
+**Edit** opens the same form; **Disable** takes one site off the air
+without touching the others, and **Delete** asks for confirmation.
+
 A change to a site is live on the node that made it before the save
 returns and on the other nodes within 30 seconds; connections already
 open keep the configuration they resolved, so deleting a site does not
 cut them.
+
+### How a request is served and refused
 
 ```mermaid
 sequenceDiagram
@@ -151,6 +182,8 @@ choosing), **Expires** with a badge (**Valid**, **Expires in N days**
 under 30 days, **Expired**) and the first 16 characters of the
 fingerprint with a copy button, oldest first, ten per page.
 
+### Uploading or generating a server certificate
+
 - **Upload Certificate** takes a **Name**, the **Certificate (PEM)**,
   an optional **Intermediate Chain (PEM, optional)** and the **Private
   Key (PEM)**. The key must match the leaf ("the provided key does not
@@ -173,6 +206,8 @@ fingerprint with a copy button, oldest first, ten per page.
   authority". Only clients that already trust the tenant CA accept the
   result, which makes it a fit for internal consumers and test rigs,
   not for the public internet.
+
+### Rotating a server certificate
 
 Certificate material is immutable and a certificate in use by a site
 cannot be deleted ("certificate is still referenced by a reverse site"):

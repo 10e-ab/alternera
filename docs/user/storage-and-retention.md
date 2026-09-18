@@ -33,6 +33,8 @@ tenant's catch-all partition — those rows are safe but retention never
 expires them, and the banner lists the affected tables with an
 estimated count.
 
+### Running cleanup by hand
+
 **Manual Cleanup** has **Run Cleanup Now**, which queues the tenant's
 data cleanup job at once instead of waiting for its hourly schedule; the
 queue accepts one such job per minute, and a second click inside the
@@ -46,7 +48,7 @@ the same job. **Refresh Stats** on this card reloads the database
 figures only, without re-analysing the tables, so a stale estimate
 stays stale.
 
-**Retention Policies** is described in the next section.
+### Deleting stored body files
 
 **Storage Cleanup** shows **Storage Usage** for body files on disk:
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
@@ -58,6 +60,8 @@ so many tenants show zero here. **Clean Up Storage** opens **Confirm Storage Cle
 deletes every body file of the tenant. It removes files only — the
 exchange rows stay, with their body pointers dangling — and it cannot be
 undone. This card's own **Refresh Stats** re-reads the file figures.
+
+### Reading the database figures
 
 **Database Storage** appears once the figures have loaded. Its header
 carries a **Weekly partitions** pill (Daily or Monthly only with the
@@ -71,7 +75,11 @@ they carry a `~`; after a drop or truncate from this tab the tenant's
 tables are analysed so the estimate catches up. Retention shows the
 period that applies, or `—` for a table kept forever; without
 `advanced_retention` that is the one retention value, in weeks, for
-every table. Clicking a table expands its partitions, newest first, each
+every table.
+
+### Dropping or truncating a partition
+
+Clicking a table expands its partitions, newest first, each
 with its own estimate, size and, where one applies, an action: a
 partition before the current period gets a trash icon, **Drop**, and
 the current and the pre-created future periods get an archive icon,

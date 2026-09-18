@@ -70,6 +70,8 @@ is followed by a larger one, one that took more than eight by a smaller
 one, and no chunk contributes more than 500 matches. **Search deeper** is
 not shown while the filter panel is collapsed.
 
+### Cancelling a search
+
 A search with no text field is one query, abandoned after 65 seconds
 with "Search timed out". Either way **Cancel**, on the panel and on the
 timeline header, stops the scan and the row count. A badge shows the
@@ -164,7 +166,11 @@ days, a day beyond; the chip names it) and picks the graph from
 **Requests**, **Status Codes** (2xx to 5xx as separate series),
 **Response Time** (average, P95 and max) and **Body Size** (average and
 maximum request and response). The legend entries toggle their series.
-Changing the graph does not rerun the search. Drag across the chart to
+Changing the graph does not rerun the search.
+
+### Zooming into a time range
+
+Drag across the chart to
 zoom: the selection becomes a custom **From Date** / **To Date** range,
 written to the second, in the filters and the URL, and the search runs
 again when you press **Search**; there is no zoom-out, so pick a range
@@ -225,6 +231,17 @@ address bar reproduces it for another member of the tenant:
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |
 | `search_sort`, `search_dir`         | The table sort, omitted at the default                    |
 | `timeline_graph`, `timeline_collapsed`, `search_filters_collapsed`, `details_collapsed` | Chart and panel state |
+
+### Linking to one exchange
+
+To point a colleague at a single exchange, expand it on the monitor or
+in search, copy its **Exchange ID** from **Request Summary** and send
+`/search?exchange_id=<id>`. The link opens search with the id filled in
+and a range of one hour either side of the exchange, so it keeps working
+after the exchange has left the monitor's live list, for as long as
+[retention](storage-and-retention.md#retention-policies) keeps the row.
+Add `&tenant_id=<tenant id>` when the reader may be working in another
+tenant.
 
 Opening a shared link runs the search it describes, subject to the
 viewer's own access, so masked values stay masked. For a query you will

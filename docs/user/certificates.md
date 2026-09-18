@@ -45,6 +45,8 @@ has cached for the tenant, so a host the proxy was already intercepting
 falls to passthrough, or is re-signed under the new CA, on its next
 connection.
 
+### Activating, downloading and deleting a CA
+
 The [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates)
 tab (`?tenants_tab=certificates`) lists the tenant's CAs under **SSL
 Certificates** with **Name** (and description), **Type** (**Generated**
@@ -58,6 +60,8 @@ organisation, common name, validity and status), **Activate** or
 key is never downloadable) and, on an inactive CA only, **Delete**,
 which asks for confirmation and removes the CA together with every
 domain certificate minted under it.
+
+### Generating or uploading a CA
 
 - **Generate New** takes a **Name**, **Organization**, **Country** (two
   letters), **State** and **City**, all required, **Validity (days)** —
@@ -78,6 +82,26 @@ Clients trust the CA as described under
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca);
 the [account page's](app:/settings?settings_tab=certificates) download
 of the same certificate is named `<name>-CA.pem`.
+
+### Rotating the tenant CA
+
+Because a new CA starts inactive, a rotation need not interrupt HTTPS:
+
+1. **Generate New** (or **Upload Existing** with its key). The current
+   CA stays active.
+2. **Download** the new CA and have every client trust it
+   ([trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca))
+   alongside the old one.
+3. **Activate** the new CA. The old one is deactivated in the same
+   step, the cached leaf certificates are dropped and each host is
+   re-signed under the new CA on its next connection.
+4. Watch the monitor's [SSL errors tab](monitor-tabs.md#ssl-errors) for
+   a client-side `alert_unknown_ca`, which names a client that missed
+   step 2.
+5. When none appear, **Delete** the old CA; its domain certificates go
+   with it.
+
+### Pre-generating domain certificates
 
 **Domain Certificates**, shown once the tenant has a CA, lets you
 pre-generate the leaf certificate for a host so that it is ready before
@@ -117,6 +141,8 @@ system's CA bundle, which does not know your private authorities. An
 upstream CA certificate is a CA you add to the tenant's own trust list
 so that servers signed by it verify cleanly.
 
+### Adding a CA by upload or from a host
+
 They are managed under **Custom CA Certificates** on the
 [**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
 tab. **Upload CA Certificate** opens a panel with **Name**, an optional
@@ -129,9 +155,7 @@ leaf, not its issuer — and shows it for review with the name prefilled
 from the subject and the description "Extracted from host:port";
 **Save Certificate** stores it. The monitor's
 [SSL errors tab](monitor-tabs.md#ssl-errors) offers the same two steps
-per failed upstream from its own rows, and the
-[HTTP](app:/monitor?monitor_tab=http) tab's **Extract cert from host**
-action opens this panel with the host filled in. The table lists
+per failed upstream from its own rows. The table lists
 **Name**, **Subject** and **Valid Until**, newest first, ten per page,
 with **View Details** (subject, issuer, validity, fingerprint, serial,
 key type and size), **Download** (`<name>_ca.crt`) and delete; nothing
@@ -161,6 +185,8 @@ Client Certificates** with **Name / Status**, **Subject** and key type
 first 16 characters of the fingerprint with a copy button, oldest first,
 ten per page.
 
+### Uploading an identity for mutual TLS
+
 **Upload Certificate** takes a **Name**, an optional description, the
 **Certificate (PEM)**, an optional **Intermediate Chain (PEM,
 optional)**, the **Private Key (PEM)** — plaintext, traditional
@@ -187,6 +213,8 @@ The upload is refused, with the reason shown in the dialog, when:
 | "the certificate is not valid until <date> — upload it once it becomes valid" | The leaf's validity has not started                    |
 | "the chain certificates could not be linked into a single path from the leaf" | A chain certificate does not issue the one below it     |
 | "host_patterns must be non-empty; each entry must be an exact hostname or a single-level \"*.example.com\" wildcard" | No or malformed pattern |
+
+### Which identity is used, deactivating and rotating
 
 When several active identities match a host, an exact hostname beats a
 wildcard and, at equal specificity, the newest wins; the proxy logs the
@@ -230,6 +258,8 @@ certificates deep. The custom mode with an empty list trusts nothing,
 so every `https://` upstream fails to verify until a CA is added; the
 proxy logs a warning but the tab shows nothing.
 
+### Skipping verification for specific hosts
+
 **Skip Verification for Specific Hostnames** lists hosts — one per
 line, saved with **Save Hostname Skip List**, wildcards such as
 `*.internal.example.com` allowed and matching exactly one label — that
@@ -237,6 +267,18 @@ are dialled without verification whatever the mode. A matching upstream
 client certificate is still presented to a host on the skip list. Use
 the skip list for a development host with a self-signed certificate
 rather than switching the whole tenant to **No Verification**.
+
+### When an upstream's certificate is not trusted
+
+An `unknown_ca` or `self_signed` error on the
+[SSL errors tab](monitor-tabs.md#ssl-errors) for a private upstream has
+two fixes. For one or a few hosts, add them to the skip list above and
+leave the mode alone. To verify them properly, add their CA (or the
+server's own certificate, with **Extract from Host**) under **Custom CA
+Certificates** and switch to **Verify with Custom CA Certificates** —
+but that mode *replaces* the system bundle, so every public host the
+tenant reaches then needs its CA in the list too. Do not switch modes
+for the sake of a single internal host.
 
 A failed verification ends the exchange and is recorded on the monitor's
 [SSL errors tab](monitor-tabs.md#ssl-errors). Each record carries the

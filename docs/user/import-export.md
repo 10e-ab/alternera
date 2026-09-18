@@ -22,6 +22,27 @@ What travels:
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no scenarios, no proxy users or members, and no recorded traffic.
 
+## Walkthrough: copy tests and rules to another tenant
+
+1. In the source tenant press **Export All** on the tenant page's
+   [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab, or
+   **Export** on the [Tests](app:/tests) or
+   [Rules](app:/routing-rules) page for one kind only. You get a ZIP.
+2. Switch to the target tenant — on another installation, sign in there
+   — and open [**Import**](app:/import).
+3. Drop the ZIP and validate it. Under **Include:** untick **Settings**
+   unless the target should take the source's settings too.
+4. Pick the [import mode](#choosing-an-import-mode): **Create only** for
+   a first copy, **Update existing** to refresh a copy made earlier.
+   Ids survive the trip, so a later import updates the same tests
+   instead of creating twins.
+5. **Apply Import** and read **Results**; a **Failed** count names its
+   reason.
+6. Recreate what does not travel: variables, auth profiles,
+   certificates, proxy users and members. On a target that uses
+   compiled matching, compile and activate a new version, since an
+   imported rule or mock is not in the active one.
+
 ## Exporting
 
 Every export is a browser download authenticated by your session, and any
@@ -34,6 +55,8 @@ member of the tenant may take one:
 | [Tenant page](app:/tenants/{tenant}), [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, rules and settings |
 | Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/rules/<id>` | no button                    | One resource as `test-<name>.yaml` or `rule-<name>.yaml` |
+
+### Exporting another tenant, or a single test or rule
 
 Every URL takes `?tenant_id=` to export another tenant you belong to
 (or any tenant, for a super admin with the `super_admin_bypass` gate);
@@ -114,6 +137,8 @@ its errors under "This file cannot be imported" and keeps **Apply
 Import** disabled. **Include:** checkboxes for **Tests**, **Rules** and
 **Settings** let you leave a group out. Nothing is written until you
 apply.
+
+### Choosing an import mode
 
 A resource in the file is matched to an existing one first by **id**, then
 by **name**. Ids survive a round trip between installations, so a test

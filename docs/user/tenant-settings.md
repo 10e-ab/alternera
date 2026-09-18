@@ -139,6 +139,8 @@ covers fails as a whole.
 
 ## Basic
 
+### Renaming a tenant
+
 The [**Basic Information**](app:/tenants/{tenant}?tenants_tab=settings)
 card holds the tenant's **Name** — required, at most 255 characters and
 unique across the installation — and shows the **Tenant ID** read-only.
@@ -301,6 +303,8 @@ HTTP/1.1 pool size and the HTTP/2 call and queue timeouts, retries and
 back-off were retired: the columns remain for stored rows, but they are
 no longer shown, exported or read.
 
+### Applying pool changes
+
 Saving changes what the card's amber note says: requests arriving after
 the save use pools created with the new values, the existing pools
 finish the requests they carry and close once idle, and a pool still
@@ -407,7 +411,11 @@ recording the fields that changed and the action that changed them —
 made the change is recorded but not shown. Each row shows the action,
 how many fields changed and when, as a UTC timestamp; expanding it lists
 the changed fields with their new values, long strings cut at 200
-characters. **Restore this version** inside the expanded row writes those
+characters.
+
+### Restoring and comparing versions
+
+**Restore this version** inside the expanded row writes those
 values back through a normal update — a new version, not a rewind — and
 confirms with "Version restored successfully" or "Failed to restore
 version". Tick two rows and **Compare Selected** shows how the two change

@@ -166,6 +166,8 @@ Concurrent Streams** and **Initial Window Size**, and the server
 certificate's subject, issuer, fingerprint, validity, **Subject Alt
 Names** and **Key**.
 
+### Following a connection
+
 Each row ends with buttons that open the related lists filtered to that
 connection: **HTTP Traffic** on both sides, plus **WebSocket Sessions**
 and **SSL Errors** on an inbound row. From an exchange's expanded row,
@@ -212,11 +214,14 @@ hosts". Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a
 host seen with several types matches any of them) and **Reason** (**Rate
 Limited**, **Normal**); **Clear** is enabled by Host or Type only.
 
+### Recording a passthrough host again
+
 Each row's **Actions** menu starts recording the host again. In **Record Selected**
 mode it offers **Record Host** and **Record Domain**, which add the exact
 host or its registrable domain to the recorded list; in **Record All**
 mode it offers **Stop Ignoring Host** and **Stop Ignoring Domain**, which
 remove from the ignored list every entry the host or domain falls under.
+Both change the tenant's settings and so need the tenant admin role.
 
 ## SSL errors
 
@@ -271,9 +276,14 @@ tab (tenant admins) is rarely needed:
   certificate and saves it the same way.
 
 Each of them deletes the error row once it succeeds, returns the list to
-page 1 and confirms with a toast. Client-side failures almost always mean
-the client does not trust the tenant CA; see
-[trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca).
+page 1 and confirms with a toast.
+
+### Fixing a client-side error
+
+Client-side failures almost always mean the client does not trust the
+tenant CA; see
+[trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca)
+and [troubleshooting HTTPS](troubleshooting-https.md#the-client-refuses-the-proxys-certificate).
 
 ## Metrics [pro]
 

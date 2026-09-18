@@ -81,7 +81,7 @@ acknowledged, and by whom. The row's actions are **Acknowledge** and
 50 at a time, and everything with `include_acknowledged`; the JSON:API
 lists and reads them under `/tenants/:tenant_id/notifications`.
 
-## Acknowledging
+## Acknowledging and deleting
 
 Acknowledging records that a person has seen the notification and takes
 it off the banner for everyone. It sets `acknowledged`, the time and the
