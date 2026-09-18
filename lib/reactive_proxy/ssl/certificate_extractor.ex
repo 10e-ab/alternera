@@ -124,11 +124,23 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
     end
   end
 
-  # Mirrors OTP's own `verify_none` callback (`ssl_config:none_verify_fun/0`),
-  # which supplying a `verify_fun` replaces rather than augments: every
-  # certificate is accepted, including one carrying a critical extension we
-  # do not understand. The extractor deliberately takes whatever the host
-  # presents — judging it is the user's job once they can see it.
+  # Deliberately the ARITY-4 callback, unlike the 3-arity `verify_fun`s
+  # elsewhere in this app (`CertificateVerifier.verify_peer_custom/3`,
+  # `SecureIngress`): OTP dispatches on the arity — `pubkey_cert:apply_fun/5`
+  # is `if is_function(Fun, 4) -> Fun(OtpCert, DerCert, Result, UserState);
+  # is_function(Fun, 3) -> Fun(OtpCert, Result, UserState) end`, and
+  # `ssl_config:opt_verify_fun/3` accepts the option under
+  # `is_function(F, 3); is_function(F, 4)`. The fourth argument hands us the
+  # DER the peer actually sent, which is what we want to store, and spares us
+  # the `:public_key.pkix_encode(:OTPCertificate, otp_cert, :otp)` round-trip
+  # the 3-arity sites have to make.
+  #
+  # The clauses mirror OTP's own `verify_none` callback
+  # (`ssl_config:none_verify_fun/0`), which supplying a `verify_fun` replaces
+  # rather than augments: every certificate is accepted, including one
+  # carrying a critical extension we do not understand. The extractor
+  # deliberately takes whatever the host presents — judging it is the user's
+  # job once they can see it.
   defp peer_cert_capture_fun(caller, ref) do
     fn _otp_cert, cert_der, event, state ->
       case event do
