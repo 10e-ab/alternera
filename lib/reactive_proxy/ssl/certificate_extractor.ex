@@ -177,11 +177,10 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   end
 
   # Callers interpolate this into a message for the user, so it is always a
-  # string: `parse_certificate/1` hands back the rescued exception struct,
-  # which has no `String.Chars` implementation and raised `Protocol.Undefined`
-  # in the caller instead of showing the failure.
-  defp describe_extraction_failure(reason) when is_binary(reason), do: reason
-
+  # string. Two shapes reach it: `connect_and_get_cert/3` hands back OTP's
+  # atom or `{:tls_alert, _}` reason, and `parse_certificate/1` the rescued
+  # exception struct, which has no `String.Chars` implementation and raised
+  # `Protocol.Undefined` in the caller instead of showing the failure.
   defp describe_extraction_failure(reason) when is_exception(reason),
     do: "Could not read the certificate: #{Exception.message(reason)}"
 
