@@ -57,6 +57,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     render(view)
   end
 
+  # `await_pending_flush/1` assumes the timer lands within its margin. On a
+  # loaded runner it can land later than that — CI flaked here, asserting on a
+  # pending row whose timer had not fired yet — so the tests that need the
+  # flushed row wait for it instead of trusting the margin. Each attempt
+  # round-trips twice, as the sleep does: the parent handles the timer, and its
+  # send_update to the component only lands on the round-trip after that.
+  defp await_pending_row(view, id, opts \\ []) do
+    await_pending_flush(view)
+
+    assert_eventually(
+      fn ->
+        render(view)
+        assert has_element?(view, "#status-pending-#{id}")
+      end,
+      Keyword.put_new(opts, :timeout, 2_000)
+    )
+  end
+
   defp request(id) do
     %{
       id: id,
@@ -137,7 +155,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
 
     send_batch(view, [{:new_request, request(id)}])
 
-    await_pending_flush(view)
+    await_pending_row(view, id)
 
     assert has_element?(view, "#http-tab [data-row-id='#{id}']"),
            "an exchange still in flight after the window must show a pending row"
@@ -152,7 +170,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     {:ok, view, _html} = live(conn, "/monitor")
 
     send_batch(view, [{:new_request, request(id)}])
-    await_pending_flush(view)
+    await_pending_row(view, id)
     assert has_element?(view, "#status-pending-#{id}")
 
     send_batch(view, [{:new_exchange, completed(id)}])
