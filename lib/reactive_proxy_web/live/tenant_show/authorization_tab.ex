@@ -5,10 +5,23 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   pattern to OAuth2/static-token credentials so probe/replay requests to that
   host are automatically authorized; any tenant member can view the list and
   trigger a manual "Fetch token now".
+
+  License gating: while the `:auth_profiles` licensed feature is off the
+  parent hides the tab — unless the tenant still holds profiles. Those rows
+  block deleting the tenant, and a move back to the free-tier default is
+  never gated, so the tab then renders in a delete-only mode
+  (`@licensed == false`): the list and its delete buttons, a notice, and
+  nothing else. Reading a profile stays licence-gated for a normal actor, so
+  that mode loads its rows unauthorized — and therefore selects only what
+  names a profile (no credential field, no `display_*` calculation, no token
+  status). The destroy itself always runs as the real actor, so the
+  tenant-admin policy decides. Create, edit, enable/disable and "Fetch token
+  now" check the gate themselves.
   """
 
   use ReactiveProxyWeb, :live_component
   require Logger
+  require Ash.Query
 
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
@@ -57,6 +70,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:is_admin, is_admin)
+      |> assign(:licensed, ReactiveProxy.Licensing.feature_enabled?(:auth_profiles))
       |> assign(:timezone, current_user.timezone || "UTC")
 
     socket =
@@ -73,33 +87,37 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
   @impl true
   def handle_event("show_create_profile_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_profile_modal, true)
-      |> assign(:editing_profile, nil)
-      |> assign(:profile_form, default_profile_form())
-      |> assign(:profile_form_error, nil)
+    guard_licensed(socket, fn ->
+      socket =
+        socket
+        |> assign(:show_profile_modal, true)
+        |> assign(:editing_profile, nil)
+        |> assign(:profile_form, default_profile_form())
+        |> assign(:profile_form_error, nil)
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end)
   end
 
   def handle_event("edit_profile", %{"id" => id}, socket) do
-    case find_profile(socket, id) do
-      nil ->
-        Logger.warning("Auth profile not found for edit: #{id}")
-        notify_parent({:error, "Authorization profile not found"})
-        {:noreply, socket}
+    guard_licensed(socket, fn ->
+      case find_profile(socket, id) do
+        nil ->
+          Logger.warning("Auth profile not found for edit: #{id}")
+          notify_parent({:error, "Authorization profile not found"})
+          {:noreply, socket}
 
-      profile ->
-        socket =
-          socket
-          |> assign(:show_profile_modal, true)
-          |> assign(:editing_profile, profile)
-          |> assign(:profile_form, profile_to_form(profile, socket.assigns.timezone))
-          |> assign(:profile_form_error, nil)
+        profile ->
+          socket =
+            socket
+            |> assign(:show_profile_modal, true)
+            |> assign(:editing_profile, profile)
+            |> assign(:profile_form, profile_to_form(profile, socket.assigns.timezone))
+            |> assign(:profile_form_error, nil)
 
-        {:noreply, socket}
-    end
+          {:noreply, socket}
+      end
+    end)
   end
 
   def handle_event("profiles_page", %{"page" => page}, socket) do
@@ -115,18 +133,24 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   end
 
   def handle_event("save_profile", %{"profile_form" => params}, socket) do
-    guard_admin(socket, fn ->
-      case socket.assigns.editing_profile do
-        nil -> create_profile(params, socket)
-        profile -> update_profile(profile, params, socket)
-      end
+    guard_licensed(socket, fn ->
+      guard_admin(socket, fn ->
+        case socket.assigns.editing_profile do
+          nil -> create_profile(params, socket)
+          profile -> update_profile(profile, params, socket)
+        end
+      end)
     end)
   end
 
   def handle_event("toggle_enabled", %{"id" => id}, socket) do
-    guard_admin(socket, fn -> toggle_profile_enabled(id, socket) end)
+    guard_licensed(socket, fn ->
+      guard_admin(socket, fn -> toggle_profile_enabled(id, socket) end)
+    end)
   end
 
+  # Not behind `guard_licensed/2`: deleting is the one write that stays open
+  # after the licence lapses (see the moduledoc).
   def handle_event("delete_profile", %{"id" => id}, socket) do
     guard_admin(socket, fn -> delete_profile(id, socket) end)
   end
@@ -136,22 +160,24 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   # freeze the whole tenant page (the LiveComponent shares the LiveView
   # process).
   def handle_event("fetch_token_now", %{"id" => id}, socket) do
-    case find_profile(socket, id) do
-      nil ->
-        Logger.warning("Auth profile not found for fetch_token_now: #{id}")
-        notify_parent({:error, "Authorization profile not found"})
-        {:noreply, socket}
+    guard_licensed(socket, fn ->
+      case find_profile(socket, id) do
+        nil ->
+          Logger.warning("Auth profile not found for fetch_token_now: #{id}")
+          notify_parent({:error, "Authorization profile not found"})
+          {:noreply, socket}
 
-      profile ->
-        tenant_id = socket.assigns.tenant.id
+        profile ->
+          tenant_id = socket.assigns.tenant.id
 
-        {:noreply,
-         socket
-         |> assign(:fetching_token_id, profile.id)
-         |> start_async(:fetch_token_now, fn ->
-           {profile, AuthTokenCache.fetch_now(tenant_id, profile, nil)}
-         end)}
-    end
+          {:noreply,
+           socket
+           |> assign(:fetching_token_id, profile.id)
+           |> start_async(:fetch_token_now, fn ->
+             {profile, AuthTokenCache.fetch_now(tenant_id, profile, nil)}
+           end)}
+      end
+    end)
   end
 
   @impl true
@@ -238,6 +264,22 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
   defp notify_parent(msg) do
     send(self(), {:authorization_tab_notify, msg})
+  end
+
+  defp guard_licensed(socket, fun) do
+    if socket.assigns.licensed do
+      fun.()
+    else
+      Logger.warning(
+        "Refused authorization profile action for tenant #{socket.assigns.tenant.id}: :auth_profiles feature not licensed"
+      )
+
+      notify_parent(
+        {:error, "Licensing does not cover authorization profiles for this installation"}
+      )
+
+      {:noreply, socket}
+    end
   end
 
   defp guard_admin(socket, fun) do
@@ -348,7 +390,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     tenant_id = socket.assigns.tenant.id
     current_user = socket.assigns.current_user
 
-    case find_profile(socket, id) do
+    case profile_to_delete(socket, id) do
       nil ->
         Logger.warning("Auth profile not found for delete: #{id}")
         notify_parent({:error, "Authorization profile not found"})
@@ -367,6 +409,34 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
             {:noreply, socket}
         end
     end
+  end
+
+  # Licensed, the listed row is the full record. In delete-only mode the list
+  # holds names only, and the destroy action's cache invalidation wants the
+  # real row — so it is fetched here, tenant-scoped, the way that mode reads.
+  defp profile_to_delete(%{assigns: %{licensed: true}} = socket, id),
+    do: find_profile(socket, id)
+
+  defp profile_to_delete(socket, id) do
+    tenant_id = socket.assigns.tenant.id
+
+    case Ash.get(AuthProfile, id, tenant: tenant_id, authorize?: false, not_found_error?: false) do
+      {:ok, profile} ->
+        profile
+
+      {:error, error} ->
+        Logger.error("Failed to load auth profile #{id} for delete: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp reload_profiles(%{assigns: %{licensed: false}} = socket) do
+    profiles = load_profile_names(socket.assigns.tenant.id)
+
+    socket
+    |> assign(:all_profiles, profiles)
+    |> Pagination.assign_page(:profiles, profiles, socket.assigns.profiles_page)
+    |> assign(:token_statuses, %{})
   end
 
   defp reload_profiles(socket) do
@@ -393,6 +463,28 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       end)
 
     assign(socket, :token_statuses, statuses)
+  end
+
+  # Delete-only mode (see the moduledoc): unauthorized, tenant-scoped, and
+  # nothing but what names a profile on screen.
+  defp load_profile_names(tenant_id) do
+    query =
+      AuthProfile
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.Query.sort(host_pattern: :asc)
+      |> Ash.Query.select([:id, :name, :host_pattern, :grant_type, :enabled])
+
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+      {:ok, profiles} ->
+        profiles
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load auth profile names for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
   end
 
   defp load_profiles(tenant_id, current_user) do

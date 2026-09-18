@@ -144,7 +144,9 @@ Exchange**).
 
 ### Compiled matching [pro]
 
-With the `compiled_rules` gate on, two rows above the
+With the `compiled_rules` gate on — or, after a licence lapse, while a
+compiled version is still stored, when they only
+[switch back and delete](mocks.md#compiled-mocks-and-spies) — two rows above the
 [list](app:/tests?tests_tab=mocks_spies) compile the tenant's mocks and
 spies into generated matching modules — separately,
 with a **Mock version** and a **Spy version** picker. Every member of

@@ -213,10 +213,14 @@ hundred tests cost about what one does. It is gated by the `compiled_rules`
 licensing feature, the same one that covers compiled routing rules; without
 it the compile controls are not shown and a tenant runs interpreted, which
 is the default and needs no setup. A version that was active when a licence lapsed
-keeps serving, and the compile controls that would switch it off are no
-longer shown; return to interpreted with the MCP tools
-`deactivate_rules` or `set_active_rule_version` with a null version,
-which stay ungated.
+keeps serving. While the tenant has an active or a stored mock or spy
+version the rows stay, with a notice and without **Compile Mocks**,
+**Compile Spies** and **Source**: **Activate** appears only with
+**None (Interpreted)** selected, and a version can still be deleted,
+which switches an active one to interpreted first. Activating a version
+is refused with "Compiled mocks and spies are not covered by the current
+licence. Only None (Interpreted) can be activated." Once no version is
+left the rows are gone.
 
 ### Compiling a version
 

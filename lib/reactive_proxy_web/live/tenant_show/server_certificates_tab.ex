@@ -24,9 +24,15 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   trusted by clients that already trust that CA, so public hostnames still
   need an upload; the generate form states this inline.
 
-  License gating (FR-030): the parent renders this section only while the
-  `:reverse_proxy` licensed feature is on; every write handler still checks
-  the gate itself, so a stale page cannot write after the licence lapses.
+  License gating (FR-030): while the `:reverse_proxy` licensed feature is off
+  the parent renders this section only if the tenant still holds server
+  certificates or reverse sites — they block deleting the tenant — and then
+  in a delete-only mode (`@licensed == false`): the list and its delete
+  buttons. Upload and generate check the gate themselves, so neither a stale
+  page nor a hand-sent event can add a certificate after the licence lapses.
+  The in-use rule is unchanged: a certificate a site still references cannot
+  be deleted, and without the licence the site cannot be edited, so the site
+  goes first.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -231,30 +237,31 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
     end)
   end
 
+  # Not behind `guard_licensed/2`: deleting is the one write that stays open
+  # after the licence lapses (see the moduledoc). The resource's own destroy
+  # policy and its in-use validation still apply.
   def handle_event("delete_certificate", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case Map.get(socket.assigns.certificates_by_id, id) do
-        nil ->
-          Logger.warning("Server certificate not found for delete: #{id}")
-          notify_parent({:error, "Server certificate not found"})
-          {:noreply, socket}
+    case Map.get(socket.assigns.certificates_by_id, id) do
+      nil ->
+        Logger.warning("Server certificate not found for delete: #{id}")
+        notify_parent({:error, "Server certificate not found"})
+        {:noreply, socket}
 
-        cert ->
-          case Ash.destroy(cert,
-                 tenant: socket.assigns.tenant_id,
-                 actor: socket.assigns.current_user
-               ) do
-            :ok ->
-              socket = socket |> assign(:list_error, nil) |> reload_certificates()
-              notify_parent({:success, "Server certificate deleted"})
-              {:noreply, socket}
+      cert ->
+        case Ash.destroy(cert,
+               tenant: socket.assigns.tenant_id,
+               actor: socket.assigns.current_user
+             ) do
+          :ok ->
+            socket = socket |> assign(:list_error, nil) |> reload_certificates()
+            notify_parent({:success, "Server certificate deleted"})
+            {:noreply, socket}
 
-            {:error, error} ->
-              Logger.error("Failed to delete server certificate #{id}: #{inspect(error)}")
-              {:noreply, assign(socket, :list_error, format_ash_error(error))}
-          end
-      end
-    end)
+          {:error, error} ->
+            Logger.error("Failed to delete server certificate #{id}: #{inspect(error)}")
+            {:noreply, assign(socket, :list_error, format_ash_error(error))}
+        end
+    end
   end
 
   # Render helpers (public so the .heex template can call them)
@@ -288,6 +295,19 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   """
   def source_badge(:tenant_ca), do: {"purple", "Tenant CA"}
   def source_badge(_other), do: {"gray", "Uploaded"}
+
+  @doc """
+  The delete prompt. Licensed, a site that references the certificate can be
+  pointed elsewhere; in delete-only mode it cannot be edited, so it has to go.
+  """
+  def delete_confirmation(cert, licensed) do
+    remedy =
+      if licensed,
+        do: "Sites referencing it must be updated first.",
+        else: "Sites referencing it must be deleted first."
+
+    "Are you sure you want to delete the certificate \"#{cert.name}\"? #{remedy}"
+  end
 
   # Template-facing name for this tab's column; the rendering itself is shared.
   defdelegate format_not_after(datetime),

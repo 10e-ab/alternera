@@ -159,10 +159,10 @@ Compiling rules and activating a version are gated by the
 `compiled_rules` licensing feature; without it the compile controls are
 not shown and a tenant runs on the interpreted matcher, which is the
 default and needs no configuration. A version that was active when a licence lapsed
-keeps serving, and the compile controls that would switch it off are no
-longer shown; return to interpreted with the MCP tools
-`deactivate_rules` or `set_active_rule_version` with a null version,
-which stay ungated. The rest of this section describes what compilation adds.
+keeps serving, and the [compilation bar](#after-a-licence-lapse) stays
+for as long as the tenant holds a version, reduced to switching back to
+interpreted and deleting versions. The rest of this section describes
+what compilation adds.
 
 With compiled rules the same rules become one Elixir module per version.
 Each rule is a function clause whose head carries what can be proved
@@ -401,6 +401,20 @@ active version switches the tenant to interpreted first. The cleanup
 worker prunes versions beyond the retention count but never the active
 one or one pinned to a proxy user. Activating is how you roll back too:
 pick the previous version and activate it.
+
+### After a licence lapse
+
+Nothing on the proxy path checks the licence, so a version that was
+active keeps serving. While the tenant has an active or a stored version
+the bar stays, with a notice in place of **Compile Rules** and
+**Source**: **Activate** appears only with **None (Use Interpreted)**
+selected, and the bin still deletes any version, the active one
+included. Once the last version is deleted the bar is gone. Activating a
+version is refused with "Compiled rules are not covered by the current
+licence. Only None (Use Interpreted) can be activated." The MCP tools
+follow the same rule: `deactivate_rules` and `set_active_rule_version`
+with a null version stay open, `compile_rules` and a version number do
+not.
 
 Badges describe the selected version: **Active**, **Metrics** (rule
 executions recorded), **Recording**, **Debug** or **No Recording**. Two

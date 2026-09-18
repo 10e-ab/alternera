@@ -46,21 +46,38 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       refute has_element?(view, "[phx-value-tab='variables']")
     end
 
-    test "Variables tab content is hidden even when navigated directly", %{
+    test "the tab's URL id lands on the default tab when no rows are left", %{
       conn: conn,
       user: user,
       tenant: tenant
     } do
-      {:ok, _var} = create_variable(tenant, "BASE_URL", "https://api.example.com")
+      conn = log_in_user(conn, user)
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert to =~ "tenants_tab=settings"
+    end
+
+    test "with a variable left, the tab stays in delete-only mode and shows no value", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # A variable blocks deleting the tenant, so it must stay deletable after
+      # the licence lapses: see
+      # test/reactive_proxy_web/live/tenant_show/variables_delete_only_test.exs.
+      {:ok, var} = create_variable(tenant, "BASE_URL", "https://api.example.com")
 
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      refute has_element?(view, "*", "BASE_URL")
-      # Direct URL navigation to the disabled tab shows a clear empty state
-      # rather than a blank content area
-      assert has_element?(view, "p", "Variables are not available on your current plan.")
+      assert has_element?(view, "[phx-value-tab='variables']")
+      assert has_element?(view, "#variables-delete-only-notice")
+      assert has_element?(view, "#delete-variable-#{var.id}")
+      refute has_element?(view, "#new-global-variable")
+      refute render(view) =~ "https://api.example.com"
     end
 
     test "Ash Variable read filters all results for unauthorized actor", %{
@@ -209,15 +226,19 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "delete_variable is forbidden when :variables feature is off", %{
-      tenant: tenant,
-      tenant_admin_actor: actor
-    } do
+    test "delete_variable stays allowed for tenant_admin when :variables feature is off (revert to free tier)",
+         %{
+           tenant: tenant,
+           tenant_admin_actor: actor
+         } do
       {:ok, var} = create_variable(tenant, "TO_DELETE", "v")
 
       Licensing.put_test_override(:features, %{variables: false})
 
-      assert {:error, %Ash.Error.Forbidden{}} =
+      # Deleting a variable moves the tenant back toward the free-tier
+      # default (no stored variables), so it must stay possible after a
+      # licence lapse — see ReactiveProxy.Testing.Variable's policy block.
+      assert {:ok, %{deleted: true}} =
                ReactiveProxy.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:delete_variable, %{variable_id: var.id})
                |> Ash.run_action(actor: actor, tenant: tenant.id)

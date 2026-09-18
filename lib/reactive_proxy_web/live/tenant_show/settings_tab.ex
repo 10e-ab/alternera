@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   import ReactiveProxyWeb.ReactiveActionLink
   require Logger
 
+  alias Ash.Resource.Info, as: ResourceInfo
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
@@ -58,6 +59,16 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :monitor_max_scan_rows
   ]
 
+  # Licensed settings this tab can move back to their free-tier defaults after
+  # licensing stopped covering them: event param => {feature, settings section}.
+  # The FIELDS come from `Tenant.licensed_settings_gates/0`, never from here.
+  # The section only picks the post-save side effects (`"proxy"` clears the
+  # tenant's connection pools when the bridging policy changes).
+  @resettable_gates %{
+    "rate_limiting" => {:rate_limiting, "rate_limits"},
+    "protocol_bridging" => {:protocol_bridging, "proxy"}
+  }
+
   @impl true
   def mount(socket) do
     # Merge general defaults with pool defaults and storage defaults
@@ -93,6 +104,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:lapsed_gates, lapsed_gates(tenant))
 
     {:ok, socket}
   end
@@ -138,6 +150,40 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       {:noreply, assign(socket, :error, "This feature requires a PRO license")}
     else
       save_section(socket, tenant, current_user, section, form_params)
+    end
+  end
+
+  # A write that moves a gated field back to its free-tier default is never
+  # gated, so this goes through the same action and actor as a section save and
+  # the policy passes. It is only offered (and only honoured) while the feature
+  # is unlicensed AND a stored value still differs from its default: those
+  # values keep applying on the data plane, and the edit form that could change
+  # them is refused. The feature name is looked up in an allowlist, never
+  # turned into an atom.
+  def handle_event("reset_gated_fields", %{"feature" => feature_param}, socket) do
+    tenant = socket.assigns.tenant
+
+    case Map.fetch(@resettable_gates, feature_param) do
+      {:ok, {feature, section}} ->
+        if lapsed_gate?(tenant, feature) do
+          reset_gated_fields(socket, tenant, feature, section)
+        else
+          Logger.warning(
+            "[SettingsTab] reset_gated_fields refused for tenant #{tenant.id}: " <>
+              "#{feature} is licensed or already at its defaults"
+          )
+
+          notify_parent({:error, "Nothing to reset"})
+          {:noreply, socket}
+        end
+
+      :error ->
+        Logger.warning(
+          "[SettingsTab] reset_gated_fields refused for tenant #{tenant.id}: " <>
+            "unknown feature #{inspect(feature_param)}"
+        )
+
+        {:noreply, socket}
     end
   end
 
@@ -208,6 +254,76 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
         {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
     end
+  end
+
+  defp reset_gated_fields(socket, tenant, feature, section) do
+    update_params = Map.new(gated_fields(feature), &{&1, attribute_default(&1)})
+
+    case Tenant.update(tenant, update_params, actor: socket.assigns.current_user) do
+      {:ok, updated_tenant} ->
+        # Same refreshes as a section save, minus closing whatever other
+        # section the operator happens to be editing.
+        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+        maybe_clear_connection_pools(section, update_params, tenant)
+
+        Logger.info("Reset #{feature} settings of tenant #{tenant.id} to their defaults")
+
+        notify_parent({:tenant_updated, updated_tenant})
+        notify_parent({:success, reset_success_message(feature)})
+
+        {:noreply,
+         socket
+         |> assign(:tenant, updated_tenant)
+         |> assign(:lapsed_gates, lapsed_gates(updated_tenant))}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to reset #{feature} settings of tenant #{tenant.id} to defaults: " <>
+            inspect(error)
+        )
+
+        notify_parent({:error, "Failed to reset: #{format_changeset_errors(error)}"})
+        {:noreply, socket}
+    end
+  end
+
+  defp reset_success_message(:rate_limiting), do: "Rate limiting reset to defaults"
+  defp reset_success_message(:protocol_bridging), do: "Bridging policy reset to defaults"
+
+  # The features (of the ones this tab can reset) that licensing no longer
+  # covers while the tenant still stores a non-default value for them.
+  defp lapsed_gates(tenant) do
+    for {_param, {feature, _section}} <- @resettable_gates,
+        lapsed_gate?(tenant, feature),
+        do: feature
+  end
+
+  defp lapsed_gate?(tenant, feature) do
+    not ReactiveProxy.Licensing.feature_enabled?(feature) and
+      Enum.any?(gated_fields(feature), fn field ->
+        ReactiveProxy.Licensing.sets_non_default?(Tenant, field, Map.get(tenant, field))
+      end)
+  end
+
+  defp gated_fields(feature) do
+    {^feature, fields} = List.keyfind(Tenant.licensed_settings_gates(), feature, 0)
+    fields
+  end
+
+  # Mirrors `Licensing.sets_non_default?/3`: a zero-arity default is evaluated.
+  defp attribute_default(field) do
+    case ResourceInfo.attribute(Tenant, field) do
+      %{default: default} when is_function(default, 0) -> default.()
+      %{default: default} -> default
+    end
+  end
+
+  # The windows whose counters are persisted, for the read-only lapsed card
+  # (the edit form has no control for them, but they are part of the gate).
+  defp persisted_rate_limit_windows(tenant) do
+    for window <- ~w(second minute hour day week month),
+        Map.get(tenant, String.to_existing_atom("rate_limit_persist_#{window}")) == true,
+        do: window
   end
 
   # Safely converts section string to atom, preventing atom table exhaustion

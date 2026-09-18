@@ -13,7 +13,13 @@ gated by licensing: the
 tabs (`?tenants_tab=variables` and `?tenants_tab=authorization`) appear
 only when the `variables` and `auth_profiles` features are enabled, and
 with the features off no token is attached. Variables already stored
-keep being substituted, since the runtime reads them as the system. The
+keep being substituted, since the runtime reads them as the system.
+After a licence lapse a tab whose rows are still there stays in a
+delete-only form, because variables, environments and auth profiles
+block deleting the tenant: names without values, profiles without
+credentials or token status, and **Delete** as the only action
+(deleting an environment still deletes its variables). With the last
+row gone the tab goes too. The
 tenant page itself opens for tenant admins and for super admins with
 the `super_admin_bypass` gate; see
 [the tenant page](tenant-settings.md#the-tenant-page).

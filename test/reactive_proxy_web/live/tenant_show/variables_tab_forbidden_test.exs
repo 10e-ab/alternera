@@ -1,8 +1,10 @@
 defmodule ReactiveProxyWeb.TenantShow.VariablesTabForbiddenTest do
   @moduledoc """
   A refused variable save rendered the Ash error struct through `inspect` in
-  the dialog. Rendered in an isolated host with the licence feature off, so
-  the resource policy refuses the create.
+  the dialog. Rendered in an isolated host for a `log_viewer` member, so the
+  resource's role policy refuses the create. (An unlicensed feature no longer
+  gets this far: the tab is delete-only then and refuses before the resource
+  is asked — see variables_delete_only_test.exs.)
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -37,17 +39,18 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTabForbiddenTest do
     unique_id = System.unique_integer([:positive])
     tenant = create_tenant()
 
-    admin =
+    viewer =
       create_user(%{
-        email: "var-forbidden-admin-#{unique_id}@test.com",
-        name: "Var Forbidden Admin #{unique_id}",
-        current_tenant_id: tenant.id
+        email: "var-forbidden-viewer-#{unique_id}@test.com",
+        name: "Var Forbidden Viewer #{unique_id}"
       })
 
-    ReactiveProxy.Licensing.put_test_override(:features, %{variables: false})
+    create_membership(viewer, tenant, "log_viewer")
+
+    ReactiveProxy.Licensing.put_test_override(:features, %{variables: true})
 
     {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive, session: %{"tenant" => tenant, "user" => admin})
+      live_isolated(build_conn(), HostLive, session: %{"tenant" => tenant, "user" => viewer})
 
     view
     |> element("button[phx-click='show_create_variable_modal']", "New Variable")

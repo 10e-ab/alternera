@@ -52,6 +52,9 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
+  @unlicensed_compile_message "Compiled mocks and spies are not covered by the current licence. " <>
+                                "Only None (Interpreted) can be activated."
+
   # Tabs rendered by TestsListTab. These are the ids from @all_tabs — the list
   # used to read ["mocks", "spies", ...], names that no longer exist, so every
   # message guarded by it silently went nowhere.
@@ -154,6 +157,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Compilation state - used by compilation controls in parent template
       |> assign(:compilation_status, nil)
       |> assign(:compiling, false)
+      |> assign(:compiled_tests_licensed, compiled_tests_licensed?())
       |> assign(:available_versions_by_type, %{mock: [], spy: []})
       |> assign(:active_versions, %{mock: nil, spy: nil})
       |> assign(:selected_versions, %{mock: nil, spy: nil})
@@ -1428,8 +1432,8 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   def handle_event("submit_compile", %{"compile" => params}, socket) do
     cond do
-      not ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) ->
-        {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+      not compiled_tests_licensed?() ->
+        {:noreply, refuse_unlicensed(socket, "submit_compile")}
 
       socket.assigns.compiling ->
         {:noreply, socket}
@@ -1447,7 +1451,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Only ENABLING compiled tests is licensed — disabling reverts to the free
     # interpreted mode and must stay possible after a license lapse.
-    if not new_enabled or ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+    if not new_enabled or compiled_tests_licensed?() do
       case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
         {:ok, status} ->
           socket =
@@ -1464,7 +1468,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           {:noreply, notify_error(socket, "Failed to toggle compilation")}
       end
     else
-      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+      {:noreply, refuse_unlicensed(socket, "toggle_compiled_enabled")}
     end
   end
 
@@ -1487,8 +1491,18 @@ defmodule ReactiveProxyWeb.TestsLive do
     test_type = parse_test_type(type_str)
     version = parse_version(version_str)
 
-    maybe_load_module(tenant_id, test_type, version)
-    handle_set_active_version_result(socket, tenant_id, test_type, version)
+    # Mirrors the MCP tool: only a non-nil version is licensed. Reverting to
+    # interpreted mode (nil) is the free-tier default and must stay open
+    # after the compiled_rules licence lapses.
+    if is_nil(version) or compiled_tests_licensed?() do
+      maybe_load_module(tenant_id, test_type, version)
+      handle_set_active_version_result(socket, tenant_id, test_type, version)
+    else
+      {:noreply,
+       socket
+       |> refuse_unlicensed("set_active_version (#{test_type} v#{version})")
+       |> load_compilation_status(preserve_selections: true)}
+    end
   end
 
   def handle_event("delete_version", %{"version" => version_str, "type" => type_str}, socket) do
@@ -1517,33 +1531,10 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_event("download_source", %{"version" => version_str, "type" => type_str}, socket) do
-    tenant_id = socket.assigns.tenant_id
-    test_type = parse_test_type(type_str)
-    version = String.to_integer(version_str)
-
-    case TestsStorage.get_module_by_type(tenant_id, version, test_type) do
-      {:ok, module_data} when not is_nil(module_data.source_code) ->
-        # Create filename with tenant, type, and version info
-        clean_tenant_id = String.slice(tenant_id, 0..7)
-        filename = "compiled_#{test_type}s_#{clean_tenant_id}_v#{version}.ex"
-
-        # Send the source code as a download (encode in base64)
-        socket =
-          socket
-          |> push_event("download", %{
-            filename: filename,
-            content: Base.encode64(module_data.source_code),
-            content_type: "text/x-elixir"
-          })
-          |> notify_info("Downloading #{test_type} source for version #{version}")
-
-        {:noreply, socket}
-
-      {:ok, _} ->
-        {:noreply, notify_error(socket, "Source code not available for version #{version}")}
-
-      {:error, _reason} ->
-        {:noreply, notify_error(socket, "Failed to retrieve source for version #{version}")}
+    if compiled_tests_licensed?() do
+      download_compiled_source(socket, parse_test_type(type_str), String.to_integer(version_str))
+    else
+      {:noreply, refuse_unlicensed(socket, "download_source")}
     end
   end
 
@@ -1633,6 +1624,39 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp parse_version(""), do: nil
   defp parse_version("nil"), do: nil
   defp parse_version(v), do: String.to_integer(v)
+
+  defp download_compiled_source(socket, test_type, version) do
+    tenant_id = socket.assigns.tenant_id
+
+    case TestsStorage.get_module_by_type(tenant_id, version, test_type) do
+      {:ok, module_data} when not is_nil(module_data.source_code) ->
+        # Create filename with tenant, type, and version info
+        clean_tenant_id = String.slice(tenant_id, 0..7)
+        filename = "compiled_#{test_type}s_#{clean_tenant_id}_v#{version}.ex"
+
+        # Send the source code as a download (encode in base64)
+        socket =
+          socket
+          |> push_event("download", %{
+            filename: filename,
+            content: Base.encode64(module_data.source_code),
+            content_type: "text/x-elixir"
+          })
+          |> notify_info("Downloading #{test_type} source for version #{version}")
+
+        {:noreply, socket}
+
+      {:ok, _} ->
+        {:noreply, notify_error(socket, "Source code not available for version #{version}")}
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to retrieve #{test_type} source for version #{version} of tenant #{tenant_id}: #{inspect(reason)}"
+        )
+
+        {:noreply, notify_error(socket, "Failed to retrieve source for version #{version}")}
+    end
+  end
 
   defp maybe_load_module(_tenant_id, _test_type, nil), do: :ok
 
@@ -2419,7 +2443,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Opens the compile-options modal for the given test type (licensing gated,
   # same gate the direct compile used to enforce).
   defp open_compile_modal(socket, test_type) do
-    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+    if compiled_tests_licensed?() do
       {tests, duplicate_groups} =
         load_tests_for_compile_modal(
           socket.assigns.tenant_id,
@@ -2439,8 +2463,30 @@ defmodule ReactiveProxyWeb.TestsLive do
        |> assign(:compile_test_filter, "")
        |> assign(:compile_form, new_compile_form())}
     else
-      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+      {:noreply, refuse_unlicensed(socket, "open_compile_modal (#{test_type})")}
     end
+  end
+
+  defp compiled_tests_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_rules)
+
+  defp refuse_unlicensed(socket, event) do
+    Logger.warning(
+      "#{event} refused for tenant #{socket.assigns.tenant_id}: compiled mocks and spies " <>
+        "are not covered by the current licence"
+    )
+
+    notify_error(socket, @unlicensed_compile_message)
+  end
+
+  # The panel stays visible without the licence while anything compiled is
+  # stored or active. Nothing on the data plane checks the licence, so an
+  # active version keeps serving after a lapse and the tenant must still be
+  # able to switch back to interpreted mode. `compiled_enabled` is left out on
+  # purpose: it defaults to true and does nothing without an active version.
+  defp show_compile_panel?(licensed, active_versions, available_versions_by_type) do
+    licensed or
+      Enum.any?(Map.values(active_versions), &(not is_nil(&1))) or
+      Enum.any?(Map.values(available_versions_by_type), &(&1 != []))
   end
 
   defp reset_compile_modal(socket) do
@@ -2686,6 +2732,11 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp load_compilation_status(socket, opts \\ []) do
     tenant_id = socket.assigns.tenant_id
 
+    # Re-read with every status load (mount and after each compile, activate
+    # or delete) so the panel follows a licence that lapses while the page is
+    # open. The handlers never trust this assign; they ask Licensing again.
+    socket = assign(socket, :compiled_tests_licensed, compiled_tests_licensed?())
+
     case TestsStorage.get_compilation_status(tenant_id) do
       {:ok, status} ->
         available_by_type = status.available_versions_by_type || %{}
@@ -2814,6 +2865,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   attr :selected_version, :any, required: true
   attr :version_names, :map, required: true
 
+  attr :licensed, :boolean,
+    default: true,
+    doc: """
+    false renders the lapsed mode: no Compile or Source button, and only
+    None (Interpreted) can be applied. Deleting stored versions stays.
+    """
+
   defp compile_type_row(assigns) do
     {label, compile_event, button_id} =
       case assigns.type do
@@ -2831,6 +2889,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     ~H"""
     <div id={"compile-row-#{@type_str}"} class="flex flex-wrap items-center gap-3">
       <button
+        :if={@licensed}
         id={@button_id}
         phx-click={@compile_event}
         disabled={@compiling}
@@ -2876,8 +2935,10 @@ defmodule ReactiveProxyWeb.TestsLive do
           <% end %>
         </select>
 
-        <%!-- Activate Button (when selected differs from active) --%>
-        <%= if @selected_version != @active_version do %>
+        <%!-- Activate Button (when selected differs from active). Without the
+              licence only None can be applied; the other versions stay
+              selectable so they can be deleted. --%>
+        <%= if @selected_version != @active_version and (@licensed or is_nil(@selected_version)) do %>
           <button
             type="button"
             id={"activate-version-#{@type_str}"}
@@ -2896,7 +2957,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         <% end %>
 
         <%!-- Download Source Button --%>
-        <%= if @selected_version do %>
+        <%= if @licensed && @selected_version do %>
           <button
             type="button"
             id={"download-source-#{@type_str}"}

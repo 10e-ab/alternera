@@ -8,8 +8,10 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
+  alias ReactiveProxy.Testing.TestsRuntime
   alias ReactiveProxy.Testing.Variable
   require Ash.Query
   require Logger
@@ -29,6 +31,9 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     :display_refresh_token,
     :display_static_token
   ]
+
+  # clear_version_pins argument atom -> ProxyUser attribute
+  @version_pin_fields %{mock: :mock_version, spy: :spy_version, rule: :rule_version}
 
   actions do
     # --- User Lookup ---
@@ -392,7 +397,18 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     end
 
     action :update_proxy_user, :map do
-      description "Update a proxy user's display name, active status, or authentication methods."
+      description """
+      Update a proxy user's display name, active status, or authentication
+      methods.
+
+      Also pins the compiled mock/spy/rule version served to this proxy
+      user via mock_version/spy_version/rule_version (0 = interpreted, N =
+      that compiled version). Setting one of these to a non-nil value
+      requires the compiled_proxy_users licence; this tool takes no version
+      arguments to mean "leave unchanged", so clearing a pin back to the
+      tenant default (nil) — always allowed, even unlicensed — is done via
+      clear_version_pins instead of passing a version argument as null.
+      """
 
       argument :proxy_user_id, :string do
         description "UUID of the proxy user"
@@ -417,38 +433,98 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         constraints one_of: [:any, :all]
       end
 
+      argument :mock_version, :integer do
+        description """
+        Pin the compiled mock version (0 = interpreted, N = that version,
+        omitted = leave unchanged). Requires the compiled_proxy_users
+        licence; use clear_version_pins to reset to the tenant default.
+        """
+      end
+
+      argument :spy_version, :integer do
+        description """
+        Pin the compiled spy version (0 = interpreted, N = that version,
+        omitted = leave unchanged). Requires the compiled_proxy_users
+        licence; use clear_version_pins to reset to the tenant default.
+        """
+      end
+
+      argument :rule_version, :integer do
+        description """
+        Pin the compiled routing-rule version (0 = interpreted, N = that
+        version, omitted = leave unchanged). Requires the
+        compiled_proxy_users licence; use clear_version_pins to reset to
+        the tenant default.
+        """
+      end
+
+      argument :clear_version_pins, {:array, :atom} do
+        description """
+        Pins to reset to the tenant default (nil): any subset of mock,
+        spy, rule. Never gated by the compiled_proxy_users licence — an
+        absent argument and an explicit null are indistinguishable to this
+        tool, so this is the only way to clear a pin (do not rely on
+        passing mock_version/spy_version/rule_version as null).
+        """
+
+        constraints items: [one_of: [:mock, :spy, :rule]]
+      end
+
       run fn input, context ->
         try do
-          {_actor, _tenant_id, opts} = extract_context(context)
+          {_actor, tenant_id, opts} = extract_context(context)
 
           case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Proxy user not found"}
 
             {:ok, user} ->
-              attrs =
-                input.arguments
-                |> Map.drop([:proxy_user_id])
-                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+              case version_pin_attrs(input.arguments) do
+                {:ok, version_attrs} ->
+                  attrs =
+                    input.arguments
+                    |> Map.drop([
+                      :proxy_user_id,
+                      :mock_version,
+                      :spy_version,
+                      :rule_version,
+                      :clear_version_pins
+                    ])
+                    |> Map.reject(fn {_k, v} -> is_nil(v) end)
+                    |> Map.merge(version_attrs)
 
-              case Ash.update(user, attrs, opts) do
-                {:ok, updated} ->
-                  result = format_proxy_user(updated)
+                  case Ash.update(user, attrs, opts) do
+                    {:ok, updated} ->
+                      # ProxyUser's own :update change already invalidates the
+                      # auth cache and the client-cert store for ANY update
+                      # (InvalidateProxyUserAuthCache / RefreshProxyClientCertStore)
+                      # — only eagerly loading the pinned compiled module (a
+                      # performance nicety mirroring ProxyUsersTab's
+                      # apply_user_version_update) is specific to version pins.
+                      Enum.each(version_attrs, fn {attr, version} ->
+                        eagerly_load_version_module(attr, tenant_id, version)
+                      end)
 
-                  # Enabling the password method on a previously
-                  # password-less user mints a password — surfaced once,
-                  # exactly like create.
-                  result =
-                    case updated.__metadata__[:plaintext_password] do
-                      nil -> result
-                      password -> Map.put(result, :password, password)
-                    end
+                      result = format_proxy_user(updated)
 
-                  {:ok, result}
+                      # Enabling the password method on a previously
+                      # password-less user mints a password — surfaced once,
+                      # exactly like create.
+                      result =
+                        case updated.__metadata__[:plaintext_password] do
+                          nil -> result
+                          password -> Map.put(result, :password, password)
+                        end
 
-                {:error, error} ->
-                  ErrorLog.log("update proxy user", error)
-                  {:error, "Failed to update proxy user: #{inspect(error)}"}
+                      {:ok, result}
+
+                    {:error, error} ->
+                      ErrorLog.log("update proxy user", error)
+                      {:error, "Failed to update proxy user: #{inspect(error)}"}
+                  end
+
+                {:error, message} ->
+                  {:error, message}
               end
 
             {:error, error} ->
@@ -1370,10 +1446,19 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
-    # Variable management: test_admin or tenant_admin, requires :variables feature
-    policy action([:create_variable, :update_variable, :delete_variable]) do
+    # Variable writes: test_admin or tenant_admin, requires :variables feature.
+    policy action([:create_variable, :update_variable]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
 
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+    end
+
+    # :delete_variable is deliberately NOT gated by the :variables feature —
+    # deleting a variable moves the tenant toward the free-tier default (no
+    # stored variables) and must stay possible after a licence lapse (see
+    # ReactiveProxy.Testing.Variable's policy block and TenantDeletion's
+    # `variables` blocker). The role requirement is unchanged.
+    policy action([:delete_variable]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
@@ -1394,11 +1479,20 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     policy action([
              :create_auth_profile,
              :update_auth_profile,
-             :delete_auth_profile,
              :set_auth_profile_token
            ]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
 
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+
+    # :delete_auth_profile is deliberately NOT gated by the :auth_profiles
+    # feature — deleting a profile moves the tenant toward the free-tier
+    # default (no stored auth profiles) and must stay possible after a
+    # licence lapse (see ReactiveProxy.Testing.AuthProfile's policy block
+    # and TenantDeletion's `auth_profiles` blocker). The tenant_admin role
+    # requirement is unchanged.
+    policy action([:delete_auth_profile]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
@@ -1433,6 +1527,64 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       raise "Managing tenant members requires a license"
     end
   end
+
+  # Builds the {mock_version, spy_version, rule_version} attrs update_proxy_user
+  # should apply, from `clear_version_pins` (never gated — resets to nil) and
+  # the explicit mock_version/spy_version/rule_version arguments (gated: a
+  # non-nil value requires :compiled_proxy_users). Mirrors the free/gated
+  # split ProxyUsersTab.handle_event("update_user_version", ...) applies in
+  # the LiveView. Returns {:ok, attrs} or {:error, message} on the first
+  # unlicensed pin attempt.
+  defp version_pin_attrs(arguments) do
+    cleared =
+      (arguments[:clear_version_pins] || [])
+      |> Enum.reduce(%{}, fn pin, acc ->
+        case Map.fetch(@version_pin_fields, pin) do
+          {:ok, attr} -> Map.put(acc, attr, nil)
+          :error -> acc
+        end
+      end)
+
+    [:mock_version, :spy_version, :rule_version]
+    |> Enum.reduce_while({:ok, cleared}, fn attr, {:ok, acc} ->
+      case Map.get(arguments, attr) do
+        nil ->
+          {:cont, {:ok, acc}}
+
+        version ->
+          if ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users) do
+            {:cont, {:ok, Map.put(acc, attr, version)}}
+          else
+            Logger.warning(
+              "MCP update_proxy_user blocked: :compiled_proxy_users not licensed " <>
+                "(attempted #{attr}=#{version})"
+            )
+
+            {:halt,
+             {:error,
+              "Pinning a compiled proxy-user version requires a license for compiled_proxy_users"}}
+          end
+      end
+    end)
+  end
+
+  # Eagerly loads the newly-pinned compiled module, mirroring
+  # ProxyUsersTab.eagerly_load_version_module/3 — a performance nicety (the
+  # runtime otherwise loads it on-demand from the next matching request), not
+  # required for correctness. No-op for a clear (nil) or the interpreted
+  # sentinel (0).
+  defp eagerly_load_version_module(_attr, _tenant_id, version)
+       when not is_integer(version) or version <= 0,
+       do: :ok
+
+  defp eagerly_load_version_module(:mock_version, tenant_id, version),
+    do: TestsRuntime.load_module(tenant_id, :mock, version)
+
+  defp eagerly_load_version_module(:spy_version, tenant_id, version),
+    do: TestsRuntime.load_module(tenant_id, :spy, version)
+
+  defp eagerly_load_version_module(:rule_version, tenant_id, version),
+    do: RoutingRulesRuntime.load_module(tenant_id, version)
 
   # Formatters
 

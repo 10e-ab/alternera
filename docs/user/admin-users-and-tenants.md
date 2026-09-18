@@ -221,9 +221,12 @@ still enabled (disable it first); 3 environments, 1 routing rule remain
   access certificates
 - reverse-proxy sites
 
-Remove those by hand first. Deleting a reverse site or a server
-certificate itself needs the `reverse_proxy` feature, so remove them
-before a licence lapses. What goes with the tenant when it is deleted:
+Remove those by hand first. Deleting is never gated by licensing, so
+rows of a feature the licence no longer covers — reverse sites, server
+certificates, variables, environments, auth profiles — can still be
+removed: their [tabs](tenant-settings.md#the-tenant-page) stay in a
+delete-only form while rows remain, and the MCP delete tools and the
+JSON:API `DELETE`s stay open, each for the role it always needed. What goes with the tenant when it is deleted:
 its proxy users and their IP addresses, memberships, all recorded traffic
 (its partitions are dropped), version history, notifications, rate-limit
 state, compiled rule modules, scenario executions, stored body files and
