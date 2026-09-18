@@ -4,9 +4,9 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
   the API key, and its actions run with `authorize?: false`. Pinned here, the
   rule `OperationalApiAccess` puts in front of them: a key reaches its own
   tenant only (another one only in test mode, where its user holds the role),
-  its effective role is capped by its user's current membership, and the
-  installation-wide effects (`AuthRateLimiter.clear_all/0`, every tenant's
-  pools) stay with test mode or an installation super admin.
+  its effective role is capped by its user's current membership, and the one
+  installation-wide read, every tenant's pools, stays with a tenant-less key
+  whose user holds the licensed bypass.
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
