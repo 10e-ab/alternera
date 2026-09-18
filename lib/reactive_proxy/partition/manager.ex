@@ -35,6 +35,25 @@ defmodule ReactiveProxy.Partition.Manager do
   This is the first-level partition that holds all week partitions for a tenant.
   The operation is idempotent - calling it multiple times has no effect.
 
+  ## Attaching takes ACCESS EXCLUSIVE on the shared parent
+
+  `CREATE TABLE ... PARTITION OF <parent>` locks the PARENT table — the one
+  every tenant shares — in ACCESS EXCLUSIVE, and holds it until the enclosing
+  transaction ends. So does dropping a tenant partition; that is why
+  `Changes.CascadeTenantDeletion` does its drops after commit. Second-level
+  DDL (`create_default_partition/2`, `create_week_partition/3`,
+  `create_time_partition/3`) locks only the tenant's own partition and is
+  harmless.
+
+  **A test that calls this cannot be `async: true`.** The SQL sandbox isolates
+  rows, not locks: the DDL runs inside the test's sandbox transaction, which is
+  not rolled back until the test ends, so for the whole of that test every
+  other async test's query against the same parent blocks. Measured on this
+  suite, two such tests froze all `http_exchanges` traffic for ~7 seconds,
+  which starved sibling processes sharing a sandbox connection (a LiveView and
+  its test process) until DBConnection dropped their checkouts — surfacing as
+  one or two failures per full run, on a different test each time.
+
   ## Examples
 
       iex> Manager.create_tenant_partition(:websocket_sessions, "88db662f-...")

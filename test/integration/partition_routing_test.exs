@@ -8,7 +8,11 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
   - Query by tenant prunes partitions
   """
 
-  use ReactiveProxy.DataCase, async: true
+  # `Manager.create_tenant_partition/1,2` takes ACCESS EXCLUSIVE on the shared
+  # parent table and the sandbox transaction holds it for the rest of the test,
+  # blocking every other async test's queries against that table. Not async —
+  # see `Partition.Manager.create_tenant_partition/2`.
+  use ReactiveProxy.DataCase, async: false
 
   @moduletag :integration
 
