@@ -979,9 +979,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   Blunt by design, and meant for the test-mode reset endpoint
   (`POST /api/test/auth/force-refresh-ip-cache`). Production invalidation is
-  per proxy user (`invalidate_proxy_user_cache/1`) or per tenant
-  (`invalidate_tenant_cache/1`): those reload only the affected entries and
-  leave `:last_refresh` in place. Dropping that marker makes the next refresh a
+  per proxy user (`invalidate_proxy_user_cache/1`), per tenant
+  (`invalidate_tenant_cache/1`) or, for the whole table,
+  `refresh_ip_cache/0`: those reload the affected entries and leave
+  `:last_refresh` in place. Dropping that marker makes the next refresh a
   cold start, which also clears `AuthRateLimiter` for every IP it loads.
 
   `:ets.delete_all_objects/1` rather than a match pattern over the entry shape:
