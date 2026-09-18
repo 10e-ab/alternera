@@ -144,5 +144,23 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
       refute decoy_upper.status == 403
       refute decoy_lower.status == 403
     end
+
+    test "the action is handed the canonical id, not the case the client sent", %{
+      conn: conn,
+      mine: mine
+    } do
+      # The gate casts before judging and `Ecto.UUID.cast/1` downcases, but the
+      # action reads the parameter rather than the gate's verdict. A tenant id
+      # is an ETS key in there (`:routing_rules_cache`), written under the
+      # canonical form — so an upper-cased id used to authorize and then
+      # invalidate nothing, and answer 200 about it.
+      response =
+        post(conn, "/api/system/invalidate-routing-rules-cache", %{
+          "tenant_id" => String.upcase(mine.id)
+        })
+
+      assert response.status == 200
+      assert Jason.decode!(response.resp_body)["tenant_id"] == mine.id
+    end
   end
 end

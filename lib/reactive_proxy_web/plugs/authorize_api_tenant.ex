@@ -28,6 +28,9 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
       Each controller answers everything else in its own shape, so a refusal
       follows the shape around it.
 
+  The parameter is rewritten to the canonical id once it is authorized, since
+  the action reads the parameter and not this plug's verdict.
+
   A request carrying a *second* tenant identifier that disagrees with the one
   the route is judged on is refused outright. Authorizing the parameter the
   action reads already makes a decoy harmless — the other one is never read —
@@ -151,10 +154,33 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
     |> Ash.PlugHelpers.get_actor()
     |> OperationalApiAccess.authorize(tenant_id, Keyword.fetch!(opts, :role))
     |> case do
-      {:ok, _tenant_id} -> conn
+      {:ok, tenant_id} -> canonical_tenant(conn, Keyword.fetch!(opts, :param), tenant_id)
       {:error, reason} -> refuse(conn, reason, opts[:envelope])
     end
   end
+
+  # The action reads the parameter, not this plug's return, so it has to see
+  # the id the plug judged. `OperationalApiAccess` casts before deciding and
+  # `Ecto.UUID.cast/1` downcases, so an upper-cased `tenant_id` was authorized
+  # and then handed to the work as it arrived — and a tenant id is an ETS key
+  # there (`:routing_rules_cache`, `RoutingRuleEngine.clear_cache/1`), written
+  # under the canonical form. The invalidation matched nothing and answered
+  # 200, which is the worst shape a stale cache can take.
+  defp canonical_tenant(conn, param, tenant_id) do
+    %{
+      conn
+      | params: Map.put(conn.params, param, tenant_id),
+        path_params: replace_existing(conn.path_params, param, tenant_id)
+    }
+  end
+
+  # A path segment only: leaving `path_params` behind would have the same
+  # request name two different tenants depending on which map is read.
+  defp replace_existing(params, key, value) when is_map(params) do
+    if Map.has_key?(params, key), do: Map.put(params, key, value), else: params
+  end
+
+  defp replace_existing(params, _key, _value), do: params
 
   defp body(:status, error, message),
     do: %{status: "error", error: error, message: message}

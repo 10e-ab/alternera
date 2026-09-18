@@ -256,12 +256,16 @@ defmodule ReactiveProxy.Accounts.ApiKey do
   user's `__metadata__`, and the tenant and role every surface judges a
   request by are read off it.
 
-  The one place that knows that shape. Four surfaces had matched it by hand —
-  this module's callers, `ReactiveProxyWeb.TenantAccess`,
-  `ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant` and
-  `ReactiveProxy.Checks.ApiKeyRole` — each in a slightly different way, so a
-  change to how the key rides along meant finding all four. Callers still say
-  what they need of the key (a `role`, a binary `tenant_id`); what they no
+  The one place that knows that shape, and the only one: every site that used
+  to match `__metadata__` by hand calls this — `ReactiveProxyWeb`'s
+  `OperationalApiAccess`, `TenantAccess`, `Plugs.RequireEnabledKeyTenant` and
+  `Plugs.McpSessionTenant`, the `Checks.ApiKeyRole` and
+  `Checks.ApiKeyInsufficientRole` policy checks, and the `Mcp.SessionTools`
+  and `Mcp.ObservatoryTools` tools. They matched it in several slightly
+  different ways, so a change to how the key rides along meant finding all of
+  them; a `grep` for `Access.key(:__metadata__` is how the last four were
+  found after the first pass claimed to have caught everything. Callers still
+  say what they need of the key (a `role`, a binary `tenant_id`); what they no
   longer repeat is where to find it.
   """
   @spec from_actor(term()) :: map() | nil

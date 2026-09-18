@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.{PerformanceMetric, Schedule, Target, TestResult, TestRun}
   alias ReactiveProxy.Observatory.{PullWorker, TestWorker}
@@ -926,14 +927,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
   defp super_admin?(actor) do
     match?(
       %{role: :super_admin},
-      get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+      ApiKey.from_actor(actor)
     )
   end
 
   # Attribution recorded onto the run's config (visible in run history) so
   # manual MCP-triggered runs are traceable to a key/tenant.
   defp triggered_by_args(actor, context) do
-    api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key]) || %{}
+    api_key = ApiKey.from_actor(actor) || %{}
 
     info =
       %{
