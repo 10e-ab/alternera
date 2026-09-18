@@ -28,8 +28,7 @@ traffic:
 - [**SSL Errors**](app:/monitor?monitor_tab=ssl_errors) — handshakes
   that failed and why.
 - [**Metrics**](app:/monitor?monitor_tab=metrics) — throughput and
-  latency graphs; shown only when the installation is licensed for
-  metrics.
+  latency graphs; gated by the `metrics` feature.
 
 The tabs other than HTTP are described in
 [the other monitor tabs](monitor-tabs.md). All of them share the time
@@ -61,7 +60,10 @@ activated**, **HTTP rate limit exceeded** or **WebSocket rate limit
 exceeded** ("Recording paused, traffic still proxied", with the current
 count against the threshold per window), **High message queue** when the
 inbox passes 1000, and "N messages not shown in UI (high load) - data is
-still recorded" while rows are being skipped.
+still recorded" while rows are being skipped. Recording rate limits are
+set on the gated [Rate Limiting](tenant-settings.md#rate-limits) card
+(`rate_limiting`); a tenant that never had the feature never sees the
+rate-limit states.
 
 ## The HTTP tab
 
@@ -285,10 +287,11 @@ on the [Passthrough tab](monitor-tabs.md).
 ## Retention
 
 Recorded data lives in partitions by tenant and time period (weekly by
-default; daily and monthly periods need the `advanced_retention` licence).
+default; daily and monthly periods are gated by `advanced_retention`).
 Retention is set per tenant under the tenant's
 [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab (tenant
-admins), in periods, separately for HTTP exchanges, WebSocket sessions
+admins), in periods: one value for every table, or with
+`advanced_retention` separately for HTTP exchanges, WebSocket sessions
 and messages, rule executions, test executions, passthrough statistics,
 certificate errors, performance metrics and inbound and outbound
 connections. The default is 4 weeks, `0` keeps data forever, and the

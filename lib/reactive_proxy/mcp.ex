@@ -356,15 +356,23 @@ defmodule ReactiveProxy.Mcp do
       Fields: outbound/inbound_protocol_preference, websocket_enabled,
       allowed_inbound/outbound_protocols, protocol_bridging, retry_policy,
       ssl_verification_mode, ssl_skip_verification_hostnames.
+      protocol_bridging and allowed_protocol_bridges need the
+      protocol_bridging licensed feature; without it a non-default value
+      is dropped and the rest applies.
       """
     end
 
     tool :update_tenant_retention, ReactiveProxy.Mcp.SettingsTools, :update_tenant_retention do
       description """
-      Update data retention settings (periods in weeks).
+      Update data retention settings (periods in the tenant's partition
+      unit, weeks unless the interval was changed).
       Fields: http_exchanges_retention, websocket_sessions_retention,
       rule/test_executions_retention, passthrough_stats_retention,
       certificate_errors_retention, max storage MB, cleanup_interval_hours.
+      Every retention field except http_exchanges_retention, and
+      cleanup_interval_hours, need the advanced_retention licensed
+      feature; without it a non-default value is dropped, the rest applies
+      and http_exchanges_retention drives every table.
       """
     end
 
@@ -375,6 +383,8 @@ defmodule ReactiveProxy.Mcp do
       Update rate limiting configuration.
       Toggle with rate_limit_enabled. Set per-protocol limits
       (rate_limit_http_per_second, etc.). Set to null to remove a limit.
+      Refused without the rate_limiting licensed feature, except to put
+      values back to their defaults.
       """
     end
 

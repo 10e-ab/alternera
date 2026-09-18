@@ -26,7 +26,7 @@ empty response panel on the right.
 - Query parameters, headers and the body, on three tabs. Each parameter
   and header row can be disabled or removed.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
-  matches the host, the modal names it and offers **Re-authorize before
+  matches the host (gated by `auth_profiles`), the modal names it and offers **Re-authorize before
   sending (replaces recorded Authorization header)**, on by default; it
   fetches a token and writes it over the recorded credential.
 

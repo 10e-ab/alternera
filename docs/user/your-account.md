@@ -58,7 +58,7 @@ from the [SSL Certificates](#ssl-certificates) tab.
 ## API keys and integrations
 
 [**My API Keys**](app:/settings?settings_tab=api) lists the keys you own
-across your tenants: **Name** with the creation date, **Client ID** (the
+across your tenants (one tenant without the `multi_tenant` feature): **Name** with the creation date, **Client ID** (the
 key's id, with a copy button), **Tenant** (with the `multi_tenant`
 feature; a **Super Admin** badge for a tenant-less key), **Role**,
 **Expires** and **Status** (**Valid**, **Expired** or **Disabled**), ten
@@ -72,7 +72,9 @@ default tenant — never the tenant), regenerated, revoked or deleted; see
 - **Tenant** — which of your tenants the key acts in. A super admin can
   leave it at **— No tenant (Super Admin key) —** for an installation-wide
   key, and then also pick a **Default Tenant (Optional)** where MCP
-  sessions start.
+  sessions start. Both selects need the `multi_tenant` feature, and the
+  tenant-less key the `super_admin_bypass` gate as well; without
+  `multi_tenant` the key is bound to your current tenant.
 - **Role** — what the key may do in that tenant: **Log Viewer**, **Test
   Admin** or **Administrator**, or **Super Admin** for a tenant-less key.
   The roles offered never exceed your own membership in the tenant.

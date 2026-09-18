@@ -194,7 +194,9 @@ practice **No active ca** or **Certificate generation failed**) and
 **Rate Limited** (badge **Not Recorded**, amber above 10 requests and
 red above 100; the HTTP requests the proxy served but did not record
 because a rate limit was at its ceiling, their **% of Total** HTTP
-passthrough and the **Rate Limit Reasons**). A manual recording pause is
+passthrough and the **Rate Limit Reasons**; rate limits are
+[gated](tenant-settings.md#rate-limits) by `rate_limiting`, so the card
+stays empty on a tenant that never had them). A manual recording pause is
 not a rate limit and is not counted here, and neither are WebSocket
 messages: those show as **Messages Not Recorded** on their session. The
 cards freeze while the monitor is paused.

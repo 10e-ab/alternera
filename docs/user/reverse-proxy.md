@@ -183,6 +183,8 @@ which links to this tab, are the warning. MCP:
 `list_server_certificates`, `get_server_certificate`,
 `upload_server_certificate`, `generate_server_certificate` (returns the
 certificate's metadata, never key material), `delete_server_certificate`,
-every one refused with `feature_not_licensed` while the feature is off;
+every one refused with `feature_not_licensed` while the feature is off
+— deletes included, for sites as well, so remove what a tenant should
+not keep before a licence lapses;
 JSON:API under `/tenants/:tenant_id/server-certificates`, with
 `POST …/generate`.

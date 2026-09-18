@@ -28,18 +28,19 @@ someone claims it. The form takes an optional **License key** (verified
 as you type; a key that does not verify blocks the claim, and one that
 does is saved when you finish), then the login it creates:
 
-- Without a full key the installation runs in free mode. The
-  **Username** is fixed to `admin` and cannot be changed.
-- With a full key you sign in by email. The **Email (your login)** field
-  is pre-filled with a placeholder address to replace with your own.
+- Without the `multi_user` feature — no key, or a key that leaves it
+  out — the **Username** is fixed to `admin` and cannot be changed.
+- With `multi_user` you sign in by email. The **Email (your login)**
+  field is pre-filled with a placeholder address to replace with your
+  own.
 
 Set the **Administrator password** (at least 8 characters), confirm it
 and click **Set password and finish setup**. The key can also be pasted
 later on the tenant page; see [Licensing](admin-users-and-tenants.md).
 
 After that, `/sign-in` asks for the username or email and the password.
-On a licensed installation **Forgot your password?** emails a reset link.
-In free mode there is no email reset: the sign-in page shows the server
+With the `multi_user` feature **Forgot your password?** emails a reset
+link. Without it there is no email reset: the sign-in page shows the server
 console command that resets the admin password instead. A console reset
 prints a new password and forces you to replace it at the next sign-in,
 on `/change-password`, before anything else is reachable. Changing your

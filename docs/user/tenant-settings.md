@@ -37,8 +37,8 @@ and the API requests for it are refused from the next request, and Enable
 puts everything back as it was. Delete asks for confirmation and refuses while the tenant is still
 enabled or still holds members, environments, variables, tests, rules,
 scenarios, saved searches, auth profiles, API keys, certificates or
-reverse sites; proxy users and all recorded traffic go with it. **← Back
-to Tenants** returns to the admin page's
+reverse sites; proxy users and all recorded traffic go with it. With the
+`multi_tenant` feature **← Back to Tenants** returns to the admin page's
 [Tenants](app:/admin?admin_tab=tenants) tab, and while you are here the
 navbar's **Admin** link comes back to this tenant.
 
@@ -123,7 +123,13 @@ card. A fifth gate is a validation rather than a field gate: turning
 The gate only refuses a change that moves a field *away from* its
 default, so after a licence lapse a write that puts a field back to its
 default still goes through and a downgraded tenant is never locked into
-settings it can no longer edit. The MCP tools and the importer strip the
+settings it can no longer edit. What a lapse does to the values
+already stored differs: per-table retention, the cleanup cadence and
+the partition interval stop applying until the feature is back, while
+stored rate limits and a stored bridging policy stay in force although
+the page no longer shows them — put those back to their defaults with
+`update_tenant_rate_limits` or `update_tenant_protocol`, the API or an
+import. The MCP tools and the importer strip the
 gated fields that are not at their default and apply the rest, noting
 what they dropped only in the server log; the one exception is
 `update_tenant_rate_limits`, which refuses the whole call with "Rate
@@ -220,7 +226,8 @@ Refusal Action** (a 502, or for HTTP/2 clients an `RST_STREAM` asking
 them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
 **Protocol Bridging** policy — allow all, same version only, upgrades
 only, or an explicit list of eight inbound → outbound pairs — appears
-only with `protocol_bridging`. An "HTTP/2 Support is Experimental"
+only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2
+itself is never gated, only restricting it is. An "HTTP/2 Support is Experimental"
 warning sits in the edit form. Three protocol fields have no card:
 `outbound_protocol_preference` (one of the triggers that engages the
 H1 → H2 bridge automatically), `inbound_protocol_preference` and
@@ -250,7 +257,7 @@ export do not carry it. Mechanics:
 [storage and retention](storage-and-retention.md#retention-policies).
 Fields: [Retention](reference-settings.md#retention).
 
-## Rate limits
+## Rate limits [pro]
 
 The [**Rate Limiting**](app:/tenants/{tenant}?tenants_tab=settings)
 card is shown only when `rate_limiting` is licensed. Behind

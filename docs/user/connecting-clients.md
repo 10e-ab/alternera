@@ -179,8 +179,10 @@ Note the two trust anchors: `--proxy-cacert` for the hop to the proxy,
 `--cacert` for the intercepted site. A `CONNECT` inside the TLS leg is
 intercepted under exactly the same conditions as on the plain port, so
 the tenant CA is still needed. The TLS leg negotiates HTTP/1.1 with the
-client, plus the relay channel where that is licensed, and the tunnels
-it intercepts are HTTP/1.1 too; on the plain port an intercepted tunnel
+client, plus the companion relay's channel (`rpsr/1`) with the
+`secure_relay` feature — without it a relay still connects as an
+ordinary HTTP/1.1 client but loses its channel identity and real-client
+attribution — and the tunnels it intercepts are HTTP/1.1 too; on the plain port an intercepted tunnel
 may negotiate HTTP/2 and a client may open cleartext HTTP/2 with prior
 knowledge.
 

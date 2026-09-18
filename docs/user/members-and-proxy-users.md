@@ -18,6 +18,15 @@ opens only for a `tenant_admin` or a super admin with the
 
 ## Members and roles
 
+The roles below apply on every installation, but managing members is
+gated: the tab is shown only with the `multi_tenant` feature, and adding
+a member, changing a role and enabling or disabling one are refused
+without it. Removing a member is never gated at the API (the
+`remove_tenant_member` MCP tool, a JSON:API `DELETE`), so a tenant can
+shrink back to a single user after a licence lapse although the tab is
+gone. A direct link to the tab on an installation without the feature
+renders an empty tab body.
+
 A membership joins one user to one tenant with a role. The
 [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab
 (`?tenants_tab=members`) lists them with **User**, **Role**, **Joined**
@@ -39,12 +48,6 @@ Routing rules are open to every member regardless of role. A
 whose policy authorises both roles; the MCP proxy-user tools need a
 tenant-admin key.
 
-The tab is shown only with the `multi_tenant` feature, and adding a
-member, changing a role and enabling or disabling one are refused
-without it. Removing a member is never gated, so a tenant can shrink
-back to a single user after a licence lapse. A direct link to the tab
-on an installation without the feature renders an empty tab body.
-
 **Add Member** opens a dialog with **Email Address** and **Role**; the
 role select lists **Log Viewer**, **Test Admin** and **Tenant Admin**
 (the same role the list calls Administrator) and opens on **Log
@@ -62,9 +65,9 @@ Viewer**. The button is **Add/Invite Member**:
   in one step. Creating an account is a super-admin action, so a tenant
   admin who is not a super admin can add existing users but not invite
   new addresses; the dialog answers "You don't have permission to
-  perform this action". Invitations exist on licensed installations only: a free-mode
-  installation creates no accounts from here and sends no password
-  emails (see [admin users and tenants](admin-users-and-tenants.md)).
+  perform this action". Invitations need the `multi_user` feature (and,
+  being a super-admin action, the `super_admin_bypass` gate): without
+  them no account is created from here and no password email is sent (see [admin users and tenants](admin-users-and-tenants.md)).
 
 "User is already a member of this tenant" is the one error the dialog
 checks for before saving.
@@ -298,6 +301,7 @@ does not move a pinned user, so pins are worth clearing once a rollout
 is done. **Tenant Default** clears one.
 
 Pinning is gated by the `compiled_proxy_users` licensing feature, and the
-selectors are not shown without it. Clearing a pin back to **Tenant
-Default** is deliberately left ungated, so an installation that loses the
-licence can still unpin its users.
+selectors are not shown without it. A pin set earlier keeps applying
+after a licence lapse. Clearing one (setting the version to null) is
+deliberately left ungated, but with the selectors hidden it has to be
+done through the JSON:API `PATCH` of the proxy user.

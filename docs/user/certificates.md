@@ -256,8 +256,8 @@ means the client does not trust the tenant CA yet, and
 A worker checks certificate expiry every four hours, with a
 twenty-hour uniqueness window so that the extra runs only fill in for
 a failed one, across the active tenant CA, every upstream CA, active
-upstream client certificates, active access certificates and, where
-the reverse proxy is licensed, server certificates. A certificate that
+upstream client certificates, active access certificates and, with the
+`reverse_proxy` feature, server certificates. A certificate that
 expires within 30 days raises a **Certificate Expiring** warning
 notification, within 7 days an error, and past its date **Certificate
 Expired**; each names the certificate type and links to the tab that

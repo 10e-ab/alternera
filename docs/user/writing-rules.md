@@ -135,9 +135,14 @@ request whose host matches at least one host pattern. Saving, enabling,
 disabling or deleting a rule clears the cache, so a change applies to the
 next request without a restart.
 
-Compiling rules is gated by the `compiled_rules` licensing feature; without
-it a tenant stays on the interpreted matcher, which is the default and needs
-no configuration. The rest of this section describes what compilation adds.
+Compiling rules and activating a version are gated by the
+`compiled_rules` licensing feature; without it the compile controls are
+not shown and a tenant runs on the interpreted matcher, which is the
+default and needs no configuration. A version that was active when a licence lapsed
+keeps serving, and the compile controls that would switch it off are no
+longer shown; return to interpreted with the MCP tools
+`deactivate_rules` or `set_active_rule_version` with a null version,
+which stay ungated. The rest of this section describes what compilation adds.
 
 With compiled rules the same rules become one Elixir module per version.
 Each rule is a function clause whose head carries what can be proved

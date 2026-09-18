@@ -28,6 +28,11 @@ every list is the key's own id, embedded in the key material.
 | **Default Tenant** | Super-admin keys only: where an MCP session starts                                                   |
 | **Expires In**     | 7, 30 (the default), 90 or 180 days or 1 year; an expired key is refused                             |
 
+The **Tenant** select and **Default Tenant** need the `multi_tenant`
+feature; without it the form has neither and the key is bound to your
+current tenant. A tenant-less **Super Admin** key additionally needs the
+`super_admin_bypass` gate.
+
 The role select offers only what your membership in the chosen tenant
 allows, and the server checks the same: "role exceeds your membership
 level in this tenant", "a tenant must be selected" for a non-super-admin
@@ -100,6 +105,14 @@ found". A disabled tenant answers `403` "This tenant is disabled" for
 everything except reading the tenant record and the settings-group
 `PATCH` routes such as `/tenants/:id/basic`, which is how it is
 re-enabled over the API.
+
+Resources of a gated feature answer `403` without it: variables and
+writes to environments (`variables`), auth profiles (`auth_profiles`)
+setting a proxy user's pinned versions (`compiled_proxy_users`;
+clearing one is always allowed), version reads (`version_history`) and
+every reverse-site and server-certificate write (`reverse_proxy`,
+`feature_not_licensed`). Gated tenant settings follow the rule
+under [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 List the tests of tenant Acme:
 

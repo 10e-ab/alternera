@@ -126,14 +126,17 @@ defmodule ReactiveProxy.Licensing do
     multi_user: "More than one user account per installation, with per-tenant API keys.",
     multi_tenant: "More than one tenant per installation, each with its own members and traffic.",
     compiled_rules:
-      "Compiles routing rules into native modules so matching runs without interpretation.",
+      "Compiles routing rules, mocks and spies into native modules so matching runs without interpretation.",
     compiled_proxy_users:
-      "Compiles proxy-user authentication into native modules for the accept path.",
-    protocol_bridging: "Bridges HTTP/1.1 and HTTP/2 between the client leg and the upstream leg.",
-    rate_limiting: "Per-tenant request and bandwidth limits enforced on the proxy.",
+      "Pins one proxy user to a compiled rule, mock or spy version other than the tenant's active one.",
+    protocol_bridging:
+      "Restricts which HTTP/1.1 and HTTP/2 bridges a tenant allows; bridging itself needs no licence.",
+    rate_limiting:
+      "Per-tenant recording rate limits: at a ceiling traffic is still proxied but no longer recorded.",
     scheduled_probes: "Runs a test on a schedule and records each execution as a probe.",
     scheduled_scenarios: "Runs a scenario on a schedule and records each execution.",
-    advanced_staleness: "Body drift and relevance analysis on top of the free staleness checks.",
+    advanced_staleness:
+      "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
     metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
     variables: "Named values substituted into rules, mocks and tests at run time.",
@@ -146,7 +149,8 @@ defmodule ReactiveProxy.Licensing do
       "Keeps every version of a rule and a test and lets an earlier one be restored.",
     auth_profiles:
       "Stored credentials the proxy attaches to upstream requests on the client's behalf.",
-    advanced_retention: "Per-table retention periods and a daily or monthly partition interval.",
+    advanced_retention:
+      "Per-table retention periods, a daily or monthly partition interval and the cleanup cadence.",
     rule_overrides:
       "Lets a routing rule replace the tenant's retry policy, read timeout and upstream protocol for the requests it matches."
   }

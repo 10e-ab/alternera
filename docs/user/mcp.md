@@ -82,8 +82,9 @@ Which tenant a tool works in is resolved per request:
    rather than operating on it.
 
 The session tools **`list_my_tenants`**, **`get_current_tenant`** and
-**`switch_tenant`** let a super-admin key move between tenants; the choice
-is remembered per MCP session (the `mcp-session-id` header the client
+**`switch_tenant`** let a super-admin key move between tenants
+(`switch_tenant` is gated by `multi_tenant` and refused without it with
+"Tenant switching requires a license"); the choice is remembered per MCP session (the `mcp-session-id` header the client
 sends). Set **Default Tenant** when
 [generating the key](app:/settings?settings_tab=api) so the assistant
 starts in the right place.
@@ -91,7 +92,12 @@ starts in the right place.
 Tools run as the key's user with the key's role, through the same
 authorization policies the UI and the JSON:API enforce. A tool the role may
 not call returns an error naming the missing permission rather than
-silently doing less.
+silently doing less. The one exception is licensing on the settings
+tools: `update_tenant_rate_limits` is refused without `rate_limiting`,
+while the other `update_tenant_<group>` tools drop their gated fields
+(the bridging policy, per-table retention and the cleanup cadence, the
+staleness knobs) and apply the rest, as described under
+[gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 ## Tools
 
@@ -115,6 +121,17 @@ The full list, with every argument, is generated from the code on
 certificates; `super_admin` passes every check. A key's role can never
 exceed the role its owner holds in the tenant, so the assistant cannot do
 more than the person who set it up.
+
+A tool that belongs to a gated feature is refused without it, whatever
+the role: `compile_rules` and `set_active_rule_version` with a version
+(`compiled_rules`), the variable tools (`variables`), the auth-profile
+tools (`auth_profiles`), configuration overrides in a rule's
+`metadata` (`rule_overrides`), `add_tenant_member` and
+`update_member_role` (`multi_tenant`), the version tools
+(`version_history`), the server-certificate tools (`reverse_proxy`) and
+`create_user` (`multi_user`). `deactivate_rules` and
+`set_active_rule_version` with a null version stay open, so a tenant
+can always return to interpreted matching.
 
 A refused or failed call comes back as a tool error carrying the reason
 (`Rule not found`, a policy refusal, a validation message) rather than a

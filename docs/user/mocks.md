@@ -135,8 +135,8 @@ written with the request the client sent, the response the upstream
 returned and the result of the spy's **Request Assertions** — method,
 headers, query and body checks with AND/OR groups, edited in their own
 panel. Assertion values may use `{{NAME}}` variables, which are substituted
-from the test's environment when the `variables` feature is licensed;
-without it the placeholder is left as written.
+from the test's environment. Creating and editing variables is gated by
+`variables`; a placeholder with no variable behind it is left as written.
 
 Use a spy when you want to verify what a client sends to a real upstream
 — that a header is present, that a JSON field has the expected value —
@@ -156,7 +156,12 @@ evaluating conditions one at a time. Compiling turns them into a generated
 Elixir module instead, so the BEAM's own pattern matcher does the work and a
 hundred tests cost about what one does. It is gated by the `compiled_rules`
 licensing feature, the same one that covers compiled routing rules; without
-it a tenant stays interpreted, which is the default and needs no setup.
+it the compile controls are not shown and a tenant runs interpreted, which
+is the default and needs no setup. A version that was active when a licence lapsed
+keeps serving, and the compile controls that would switch it off are no
+longer shown; return to interpreted with the MCP tools
+`deactivate_rules` or `set_active_rule_version` with a null version,
+which stay ungated.
 
 ### Compiling a version
 

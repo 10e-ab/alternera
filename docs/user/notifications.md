@@ -28,7 +28,7 @@ Every notification carries a **severity** — `info`, `warning` or
 
 The certificate check covers the active tenant CA, every upstream CA,
 active upstream client certificates, active access certificates and,
-where the reverse proxy is licensed, server certificates; each
+with the `reverse_proxy` feature, server certificates; each
 notification names the certificate type and links to the tab that holds
 it with **View Certificates**. Both the certificate and the API-key
 checks run every four hours; the certificate one keeps a twenty-hour

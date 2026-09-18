@@ -85,7 +85,8 @@ test admins may write; a log viewer sees the lists.
 A test picks its environment in the editor's **Environment** field;
 **(Global variables only)** is the default. That choice is honoured
 when a mock or spy matches and asserts on proxied traffic, when a probe
-runs from the [Tests page](app:/tests) or by its schedule, and by the
+runs from the [Tests page](app:/tests) or by its schedule (scheduled
+runs are gated by `scheduled_probes`), and by the
 editor's condition preview. A scenario run overrides it: the scenario
 runs once per environment ticked under **Environments**, or once with
 global variables only when none is ticked, and passes that environment

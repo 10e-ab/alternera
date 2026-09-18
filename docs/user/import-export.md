@@ -139,9 +139,12 @@ is reclaimed. Settings have no mode: a section present in the file is
 applied through the same actions the tenant page uses, a missing section
 makes no statement about those fields, so an export written before a
 settings group existed still imports unchanged. A settings group the
-actions refuse — a value out of range, a licensed field on a free
-installation, or an importer without the tenant-admin role — is skipped
-while the other groups still land.
+actions refuse — a value out of range, or an importer without the
+tenant-admin role — is skipped while the other groups still land. A
+gated field (`rate_limiting`, `protocol_bridging`, `advanced_retention`,
+`advanced_staleness`) that is not at its default is dropped when the
+target installation lacks the feature, and the rest of its group still
+lands; the drop is noted only in the server log, not under **Results**.
 
 **Results** shows **Created**, **Updated**, **Skipped** and **Failed** for
 tests and for rules, and for settings **Updated** and **Failed** counted
@@ -151,7 +154,10 @@ greater than or equal to 1". A resource that fails validation is counted
 and logged without stopping the rest. Imported
 tests and rules are ordinary tests and rules afterwards — a rule still
 has to be compiled where compiled matching is in use, and a mock whose
-body arrived as a reference is stored like any other body.
+body arrived as a reference is stored like any other body. A rule's
+configuration overrides are gated by `rule_overrides`: imported into an
+installation without the feature, the rule lands without them, with a
+line in the server log.
 
 Over the API the same two steps are `POST
 /api/tenants/:tenant_id/import/validate` and `POST

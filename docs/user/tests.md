@@ -14,7 +14,7 @@ assertions. The proxy keeps three kinds, all on the
 |-----------|------------------------------------------------------------------------------|---------------------------------------------|
 | **Mock**  | Answers a matching request from the stored response, without an upstream    | Live traffic matches its conditions         |
 | **Spy**   | Forwards a matching request unchanged and checks assertions on the exchange | Live traffic matches its conditions         |
-| **Probe** | Sends its own request through the proxy and checks assertions on the answer | You press **Run Probe**, or on a schedule   |
+| **Probe** | Sends its own request through the proxy and checks assertions on the answer | You press **Run Probe**                     |
 
 Mocks and spies are covered in detail on
 [Mocks and spies](mocks.md#mock-responses). This page is about the
@@ -55,8 +55,8 @@ one more level. A group row shows its value, a count, a red badge with
 the number of enabled mocks whose last execution failed and an amber
 badge with the number of tests that have updates to review. Hovering
 a group reveals its bulk actions: review the updates, review the
-failures, check staleness for the group (the first and third need the
-`test_staleness` gate), **Enable all**, **Disable all** and **Delete
+failures, check staleness for the group (the first and third belong to the
+`test_staleness` feature, which needs no licence), **Enable all**, **Disable all** and **Delete
 all**, the last with a confirmation. A leaf shows a status dot, a
 **Mock** or **Spy** chip, the name, the **Update** and **Error** /
 **Failed** badges, an execution count and the description; its hover
@@ -98,8 +98,8 @@ with a **Review** button per candidate, and a collapsed **Recent
 Executions** section listing the last ten. The **Actions** menu holds
 **Enable** / **Disable**, **Edit**, **History** (gated by
 `version_history`), **Run Probe** (probes), **Delete**, **Add to
-Scenario** (when scenarios are enabled) and, on mocks with the
-`test_staleness` gate, **Check Staleness**. The tree's expanded panel
+Scenario** (when scenarios are enabled) and, on mocks, **Check Staleness** (the `test_staleness` feature, which
+needs no licence). The tree's expanded panel
 has the same sections but no menu; it uses the hover icons instead.
 
 Priority decides which test wins when several match: lower numbers
