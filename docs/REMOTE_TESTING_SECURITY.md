@@ -75,6 +75,13 @@ is tenant-less and its user holds the licensed super-admin bypass.
 `reset-rate-limits` resets only the named tenant's own counters — the per-IP
 failed-authentication blocks are not tenant state and are left alone.
 
+An endpoint whose effect is installation-wide is judged installation-wide
+even when it names no tenant: `refresh-settings` and
+`force-refresh-ip-cache` need `tenant_admin` in the key's own tenant, or the
+licensed bypass for a tenant-less key. `force-refresh-ip-cache` accepts a
+`tenant_id` only to reseed one address; the reset itself clears every
+tenant's cached IP entries and the failed-authentication counters with them.
+
 ### 4. Audit Logging
 
 All test API access is logged with:

@@ -15,10 +15,14 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
     * `:param` — the parameter naming the tenant (`"id"` on a `/tenants/:id`
       route, `"tenant_id"` elsewhere). Declared per route rather than guessed,
       so a route cannot be authorized on one parameter and act on another.
-    * `:optional?` — `false` by default: a request that names no tenant is
-      refused, because a route in this list has a tenant to be judged in.
-      `true` where the absent tenant means something else the route defines,
-      as on `force-refresh-ip-cache`, whose reset is installation-wide.
+    * `:without_tenant` — what a request that names no tenant gets. `:refuse`
+      by default, because a route in this list has a tenant to be judged in.
+      `{:installation, role}` where the absent tenant means something else the
+      route defines, as on `force-refresh-ip-cache`, whose reset is
+      installation-wide: the request is then judged by
+      `OperationalApiAccess.authorize_installation/2` instead, never waved
+      through. An installation-wide effect nobody is judged for is the hole
+      this option exists to close.
     * `:envelope` — `:error` for `/api/test`'s `%{error:, message:}`,
       `:status` for `/api/system`'s `%{status: "error", error:, message:}`.
       Each controller answers everything else in its own shape, so a refusal
@@ -48,10 +52,25 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
   def call(conn, opts) do
     param = Keyword.fetch!(opts, :param)
 
-    case {conn.params[param], Keyword.get(opts, :optional?, false)} do
-      {nil, true} -> conn
-      {nil, false} -> refuse(conn, :tenant_id_missing, opts[:envelope])
-      {tenant_id, _optional?} -> authorize_one_tenant(conn, tenant_id, opts)
+    case conn.params[param] do
+      nil -> without_tenant(conn, opts)
+      tenant_id -> authorize_one_tenant(conn, tenant_id, opts)
+    end
+  end
+
+  defp without_tenant(conn, opts) do
+    case Keyword.get(opts, :without_tenant, :refuse) do
+      :refuse ->
+        refuse(conn, :tenant_id_missing, opts[:envelope])
+
+      {:installation, role} ->
+        conn
+        |> Ash.PlugHelpers.get_actor()
+        |> OperationalApiAccess.authorize_installation(role)
+        |> case do
+          :ok -> conn
+          {:error, reason} -> refuse(conn, reason, opts[:envelope])
+        end
     end
   end
 

@@ -27,7 +27,10 @@ defmodule ReactiveProxyWeb.TestController do
      role to read exchanges, rule executions, compilation state and
      rate-limit stats. The installation-wide endpoints (metrics, engine stats,
      auth and proxy-user caches, passthrough flush) name no tenant and need
-     only a valid key.
+     only a valid key — except `force-refresh-ip-cache`, whose reset empties
+     every tenant's IP cache and auth rate limits, and which is therefore
+     judged installation-wide (`tenant_admin` in the key's own tenant, or the
+     licensed super-admin bypass) when it names none.
 
   All authorised requests are audit-logged with IP and user-agent.
 
@@ -119,12 +122,19 @@ defmodule ReactiveProxyWeb.TestController do
               :resume_rate_limiting
             ]
 
-  # force-refresh-ip-cache takes a tenant only to seed one entry; without one
-  # it resets the IP cache for every tenant, which is the installation-wide
-  # tier the routes below it sit in — hence `optional?`, while the routes
-  # above refuse a request that names no tenant.
+  # force-refresh-ip-cache takes a tenant only to seed one entry. The reset
+  # itself is installation-wide whether or not one is named, so a request that
+  # names none is judged installation-wide rather than waved through: it
+  # empties every tenant's cached entries and the per-IP auth rate limits with
+  # them, which is not something a log_viewer key in one tenant may do to the
+  # rest of the installation.
   plug AuthorizeApiTenant,
-       [role: :tenant_admin, param: "tenant_id", envelope: @envelope, optional?: true]
+       [
+         role: :tenant_admin,
+         param: "tenant_id",
+         envelope: @envelope,
+         without_tenant: {:installation, :tenant_admin}
+       ]
        when action in [:force_refresh_ip_cache]
 
   plug AuthorizeApiTenant,
@@ -1076,12 +1086,6 @@ defmodule ReactiveProxyWeb.TestController do
     do_compile_and_activate(conn, tenant_id, params)
   end
 
-  def compile_and_activate(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
-  end
-
   defp do_compile_and_activate(conn, tenant_id, params) do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RuleEvaluator, Storage}
@@ -1178,12 +1182,6 @@ defmodule ReactiveProxyWeb.TestController do
     json(conn, %{success: true, mode: "interpreted"})
   end
 
-  def deactivate_compiled(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   GET /api/test/routing-rules/evaluation-mode
 
@@ -1212,12 +1210,6 @@ defmodule ReactiveProxyWeb.TestController do
       end
 
     json(conn, %{success: true, mode: mode_str})
-  end
-
-  def get_evaluation_mode(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
   end
 
   @doc """
@@ -1265,12 +1257,6 @@ defmodule ReactiveProxyWeb.TestController do
         |> put_status(:not_found)
         |> json(%{error: "Compilation status not found"})
     end
-  end
-
-  def get_compilation_status(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
   end
 
   @doc """
@@ -1406,8 +1392,12 @@ defmodule ReactiveProxyWeb.TestController do
   address with no active allowlist row, answers 422.
 
   With `tenant_id` the call needs an effective `tenant_admin` role in that
-  tenant; naming no tenant leaves the installation-wide reset, which any valid
-  key may ask for, like the other routes here that name no tenant.
+  tenant. Naming no tenant does not make the call smaller — the reset is
+  installation-wide either way — so it is judged installation-wide instead:
+  `tenant_admin` in the key's own tenant, or the licensed super-admin bypass.
+  Waving it through, as the other tenant-less routes here are, would have let
+  a `log_viewer` key in any one tenant clear every tenant's cached entries and
+  the failed-auth counters with them.
 
   ## Request Body
   ```json
@@ -1710,12 +1700,6 @@ defmodule ReactiveProxyWeb.TestController do
         |> put_status(:internal_server_error)
         |> json(%{error: "Failed to list rule executions"})
     end
-  end
-
-  def list_rule_executions(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
   end
 
   # ============================================================================

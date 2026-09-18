@@ -452,6 +452,34 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert Jason.decode!(settings.resp_body)["error"] == "Insufficient role"
     end
 
+    test "a low-role key cannot reset the IP cache for the whole installation", %{
+      conn: conn,
+      tenant: tenant,
+      raw_key: raw_key
+    } do
+      # No tenant_id, so nothing names a tenant to be judged in — but
+      # `Authenticator.clear_ip_cache/0` empties every tenant's entries and the
+      # per-IP auth rate limits with them. The call is judged installation-wide
+      # instead of waved through, so the key's own tenant has to trust it with
+      # `tenant_admin`.
+      {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
+
+      refused = post(viewer_conn, "/api/test/auth/force-refresh-ip-cache", %{})
+
+      assert refused.status == 403
+      assert Jason.decode!(refused.resp_body)["error"] == "Insufficient role"
+
+      # The same call from a tenant_admin key still goes through: the gate is a
+      # role bar, not a ban on the reset.
+      allowed =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/test/auth/force-refresh-ip-cache", %{})
+
+      assert allowed.status == 200, allowed.resp_body
+    end
+
     test "a tenant_admin key whose user was demoted cannot compile rules", %{
       conn: conn,
       tenant: tenant

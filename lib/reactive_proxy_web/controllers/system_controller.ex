@@ -270,12 +270,6 @@ defmodule ReactiveProxyWeb.SystemController do
     json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
   end
 
-  def invalidate_routing_rules_cache(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Invalidate the tests (mocks/spies) cache for a tenant.
 
@@ -318,12 +312,6 @@ defmodule ReactiveProxyWeb.SystemController do
     json(conn, %{status: "ok", message: "Tests cache invalidated", tenant_id: tenant_id})
   end
 
-  def invalidate_tests_cache(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Invalidate all caches for a tenant.
 
@@ -348,12 +336,6 @@ defmodule ReactiveProxyWeb.SystemController do
     json(conn, %{status: "ok", message: "All caches invalidated", tenant_id: tenant_id})
   end
 
-  def invalidate_all_caches(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Invalidate the settings cache for a specific tenant.
 
@@ -369,12 +351,6 @@ defmodule ReactiveProxyWeb.SystemController do
     Logger.info("[SystemController] Invalidated settings cache for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Settings cache invalidated", tenant_id: tenant_id})
-  end
-
-  def invalidate_settings_cache(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
   end
 
   @doc """
@@ -412,12 +388,6 @@ defmodule ReactiveProxyWeb.SystemController do
     })
   end
 
-  def reset_rate_limits(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Reset connection count for a specific tenant.
 
@@ -433,12 +403,6 @@ defmodule ReactiveProxyWeb.SystemController do
     Logger.info("[SystemController] Reset connection count for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Connection count reset", tenant_id: tenant_id})
-  end
-
-  def reset_connection_count(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
   end
 
   @doc """
