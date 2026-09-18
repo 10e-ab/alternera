@@ -286,9 +286,6 @@ defmodule ReactiveProxyWeb.SystemController do
     # Invalidate the tests compilation status cache
     TestsStorage.invalidate_cache(tenant_id)
 
-    # Clear the pattern cache used by TestMatcher
-    TestMatcher.clear_cache()
-
     # Clear the host no-match cache - critical for newly created mocks
     TestMatcher.invalidate_host_no_match_cache(tenant_id)
 
@@ -319,6 +316,20 @@ defmodule ReactiveProxyWeb.SystemController do
   Body: {"tenant_id": "uuid"}
 
   Convenience endpoint to invalidate routing rules, tests, and settings caches.
+
+  Every step names the tenant. This used to end in `SettingsCache.refresh/0`,
+  which reloads *every* tenant's settings from the database — an
+  installation-wide read any tenant's `tenant_admin` key could set off, and one
+  whose blast radius grows with the number of tenants. It reloads the named
+  tenant the way `update_tenant/2` does instead: read the row, write that
+  tenant's settings. That is also stricter than what it replaced, since
+  `refresh/0` is a cast and this returns only once the cache holds the new
+  settings.
+
+  Deleting the cached entry is not an option here — `SettingsCache.get_settings/1`
+  answers `%{}` for a missing tenant rather than loading one, so an
+  invalidation without a reload leaves the tenant running on defaults (no
+  ignored hosts, `:record_all`) until the periodic refresh.
   """
   def invalidate_all_caches(conn, %{"tenant_id" => tenant_id}) do
     # Invalidate routing rules cache
@@ -327,13 +338,27 @@ defmodule ReactiveProxyWeb.SystemController do
     # Invalidate tests cache
     invalidate_tests_cache_internal(tenant_id)
 
-    # Refresh settings
-    SettingsCache.refresh()
-    Authenticator.init_cache()
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} ->
+        SettingsCache.update_tenant_settings_sync(tenant_id, tenant)
 
-    Logger.info("[SystemController] Invalidated all caches for tenant #{tenant_id}")
+        # Creates the auth tables if they are somehow missing; it clears
+        # nothing. Kept for parity with `update_tenant/2`.
+        Authenticator.init_cache()
 
-    json(conn, %{status: "ok", message: "All caches invalidated", tenant_id: tenant_id})
+        Logger.info("[SystemController] Invalidated all caches for tenant #{tenant_id}")
+
+        json(conn, %{status: "ok", message: "All caches invalidated", tenant_id: tenant_id})
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemController] Could not reload settings for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:not_found)
+        |> json(%{status: "error", message: "Tenant not found", error: inspect(error)})
+    end
   end
 
   @doc """
@@ -460,7 +485,6 @@ defmodule ReactiveProxyWeb.SystemController do
     alias ReactiveProxy.Testing.TestsStorage
 
     TestsStorage.invalidate_cache(tenant_id)
-    TestMatcher.clear_cache()
     # Also clear the host no-match cache - critical for newly created mocks
     TestMatcher.invalidate_host_no_match_cache(tenant_id)
     # Clear the test list cache

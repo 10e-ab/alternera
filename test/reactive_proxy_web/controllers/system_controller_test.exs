@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.Streaming.H1ConnectionPool
+  alias ReactiveProxy.SettingsCache
 
   @tenant_id_endpoints [
     "/api/system/invalidate-routing-rules-cache",
@@ -266,6 +267,68 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
 
       assert get(conn, "/api/system/tenant-connection-stats/#{tenant_a.id}").status == 200
       assert get(conn, "/api/system/tenant-connection-stats/#{tenant_b.id}").status == 403
+    end
+  end
+
+  describe "invalidate-all-caches" do
+    test "reloads the named tenant and leaves another tenant's cached settings alone", %{
+      conn: conn,
+      tenant_a: tenant_a,
+      tenant_b: tenant_b
+    } do
+      # This used to end in `SettingsCache.refresh/0`, which reloads every
+      # tenant from the database — an installation-wide read any tenant's
+      # `tenant_admin` key could set off. The reload is the named tenant's now.
+      Ash.update!(tenant_a, %{ignored_hosts: ["a.example.com"]}, authorize?: false)
+
+      # Put both tenants' caches out of step with the database. The resource's
+      # own write hook has already cached A correctly, so without this the
+      # assertion below would hold whether or not the endpoint reloaded
+      # anything.
+      stale(tenant_a)
+      stale(tenant_b)
+
+      response =
+        conn
+        |> with_key(tenant_a, :tenant_admin)
+        |> post("/api/system/invalidate-all-caches", %{"tenant_id" => tenant_a.id})
+
+      assert response.status == 200
+
+      # Reloaded, not merely invalidated: `get_settings/1` answers `%{}` for a
+      # tenant that is not cached rather than loading one, so dropping the
+      # entry would leave the tenant on defaults until the periodic refresh.
+      assert SettingsCache.get_settings(tenant_a.id)[:ignored_hosts] == ["a.example.com"]
+      assert SettingsCache.get_settings(tenant_b.id)[:ignored_hosts] == ["stale.example.com"]
+      # Synchronous, too: `refresh/0` was a cast, so a caller could not tell
+      # when the settings it asked for were in the cache.
+    end
+
+    # Cache `tenant` with an ignored host the database does not have.
+    defp stale(tenant) do
+      SettingsCache.update_tenant_settings_sync(tenant.id, %{
+        tenant
+        | ignored_hosts: ["stale.example.com"]
+      })
+    end
+
+    test "a tenant that cannot be read answers 404", %{conn: conn, tenant_a: tenant_a} do
+      unknown = Ecto.UUID.generate()
+
+      response =
+        conn
+        |> super_admin_conn()
+        |> post("/api/system/invalidate-all-caches", %{"tenant_id" => unknown})
+
+      assert response.status == 404
+      assert Jason.decode!(response.resp_body)["message"] == "Tenant not found"
+
+      # The caller's own tenant still works, so the 404 is about the named
+      # tenant and not about the key.
+      assert conn
+             |> with_key(tenant_a, :tenant_admin)
+             |> post("/api/system/invalidate-all-caches", %{"tenant_id" => tenant_a.id})
+             |> Map.fetch!(:status) == 200
     end
   end
 

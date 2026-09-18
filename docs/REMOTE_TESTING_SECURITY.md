@@ -82,6 +82,11 @@ licensed bypass for a tenant-less key. `force-refresh-ip-cache` accepts a
 `tenant_id` only to reseed one address; the reset itself clears every
 tenant's cached IP entries and the failed-authentication counters with them.
 
+The other side of the same rule: an endpoint that names a tenant confines its
+effect to that tenant. `invalidate-all-caches` reloads the named tenant's
+settings from the database rather than every tenant's, so one tenant's key
+cannot set off an installation-wide read.
+
 ### 4. Audit Logging
 
 All test API access is logged with:

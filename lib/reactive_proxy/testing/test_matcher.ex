@@ -1173,34 +1173,4 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # For now, just return the condition as-is
     condition
   end
-
-  @doc """
-  Initializes the ETS cache for compiled patterns.
-  Should be called on application startup.
-  """
-  def init_cache do
-    # Create ETS table if it doesn't exist
-    case :ets.info(:test_pattern_cache) do
-      :undefined ->
-        :ets.new(:test_pattern_cache, [:set, :public, :named_table])
-        :ok
-
-      _ ->
-        :ok
-    end
-  end
-
-  @doc """
-  Clears the pattern cache.
-  """
-  def clear_cache do
-    case :ets.info(:test_pattern_cache) do
-      :undefined ->
-        :ok
-
-      _ ->
-        :ets.delete_all_objects(:test_pattern_cache)
-        :ok
-    end
-  end
 end
