@@ -1325,37 +1325,65 @@ defmodule ReactiveProxyWeb.TestController do
   @doc """
   POST /api/test/auth/invalidate-proxy-user-cache
 
-  Invalidate the proxy user authentication cache.
+  Drop cached authentication decisions so the next request re-reads the
+  database.
 
   ## Request Body
   ```json
   {
-    "proxy_user_id": "uuid"  // optional - if omitted, invalidates all
+    "proxy_user_id": "uuid"  // optional - if omitted, invalidates every user
   }
   ```
+
+  With `proxy_user_id`, that user's cached basic-auth decisions are dropped and
+  their IP allowlist entries are re-resolved from the database. Without it,
+  every cached basic-auth decision is dropped and the whole IP cache is
+  reloaded.
+
+  The IP cache is reloaded rather than emptied because an empty IP cache is not
+  a neutral state: the refresh path refuses to reload while its `:last_refresh`
+  marker is fresh, so emptied entries would refuse — and then rate-limit block
+  — their clients until the cache TTL expired. See
+  `ReactiveProxy.Proxy.Authenticator.refresh_ip_cache/0`.
   """
   def invalidate_proxy_user_cache(conn, params) do
     alias ReactiveProxy.Proxy.Authenticator
 
-    proxy_user_id = params["proxy_user_id"]
+    case params["proxy_user_id"] do
+      nil ->
+        with :ok <- Authenticator.clear_auth_cache(),
+             :ok <- Authenticator.refresh_ip_cache() do
+          json(conn, %{success: true, message: "All proxy user caches invalidated"})
+        else
+          {:error, reason} ->
+            Logger.error("[TestController] Auth cache tables not available: #{inspect(reason)}")
 
-    if proxy_user_id do
-      Authenticator.invalidate_proxy_user_cache(proxy_user_id)
-    else
-      Authenticator.init_cache()
+            conn
+            |> put_status(:service_unavailable)
+            |> json(%{error: "Auth cache tables not available"})
+        end
+
+      proxy_user_id when is_binary(proxy_user_id) ->
+        Authenticator.invalidate_proxy_user_cache(proxy_user_id)
+        json(conn, %{success: true, message: "Proxy user cache invalidated"})
+
+      other ->
+        # A bad parameter type is the caller's mistake, not an operational
+        # failure: warning, like the invalid-tenant_id path above. Logger.error
+        # below is for the exception case.
+        Logger.warning("[TestController] Invalid proxy_user_id: #{inspect(other)}")
+
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: "proxy_user_id must be a string"})
     end
+  rescue
+    e ->
+      Logger.error("[TestController] Failed to invalidate proxy user cache: #{inspect(e)}")
 
-    # Also clear ETS refresh_lock and last_refresh if proxy_ip_cache exists
-    try do
-      if :ets.whereis(:proxy_ip_cache) != :undefined do
-        :ets.delete(:proxy_ip_cache, :refresh_lock)
-        :ets.delete(:proxy_ip_cache, :last_refresh)
-      end
-    rescue
-      ArgumentError -> :ok
-    end
-
-    json(conn, %{success: true, message: "Proxy user cache invalidated"})
+      conn
+      |> put_status(:internal_server_error)
+      |> json(%{error: "Failed to invalidate proxy user cache"})
   end
 
   @doc """

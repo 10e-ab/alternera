@@ -8,10 +8,12 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   3. Endpoints work correctly when both test mode is enabled AND a valid API key is used
   """
   use ReactiveProxyWeb.ConnCase, async: false
+  import Ecto.Query, only: [from: 2]
   import ReactiveProxy.TestHelpers
 
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.TrafficRepo
 
   # All test API routes grouped by HTTP method
@@ -479,6 +481,192 @@ defmodule ReactiveProxyWeb.TestControllerTest do
      user}
   end
 
+  describe "POST /api/test/auth/invalidate-proxy-user-cache" do
+    setup do
+      # Isolated cache tables for this test process. The action runs inline in
+      # the test process, so it reaches them through `Authenticator`'s
+      # accessors — an endpoint that named `:proxy_ip_cache` literally would
+      # act on the global table instead and none of these assertions would
+      # hold.
+      Authenticator.start_test_instance(self())
+      :ok
+    end
+
+    test "without proxy_user_id drops every cached basic-auth decision", %{
+      conn: conn,
+      raw_key: raw_key,
+      tenant: tenant
+    } do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = proxy_user.__metadata__[:plaintext_password]
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      assert {:ok, _user_id, _info} = Authenticator.authenticate(headers)
+
+      assert :ets.info(Authenticator.auth_table_name(), :size) > 0,
+             "precondition: the verification is cached"
+
+      response = post_invalidate(conn, raw_key, %{})
+
+      assert response.status == 200, "got #{response.status}: #{response.resp_body}"
+      assert Jason.decode!(response.resp_body)["success"] == true
+
+      assert :ets.info(Authenticator.auth_table_name(), :size) == 0,
+             "the basic-auth cache is what \"invalidates all\" has to empty"
+    end
+
+    test "without proxy_user_id reloads the IP cache instead of emptying it", %{
+      conn: conn,
+      raw_key: raw_key,
+      tenant: tenant
+    } do
+      revoked = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      kept = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      revoked_ip = create_proxy_ip(revoked, tenant, "203.0.113.10")
+      _kept_ip = create_proxy_ip(kept, tenant, "203.0.113.11")
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.10")
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.11")
+
+      # Deactivate the way another node's write looks from here: the row
+      # changes, this node's ETS entry does not. Going through Ash would fire
+      # the local invalidation hook and mask what this endpoint is for.
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(ip in "proxy_ip_addresses", where: ip.id == type(^revoked_ip.id, :binary_id)),
+          set: [active: false]
+        )
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.10"),
+             "precondition: the revoked IP is still served from the stale cache"
+
+      assert post_invalidate(conn, raw_key, %{}).status == 200
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "203.0.113.10")
+
+      # Reloaded, not emptied: an emptied table refuses every IP-authenticated
+      # client until the TTL expires, because the miss path will not reload
+      # while `:last_refresh` is fresh.
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.11"),
+             "an untouched user must keep authenticating across the invalidation"
+    end
+
+    test "without proxy_user_id keeps the refresh marker, so the next refresh is not a cold start",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.20")
+
+      # One miss forces the first full load, which is what writes
+      # `:last_refresh`; the per-user reload the create hook runs does not.
+      assert {:error, _} = Authenticator.authenticate(%{}, "203.0.113.99")
+
+      assert [{:last_refresh, _}] = :ets.lookup(Authenticator.ip_table_name(), :last_refresh),
+             "precondition: the cache is warm"
+
+      on_exit(fn -> AuthRateLimiter.clear("203.0.113.20") end)
+      AuthRateLimiter.clear("203.0.113.20")
+      AuthRateLimiter.record_failure("203.0.113.20")
+
+      assert AuthRateLimiter.get_failure_count("203.0.113.20") == 1,
+             "precondition: the rate limiter is running and counting"
+
+      assert post_invalidate(conn, raw_key, %{}).status == 200
+
+      assert [{:last_refresh, _}] = :ets.lookup(Authenticator.ip_table_name(), :last_refresh),
+             "dropping the marker would make the next refresh a false cold start"
+
+      # Provoke that next refresh. With the marker intact it is a no-op; with
+      # the marker gone it reloads the whole table and clears the rate-limit
+      # counter of every cached IP.
+      assert {:error, _} = Authenticator.authenticate(%{}, "203.0.113.98")
+
+      assert AuthRateLimiter.get_failure_count("203.0.113.20") == 1,
+             "a cold start would have cleared this legitimate rate-limit counter"
+    end
+
+    test "with proxy_user_id re-resolves only that user's IP entries", %{
+      conn: conn,
+      raw_key: raw_key,
+      tenant: tenant
+    } do
+      revoked = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      kept = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      revoked_ip = create_proxy_ip(revoked, tenant, "203.0.113.30")
+      _kept_ip = create_proxy_ip(kept, tenant, "203.0.113.31")
+
+      assert {:error, _} = Authenticator.authenticate(%{}, "203.0.113.99")
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.30")
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.31")
+
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(ip in "proxy_ip_addresses", where: ip.id == type(^revoked_ip.id, :binary_id)),
+          set: [active: false]
+        )
+
+      assert post_invalidate(conn, raw_key, %{"proxy_user_id" => revoked.id}).status == 200
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "203.0.113.30")
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "203.0.113.31")
+
+      assert [{:last_refresh, _}] = :ets.lookup(Authenticator.ip_table_name(), :last_refresh),
+             "the targeted branch has no business touching the refresh marker either"
+    end
+
+    test "leaves the application-wide tables alone while a test instance is active", %{
+      conn: conn,
+      raw_key: raw_key
+    } do
+      # The action must go through `Authenticator`'s table accessors. Naming
+      # `:proxy_ip_cache` literally reached past this process's isolated tables
+      # and mutated the global one — invisible to the caller, and destructive
+      # to whatever was actually serving traffic.
+      global = :proxy_ip_cache
+      assert :ets.whereis(global) != :undefined, "precondition: the global table exists"
+
+      previous = :ets.lookup(global, :last_refresh)
+
+      on_exit(fn ->
+        :ets.delete(global, :last_refresh)
+        Enum.each(previous, &:ets.insert(global, &1))
+      end)
+
+      marker = System.monotonic_time(:millisecond)
+      :ets.insert(global, {:last_refresh, marker})
+
+      assert post_invalidate(conn, raw_key, %{}).status == 200
+
+      assert :ets.lookup(global, :last_refresh) == [{:last_refresh, marker}]
+    end
+
+    test "answers 503 when there are no cache tables to invalidate", %{
+      conn: conn,
+      raw_key: raw_key
+    } do
+      # Unreachable while the application is up — init_cache/0 creates the
+      # tables at boot — but reporting success for an invalidation that never
+      # happened is the failure mode this whole endpoint was fixed for.
+      # Deleting this process's isolated tables leaves the accessors pointing
+      # at references that no longer resolve, which is what a missing table
+      # looks like from inside.
+      :ets.delete(Authenticator.auth_table_name())
+      :ets.delete(Authenticator.ip_table_name())
+
+      response = post_invalidate(conn, raw_key, %{})
+
+      assert response.status == 503
+      assert Jason.decode!(response.resp_body)["error"] =~ "not available"
+    end
+
+    test "rejects a proxy_user_id that is not a string", %{conn: conn, raw_key: raw_key} do
+      response = post_invalidate(conn, raw_key, %{"proxy_user_id" => 42})
+
+      assert response.status == 400
+      assert Jason.decode!(response.resp_body)["error"] =~ "proxy_user_id"
+    end
+  end
+
   describe "POST /api/test/auth/force-refresh-ip-cache" do
     # These run against the application-wide `:proxy_ip_cache` (the controller
     # reads the same table `Authenticator` does), so they leave it empty rather
@@ -577,6 +765,13 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert {:ok, user_id, _auth_info} = Authenticator.authenticate(%{}, "198.51.100.10")
       assert user_id == owner.id
     end
+  end
+
+  defp post_invalidate(conn, raw_key, body) do
+    conn
+    |> put_req_header("authorization", "Bearer #{raw_key}")
+    |> put_req_header("content-type", "application/json")
+    |> post("/api/test/auth/invalidate-proxy-user-cache", body)
   end
 
   defp force_refresh_ip_cache(conn, raw_key, body) do
