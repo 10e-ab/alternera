@@ -61,8 +61,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
   # loaded runner it can land later than that — CI flaked here, asserting on a
   # pending row whose timer had not fired yet — so the tests that need the
   # flushed row wait for it instead of trusting the margin. Each attempt
-  # round-trips twice, as the sleep does: the parent handles the timer, and its
-  # send_update to the component only lands on the round-trip after that.
+  # round-trips twice, as the sleep does — `render/1` and then `has_element?/2`,
+  # which is itself a synchronous call into the view, not a local check. Both
+  # are needed: the parent handles the timer and calls send_update, which
+  # enqueues behind the render already in its mailbox, so the component's new
+  # state is only visible on the round-trip after that.
   defp await_pending_row(view, id, opts \\ []) do
     await_pending_flush(view)
 

@@ -494,7 +494,15 @@ defmodule ReactiveProxyWeb.TestControllerTest do
 
     test "the reset alone picks up a row activated behind the cache's back",
          %{conn: conn, raw_key: raw_key, tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_methods: [:ip],
+          auth_match: :any,
+          mock_version: 4,
+          spy_version: 5,
+          rule_version: 6
+        })
+
       _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.41", %{active: false})
 
       # One miss forces the first full load, which is what writes
@@ -522,6 +530,57 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert info.method == "ip"
       assert info.tenant_id == tenant.id
       assert info.display_name == proxy_user.display_name
+
+      # The version pins decide which compiled mocks, spies and rules the
+      # exchange is served against, so an entry that reloaded without them
+      # authenticates and then behaves as a different proxy user.
+      assert info.mock_version == 4
+      assert info.spy_version == 5
+      assert info.rule_version == 6
+    end
+
+    test "a seeded reload writes to the isolated table, not the application-wide one",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      # The reset goes through `clear_ip_cache/0`; seeding goes through
+      # `reload_ip_entry/1`, which resolves the table separately. Only an empty
+      # body was posted here before, so nothing pinned that second accessor.
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.45")
+
+      response =
+        force_refresh_ip_cache(conn, raw_key, %{
+          "ip_address" => "203.0.113.45",
+          "proxy_user_id" => proxy_user.id,
+          "tenant_id" => tenant.id
+        })
+
+      assert response.status == 200, "got #{response.status}: #{response.resp_body}"
+
+      assert {:ok, user_id, _info} = Authenticator.authenticate(%{}, "203.0.113.45")
+      assert user_id == proxy_user.id
+
+      assert :ets.lookup(:proxy_ip_cache, "203.0.113.45") == [],
+             "the seeded entry belongs in this process's table, not the global one"
+    end
+
+    test "a seeded address allowlisted for another proxy user is refused",
+         %{conn: conn, raw_key: raw_key, tenant: tenant} do
+      owner = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      other = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(owner, tenant, "203.0.113.46")
+
+      response =
+        force_refresh_ip_cache(conn, raw_key, %{
+          "ip_address" => "203.0.113.46",
+          "proxy_user_id" => other.id,
+          "tenant_id" => tenant.id
+        })
+
+      assert response.status == 422
+
+      # The refusal must not cost the address its real entry.
+      assert {:ok, user_id, _info} = Authenticator.authenticate(%{}, "203.0.113.46")
+      assert user_id == owner.id
     end
 
     test "an untouched user keeps authenticating across the reset",
