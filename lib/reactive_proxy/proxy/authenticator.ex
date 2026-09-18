@@ -979,9 +979,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   Blunt by design, and meant for the test-mode reset endpoint
   (`POST /api/test/auth/force-refresh-ip-cache`). Production invalidation is
-  per proxy user (`invalidate_proxy_user_cache/1`) or per tenant
-  (`invalidate_tenant_cache/1`): those reload only the affected entries and
-  leave `:last_refresh` in place. Dropping that marker makes the next refresh a
+  per proxy user (`invalidate_proxy_user_cache/1`), per tenant
+  (`invalidate_tenant_cache/1`) or, for the whole table,
+  `refresh_ip_cache/0`: those reload the affected entries and leave
+  `:last_refresh` in place. Dropping that marker makes the next refresh a
   cold start, which also clears `AuthRateLimiter` for every IP it loads.
 
   `:ets.delete_all_objects/1` rather than a match pattern over the entry shape:
@@ -1083,6 +1084,78 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     end
 
     :ok
+  end
+
+  @doc """
+  Drops every cached basic-auth decision.
+
+  Safe to do outright, unlike the IP cache: a basic-auth miss costs one
+  database read plus a Bcrypt verification and then succeeds, so an empty
+  table refuses nobody. See `refresh_ip_cache/0` for why the IP side cannot
+  be treated the same way.
+
+  Node-local, like `invalidate_proxy_user_cache/1`.
+  """
+  @spec clear_auth_cache() :: :ok | {:error, :no_auth_cache}
+  def clear_auth_cache do
+    auth_table = auth_table_name()
+
+    if table_exists?(auth_table) do
+      :ets.delete_all_objects(auth_table)
+      :ok
+    else
+      Logger.warning("[Authenticator] clear_auth_cache/0 called before the auth cache existed")
+      {:error, :no_auth_cache}
+    end
+  end
+
+  @doc """
+  Reloads the whole IP cache from the database.
+
+  The "every user" counterpart to `invalidate_proxy_user_cache/1`: entries
+  whose IP, proxy user or tenant is no longer eligible disappear, every other
+  entry is re-resolved from the committed database state.
+
+  Deleting the entries instead of reloading them is NOT equivalent. The miss
+  path (`do_refresh_ip_cache_once/0`) refuses to reload while `:last_refresh`
+  is fresh, so every IP-authenticated client would be refused —
+  `:ip_not_authorized`, then an `AuthRateLimiter` block after 10 misses —
+  until the TTL expired. Deleting `:last_refresh` to force that reload is
+  worse again: the next refresh becomes a false cold start, which reloads the
+  full table and clears the rate-limit counter of every cached IP.
+
+  `clear_ip_cache/0` is the other whole-table operation and deliberately does
+  the opposite: it drops the markers too and accepts the cold start, because
+  the reset endpoint it serves wants the table genuinely empty.
+
+  Synchronous and unbounded by the caller: a full-table query, plus up to
+  `#{@wait_timeout_ms}`ms spent waiting on another process's refresh when the
+  lock is held. Meant for an operator or test endpoint, never a per-request
+  path — those invalidate per proxy user or per tenant.
+
+  Answers `:ok` once the reload has been attempted; a reload that fails leaves
+  the previous contents in place and is logged by `do_refresh_ip_cache/0`.
+  `{:error, :no_ip_cache}` means there was no table to reload, as in
+  `clear_ip_cache/0`.
+
+  Node-local, like `invalidate_proxy_user_cache/1`.
+  """
+  @spec refresh_ip_cache() :: :ok | {:error, :no_ip_cache}
+  def refresh_ip_cache do
+    ip_table = ip_table_name()
+
+    if table_exists?(ip_table) do
+      # Straight to the lock-acquiring path rather than through
+      # do_refresh_ip_cache_once/0, which skips the reload while
+      # `:last_refresh` is fresh — precisely the case a forced invalidation
+      # exists to handle. The lock is still respected: if another process is
+      # mid-refresh we wait for theirs instead of running a second one.
+      acquire_refresh_lock_and_refresh(ip_table, System.monotonic_time(:millisecond))
+      :ok
+    else
+      Logger.warning("[Authenticator] refresh_ip_cache/0 called before the IP cache existed")
+      {:error, :no_ip_cache}
+    end
   end
 
   @doc """
