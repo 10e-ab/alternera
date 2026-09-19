@@ -143,11 +143,10 @@ the stored policy with **Reset bridging policy**, which allows all
 bridging again and empties the explicit bridge list. Both ask for
 confirmation, neither value can be set again without the feature, and
 once everything is back at its default the card or the item is gone.
-`update_tenant_protocol`, the JSON:API and an import do the same.
-`update_tenant_rate_limits` can switch rate limiting off and clear the
-persisted-counter flags but cannot remove a stored limit, because it
-ignores null arguments; use **Reset to defaults** or the JSON:API
-`PATCH` for that. The MCP tools and the importer strip the
+`update_tenant_rate_limits`, `update_tenant_protocol`, the JSON:API and
+an import do the same. In `update_tenant_rate_limits` a limit set to
+`null` is removed and a limit the call leaves out is not changed, so
+name each stored limit. The MCP tools and the importer strip the
 gated fields that are not at their default and apply the rest, noting
 what they dropped only in the server log; the one exception is
 `update_tenant_rate_limits`, which refuses the whole call with "Rate

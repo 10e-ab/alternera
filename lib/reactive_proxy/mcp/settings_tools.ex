@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
   require Logger
 
@@ -274,15 +275,15 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :max_http_exchanges_storage_mb, :integer do
-        description "Max HTTP exchange storage in MB (0 = no limit)"
+        description "Max HTTP exchange storage in MB (0 = no limit, null = global default)"
       end
 
       argument :max_websocket_messages_storage_mb, :integer do
-        description "Max WebSocket message storage in MB (0 = no limit)"
+        description "Max WebSocket message storage in MB (0 = no limit, null = global default)"
       end
 
       argument :cleanup_interval_hours, :integer do
-        description "Cleanup interval in hours (1-168)"
+        description "Cleanup interval in hours (1-168; null = global default)"
       end
 
       argument :compiled_versions_to_keep, :integer do
@@ -300,7 +301,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       Set rate_limit_enabled to true/false to toggle. Then set per-protocol limits
       (e.g. rate_limit_http_per_second, rate_limit_websocket_per_minute).
-      Set to null to remove a limit.
+      Set a limit to null to remove it; a limit left out is not changed.
       """
 
       argument :rate_limit_enabled, :boolean do
@@ -586,7 +587,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
   defp do_update(context, arguments, action_name) do
     {tenant, opts} = load_tenant(context)
 
-    attrs = Map.reject(arguments, fn {_k, v} -> is_nil(v) end)
+    attrs = drop_meaningless_nils(arguments)
 
     case gate_licensed_fields(attrs, action_name) do
       {:error, reason} ->
@@ -610,6 +611,25 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
     error ->
       Logger.error("Error in #{action_name}: #{Exception.message(error)}")
       {:error, "Error processing request: #{Exception.message(error)}"}
+  end
+
+  # An argument the caller left out is absent from `arguments`; one sent as
+  # JSON null is present with a nil value (`Ash.ActionInput.set_argument/3`
+  # keeps it). That nil is a write only where nil is a state of its own: an
+  # attribute that allows nil AND defaults to nil, where it reads as "no
+  # limit" or "use the global default" (the rate limits, the pool and storage
+  # tuning, the storage caps, the scan cap, the connection quota). Everywhere
+  # else a nil is dropped — `name: null` or `rate_limit_enabled: null` must
+  # stay a no-op, not an error and not a write.
+  defp drop_meaningless_nils(arguments) do
+    Map.reject(arguments, fn {field, value} -> is_nil(value) and not clearable?(field) end)
+  end
+
+  defp clearable?(field) do
+    case Info.attribute(Tenant, field) do
+      %{allow_nil?: true, default: nil} -> true
+      _ -> false
+    end
   end
 
   # Several tenant-setting groups are licensed. do_update runs with
