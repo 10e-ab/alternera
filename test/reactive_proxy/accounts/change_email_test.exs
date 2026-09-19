@@ -432,4 +432,92 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
       assert %DateTime{} = reloaded.email_change_requested_at
     end
   end
+
+  describe "address normalisation" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "a padded address is trimmed before it is queued and mailed", %{user: user} do
+      padded = "  padded@test.com  "
+      trimmed = "padded@test.com"
+
+      # `:email` is `inhibit_updates? true` (the confirm_change add-on), so
+      # the stored attribute never changes on this call either way — the
+      # observable proof that the QUEUED value was trimmed is what gets
+      # mailed: SendEmailChangeConfirmationEmail reads the new address
+      # straight off the changeset attribute, the same value the
+      # confirmation token holds.
+      assert {:ok, updated} = change_email(user, %{email: padded, current_password: @password})
+      assert updated.email == user.email
+
+      sent = drain_emails()
+      confirmation = Enum.find(sent, &(&1.subject == "Confirm your new email address"))
+      warning = Enum.find(sent, &(&1.subject == "Your email address is being changed"))
+
+      assert confirmation
+      assert addressed_to?(confirmation, trimmed)
+      refute addressed_to?(confirmation, padded)
+
+      assert warning
+      assert warning.html_body =~ trimmed
+      refute warning.html_body =~ padded
+    end
+
+    test "a padded copy of the current address is refused as already-your-address, not silently trimmed and accepted",
+         %{user: user} do
+      # Regression for the ordering trap: the "already your email address"
+      # check reads changeset.params (raw), so it has to trim its OWN
+      # comparison too, or a padded copy of the current address compares
+      # unequal there (raw, with padding), sails through, and only gets
+      # trimmed down to the current address afterwards — right back to the
+      # silent no-op that validation exists to prevent.
+      padded_current = "  " <> to_string(user.email) <> "  "
+
+      result = change_email(user, %{email: padded_current, current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already your email address"
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+  end
+
+  describe "cooldown filter closes the check-then-set gap" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "a changeset built from a stale struct loses the race to a concurrent write, and sends no mail",
+         %{user: user} do
+      # Two concurrent :change_email calls from the same actor both load
+      # `user` with email_change_requested_at == nil, so the sequential
+      # "Wait a minute" validation above — which only ever sees
+      # changeset.data, the struct as loaded — passes for BOTH of them; it
+      # cannot see a write that hasn't happened yet. Stand in for the other,
+      # winning request by writing a fresh timestamp straight to the row,
+      # behind this changeset's back — same Repo.update_all-on-"users" trick
+      # as backdate_email_change_requested_at, just forwards instead of
+      # backwards — then commit the stale `user` struct. The validation
+      # still passes (it never re-reads the row), so this proves it's the
+      # database-level filter, not the validation, that refuses the write.
+      backdate_email_change_requested_at(user, DateTime.utc_now())
+
+      assert {:error, error} =
+               change_email(user, %{email: "raced@test.com", current_password: @password})
+
+      assert inspect(error) =~ "StaleRecord"
+
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+  end
 end

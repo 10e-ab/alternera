@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
               "Email change validation error for user #{current_user.id}: #{inspect(error)}"
             )
 
-            {:noreply, notify_error(socket, humanize_ash_errors(errors, "email"))}
+            {:noreply, notify_error(socket, email_error_message(errors))}
 
           {:error,
            %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
@@ -160,6 +160,20 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
   end
 
   # Renders Ash errors as text for the user; never show the raw struct.
+  # :change_email carries one Ash.Changeset.filter — the cooldown — so a stale
+  # record here means a concurrent request won the race and the throttle
+  # refused this one. Say that, rather than passing the raw error through:
+  # StaleRecord's own message is "Attempted to update stale record of
+  # ReactiveProxy.Accounts.User with filter: ...", which tells the reader
+  # nothing and puts a module name and a filter expression on the screen.
+  defp email_error_message(errors) do
+    if Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1)) do
+      "Wait a minute before requesting another email change"
+    else
+      humanize_ash_errors(errors, "email")
+    end
+  end
+
   defp humanize_ash_errors(errors, default_field) do
     messages =
       errors

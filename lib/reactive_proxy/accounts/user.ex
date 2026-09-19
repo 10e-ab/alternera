@@ -290,6 +290,16 @@ defmodule ReactiveProxy.Accounts.User do
       # (before that dropping happens) against the current stored address,
       # rather than relying on changing_attribute?/2 or get_attribute/2 —
       # both already see the post-drop changeset and would miss this.
+      #
+      # Trim before comparing, same as the blank/@ check above: the
+      # normalisation change below trims the ATTRIBUTE that eventually gets
+      # stored, but this check still reads changeset.params (it has to, for
+      # the ci_string-drop reason above), so a padded copy of the current
+      # address — e.g. "  current@test.com  " — would otherwise compare
+      # unequal here (raw, with padding) and sail through, only to be
+      # trimmed down to the current address afterwards. Trimming both sides
+      # of this comparison is what makes it catch that case instead of
+      # silently reintroducing the no-op this validation exists to prevent.
       validate fn changeset, _context ->
         submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
 
@@ -300,8 +310,8 @@ defmodule ReactiveProxy.Accounts.User do
           submitted ->
             current = changeset.data.email
 
-            if to_string(submitted) |> String.downcase() ==
-                 current |> to_string() |> String.downcase() do
+            if submitted |> to_string() |> String.trim() |> String.downcase() ==
+                 current |> to_string() |> String.trim() |> String.downcase() do
               Logger.warning(
                 "Refused email change for user #{changeset.data.id}: submitted address matches the current one"
               )
@@ -313,13 +323,48 @@ defmodule ReactiveProxy.Accounts.User do
         end
       end
 
+      # Store the address the way it will have to be typed back in to sign
+      # in with, not whatever whitespace the caller happened to send.
+      # `accept [:email]` has already put the raw submitted string on the
+      # changeset by the time this runs; the only caller that trims today is
+      # the Settings UI (security_tab.ex), client-side — this action's own
+      # moduledoc advertises JSON:API and MCP as callers too, and neither
+      # trims. Left alone, a padded address (`"  user@test.com  "`) passes
+      # every check above, gets mailed and stored verbatim, and locks the
+      # user out the moment they type their address back in without the
+      # padding — the same class of bug this action exists to prevent.
+      # `Ash.Changeset.change_attribute/3` is safe to call again here even
+      # though `accept` already called it: it only special-cases a
+      # case-only-equal value for `:ci_string` (see the comment above), and
+      # trimming whitespace is not that.
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :email) do
+          nil ->
+            changeset
+
+          value ->
+            Ash.Changeset.change_attribute(
+              changeset,
+              :email,
+              value |> to_string() |> String.trim()
+            )
+        end
+      end
+
       validate {AshAuthentication.Strategy.Password.PasswordValidation,
                 strategy_name: :password, password_argument: :current_password}
 
       # Throttle: see @email_change_cooldown_seconds above for why this
       # action in particular needs one. changeset.data is the record as
       # loaded, so this reads the timestamp from the PREVIOUS accepted
-      # request, never the one this changeset is about to make.
+      # request, never the one this changeset is about to make. This is the
+      # friendly layer: it produces the "Wait a minute…" message for the
+      # ordinary sequential case, but on its own it is check-then-set — two
+      # concurrent :change_email calls from the same actor both load the
+      # same stale timestamp, both pass this check, and both commit, each
+      # sending its own pair of emails. The `change` below closes that gap
+      # at the database level; this validation stays because the filter's
+      # failure (StaleRecord) has no per-field message of its own.
       validate fn changeset, _context ->
         case changeset.data.email_change_requested_at do
           nil ->
@@ -338,6 +383,27 @@ defmodule ReactiveProxy.Accounts.User do
               {:error, message: "Wait a minute before requesting another email change"}
             end
         end
+      end
+
+      # The backstop for the validation above: make the throttle true under
+      # concurrency, not just in sequence. Same pattern as
+      # `:claim_initial_setup`'s `setup_pending == true` filter — the
+      # validation above only ever sees the loaded struct, so a second
+      # concurrent request racing the first one in also reads the stale
+      # `nil`/old timestamp and passes it; conditioning the UPDATE itself on
+      # the row still being outside the cooldown at commit time means only
+      # one of the two racing writes can match. The loser gets zero rows
+      # affected, which Ash surfaces as `Ash.Error.Changes.StaleRecord` (an
+      # ordinary `{:error, %Ash.Error.Invalid{}}`, not a crash) — the same
+      # error shape callers already handle for any other failed update.
+      change fn changeset, _context ->
+        require Ash.Expr
+        cutoff = DateTime.add(DateTime.utc_now(), -@email_change_cooldown_seconds, :second)
+
+        Ash.Changeset.filter(
+          changeset,
+          Ash.Expr.expr(is_nil(email_change_requested_at) or email_change_requested_at < ^cutoff)
+        )
       end
 
       # Stamped on every ACCEPTED request (i.e. only once every validation
