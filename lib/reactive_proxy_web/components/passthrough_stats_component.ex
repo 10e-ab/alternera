@@ -96,10 +96,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
             />
             <:breakdown :if={map_size(@stats.fallback.reasons) > 0} title="Failure Reasons">
               <div
-                :for={{reason, count} <- @stats.fallback.reasons}
+                :for={{label, count} <- fallback_reason_rows(@stats.fallback.reasons)}
                 class="flex justify-between text-sm"
               >
-                <span class="text-gray-600 dark:text-gray-300">{format_reason(reason)}</span>
+                <span class="text-gray-600 dark:text-gray-300">{label}</span>
                 <span class="text-gray-900 dark:text-white font-medium">
                   {format_number(count)}
                 </span>
@@ -287,14 +287,28 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
 
   defp format_rate(_), do: "0.00 req/s"
 
-  defp format_reason(:certificate_generation_failed), do: "Certificate generation failed"
-  defp format_reason(:ssl_handshake_failed), do: "SSL handshake failed"
-  defp format_reason(:unknown), do: "Unknown"
-
+  # The key is stored data, so the atom form is reduced to the string form and
+  # never the other way round.
   defp format_reason(reason) when is_atom(reason),
-    do: reason |> Atom.to_string() |> String.replace("_", " ") |> String.capitalize()
+    do: reason |> Atom.to_string() |> format_reason()
+
+  defp format_reason("ssl_handshake_failed"), do: "SSL handshake failed"
+
+  defp format_reason(reason) when is_binary(reason),
+    do: reason |> String.replace("_", " ") |> String.capitalize()
 
   defp format_reason(reason), do: to_string(reason)
+
+  # Live ETS counts carry atom keys and rows read back from the database carry
+  # string keys, and the collector merges both into one map. Folding on the
+  # label gives one row per reason, whichever form it arrived in.
+  defp fallback_reason_rows(reasons) do
+    reasons
+    |> Enum.reduce(%{}, fn {reason, count}, acc ->
+      Map.update(acc, format_reason(reason), count, &(&1 + count))
+    end)
+    |> Enum.sort_by(fn {label, count} -> {-count, label} end)
+  end
 
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 10.0 do
     "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
