@@ -1073,7 +1073,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # add_host_to_ignore and ignore_domain moved to HttpTab
 
-  # SSL verification handlers moved to HttpTab (skip_ssl_verification_host/domain)
   # record_passthrough_host and record_passthrough_domain moved to PassthroughTab
   # create_mock/assertion/probe events go directly to HttpTab via target={@myself}
 

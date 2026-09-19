@@ -46,7 +46,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   attr :exchange, :map, required: true
   attr :show_ignore_buttons, :boolean, default: false
-  attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :show_extract_cert_button, :boolean, default: false
   attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "actions"
@@ -224,7 +224,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
         </div>
 
-        <div :if={@show_ssl_skip_buttons} class="py-1">
+        <%!-- This group once also offered "Skip SSL for Host"/"Skip SSL for Domain".
+        They are gone: skipping TLS verification from an exchange that *succeeded*
+        has nothing to remediate, and the SSL errors tab already offers per-host
+        skip where a verification actually failed. --%>
+        <div :if={@show_extract_cert_button} class="py-1">
           <button
             type="button"
             phx-click="extract_cert_from_exchange"
@@ -234,33 +238,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           >
             <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Extract cert from host</span>
-          </button>
-
-          <button
-            type="button"
-            phx-click="skip_ssl_verification_host"
-            phx-value-url={@exchange.url}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm="Are you sure you want to skip SSL verification for this host? SSL certificates will no longer be validated."
-          >
-            <.icon
-              name="hero-shield-exclamation"
-              class="w-4 h-4 mr-2 text-amber-600 dark:text-amber-400"
-            />
-            <span>Skip SSL for Host</span>
-          </button>
-
-          <button
-            type="button"
-            phx-click="skip_ssl_verification_domain"
-            phx-value-url={@exchange.url}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm="Are you sure you want to skip SSL verification for the entire domain? All subdomains will skip SSL verification."
-          >
-            <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
-            <span>Skip SSL for Domain</span>
           </button>
         </div>
       </div>
@@ -292,7 +269,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
-  attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :show_extract_cert_button, :boolean, default: false
   attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id, :string, default: "http-exchanges-stream"
@@ -484,7 +461,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           exchange={exchange}
           timezone={@timezone}
           show_ignore_buttons={@show_ignore_buttons}
-          show_ssl_skip_buttons={@show_ssl_skip_buttons}
+          show_extract_cert_button={@show_extract_cert_button}
           show_file_storage_buttons={@show_file_storage_buttons}
           show_filter_buttons={@show_filter_buttons}
           masking_enabled={@masking_enabled}
@@ -508,7 +485,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :exchange, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
-  attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :show_extract_cert_button, :boolean, default: false
   attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :masking_enabled, :boolean, default: true
@@ -1024,7 +1001,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.actions_dropdown
               exchange={@full_exchange}
               show_ignore_buttons={@show_ignore_buttons}
-              show_ssl_skip_buttons={@show_ssl_skip_buttons}
+              show_extract_cert_button={@show_extract_cert_button}
               show_file_storage_buttons={@show_file_storage_buttons}
               recording_mode={@recording_mode}
               probes_enabled={@probes_enabled}

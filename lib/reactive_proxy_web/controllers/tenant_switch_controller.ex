@@ -76,7 +76,7 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
          ) do
       {:ok, _updated_user} ->
         conn
-        |> put_flash(:info, "Switched tenant successfully")
+        |> put_flash(:info, "Default tenant updated")
         |> redirect(to: get_return_path(conn))
 
       {:error, error} ->

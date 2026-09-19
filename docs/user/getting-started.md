@@ -144,6 +144,20 @@ unchanged. The Live, Search, Tests, Rules and Settings pages accept
 access falls back to the default. The list is read when the page loads,
 so a membership added meanwhile appears after a reload.
 
+### Changing your default tenant
+
+Your default tenant is the one you land on when you sign in, and the one
+a link that names no tenant of its own uses. Picking a tenant from the
+switcher does not change it — that choice belongs to the browser tab.
+
+To change it, switch to the tenant you want and open the switcher again:
+below the list it reads **Make this my default**. The page reloads, the
+default is saved against your account, and the footer becomes **Your
+default tenant**. The tab stays where it was, so nothing you were
+looking at moves. The action is offered only for a tenant you can
+actually switch into; a disabled tenant you are parked on does not get
+it.
+
 ### The command palette
 
 **Command K** (**Control K** elsewhere), or the search button in the

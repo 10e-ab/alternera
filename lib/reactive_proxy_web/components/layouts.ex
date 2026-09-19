@@ -73,6 +73,11 @@ defmodule ReactiveProxyWeb.Layouts do
     default: [],
     doc: "list of persistent notification records to display as banners"
 
+  attr :default_tenant_id, :string,
+    default: nil,
+    doc:
+      "the user's stored default tenant, from LiveUserAuth's :default_tenant_id assign; distinct from the tenant this tab is viewing, which ?tenant_id= can override"
+
   slot :inner_block, required: true
 
   def app(assigns) do
@@ -85,6 +90,16 @@ defmodule ReactiveProxyWeb.Layouts do
     # user_tenants is loaded once per mount in LiveUserAuth.on_mount/4 and
     # stored in socket assigns. :not_loaded means "not yet loaded" (distinct from [] = "no tenants").
     assigns = assign_new(assigns, :user_tenants, fn -> :not_loaded end)
+
+    # The user's stored default tenant. This is a function component, so the
+    # value only arrives when the page WRITES `default_tenant_id={...}` on its
+    # <Layouts.app> tag — LiveUserAuth's socket assign does not reach here on
+    # its own. This fallback is what a dead render and a page that forgets both
+    # land on: nil means "unknown", and the switcher footer then offers the
+    # action unconditionally rather than claiming a default it cannot see. The
+    # action is idempotent, so the cost of forgetting is a redundant offer, not
+    # a broken page.
+    assigns = assign_new(assigns, :default_tenant_id, fn -> nil end)
 
     assigns =
       if assigns[:current_uri] do
@@ -212,6 +227,7 @@ defmodule ReactiveProxyWeb.Layouts do
             current_user={@current_user}
             current_uri={@current_uri}
             user_tenants={@user_tenants}
+            default_tenant_id={@default_tenant_id}
           />
         <% end %>
 
@@ -493,6 +509,11 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :current_uri, :string, default: nil
   attr :user_tenants, :any, default: :not_loaded
 
+  attr :default_tenant_id, :string,
+    default: nil,
+    doc:
+      "the user's stored default tenant; nil when unknown (dead render), which makes the footer offer the action unconditionally"
+
   def tenant_switcher(assigns) do
     alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
 
@@ -562,8 +583,28 @@ defmodule ReactiveProxyWeb.Layouts do
         # Compute tenant switch paths from current URI so they reflect latest URL params
         current_uri = assigns[:current_uri] || "/"
 
+        # The footer only offers a tenant the switch controller would actually
+        # accept: a disabled tenant still resolves for the button label (see
+        # above) but would come back as a flashed refusal.
+        offer_default_action? =
+          case assigns[:current_tenant] do
+            nil -> false
+            tenant -> Enum.any?(selectable, &(&1.tenant_id == tenant.id))
+          end
+
+        # nil default_tenant_id means "unknown", not "not the default" — the
+        # action is then always offered, and setting it again is idempotent.
+        current_tenant_is_default? =
+          case {assigns[:default_tenant_id], assigns[:current_tenant]} do
+            {nil, _} -> false
+            {_, nil} -> false
+            {default_id, tenant} -> tenant.id == default_id
+          end
+
         assigns
         |> assign(:selectable_tenants, selectable)
+        |> assign(:offer_default_action?, offer_default_action?)
+        |> assign(:current_tenant_is_default?, current_tenant_is_default?)
         |> assign(
           :tenant_switch_paths,
           Enum.into(selectable, %{}, fn membership ->
@@ -668,6 +709,40 @@ defmodule ReactiveProxyWeb.Layouts do
             <% end %>
           <% end %>
         </div>
+
+        <%= if @offer_default_action? do %>
+          <div class="border-t border-gray-200 dark:border-gray-700 py-1">
+            <%= if @current_tenant_is_default? do %>
+              <div class="flex items-center gap-1.5 px-4 py-2 text-xs text-gray-500 dark:text-gray-400">
+                <.icon name="hero-star-solid" class="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                <span>Your default tenant</span>
+              </div>
+            <% else %>
+              <%!-- Deliberately a plain GET, not a phx link and not
+                    data-tenant-switch. The row links above only set ?tenant_id=
+                    for this browser tab; this one asks the server to change the
+                    user's stored default. live_link_urls.js rewrites only
+                    a[data-tenant-switch] / a[data-return-to-current] and
+                    LiveView intercepts only a[data-phx-link], so neither touches
+                    this href and the browser performs a real navigation — which
+                    is what we want, since the full page load is the only thing
+                    that re-renders this phx-update="ignore" dropdown with the
+                    new marker. It must stay a SIBLING of the row anchor: nested
+                    inside one, `closest` would resolve to the outer link.
+                    The controller redirects back to the referer with its query
+                    string intact, so the tab keeps looking at the same tenant. --%>
+              <a
+                id="tenant-switcher-set-default"
+                href={~p"/switch-tenant/#{@current_tenant.id}"}
+                aria-label={"Make #{@current_tenant.name} my default tenant"}
+                class="flex items-center gap-1.5 px-4 py-2 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+              >
+                <.icon name="hero-star" class="w-3.5 h-3.5" />
+                <span>Make this my default</span>
+              </a>
+            <% end %>
+          </div>
+        <% end %>
       </div>
     </div>
     """
