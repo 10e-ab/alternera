@@ -46,10 +46,10 @@ defmodule ReactiveProxy.Admin do
   `Preparations.FreeModeAdminSignIn` uses this to decide whether the Free-mode
   `admin` alias is still safe to keep accepting once a licence grants
   `multi_user`: the alias keeps resolving to the super admin only while the
-  stored address still matches this value. The moment it is changed (e.g. via
-  self-service email change, once that ships), `admin` stops being special —
-  it just becomes an ordinary, non-matching login and normal email sign-in
-  takes over for every account, including this one.
+  stored address still matches this value. The moment it is changed — from
+  Settings → Security, through `User`'s `:change_email` — `admin` stops being
+  special: it just becomes an ordinary, non-matching login and normal email
+  sign-in takes over for every account, including this one.
   """
   @spec seeded_email() :: String.t()
   def seeded_email, do: @seeded_email
