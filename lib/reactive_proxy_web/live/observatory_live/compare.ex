@@ -248,6 +248,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
+      user_tenants={@user_tenants}
       current_uri={@current_uri}
       active_section={:observatory}
     >

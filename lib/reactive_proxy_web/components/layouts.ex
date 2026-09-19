@@ -73,6 +73,24 @@ defmodule ReactiveProxyWeb.Layouts do
     default: [],
     doc: "list of persistent notification records to display as banners"
 
+  attr :user_tenants, :any,
+    default: :not_loaded,
+    doc: """
+    The caller's `UserTenantMembership` list, loaded once per connected mount by
+    `LiveUserAuth.on_mount/4` and forwarded to `<.tenant_switcher>`.
+
+    `:not_loaded` means "fall back to a live query" — distinct from `[]`, which
+    means "loaded, and this user has no tenants". It is the value on the
+    disconnected HTTP render, where `on_mount/4` deliberately skips the query
+    that the connected mount is about to repeat.
+
+    This MUST be passed by every authenticated call site. `app/1` is a function
+    component: its assigns map is rebuilt from the call-site attrs on every
+    invocation, so it never inherits the socket assign. Leaving it off does not
+    fail loudly — it silently falls through to `:not_loaded` and makes the
+    switcher re-run its fallback query on every render of every navbar page.
+    """
+
   slot :inner_block, required: true
 
   def app(assigns) do
@@ -82,9 +100,6 @@ defmodule ReactiveProxyWeb.Layouts do
     # Extract query params from current_uri and preserve them across navigation
     # Each page is responsible for maintaining its own current_uri with all relevant params
     # including params from other pages (like tests_tab when on /monitor)
-    # user_tenants is loaded once per mount in LiveUserAuth.on_mount/4 and
-    # stored in socket assigns. :not_loaded means "not yet loaded" (distinct from [] = "no tenants").
-    assigns = assign_new(assigns, :user_tenants, fn -> :not_loaded end)
 
     assigns =
       if assigns[:current_uri] do

@@ -89,6 +89,7 @@ defmodule ReactiveProxyWeb.ImportLive do
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
+      user_tenants={@user_tenants}
       current_uri="/import"
     >
       <div class="w-full">
