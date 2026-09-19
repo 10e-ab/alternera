@@ -43,6 +43,29 @@ defmodule ReactiveProxy.Testing.LoadTestProbeTest do
       Process.exit(pid, :kill)
     end
 
+    test "reports cumulative CPU counters that only ever grow" do
+      :erlang.system_flag(:scheduler_wall_time, true)
+      first = LoadTestProbe.snapshot().cpu
+
+      # Burn some reductions between the two readings.
+      Enum.reduce(1..200_000, 0, &(&1 + &2))
+      second = LoadTestProbe.snapshot().cpu
+
+      assert second.reductions > first.reductions
+      assert second.runtime_ms >= first.runtime_ms
+
+      cpu_schedulers =
+        :erlang.system_info(:schedulers) + :erlang.system_info(:dirty_cpu_schedulers)
+
+      assert length(second.schedulers) == cpu_schedulers
+
+      for {{id, active1, total1}, {id2, active2, total2}} <-
+            Enum.zip(first.schedulers, second.schedulers) do
+        assert id == id2
+        assert active2 >= active1 and total2 > total1
+      end
+    end
+
     test "top_n bounds the rankings, and the memory ranking is largest first" do
       snapshot = LoadTestProbe.snapshot(3)
 

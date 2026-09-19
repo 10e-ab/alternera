@@ -108,11 +108,19 @@ defmodule LoadTest.ProxySampler do
         summary
 
       settled ->
-        Map.merge(summary, %{
+        summary
+        |> Map.merge(%{
           settled_total_mb: mb(settled.memory.total),
           settled_growth_mb: mb(settled.memory.total - summary.baseline_total_bytes),
           settled_max_mailbox: settled.max_mailbox
         })
+        |> Map.merge(
+          cpu_between(
+            %{cpu: summary[:baseline_cpu], at_ms: summary[:baseline_at_ms]},
+            settled,
+            "_settled"
+          )
+        )
     end
   end
 
@@ -187,6 +195,101 @@ defmodule LoadTest.ProxySampler do
       peak_buffer_queued: peak_buffers(samples, :queued),
       peak_buffer_mailbox: peak_buffers(samples, :mailbox)
     }
+    |> Map.merge(cpu_between(baseline, List.last(samples), ""))
+    |> Map.put(:baseline_cpu, Map.get(baseline, :cpu))
+    |> Map.put(:baseline_at_ms, baseline.at_ms)
+  end
+
+  # CPU the proxy node spent between two snapshots.
+  #
+  #   core_ms      scheduler time actually spent working, in core-milliseconds:
+  #                each scheduler's utilisation over the interval, summed, times
+  #                the interval. A scheduler spinning for work is not counted.
+  #   cores_busy   the same, as an average number of busy cores.
+  #   runtime_ms   OS CPU time of every VM thread, spinning included.
+  #   reductions   the VM's own unit of work; no clock involved.
+  #
+  # Empty against a proxy whose probe predates the counters.
+  defp cpu_between(%{cpu: %{} = from, at_ms: t0}, %{cpu: %{} = to, at_ms: t1}, suffix)
+       when t1 > t0 do
+    wall_ms = t1 - t0
+    cores_busy = cores_busy(from.schedulers, to.schedulers)
+
+    %{
+      "cpu_wall_ms#{suffix}": wall_ms,
+      "cpu_reductions#{suffix}": to.reductions - from.reductions,
+      "cpu_runtime_ms#{suffix}": to.runtime_ms - from.runtime_ms,
+      "cpu_cores_busy#{suffix}": cores_busy && Float.round(cores_busy, 2),
+      "cpu_core_ms#{suffix}": cores_busy && Float.round(cores_busy * wall_ms, 1)
+    }
+  end
+
+  defp cpu_between(_from, _to, _suffix), do: %{}
+
+  defp cores_busy(nil, _to), do: nil
+  defp cores_busy(_from, nil), do: nil
+
+  defp cores_busy(from, to) do
+    from = Map.new(from, fn {id, active, total} -> {id, {active, total}} end)
+
+    Enum.reduce(to, 0.0, fn {id, active, total}, acc ->
+      case Map.get(from, id) do
+        {active0, total0} when total > total0 -> acc + (active - active0) / (total - total0)
+        _ -> acc
+      end
+    end)
+  end
+
+  @doc """
+  Divide the phase's CPU by the requests it served. The headline figure is
+  `cpu_us_per_request`, core-microseconds of scheduler work per request.
+
+  The `_settled` variants run from the same baseline to the post-cleanup
+  snapshot, so they include work the proxy deferred past the end of the
+  traffic, which for a recording proxy is the buffer flush. Idle time adds
+  nothing to them: only active scheduler time and reductions are counted.
+  """
+  def per_request(nil, _requests), do: nil
+  def per_request(summary, requests) when not is_number(requests) or requests <= 0, do: summary
+
+  def per_request(summary, requests) do
+    Enum.reduce(["", "_settled"], summary, fn suffix, acc ->
+      core_ms = Map.get(acc, :"cpu_core_ms#{suffix}")
+      runtime_ms = Map.get(acc, :"cpu_runtime_ms#{suffix}")
+      reductions = Map.get(acc, :"cpu_reductions#{suffix}")
+
+      acc
+      |> put_if(:"cpu_us_per_request#{suffix}", core_ms && Float.round(core_ms * 1000 / requests, 1))
+      |> put_if(:"cpu_runtime_us_per_request#{suffix}", runtime_ms && Float.round(runtime_ms * 1000 / requests, 1))
+      |> put_if(:"cpu_reductions_per_request#{suffix}", reductions && round(reductions / requests))
+    end)
+    |> Map.put(:cpu_requests, requests)
+  end
+
+  defp put_if(map, _key, nil), do: map
+  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  @doc """
+  Mean, standard deviation and CV of the per-request CPU figures across
+  replicates: `%{field => %{mean:, stddev:, cv_pct:, ...}}`. `worst/1` keeps
+  the maximum, which is right for a ceiling and wrong for a comparison.
+  """
+  def cpu_spread(summaries) do
+    present = Enum.reject(summaries, &is_nil/1)
+
+    for field <- [
+          :cpu_us_per_request,
+          :cpu_reductions_per_request,
+          :cpu_runtime_us_per_request,
+          :cpu_us_per_request_settled,
+          :cpu_reductions_per_request_settled,
+          :cpu_cores_busy
+        ],
+        values = present |> Enum.map(&Map.get(&1, field)) |> Enum.filter(&is_number/1),
+        values != [],
+        into: %{} do
+      {field, LoadTest.Replicates.describe(values)}
+    end
   end
 
   defp peak(samples, fun), do: samples |> Enum.map(fun) |> Enum.max()
@@ -235,6 +338,8 @@ defmodule LoadTest.ProxySampler do
     Enum.reduce(values, %{}, fn map, acc -> Map.merge(acc, map || %{}, fn _k, a, b -> max(a, b) end) end)
   end
 
+  defp worst_of(key, _values) when key in [:baseline_cpu, :baseline_at_ms], do: nil
+
   defp worst_of(key, values) when key in [:max_mailbox_process, :max_process_memory_process] do
     Enum.find(values, &(&1 != nil))
   end
@@ -278,6 +383,8 @@ defmodule LoadTest.ProxySampler do
         "run queue #{s.peak_run_queue}"
     )
 
+    print_cpu(s)
+
     queued = s.peak_buffer_queued |> Enum.filter(fn {_label, n} -> n > 0 end)
 
     if queued != [] do
@@ -287,6 +394,36 @@ defmodule LoadTest.ProxySampler do
       )
     end
   end
+
+  defp print_cpu(%{cpu_us_per_request: us} = s) do
+    spread = Map.get(s, :cpu_spread, %{})
+
+    IO.puts(
+      "     CPU per request  #{with_spread(us, spread[:cpu_us_per_request])} µs of scheduler work, " <>
+        "#{with_spread(s.cpu_reductions_per_request, spread[:cpu_reductions_per_request])} reductions" <>
+        "  (#{s[:cpu_cores_busy]} cores busy, #{s.cpu_requests} requests)"
+    )
+
+    if settled = s[:cpu_us_per_request_settled] do
+      IO.puts(
+        "       incl. deferred #{with_spread(settled, spread[:cpu_us_per_request_settled])} µs, " <>
+          "#{with_spread(s[:cpu_reductions_per_request_settled], spread[:cpu_reductions_per_request_settled])} reductions" <>
+          "  (through socket cleanup: recording flush and other work the proxy put off)"
+      )
+    end
+  end
+
+  defp print_cpu(_summary), do: :ok
+
+  # With replicates the headline is the mean, and the spread says how far a
+  # difference between two builds has to go before it means anything.
+  defp with_spread(_value, %{n: n, mean: mean, stddev: stddev, cv_pct: cv}) when n > 1,
+    do: "#{fmt(mean)} ± #{fmt(stddev)} (CV #{cv}%)"
+
+  defp with_spread(value, _spread), do: fmt(value)
+
+  defp fmt(value) when is_float(value), do: :erlang.float_to_binary(value, decimals: 1)
+  defp fmt(value), do: to_string(value)
 
   defp named(nil, _value), do: ""
   defp named(_name, 0), do: ""

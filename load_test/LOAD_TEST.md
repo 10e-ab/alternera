@@ -192,6 +192,40 @@ result table (figures here are illustrative):
 * *Recording queue* is the depth of the recording buffers' ETS tables, the
   same reading `Telemetry.RecordingBufferDepth` warns on.
 
+#### CPU per request: the figure for comparing builds
+
+```
+     CPU per request  1147.1 ± 83.6 (CV 7.3%) µs of scheduler work, 18081.3 ± 199.2 (CV 1.1%) reductions  (9.81 cores busy, 15000 requests)
+       incl. deferred 1154.6 ± 78.3 (CV 6.8%) µs, 18214.3 ± 21.0 (CV 0.1%) reductions  (through socket cleanup: ...)
+```
+
+The probe reports the node's cumulative CPU counters, and the sampler divides
+the difference across a proxy phase by the requests it served. **Compare
+builds on reductions per request.** A reduction is the VM's own unit of
+work: it has no clock in it, so it does not move when the load generator,
+the mock server or anything else competes for the machine. Measured on a
+developer machine, its run-to-run CV is 0.1 to 2% where throughput's is 10 to
+15%, which is the difference between resolving a 2% change with three
+replicates and not resolving a 10% one. One such change measured both ways:
+throughput 6,765 ± 1,045 against 6,560 ± 446 req/s (nothing to see),
+reductions 18,815 ± 55 against 18,411 ± 332 per request (2% less work).
+
+* *µs of scheduler work* is core-microseconds: each scheduler's active share
+  of the phase, summed, times its length, per request. A scheduler spinning
+  for work is not active. On a **saturated** node this is only throughput
+  upside down (busy cores divided by requests per second) and is as noisy as
+  throughput; it becomes informative below saturation, where it says how much
+  of the machine a request costs. *Cores busy* says which case a run was.
+* *Reductions* undercount work done inside NIFs, which is where TLS
+  encryption happens, so a change that only moves bytes through `:ssl`
+  differently can be invisible here. Process hops, message passing, parsing,
+  ETS and map work all show.
+* *Incl. deferred* closes the account at the post-cleanup snapshot, so work
+  the proxy put off past the traffic (the recording flush) is charged to the
+  requests that caused it. Idle time adds nothing to either figure.
+* The sampler's own probe calls are in the total. They are the same in every
+  run, so they cancel in a comparison.
+
 Four flags turn the observation into a verdict; exceeding one fails the run
 with exit code 1, judged on the worst replicate:
 

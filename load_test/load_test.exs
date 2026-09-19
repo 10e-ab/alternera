@@ -1773,10 +1773,26 @@ defmodule LoadTest.Runner do
         runs
         |> Enum.map(&elem(&1, 1))
         |> Replicates.aggregate()
-        |> Map.put(:proxy_node, runs |> Enum.map(&elem(&1, 2)) |> ProxySampler.worst())
+        |> Map.put(:proxy_node, aggregate_node_summaries(Enum.map(runs, &elem(&1, 2))))
       end
 
     {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
+  end
+
+  # Ceilings judge the worst replicate; the CPU figures are compared, so they
+  # carry the mean and its spread instead.
+  defp aggregate_node_summaries(summaries) do
+    case ProxySampler.worst(summaries) do
+      nil ->
+        nil
+
+      worst ->
+        spread = ProxySampler.cpu_spread(summaries)
+
+        spread
+        |> Enum.reduce(worst, fn {field, %{mean: mean}}, acc -> Map.put(acc, field, mean) end)
+        |> Map.put(:cpu_spread, spread)
+    end
   end
 
   defp run_one_replicate(name, file_size_mb, concurrency, total, num_ports, iterations, ctx) do
@@ -1806,12 +1822,23 @@ defmodule LoadTest.Runner do
     cleanup_after_scenario(concurrency, ctx.payload_mode)
 
     # Read again once the sockets are gone: growth that outlives the cleanup
-    # window is retention, not a peak.
-    node_summary = ProxySampler.settle(node_summary)
+    # window is retention, not a peak. The same reading closes the CPU account,
+    # so work the proxy deferred past the traffic is charged to these requests.
+    node_summary =
+      node_summary
+      |> ProxySampler.settle()
+      |> ProxySampler.per_request(served_requests(proxy_results, total * iterations))
+
     if ctx.replicates > 1, do: ProxySampler.print(node_summary)
 
     {direct_results, proxy_results, node_summary}
   end
+
+  # Requests the proxy actually served: what the CPU is divided by.
+  defp served_requests(%{success_rate: rate}, attempted) when is_number(rate),
+    do: round(attempted * rate / 100)
+
+  defp served_requests(_results, _attempted), do: nil
 
   defp print_scenario_header(name, file_size_mb, concurrency, total, num_ports, iterations, :large) do
     iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
@@ -2508,7 +2535,7 @@ defmodule LoadTest.Runner do
   defp replicate_fields(_result), do: %{}
 
   defp proxy_node_fields(%{proxy_node: %{} = summary}),
-    do: %{proxy_node: Map.delete(summary, :baseline_total_bytes)}
+    do: %{proxy_node: Map.drop(summary, [:baseline_total_bytes, :baseline_cpu, :baseline_at_ms])}
 
   defp proxy_node_fields(_result), do: %{}
 

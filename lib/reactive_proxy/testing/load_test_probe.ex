@@ -15,6 +15,13 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
   correctly whether the proxy held 64 KiB or 600 MiB to do it. Backpressure is
   judged on memory and mailbox depth, so that is what this measures.
 
+  It also reports the node's cumulative CPU counters, so a caller that takes
+  two snapshots can divide the difference by the requests served in between.
+  On a machine the load generator shares, throughput moves 10 to 15% from run
+  to run for reasons that have nothing to do with the proxy; the work the
+  proxy itself did per request does not, which makes it the figure that can
+  show a single-digit improvement.
+
   Everything here is a plain read. The process scan is one `Process.info/2`
   per live process, a few milliseconds at ten thousand processes, which is why
   the sampler's default interval is 250 ms rather than a tick.
@@ -42,7 +49,12 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
           max_mailbox: non_neg_integer(),
           top_mailboxes: [process_entry()],
           max_process_memory: non_neg_integer(),
-          top_memory: [process_entry()]
+          top_memory: [process_entry()],
+          cpu: %{
+            reductions: non_neg_integer(),
+            runtime_ms: non_neg_integer(),
+            schedulers: [{pos_integer(), non_neg_integer(), non_neg_integer()}] | nil
+          }
         }
 
   @doc """
@@ -75,8 +87,44 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
       max_mailbox: max_value(top_mailboxes),
       top_mailboxes: top_mailboxes,
       max_process_memory: max_value(top_memory),
-      top_memory: top_memory
+      top_memory: top_memory,
+      cpu: cpu_counters()
     }
+  end
+
+  # Cumulative since the VM started; only differences mean anything.
+  #
+  #   * `reductions` — the VM's own unit of work, independent of the clock and
+  #     of what else the machine is doing. The steadiest of the three.
+  #   * `schedulers` — `{id, active, total}` per normal and dirty-CPU scheduler.
+  #     `active / total` over an interval is that scheduler's utilisation; a
+  #     scheduler spinning while it looks for work is NOT active, so this is
+  #     work done, not cores occupied. The unit is unspecified, only the ratio
+  #     is usable. `nil` until `:scheduler_wall_time` is switched on, which
+  #     `PerformanceMetrics` does at boot.
+  #   * `runtime_ms` — OS CPU time of every VM thread, spinning included. A
+  #     cross-check on the other two, and the one that is in real milliseconds.
+  defp cpu_counters do
+    {reductions, _since_last} = :erlang.statistics(:reductions)
+    {runtime_ms, _since_last} = :erlang.statistics(:runtime)
+
+    %{reductions: reductions, runtime_ms: runtime_ms, schedulers: scheduler_counters()}
+  end
+
+  # Normal schedulers are ids 1..S and dirty-CPU schedulers follow them. The
+  # dirty-IO schedulers after those are left out: they sit idle here and would
+  # only dilute the utilisation.
+  defp scheduler_counters do
+    case :erlang.statistics(:scheduler_wall_time_all) do
+      :undefined ->
+        nil
+
+      times ->
+        last_cpu_id =
+          :erlang.system_info(:schedulers) + :erlang.system_info(:dirty_cpu_schedulers)
+
+        times |> Enum.filter(fn {id, _active, _total} -> id <= last_cpu_id end) |> Enum.sort()
+    end
   end
 
   # A process can exit between `Process.list/0` and the info call; that is a
