@@ -397,8 +397,8 @@ defmodule ReactiveProxy.Accounts.User do
       # link sent…" response as a genuine change, and only surface the
       # conflict days later when the confirmation link is clicked and
       # `:confirm_change` trips the `unique_email` identity — a confusing
-      # failure on an action the requester is no longer present for (see
-      # the PR #148 review finding). Refuse it up front instead.
+      # failure on an action the requester is no longer present for.
+      # Refuse it up front instead.
       #
       # This is a BETTER ERROR, not a guarantee: two users can request the
       # same free address concurrently, both pass this check before either
