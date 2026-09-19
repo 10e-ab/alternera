@@ -45,8 +45,11 @@ defmodule ReactiveProxy.Accounts.User do
       # actions legitimately write `email` directly and must keep doing so
       # immediately, unconfirmed, exactly as before this add-on existed:
       # `:claim_initial_setup` (PRO first-run setup choosing the login email)
-      # and the primary `:update` (the admin user-detail page editing another
-      # user's profile). Both are listed in `auto_confirm_actions` so this
+      # and the primary `:update` (the admin user-detail page editing a
+      # profile — another user's, or the signed-in super admin's own, which
+      # is the route that works where no mail server is configured and
+      # `:change_email`'s link can never be delivered). Both are listed in
+      # `auto_confirm_actions` so this
       # add-on applies `email` changes from them at once instead of inhibiting
       # them — only `:change_email` goes through the hold-for-confirmation
       # path.
@@ -686,8 +689,123 @@ defmodule ReactiveProxy.Accounts.User do
     end
 
     update :update do
+      description """
+      The admin user-detail page's inline edit: a super admin setting another
+      account's — or their own — name and login email. Listed in the
+      confirmation add-on's `auto_confirm_actions`, so an `email` written here
+      applies AT ONCE, unconfirmed: this is the out-of-band path for an
+      installation with no `SMTP_RELAY`, where `:change_email`'s confirmation
+      link can never be delivered. `:change_email` remains the self-service
+      flow (current password + a link to the new address); this one is gated
+      on super admin + `super_admin_bypass` instead.
+      """
+
       primary? true
       accept [:name, :email]
+
+      # The fn validations and the normalising change below cannot run
+      # atomically.
+      require_atomic? false
+
+      # `:email` is `allow_nil? false`, which does NOT reject an empty string,
+      # and `accept` applies no format rules at all. That was survivable while
+      # this action could only ever be aimed at ANOTHER account — an admin who
+      # broke someone else's login could fix it from the same page. It is not
+      # survivable now that the page offers the same edit on your OWN account:
+      # a blank address, or one with no mailbox behind it, is your login the
+      # moment Save is pressed. Same three refusals, and the same reasoning,
+      # as `:change_email` — see `contains_control_char_or_whitespace?/1` for
+      # why whitespace and control characters are refused outright rather than
+      # stripped. `submitted_email/1` reads `changeset.params` rather than
+      # `get_attribute/2` because for a `:ci_string` Ash drops a
+      # case-only-equal change before validations run.
+      validate fn changeset, _context ->
+        case submitted_email(changeset) do
+          :not_submitted ->
+            :ok
+
+          {:error, _} = error ->
+            error
+
+          {:ok, trimmed} ->
+            cond do
+              trimmed == "" ->
+                Logger.warning("Refused admin email edit for user #{changeset.data.id}: blank")
+                {:error, field: :email, message: "can't be blank"}
+
+              contains_control_char_or_whitespace?(trimmed) ->
+                Logger.warning(
+                  "Refused admin email edit for user #{changeset.data.id}: address contains a control character or whitespace"
+                )
+
+                {:error, field: :email, message: "must not contain spaces or control characters"}
+
+              not String.contains?(trimmed, "@") ->
+                Logger.warning(
+                  "Refused admin email edit for user #{changeset.data.id}: address has no @"
+                )
+
+                {:error, field: :email, message: "must contain @"}
+
+              true ->
+                :ok
+            end
+        end
+      end
+
+      # Report a collision as a field error instead of letting the
+      # `unique_email` identity surface as a bare constraint violation. Same
+      # caveat as the equivalent check on `:change_email`: this is a better
+      # error, not a guarantee — two concurrent writes can both pass it and
+      # the identity is still the real enforcement. `authorize?: false`
+      # because this needs a yes/no across the whole installation, and the
+      # caller here is already a super admin with the bypass.
+      validate fn changeset, _context ->
+        case submitted_email(changeset) do
+          :not_submitted ->
+            :ok
+
+          {:error, _} = error ->
+            error
+
+          {:ok, trimmed} ->
+            require Ash.Query
+
+            own_id = changeset.data.id
+
+            taken? =
+              __MODULE__
+              |> Ash.Query.filter(email == ^trimmed and id != ^own_id)
+              |> Ash.exists?(authorize?: false)
+
+            if taken? do
+              Logger.warning(
+                "Refused admin email edit for user #{own_id}: address already belongs to another account"
+              )
+
+              {:error, field: :email, message: "That address is already in use"}
+            else
+              :ok
+            end
+        end
+      end
+
+      # Store the address the way it has to be typed back in to sign in with.
+      # The admin form does not trim, and a padded address would be stored
+      # verbatim and then fail to match at the sign-in box.
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :email) do
+          nil ->
+            changeset
+
+          value ->
+            Ash.Changeset.change_attribute(
+              changeset,
+              :email,
+              value |> to_string() |> String.trim()
+            )
+        end
+      end
     end
 
     update :update_preferences do

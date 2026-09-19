@@ -47,7 +47,8 @@ defmodule ReactiveProxy.Admin do
   `admin` alias is still safe to keep accepting once a licence grants
   `multi_user`: the alias keeps resolving to the super admin only while the
   stored address still matches this value. The moment it is changed — from
-  Settings → Security, through `User`'s `:change_email` — `admin` stops being
+  Settings → Security through `User`'s `:change_email`, or from the admin
+  user page's inline edit through the primary `:update` — `admin` stops being
   special: it just becomes an ordinary, non-matching login and normal email
   sign-in takes over for every account, including this one.
   """

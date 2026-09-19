@@ -304,8 +304,22 @@ must be a super admin to access this page".
 - **User Details** — name, email, timezone, **Auto Pause on Expand** (the
   monitor pauses its live stream when a row is expanded) and the user id.
   **Edit** changes the name, email, timezone and that preference on the
-  user's behalf; it is not offered on your own account, and a changed
-  email is not re-confirmed.
+  user's behalf, and is offered on your own account as well. A new
+  address takes effect the moment you save: nothing is mailed and
+  nothing is confirmed, unlike
+  [changing your own email](your-account.md#changing-your-email) from
+  Settings. That is the point of it — on an installation with no mail
+  server configured, a confirmation link can never arrive, and an
+  installation with a single super admin has nobody else to make the
+  change. Type carefully: on your own account the address you save is
+  the one you sign in with next time. A blank address, one without `@`,
+  one containing spaces or control characters, and one already used by
+  another account are all refused.
+
+  While the administrator is still on the seeded `admin@example.com`,
+  the form says so: changing the address also stops the username
+  `admin` being accepted (see
+  [the first sign-in](#the-first-sign-in-and-the-console-reset)).
 - **Account Status** — email confirmation, super-admin flag, account
   state, last sign-in and creation time, followed by the actions
   **Make Admin** / **Remove Admin**, **Resend Confirmation Email** (only

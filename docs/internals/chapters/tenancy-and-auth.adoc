@@ -66,9 +66,9 @@ account is still on the address `priv/repo/seeds.exs` seeds
 for an address and licensing would otherwise move the login to one
 nobody had been told. In that state every identity other than `admin`
 passes through untouched — denying them, as the Free-mode branch does,
-would refuse every other account's email sign-in. Changing the address
-through `:change_email` ends it: from then on `admin` is an ordinary
-non-matching email. A successful password check mints a one-time sign-in
+would refuse every other account's email sign-in. Changing the address —
+through `:change_email`, or through the admin page's `:update` — ends
+it: from then on `admin` is an ordinary non-matching email. A successful password check mints a one-time sign-in
 token, and both sign-in forms (the stock component and Free mode's own
 form in `SignInLive`) hand it to the `sign_in_with_token` exchange in a
 hidden POST form, because the strategy sets `sign_in_token_via_post?`:
@@ -99,8 +99,31 @@ commonest use of the feature is moving off the seeded
 `admin@example.com`, where that warning cannot be delivered and must not
 fail the confirmation.
 
-It is also the only action on the resource that mails an address the
-caller supplies rather than the account's own stored one — password
+`:change_email` is not the only route, and deliberately so: its
+confirmation link is undeliverable on an installation given no mail
+server, which would leave the administrator of such an installation
+stuck on the seeded address for good. The admin user page's inline edit
+(`UserShowLive`, the primary `:update` action) writes `email` directly.
+The confirmation add-on lists `:update` in `auto_confirm_actions`, so the
+change applies at once instead of being held. That one form drives two
+actions — `:update` for the profile, `:update_preferences` for the
+display settings — so `UserShowLive` runs them inside `Ash.transact/3`:
+run unwrapped, a refusal from the second left the first committed, which
+reported a failed save that had in fact already moved a login address.
+That page is gated on
+`super_admin_bypass`, so the route exists only on a licensed
+installation, and since the Edit affordance is offered on one's own
+account too — it used to be hidden there, which on a single-super-admin
+installation meant no route at all — `:update` carries the same
+blank/`@`/control-character refusals, the same trim, and the same
+"already in use" pre-check as `:change_email`. What it does not carry is
+a password gate: a super admin with the bypass can already mint another
+super admin at any address, so the marginal exposure is small, but a
+stolen session moves that login without knowing the password. That is
+the price of a route that works without mail.
+
+`:change_email` is the only action on the resource that mails an address
+the caller supplies rather than the account's own stored one — password
 reset and new-user confirmation both write to the record's address — so
 it is the only one that can be pointed at a third party. It is therefore
 throttled to one request a minute per user, through an

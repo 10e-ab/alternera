@@ -103,7 +103,12 @@
               User Details
             </h3>
           </div>
-          <%= if @editing_section != "user_details" && @user.id != @current_user.id do %>
+          <%!-- Offered on your OWN account too. A single-super-admin
+                installation has nobody else to do it for you, and with no
+                SMTP_RELAY configured the confirmed self-service flow in
+                Settings → Security can never complete — its link is never
+                delivered. See the :update action on the User resource. --%>
+          <%= if @editing_section != "user_details" do %>
             <.reactive_action_link
               variant="edit"
               phx-click="edit_section"
@@ -124,6 +129,33 @@
             on_cancel="cancel_edit"
           >
             <div class="space-y-4">
+              <p
+                :if={@user.id == @current_user.id}
+                id="self-edit-email-notice"
+                class="rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/40 px-3 py-2 text-sm text-blue-800 dark:text-blue-200"
+              >
+                This is your own account. A new email address becomes your sign-in address
+                as soon as you save — nothing is mailed and nothing has to be confirmed.
+                To change it with a confirmation link instead, use <.link
+                  navigate={~p"/settings?settings_tab=security"}
+                  class="underline"
+                >
+                  Settings → Security
+                </.link>.
+              </p>
+
+              <p
+                :if={@admin_alias_at_risk?}
+                id="admin-alias-notice"
+                class="rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/40 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
+              >
+                This account still uses the seeded address, so the username
+                <code class="font-mono">admin</code>
+                signs in as it. Changing the address here stops
+                <code class="font-mono">admin</code>
+                being accepted — sign in with the new address from then on.
+              </p>
+
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
