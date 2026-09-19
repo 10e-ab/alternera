@@ -449,7 +449,7 @@ defmodule ReactiveProxy.Licensing do
 
   @doc """
   Snapshots `feature_enabled?/1` for every feature into `persistent_term`.
-  Called once from `ReactiveProxy.Application.start/2`.
+  Called once from `Licensing.Loader.init/1`.
   """
   @spec snapshot_features_at_boot() :: :ok
   def snapshot_features_at_boot do
@@ -461,13 +461,56 @@ defmodule ReactiveProxy.Licensing do
   Boot-time snapshot of `feature_enabled?/1`, for supervisor `init/1` paths:
   stable across supervisor restarts and guaranteed not to raise or block.
   Falls back to the live check when no snapshot exists (standalone/test
-  starts).
+  starts). A feature the snapshot predates (its atom arrived with
+  hot-reloaded code after boot) is evaluated live until `Licensing.Loader`'s
+  next reload tick heals the snapshot, and is frozen from then on.
   """
   @spec feature_enabled_at_boot?(atom()) :: boolean()
   def feature_enabled_at_boot?(feature) when feature in @valid_features do
     case :persistent_term.get(@boot_snapshot_key, nil) do
-      nil -> feature_enabled?(feature)
-      snapshot -> Map.fetch!(snapshot, feature)
+      nil ->
+        feature_enabled?(feature)
+
+      snapshot ->
+        case Map.fetch(snapshot, feature) do
+          {:ok, enabled?} ->
+            enabled?
+
+          # The guard admits only @valid_features, so a missing key means the
+          # snapshot predates this feature atom: code was hot-reloaded after
+          # boot, the snapshot was not. Fall back to live evaluation and do
+          # NOT write here — this runs on per-connection paths (alpn_offer/0,
+          # once per TLS accept), where racing `:persistent_term.put/2` calls
+          # would each cost a global GC scan and a log line. The Loader heals
+          # the snapshot instead, from one process, within a reload interval.
+          :error ->
+            feature_enabled?(feature)
+        end
+    end
+  end
+
+  @doc """
+  Adds to the boot snapshot any feature it predates (atoms that arrived with
+  hot-reloaded code after boot), freezing each at its current live value.
+  Called only from `Licensing.Loader`'s reload tick — the snapshot's single
+  writer — because `:persistent_term.put/2` costs a global GC scan and must
+  stay off the per-connection paths that read the snapshot. Until the tick
+  runs, `feature_enabled_at_boot?/1` evaluates a missing feature live.
+  """
+  @spec heal_boot_snapshot() :: :ok
+  def heal_boot_snapshot do
+    with snapshot when is_map(snapshot) <- :persistent_term.get(@boot_snapshot_key, nil),
+         [_ | _] = missing <- @valid_features -- Map.keys(snapshot) do
+      healed = Enum.reduce(missing, snapshot, &Map.put(&2, &1, feature_enabled?(&1)))
+
+      Logger.warning(
+        "Boot feature snapshot predates #{inspect(missing)} (code hot-reloaded since boot); " <>
+          "freezing them at their current live values"
+      )
+
+      :persistent_term.put(@boot_snapshot_key, healed)
+    else
+      _ -> :ok
     end
   end
 
