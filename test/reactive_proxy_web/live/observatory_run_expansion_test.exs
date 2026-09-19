@@ -92,6 +92,34 @@ defmodule ReactiveProxyWeb.ObservatoryRunExpansionTest do
     assert render(view) =~ "Traffic pool queue (min/avg/max)"
   end
 
+  test "a :run_created broadcast for someone else's run leaves the expansion open", %{conn: conn} do
+    # `observatory:runs` is one global topic and the handler's fallback for a
+    # run it cannot see is a full `reload_stream/2`. That reload used to reset
+    # `expanded_ids`/`expanded_data`, so any run created anywhere shut every
+    # open row — in the app, and across async tests, where a `TestWorker` call
+    # in one test collapsed the expansions of every other test's ObservatoryLive.
+    run = create_completed_load_run!(@server_metrics)
+
+    {:ok, view, _html} = live(conn, "/observatory?tab=load")
+
+    view
+    |> element("[data-row-id='#{run.id}'] .main-row-content")
+    |> render_click()
+
+    assert render(view) =~ "Traffic pool queue (min/avg/max)"
+
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "observatory:runs",
+      {:run_created, Ecto.UUID.generate()}
+    )
+
+    # Round-trip the LiveView so the broadcast is handled before we re-render.
+    _ = :sys.get_state(view.pid)
+
+    assert render(view) =~ "Traffic pool queue (min/avg/max)"
+  end
+
   test "a run whose db slice holds nothing renderable still expands", %{conn: conn} do
     run = create_completed_load_run!(%{"db" => %{}, "timing" => %{}})
 

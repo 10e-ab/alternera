@@ -10,7 +10,11 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   refuses anyone who is neither a super admin nor a tenant admin of that tenant,
   so they are now gated on `can_manage_tenant_data` instead.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  # `Manager.create_tenant_partition/1,2` takes ACCESS EXCLUSIVE on the shared
+  # parent table and the sandbox transaction holds it for the rest of the test,
+  # blocking every other async test's queries against that table. Not async —
+  # see `Partition.Manager.create_tenant_partition/2`.
+  use ReactiveProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

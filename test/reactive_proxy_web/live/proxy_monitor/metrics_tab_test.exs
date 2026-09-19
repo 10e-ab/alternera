@@ -1858,6 +1858,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       |> render_click()
     end
 
+    # `assert_push_event/3` takes the FIRST matching message, and it is not
+    # necessarily the one this test caused. `PerformanceMetrics` is a global
+    # singleton that broadcasts real pool stats — this machine's instance
+    # health included — every 5s to every tenant with a `:pool_stats`
+    # subscriber, and a test LiveView subscribes through the GLOBAL
+    # StreamBuffer: `server_name/0` reads the process dictionary, which a
+    # spawned view does not inherit from the test process. A tick landing
+    # mid-test pushes its own provisional bucket, and the assertion then reads
+    # the machine instead of the payload under test — CI caught it with
+    # sockets 22 against this fixture's 24. Skip the foreign appends.
+    defp assert_provisional_append(view, graph, key, expected, tries \\ 5) do
+      assert_push_event(view, "timeline:append", %{graph_type: ^graph, bucket: bucket})
+
+      cond do
+        Map.get(bucket, key) == expected ->
+          assert bucket.provisional == true
+
+        tries > 0 ->
+          assert_provisional_append(view, graph, key, expected, tries - 1)
+
+        true ->
+          flunk("""
+          no timeline:append for #{graph} carried #{key}=#{inspect(expected)}.
+          Last bucket seen: #{inspect(bucket)}
+          """)
+      end
+    end
+
     test "the card reports CPU, memory and ports for this node", %{conn: conn, tenant: tenant} do
       view = mount_metrics_tab(conn)
       render_async(view)
@@ -1938,9 +1966,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
         push_health(view, tenant, %{})
 
-        assert_push_event(view, "timeline:append", %{graph_type: ^graph, bucket: bucket})
-        assert bucket.provisional == true
-        assert Map.fetch!(bucket, key) == expected
+        assert_provisional_append(view, graph, key, expected)
       end
     end
 
