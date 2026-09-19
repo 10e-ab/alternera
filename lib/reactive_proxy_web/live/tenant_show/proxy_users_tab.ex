@@ -1074,7 +1074,13 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :auth_methods,
         :auth_match,
         :password_hash,
-        :tenant_id
+        :tenant_id,
+        # The pins must be loaded for a CLEAR to land: Ash drops a change to
+        # nil on an attribute the record was read without, so with these
+        # unselected "Tenant Default" reported success and wrote nothing.
+        :mock_version,
+        :spy_version,
+        :rule_version
       ])
 
     case Ash.read_one(query, actor: current_user, tenant: tenant_id) do
