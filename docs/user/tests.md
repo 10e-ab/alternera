@@ -42,6 +42,8 @@ to a bar that shows how many filters are active, with **Clear** and
 a label on a test adds a `key: value` chip under **Labels:** that
 filters the list; **Clear all** removes the chips.
 
+### Grouping and filtering the list
+
 **Tree** is the default view; **View:** switches to **Table**. The tree
 groups tests by label keys. The starting keys come from the tenant's
 **Default Organize By** setting, keeping only keys your tests actually
@@ -77,6 +79,8 @@ priority ascending. Two badges can sit next to the name:
   opens the test's latest execution, whatever its result. Saving the
   test clears the badge.
 
+### Reviewing updates and failures
+
 **Review N updates** counts tests on the loaded page with updates and
 steps through their pending update candidates one by one, so a test
 with three candidates takes three steps. **Review N failures** steps
@@ -92,6 +96,8 @@ per path (or tenant-wide, for a tenant admin), and **Accept all
 values**. The queue ends with **All failures handled** or **All updates
 handled**.
 
+### A test's details and actions
+
 Each table row expands into **Test Details** with the test's **ID**
 (copy button), its labels, **Match Conditions**, **Updates Available**
 with a **Review** button per candidate, and a collapsed **Recent
@@ -101,6 +107,25 @@ Executions** section listing the last ten. The **Actions** menu holds
 Scenario** (when scenarios are enabled) and, on mocks, **Check Staleness** (the `test_staleness` feature, which
 needs no licence). The tree's expanded panel
 has the same sections but no menu; it uses the hover icons instead.
+
+### Enabling, disabling and deleting tests
+
+One test: the **Enabled** / **Disabled** pill in the table, the enable
+or disable hover icon on a tree leaf, or **Enable** / **Disable** and
+**Delete** in the **Actions** menu. A whole group: **Enable all**,
+**Disable all** and **Delete all** on a tree group ("Delete all N tests
+under key: value? This cannot be undone."). A disabled test never
+matches; on a tenant with a static compiled version active the change
+only takes effect after a recompile, and the toggle says so. Deleting
+asks "Are you sure you want to delete this test?", releases a
+file-backed body, keeps the test's past
+[executions](#executions) under its recorded name and leaves a deletion
+entry in [History](#history) that cannot be restored. Any member may
+create a test; changing and deleting one needs the `test_admin` or
+`tenant_admin` role, and a Log Viewer gets "Failed to toggle test" or
+"Failed to delete test".
+
+### Which test wins
 
 Priority decides which test wins when several match: lower numbers
 are checked first, equal priorities in creation order, and only
@@ -119,7 +144,9 @@ Exchange**).
 
 ### Compiled matching [pro]
 
-With the `compiled_rules` gate on, two rows above the
+With the `compiled_rules` gate on — or, after a licence lapse, while a
+compiled version is still stored, when they only
+[switch back and delete](mocks.md#compiled-mocks-and-spies) — two rows above the
 [list](app:/tests?tests_tab=mocks_spies) compile the tenant's mocks and
 spies into generated matching modules — separately,
 with a **Mock version** and a **Spy version** picker. Every member of
@@ -163,6 +190,18 @@ The editor opens pre-filled:
   runnable the moment it exists. Mocks and spies start with none.
 - **Target** — a probe's **Target URL** and **HTTP Method** are the
   recorded ones.
+
+### Making the mock answer ordinary traffic
+
+When the recorded request had no `REACTIVE-PROXY-TEST-ID` header, the
+pre-filled conditions include that header with a generated id. Every
+enabled condition must hold, and no ordinary client sends that id, so
+the mock as created answers only a client that adds the header. To mock
+ordinary traffic, untick the condition (or remove it with its ×) before
+saving; to keep several mocks for one URL apart, keep it and send the
+header. The same applies to a mock made with **New Mock**.
+
+### Saving
 
 Nothing is saved until you press **Create Test**. The exchange stays
 linked as the test's source (**Linked Exchange** in the editor), and a
@@ -238,6 +277,40 @@ A mock adds `Reactive-Proxy-Test-Executed`, `-Id`, `-Type`, `-Name`,
 a delay is configured and, when its request assertions ran,
 `-Result`.
 
+### Walkthrough: record a suite into mocks
+
+1. Check that the **Auto-Mock Headers** switches are on under the
+   tenant's [Testing](tenant-settings.md#testing) settings (they are by
+   default).
+2. Have the suite send `REACTIVE-PROXY-TEST-ID: <a stable id per call>`
+   and `REACTIVE-PROXY-TEST-CREATE: mock` on every request it makes
+   through the proxy, and run it once against the real upstreams.
+3. Open the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab:
+   there is one mock per id, labelled with `test-id`, `host` and
+   `method`.
+4. Run the suite again with only the `REACTIVE-PROXY-TEST-ID` header.
+   Each call is now answered by its mock, and the response carries
+   `Reactive-Proxy-Test-Executed: true`.
+5. To refresh the recordings later, run once with
+   `REACTIVE-PROXY-TEST-UPDATE: mock`.
+6. With `compiled_rules`, **Compile Mocks** and **Activate** the version
+   for a large suite ([compiling a version](mocks.md#compiling-a-version));
+   remember to recompile after step 5.
+
+## Creating a test from scratch
+
+On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab **New**
+opens a menu with [**New Mock**](app:/tests/new) and **New Spy**. The
+[editor](#the-test-editor) opens with one match condition, a
+`REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID; replace it with
+the conditions the test should match on — a **Method** and a **URL
+Pattern** at least — or keep it and have the client send the header
+([making the mock answer ordinary traffic](#making-the-mock-answer-ordinary-traffic)).
+Fill in the **Mock Response** for a mock or the **Request Assertions**
+for a spy, and press **Create Test**. Starting from a
+[recorded exchange](#creating-a-test-from-an-exchange) is quicker
+whenever one exists.
+
 ## The test editor
 
 The [editor](app:/tests/new) opens as a full-screen modal headed
@@ -297,6 +370,8 @@ The middle column is **Mock Response** for a mock, or **Response
 Assertions** for the other types; mocks and spies also get **Request
 Assertions**. A spy keeps the status code it was created with, which
 the staleness check compares against; only a mock's can be edited.
+
+### Editing the mock response
 
 **Mock Response** holds **Status Code** (100 to 599 in the form),
 **Response Delay (ms)** (0 to 60000 in the form), **Serve compressed
@@ -361,6 +436,8 @@ side. A disabled assertion or group is skipped; an empty group passes.
   ]
 }
 ```
+
+### Diff ignore rules
 
 A saved mock also has a collapsed **Diff Ignore Rules** panel with a
 count badge — **Body Ignore Rules**, **Header Ignore Rules** and

@@ -5,9 +5,14 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   single upstream target, toggle serving per site, and control the
   tenant-level reverse-proxy master switch (`:update_reverse_proxy`).
 
-  License gating (FR-030): the parent hides the tab and its body while the
-  `:reverse_proxy` licensed feature is off; every write handler still checks
-  the gate itself, so a stale page cannot write after the licence lapses.
+  License gating (FR-030): while the `:reverse_proxy` licensed feature is off
+  the parent hides the tab — unless the tenant still holds reverse sites or
+  server certificates. Those rows block deleting the tenant, and a move back
+  to the free-tier default is never gated, so the tab then renders in a
+  delete-only mode (`@licensed == false`): the list and its delete buttons,
+  a notice, and nothing else. Every other write handler checks the gate
+  itself, so neither a stale page nor a hand-sent event can create, edit or
+  toggle after the licence lapses.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -218,30 +223,31 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     end)
   end
 
+  # Not behind `guard_licensed/2`: deleting is the one write that stays open
+  # after the licence lapses (see the moduledoc). The resource's own destroy
+  # policy still decides whether this actor may do it.
   def handle_event("delete_site", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case find_site(socket, id) do
-        nil ->
-          Logger.warning("Reverse site not found for delete: #{id}")
-          notify_parent({:error, "Reverse site not found"})
-          {:noreply, socket}
+    case find_site(socket, id) do
+      nil ->
+        Logger.warning("Reverse site not found for delete: #{id}")
+        notify_parent({:error, "Reverse site not found"})
+        {:noreply, socket}
 
-        site ->
-          case Ash.destroy(site,
-                 tenant: socket.assigns.tenant_id,
-                 actor: socket.assigns.current_user
-               ) do
-            :ok ->
-              socket = socket |> assign(:list_error, nil) |> reload_sites()
-              notify_parent({:success, "Reverse site deleted"})
-              {:noreply, socket}
+      site ->
+        case Ash.destroy(site,
+               tenant: socket.assigns.tenant_id,
+               actor: socket.assigns.current_user
+             ) do
+          :ok ->
+            socket = socket |> assign(:list_error, nil) |> reload_sites()
+            notify_parent({:success, "Reverse site deleted"})
+            {:noreply, socket}
 
-            {:error, error} ->
-              Logger.error("Failed to delete reverse site #{id}: #{inspect(error)}")
-              {:noreply, assign(socket, :list_error, format_ash_error(error))}
-          end
-      end
-    end)
+          {:error, error} ->
+            Logger.error("Failed to delete reverse site #{id}: #{inspect(error)}")
+            {:noreply, assign(socket, :list_error, format_ash_error(error))}
+        end
+    end
   end
 
   # Render helpers (public so the .heex template can call them)

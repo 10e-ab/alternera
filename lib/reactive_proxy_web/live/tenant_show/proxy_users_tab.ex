@@ -46,6 +46,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:active_versions, %{})
       |> assign(:rule_available_versions, [])
       |> assign(:rule_active_version, nil)
+      |> assign_compiled_versions_licensed()
 
     {:ok, socket}
   end
@@ -57,7 +58,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   # tenant-scoped clause below only reloads on a tenant change). Reuses the
   # async Task loader, so the rows arrive via the __async_proxy_users__ clause.
   def update(%{reload_proxy_users: true}, socket) do
-    {:ok, load_proxy_users_async(socket)}
+    {:ok, socket |> assign_compiled_versions_licensed() |> load_proxy_users_async()}
   end
 
   # Handle async data arriving from Task. The rows are held whole and sliced in
@@ -71,6 +72,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:all_proxy_users, proxy_users)
       |> Pagination.assign_page(:proxy_users, proxy_users, socket.assigns.proxy_users_page)
       |> assign(:loading, false)
+      |> assign_compiled_versions_licensed()
 
     {:ok, socket}
   end
@@ -82,6 +84,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign_compiled_versions_licensed()
 
     # Load proxy users async if tenant changed or first load
     socket =
@@ -1299,15 +1302,52 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     """
   end
 
-  defp has_any_versions?(available_versions, rule_available_versions)
-       when is_map(available_versions) do
-    ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users) and
-      (Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
-         rule_available_versions != [])
-  end
+  # The full selectors need the licence AND something to select. The licence is
+  # read once per update into `@compiled_versions_licensed?` so every row of a
+  # render agrees with `lapsed_version_pins/2`.
+  defp has_any_versions?(false, _available_versions, _rule_available_versions), do: false
 
-  defp has_any_versions?(_, rule_available_versions) do
-    ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users) and
+  defp has_any_versions?(true, available_versions, rule_available_versions)
+       when is_map(available_versions) do
+    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
       rule_available_versions != []
   end
+
+  defp has_any_versions?(true, _, rule_available_versions), do: rule_available_versions != []
+
+  defp assign_compiled_versions_licensed(socket) do
+    assign(
+      socket,
+      :compiled_versions_licensed?,
+      ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users)
+    )
+  end
+
+  # Pins a user still HOLDS after licensing stopped covering per-user versions.
+  # The data plane keeps honouring a stored pin, and clearing one is never
+  # gated (see the ProxyUser policy), so the row keeps a reduced selector for
+  # exactly these: `{type, label, pinned_version}`. Empty while licensed — the
+  # full selectors cover it — and for a user without pins.
+  defp lapsed_version_pins(_user, true), do: []
+
+  defp lapsed_version_pins(user, false) do
+    for {type, label, attr} <- [
+          {"mock", "Mock", :mock_version},
+          {"spy", "Spy", :spy_version},
+          {"rule", "Rule", :rule_version}
+        ],
+        version = Map.get(user, attr),
+        not is_nil(version) do
+      {type, label, version}
+    end
+  end
+
+  defp any_lapsed_version_pins?(_users, true), do: false
+
+  defp any_lapsed_version_pins?(users, false) do
+    Enum.any?(users, &(lapsed_version_pins(&1, false) != []))
+  end
+
+  defp pinned_version_label(0), do: "Interpreted (pinned)"
+  defp pinned_version_label(version), do: "v#{version} (pinned)"
 end

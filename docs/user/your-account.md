@@ -23,6 +23,8 @@ settings live on the tenant's own page; see
 
 ## Personal settings
 
+### Timezone and monitor pausing
+
 The [**Personal Preferences**](app:/settings?settings_tab=user) card has
 three settings saved together with **Save Preferences**:
 
@@ -35,12 +37,16 @@ three settings saved together with **Save Preferences**:
 Both pause preferences are described from the monitor's side under
 [live updates and pausing](recording.md#live-updates-and-pausing).
 
+### Light and dark theme
+
 **Theme Preference** below the form offers **Light theme**, **Dark
 theme** and **System theme (follows OS setting)**. The choice is stored
 in the browser, not in your account, and this card is the only place to
 change it.
 
 ## Security
+
+### Changing your password
 
 [**Change Password**](app:/settings?settings_tab=security) takes your
 **Current Password**, a **New Password** of at least 8 characters and

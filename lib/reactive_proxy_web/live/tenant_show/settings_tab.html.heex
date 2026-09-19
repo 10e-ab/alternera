@@ -1254,7 +1254,10 @@
             </div>
           </:item>
           <:item
-            :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}
+            :if={
+              ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging) or
+                :protocol_bridging in @lapsed_gates
+            }
             label="Protocol Bridging"
           >
             <%= case @tenant.protocol_bridging || :any do %>
@@ -1285,6 +1288,30 @@
                 <% end %>
               </div>
             <% end %>
+            <%!-- Licensing lapsed with a stored non-default policy: it still applies
+                 on the data plane, so show it read-only with a way back to the default. --%>
+            <div
+              :if={:protocol_bridging in @lapsed_gates}
+              id="protocol-bridging-lapsed-notice"
+              class="mt-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg"
+            >
+              <p class="text-sm text-amber-800 dark:text-amber-200">
+                Licensing no longer covers the protocol bridging policy. The stored policy still
+                applies to this tenant's traffic, and it cannot be edited here. Reset it to the
+                default (allow all bridging) to stop it applying.
+              </p>
+              <button
+                type="button"
+                id="reset-protocol-bridging"
+                phx-click="reset_gated_fields"
+                phx-target={@myself}
+                phx-value-feature="protocol_bridging"
+                data-confirm="Reset the protocol bridging policy of this tenant to its default? All bridging is allowed again and the explicit bridge list is cleared. The policy cannot be set again unless licensing covers protocol bridging."
+                class="mt-2 px-3 py-1.5 text-sm font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700"
+              >
+                Reset bridging policy
+              </button>
+            </div>
           </:item>
           <:item label="HTTP Retry Policy">
             <%= case @tenant.retry_policy || :safe do %>
@@ -1516,9 +1543,14 @@
     </div>
   </div>
 
-  <%!-- Rate Limiting Settings (PRO) --%>
+  <%!-- Rate Limiting Settings (licensed). Unlicensed, the card only shows while
+       the tenant still stores non-default limits — they keep applying on the
+       data plane — and then read-only, with a reset to the defaults. --%>
   <div
-    :if={ReactiveProxy.Licensing.feature_enabled?(:rate_limiting)}
+    :if={
+      ReactiveProxy.Licensing.feature_enabled?(:rate_limiting) or :rate_limiting in @lapsed_gates
+    }
+    id="rate-limits-card"
     data-palette-section="Rate Limiting"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
@@ -1532,8 +1564,9 @@
             Configure rate limits for HTTP and WebSocket traffic. When limits are exceeded, recording automatically switches to passthrough mode.
           </p>
         </div>
-        <%= if @editing_section != "rate_limits" do %>
+        <%= if @editing_section != "rate_limits" and :rate_limiting not in @lapsed_gates do %>
           <.reactive_action_link
+            id="edit-rate-limits"
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -1543,6 +1576,29 @@
             Edit
           </.reactive_action_link>
         <% end %>
+      </div>
+
+      <div
+        :if={:rate_limiting in @lapsed_gates}
+        id="rate-limits-lapsed-notice"
+        class="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg"
+      >
+        <p class="text-sm text-amber-800 dark:text-amber-200">
+          Licensing no longer covers rate limiting. The limits stored for this tenant still
+          apply to its traffic, and they cannot be edited here. Reset them to the defaults
+          (rate limiting off, no limits) to stop them applying.
+        </p>
+        <button
+          type="button"
+          id="reset-rate-limits"
+          phx-click="reset_gated_fields"
+          phx-target={@myself}
+          phx-value-feature="rate_limiting"
+          data-confirm="Reset every rate-limit setting of this tenant to its default? Rate limiting is turned off and the stored limits are removed. They cannot be set again unless licensing covers rate limiting."
+          class="mt-2 px-3 py-1.5 text-sm font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700"
+        >
+          Reset to defaults
+        </button>
       </div>
 
       <%= if @editing_section == "rate_limits" do %>
@@ -1824,6 +1880,14 @@
                 <span class="text-gray-600 dark:text-gray-300 italic">No limits set</span>
               <% end %>
             </div>
+          </:item>
+          <:item
+            :if={:rate_limiting in @lapsed_gates and persisted_rate_limit_windows(@tenant) != []}
+            label="Persisted Counters"
+          >
+            <span id="rate-limits-lapsed-persisted">
+              {Enum.map_join(persisted_rate_limit_windows(@tenant), ", ", &"Per #{&1}")}
+            </span>
           </:item>
         </.reactive_detail_list>
       <% end %>

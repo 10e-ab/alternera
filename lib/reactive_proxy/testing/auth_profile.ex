@@ -299,16 +299,24 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       authorize_if always()
     end
 
-    # Feature gate: auth profiles are only accessible when the :auth_profiles
-    # licensing feature is enabled. The three bypasses above short-circuit
-    # first, so workers / super-admin / system actors are exempt (the runtime
-    # token path runs with authorize?: false and is gated separately in
-    # AuthHostMatcher). `authorize_if always()` after the forbid_unless is
-    # load-bearing for read semantics — see the Variable resource for the full
-    # explanation. Every action type (read/create/update/destroy) is covered by
-    # a role policy below, including :set_static_token / :rotate_refresh_token
+    # Feature gate: auth profiles are accessible when the :auth_profiles
+    # licensing feature is enabled, EXCEPT for `:destroy` — deleting a
+    # profile moves the tenant toward the free-tier default (no stored
+    # auth profiles) and must stay possible after a licence lapse, so a
+    # tenant holding profiles is never permanently stuck on
+    # TenantDeletion's `auth_profiles` blocker. The tenant_admin role
+    # requirement for destroy is unchanged — the write policy below
+    # already covers `:destroy` alongside `:create`/`:update`.
+    #
+    # The three bypasses above short-circuit first, so workers / super-admin
+    # / system actors are exempt (the runtime token path runs with
+    # authorize?: false and is gated separately in AuthHostMatcher).
+    # `authorize_if always()` after the forbid_unless is load-bearing for
+    # read semantics — see the Variable resource for the full explanation.
+    # Every action type covered here (read/create/update) is covered by a
+    # role policy below, including :set_static_token / :rotate_refresh_token
     # (both `update`), so this does not over-authorize.
-    policy always() do
+    policy action_type([:create, :read, :update]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
       authorize_if always()
     end

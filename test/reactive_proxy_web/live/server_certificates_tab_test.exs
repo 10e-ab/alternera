@@ -2,9 +2,10 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   @moduledoc """
   Tests for the Server Certificates section of the Reverse Sites tab in tenant
   show (026-reverse-proxy-support, T031): metadata rendering with expiry badges,
-  license gating (tab hidden on the free tier, FR-030), upload happy path with
-  the guarantee that PEM/key material is never rendered back, invalid-PEM error
-  surfacing, and the delete-while-in-use refusal.
+  license gating (hidden on the free tier unless rows are left to delete,
+  FR-030), upload happy path with the guarantee that PEM/key material is never
+  rendered back, invalid-PEM error surfacing, and the delete-while-in-use
+  refusal.
 
   Certificate material is generated with `:public_key.pkix_test_data/1`
   (same approach as server_certificates_api_test.exs), no external fixtures.
@@ -111,26 +112,26 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   end
 
   describe "license gating (FR-030)" do
-    test "host tab and content are hidden when :reverse_proxy is not licensed", %{
+    test "with a certificate left, the section stays in delete-only mode", %{
       conn: conn,
       admin: admin,
       tenant: tenant,
       valid_suite: suite
     } do
+      # A server certificate blocks deleting the tenant, so it must stay
+      # deletable after the licence lapses: see
+      # tenant_show/reverse_sites_delete_only_test.exs for the full contract.
       cert = create_cert(tenant, suite, %{name: "Existing Cert"})
       put_reverse_proxy_feature(false)
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
-      # The hosting tab button is gone from the tab bar...
-      refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
-
-      # ...and the content branch renders nothing even at the direct tab URL.
-      html = render(view)
-      refute html =~ "Existing Cert"
+      assert has_element?(view, "button[data-tab-item]", "Reverse Sites")
+      assert has_element?(view, "#server-certificates-list", "Existing Cert")
+      assert has_element?(view, "#delete-certificate-#{cert.id}")
       refute has_element?(view, "#new-server-certificate")
-      refute has_element?(view, "#delete-certificate-#{cert.id}")
+      refute has_element?(view, "#generate-server-certificate")
     end
   end
 
@@ -364,10 +365,12 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
       put_reverse_proxy_feature(false)
 
       conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
 
-      # The whole tab content is gated off, so the generate control and its
-      # modal are not rendered at all.
+      # No rows and no licence: the tab is hidden, its URL lands on the
+      # default tab, and the generate control and its modal are not rendered.
+      assert {:error, {:live_redirect, %{to: to}}} = live(conn, tab_path(tenant))
+      {:ok, view, _html} = live(conn, to)
+
       refute has_element?(view, "#generate-server-certificate")
       refute has_element?(view, "form#generate-certificate-form")
     end

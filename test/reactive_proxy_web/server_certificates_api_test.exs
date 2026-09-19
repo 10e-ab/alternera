@@ -256,6 +256,24 @@ defmodule ReactiveProxyWeb.ServerCertificatesApiTest do
       gone_conn = get(conn, cert_path(tenant_id, cert_id))
       assert json_response(gone_conn, 404)
     end
+
+    test "stays allowed when :reverse_proxy is not licensed (revert to free tier)", %{
+      conn: conn,
+      tenant_id: tenant_id,
+      valid_suite: suite
+    } do
+      created = create_cert!(conn, tenant_id, suite)
+      cert_id = created["data"]["id"]
+
+      put_features(%{reverse_proxy: false})
+
+      # Deleting a certificate moves the tenant back toward the free-tier
+      # default (no server certificates), unlike create/update above, so it
+      # must stay possible after a licence lapse.
+      delete_conn = delete(conn, cert_path(tenant_id, cert_id))
+      assert deleted = json_response(delete_conn, 200)
+      assert deleted["data"]["id"] == cert_id
+    end
   end
 
   # ---------------------------------------------------------------------------

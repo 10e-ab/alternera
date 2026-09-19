@@ -149,7 +149,9 @@ policies do not run at all on this path; that is why licence gates are
 restated on this path rather than inherited, in two shapes. `:variables`
 and `:auth_profiles` are `forbid_unless {Policies.FeatureEnabled, ...}`
 clauses in `AdminTools`'s own policy block, so an unlicensed call is a
-policy refusal. `:multi_tenant`, `:secure_ingress`, `:compiled_rules`,
+policy refusal; `delete_variable` and `delete_auth_profile` sit in
+role-only policies of their own, because a delete is never gated.
+`:multi_tenant`, `:secure_ingress`, `:compiled_rules`,
 `:rate_limiting` and `:protocol_bridging` are checked inside the action
 bodies instead, a raise or an error tuple that each action's rescue clause
 turns into a tool error. Either way, changing a resource policy does not
@@ -184,7 +186,10 @@ behind a load balancer an MCP session must stick to one node.
 
 * `SystemController` under `/api/system` serves the system tests and
   maintenance scripts: pool statistics, cache invalidation and similar
-  operations, behind a tenant API key.
+  operations, behind a tenant API key. Its tenant `PATCH` updates with
+  `authorize?: false` and gates through
+  `Tenant.strip_unlicensed_settings/1`, the table the tenant's licence
+  policies read.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,
   including minting a test identity on a tenant and serving a tenant's CA

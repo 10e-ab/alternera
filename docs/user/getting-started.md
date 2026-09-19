@@ -98,7 +98,9 @@ also finds it on the tenant's
 [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab.
 Without it the handshake fails and `curl` reports an unknown issuer.
 [Connecting clients](connecting-clients.md) covers browsers, language
-runtimes and trusting the CA system-wide.
+runtimes and trusting the CA system-wide, and
+[troubleshooting HTTPS](troubleshooting-https.md) what to check when a
+host is not recorded or a handshake fails.
 
 ## How the proxy knows the tenant
 
@@ -143,6 +145,20 @@ unchanged. The Live, Search, Tests, Rules and Settings pages accept
 `?tenant_id=` for a tenant you are a member of; a tenant you cannot
 access falls back to the default. The list is read when the page loads,
 so a membership added meanwhile appears after a reload.
+
+### Changing your default tenant
+
+Your account also has a default tenant: the one you land in at sign-in,
+and the one the plain download links — the CA and the domain-certificate
+bundle — are bound to, which is why they answer 403 when the tab is on
+another tenant. The switcher never changes it and no button does: open
+`/switch-tenant/<tenant id>` in the browser, with the id from the
+`?tenant_id=` the switcher put in the address bar. It needs the
+`multi_tenant` feature and an enabled membership in an enabled tenant —
+the super-admin bypass is not enough — and answers "Switched tenant
+successfully" before returning to the page you came from. A default
+that is disabled or revoked is replaced by your next enabled membership
+at the next page load.
 
 ### The command palette
 

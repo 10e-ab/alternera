@@ -13,6 +13,29 @@ are tests of type mock or spy and live on the
 [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab of the
 [Tests page](app:/tests).
 
+## Walkthrough: mock an upstream
+
+To answer for an upstream that is down, slow or not built yet:
+
+1. Send the request through the proxy once while the upstream still
+   answers, so there is an exchange to copy.
+2. On the monitor's [HTTP](app:/monitor?monitor_tab=http) tab expand the
+   row and choose **Actions → Create Mock**. The editor opens with the
+   method, the URL and the recorded response filled in
+   ([creating a test from an exchange](tests.md#creating-a-test-from-an-exchange)).
+3. Look at **Match Conditions**. Unless the recorded request carried a
+   `REACTIVE-PROXY-TEST-ID` header, the editor has added a condition on
+   that header with a generated id, which no ordinary client sends:
+   untick or remove it to make the mock answer ordinary traffic, or
+   keep it and have the client send the header
+   ([selecting a mock with a header](#selecting-a-mock-with-a-header)).
+4. Press **Create Test**. On a tenant with a compiled mock version
+   active, compile and activate a new version first
+   ([compiled mocks and spies](#compiled-mocks-and-spies)).
+5. Repeat the request. The exchange's **Test** column names the mock,
+   and the [Executions](tests.md#executions) tab lists the match
+   ([checking that a mock answered](#checking-that-a-mock-answered)).
+
 ## Mock responses
 
 ### The list
@@ -49,6 +72,13 @@ rewrites the host changes what the mock sees. When the tenant has
 compiled tests active, the same conditions are matched by a generated
 module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
 
+A mock with no enabled condition never matches, and a mock created
+[from an exchange](tests.md#making-the-mock-answer-ordinary-traffic) or
+from scratch starts with a `REACTIVE-PROXY-TEST-ID` header condition
+that ordinary traffic does not satisfy.
+
+### Selecting a mock with a header
+
 A client can also select a mock explicitly with the
 `REACTIVE-PROXY-TEST-ID` header, and can create, update or delete mocks
 from live traffic with `REACTIVE-PROXY-TEST-CREATE`,
@@ -66,11 +96,20 @@ fields shape the answer:
   answering.
 - **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
 
+### Simulating a slow or failing upstream
+
+Set **Response Delay (ms)** to make the mock answer late, and the status
+code to `500`, `503` or whatever the client should cope with; the
+headers and body are served as written. Nothing reaches the real
+upstream while the mock matches.
+
 The body is stored inline up to 64 KB and on disk above that; the editor
 shows a **Stored as file** badge and a preview of the head of a
 file-backed body. An **Environment** picker, present when variables are
 licensed, chooses whose variables resolve in the test's conditions and
 assertions.
+
+### Checking that a mock answered
 
 A mock-served exchange is recorded like any other, so it appears in the
 [monitor](recording.md#the-http-tab) and the mock's execution on the
@@ -144,6 +183,22 @@ without taking the upstream out of the loop. Spy executions show on the
 [Executions](tests.md#executions) tab with the matched conditions and
 each assertion's outcome.
 
+### Walkthrough: check what a client sends
+
+1. Send the request through the proxy once, expand it on the monitor's
+   [HTTP](app:/monitor?monitor_tab=http) tab and choose **Actions →
+   Create Spy**.
+2. In the editor, deal with the generated `REACTIVE-PROXY-TEST-ID`
+   condition as for a mock
+   ([making the mock answer ordinary traffic](tests.md#making-the-mock-answer-ordinary-traffic)),
+   then add **Request Assertions** for what the client must send — a
+   header, a query parameter, a JSON field of the body.
+3. **Create Test** and run the client.
+4. Read the verdict on the [Executions](tests.md#executions) tab, where
+   each assertion shows its outcome, or in the response itself: a spy
+   adds `reactive-proxy-test-result: success` or `failure` (with
+   `-failure-reason`), so a test suite can assert without the UI.
+
 Spies can be created from traffic like mocks: `REACTIVE-PROXY-TEST-CREATE:
 spy` creates one from the next exchange, and `REACTIVE-PROXY-TEST-SPY-URL`
 and `REACTIVE-PROXY-TEST-MOCK-URL` hold regexes that decide, per URL,
@@ -158,10 +213,14 @@ hundred tests cost about what one does. It is gated by the `compiled_rules`
 licensing feature, the same one that covers compiled routing rules; without
 it the compile controls are not shown and a tenant runs interpreted, which
 is the default and needs no setup. A version that was active when a licence lapsed
-keeps serving, and the compile controls that would switch it off are no
-longer shown; return to interpreted with the MCP tools
-`deactivate_rules` or `set_active_rule_version` with a null version,
-which stay ungated.
+keeps serving. While the tenant has an active or a stored mock or spy
+version the rows stay, with a notice and without **Compile Mocks**,
+**Compile Spies** and **Source**: **Activate** appears only with
+**None (Interpreted)** selected, and a version can still be deleted,
+which switches an active one to interpreted first. Activating a version
+is refused with "Compiled mocks and spies are not covered by the current
+licence. Only None (Interpreted) can be activated." Once no version is
+left the rows are gone.
 
 ### Compiling a version
 
@@ -193,7 +252,12 @@ Each row's selector lists that type's versions, newest first, plus **None
 does, and appears once the selection differs from what is live. **Source**
 downloads the generated Elixir for the selected version — worth reading if
 you want to see exactly what your conditions became — and the trash button
-deletes it. Picking **None (Interpreted)** and activating returns that type
+deletes it. 
+
+### Rolling back or returning to interpreted
+
+To roll back, pick the earlier version in the selector and press
+**Activate**; nothing is recompiled. Picking **None (Interpreted)** and activating returns that type
 to the interpreted matcher.
 
 One client can be put on a different version from everyone else — see

@@ -488,6 +488,23 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
 
       assert json_response(conn, 404)
     end
+
+    test "stays allowed when :reverse_proxy is not licensed (revert to free tier)", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      site = create_site!(conn, tenant_id, %{"hostnames" => [unique_hostname()]})
+      site_id = site["data"]["id"]
+
+      put_features(%{reverse_proxy: false})
+
+      # Deleting a site moves the tenant back toward the free-tier default
+      # (no reverse-proxy sites), unlike create/update above, so it must
+      # stay possible after a licence lapse.
+      delete_conn = delete(conn, site_path(tenant_id, site_id))
+      assert json = json_response(delete_conn, 200)
+      assert json["data"]["id"] == site_id
+    end
   end
 
   # ---------------------------------------------------------------------------
