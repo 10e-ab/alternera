@@ -93,8 +93,20 @@ defmodule ReactiveProxyWeb.Layouts do
 
   attr :default_tenant_id, :string,
     default: nil,
-    doc:
-      "the user's stored default tenant, from LiveUserAuth's :default_tenant_id assign; distinct from the tenant this tab is viewing, which ?tenant_id= can override"
+    doc: """
+    The user's stored default tenant, from `LiveUserAuth`'s `:default_tenant_id`
+    assign; distinct from the tenant this tab is viewing, which `?tenant_id=`
+    can override.
+
+    This is a function component, so the value only arrives when the page
+    WRITES `default_tenant_id={...}` on its `<Layouts.app>` tag —
+    `LiveUserAuth`'s socket assign does not reach here on its own. The `nil`
+    default is what a dead render and a page that forgets both land on: it
+    means "unknown", and the switcher footer then offers the action
+    unconditionally rather than claiming a default it cannot see. The action is
+    idempotent, so the cost of forgetting is a redundant offer, not a broken
+    page.
+    """
 
   slot :inner_block, required: true
 
@@ -105,16 +117,6 @@ defmodule ReactiveProxyWeb.Layouts do
     # Extract query params from current_uri and preserve them across navigation
     # Each page is responsible for maintaining its own current_uri with all relevant params
     # including params from other pages (like tests_tab when on /monitor)
-
-    # The user's stored default tenant. This is a function component, so the
-    # value only arrives when the page WRITES `default_tenant_id={...}` on its
-    # <Layouts.app> tag — LiveUserAuth's socket assign does not reach here on
-    # its own. This fallback is what a dead render and a page that forgets both
-    # land on: nil means "unknown", and the switcher footer then offers the
-    # action unconditionally rather than claiming a default it cannot see. The
-    # action is idempotent, so the cost of forgetting is a redundant offer, not
-    # a broken page.
-    assigns = assign_new(assigns, :default_tenant_id, fn -> nil end)
 
     assigns =
       if assigns[:current_uri] do
