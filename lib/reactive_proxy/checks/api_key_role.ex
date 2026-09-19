@@ -4,6 +4,8 @@ defmodule ReactiveProxy.Checks.ApiKeyRole do
   """
   use Ash.Policy.SimpleCheck
 
+  alias ReactiveProxy.Accounts.ApiKey
+
   @impl Ash.Policy.Check
   def describe(opts) do
     roles = List.wrap(opts[:roles])
@@ -14,9 +16,7 @@ defmodule ReactiveProxy.Checks.ApiKeyRole do
   def match?(nil, _context, _opts), do: false
 
   def match?(actor, _context, opts) do
-    api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
-
-    case api_key do
+    case ApiKey.from_actor(actor) do
       %{role: :super_admin} -> true
       %{role: role} -> role in List.wrap(opts[:roles])
       _ -> false

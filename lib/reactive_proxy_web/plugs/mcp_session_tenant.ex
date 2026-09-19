@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.TenantCache
   alias ReactiveProxy.Mcp.SessionStore
 
@@ -68,7 +69,7 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
   end
 
   defp resolve_tenant(actor, session_id) do
-    api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+    api_key = ApiKey.from_actor(actor)
 
     tenant_id =
       cond do

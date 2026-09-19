@@ -7,11 +7,13 @@ defmodule ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant do
   Disable Tenant used to disable the tenant's API keys too, so such a key
   failed authentication everywhere. That cascade is gone, because Enable
   Tenant could not restore the per-key state it destroyed, and the check now
-  sits on the request. `/api/system` and `/api/test` never name a tenant
-  that could be checked, so the key's own binding is what gets asked here,
-  once, before any controller runs. The export/import routes also check the
-  tenant in their path through `Plugs.AuthorizeTenant`; this plug answers
-  first, with the same status and message.
+  sits on the request. The key's own binding is what gets asked here, once,
+  before any controller runs. The tenant a `/api/system` or `/api/test` route
+  names is judged afterwards by `ReactiveProxyWeb.OperationalApiAccess`, for
+  access and role but not for being disabled: `PATCH /api/system/tenants/:id`
+  is one of the ways to re-enable a tenant. The export/import routes also
+  check the tenant in their path through `Plugs.AuthorizeTenant`; this plug
+  answers first, with the same status and message.
 
   A key bound to no tenant passes. What it may do is up to the routes behind
   the pipeline.
@@ -22,6 +24,7 @@ defmodule ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant do
   import Phoenix.Controller, only: [json: 2]
   import Plug.Conn, only: [halt: 1, put_status: 2]
 
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxyWeb.TenantAccess
 
   @impl Plug
@@ -41,11 +44,12 @@ defmodule ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant do
     end
   end
 
-  defp key_tenant_id(%{__metadata__: %{api_key: %{tenant_id: tenant_id}}})
-       when is_binary(tenant_id),
-       do: tenant_id
-
-  defp key_tenant_id(_actor), do: nil
+  defp key_tenant_id(actor) do
+    case ApiKey.from_actor(actor) do
+      %{tenant_id: tenant_id} when is_binary(tenant_id) -> tenant_id
+      _ -> nil
+    end
+  end
 
   # TenantAccess has already logged the refusal. The messages match
   # `Plugs.AuthorizeTenant`, so an export or import request reads the same

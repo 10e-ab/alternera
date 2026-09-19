@@ -64,12 +64,14 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
   an actionable message on any failure (endpoint missing, bad API key, …).
 
   The primary slot is mandatory — any minting failure aborts the run.
-  The secondary slot is minted best-effort: test API keys are
-  tenant-scoped (`verify_tenant_access` in test_controller.ex), so a key
-  for the primary tenant typically cannot mint for System Test 2. Every
-  dual-tenant test is tagged `requires_ip_auth` (excluded in basic mode),
-  so nothing runnable consumes the secondary slot today; if a test does
-  ask for it, `auth_header(:secondary)` raises the stored minting error.
+  The secondary slot is minted best-effort: a key bound to the primary
+  tenant can mint for System Test 2 only when its user holds at least
+  `test_admin` there (`ReactiveProxyWeb.OperationalApiAccess`) — true for
+  the key `setup_tenants.exs` creates, not necessarily for a key an
+  operator pasted into an Observatory target. Every dual-tenant test is
+  tagged `requires_ip_auth` (excluded in basic mode), so nothing runnable
+  consumes the secondary slot today; if a test does ask for it,
+  `auth_header(:secondary)` raises the stored minting error.
   """
   def provision! do
     case mode() do
@@ -90,7 +92,7 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
               require Logger
 
               Logger.warning(
-                "[TestIdentity] secondary-slot minting unavailable (tenant-scoped API key?): " <>
+                "[TestIdentity] secondary-slot minting unavailable (key user not a member of System Test 2?): " <>
                   e.message
               )
 

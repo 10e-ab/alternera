@@ -4,19 +4,37 @@ defmodule ReactiveProxyWeb.TestController do
 
   ## Security
 
-  These endpoints are disabled by default and protected by two layers:
+  These endpoints are disabled by default and protected by three layers:
 
   1. **`test_mode_enabled` config flag** (default: `false`) — when false, ALL
      endpoints return 403 Forbidden immediately. The flag is off in production
      and off in development by default. Only enable it temporarily when running
      system tests against a remote server.
 
-  2. **Tenant API key authentication** — authenticated via the `:tenant_api`
-     pipeline which uses `AshAuthentication.Strategy.ApiKey.Plug` against the
-     Tenant resource. The authenticated tenant is available as
-     `conn.assigns.current_tenant`.
+  2. **API key authentication** — the `:tenant_api` pipeline runs
+     `AshAuthentication.Strategy.ApiKey.Plug` against the User resource; the
+     key's record, with its tenant and role, rides on the actor's metadata.
 
-  All requests are audit-logged with IP and user-agent.
+  3. **Tenant and role** — every endpoint that names a tenant (the `:id` path
+     segment, or `tenant_id`) goes through `ReactiveProxyWeb.OperationalApiAccess`:
+     the key must reach that tenant and its effective role (the lower of the
+     key's role and its user's role there) must be high enough. Test mode is
+     always on here, so a tenant-bound key may reach another tenant where its
+     user holds that role through an enabled membership. Required roles: `tenant_admin` for anything that
+     changes tenant settings, compiles rules, pauses rate limiting or seeds
+     the IP cache with a tenant (the same bar the resources' own policies
+     set); `test_admin` to mint test identities or read the tenant CA; any
+     role to read exchanges, rule executions, compilation state and
+     rate-limit stats. The installation-wide endpoints (metrics, engine stats,
+     the proxy-user cache, passthrough flush) name no tenant and need only a
+     valid key. Two of them do not, because what they clear belongs to every
+     tenant at once: `force-refresh-ip-cache`, whose reset empties every
+     tenant's IP cache and the per-address auth rate limits with it, and
+     `clear-rate-limit`, which lifts one address's failed-authentication
+     block. Both are judged installation-wide — `tenant_admin` in the key's
+     own tenant, or the licensed super-admin bypass.
+
+  All authorised requests are audit-logged with IP and user-agent.
 
   **WARNING: These endpoints allow reconfiguring tenant settings (protocol
   preferences, passthrough hosts) and querying recorded HTTP exchanges.
@@ -36,8 +54,8 @@ defmodule ReactiveProxyWeb.TestController do
   - GET /api/test/metrics/report - Get current metrics report
 
   ### Exchange Queries
-  - GET /api/test/exchanges - Query exchanges (scoped to API key's tenant)
-  - GET /api/test/exchanges/:id - Get specific exchange (scoped to API key's tenant)
+  - GET /api/test/exchanges - Query exchanges (API key's tenant, or `?tenant_id=`)
+  - GET /api/test/exchanges/:id - Get specific exchange (API key's tenant, or `?tenant_id=`)
 
   ### Routing Rules (compilation & evaluation)
   - POST /api/test/routing-rules/compile-and-activate - Compile and activate rules
@@ -73,30 +91,84 @@ defmodule ReactiveProxyWeb.TestController do
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Testing.LoadTestSetup
+  alias ReactiveProxyWeb.OperationalApiAccess
+  alias ReactiveProxyWeb.Plugs.AuthorizeApiTenant
+
+  @envelope :error
 
   # Plugs run in order: test mode check, tenant access, audit logging
   # API key authentication is handled by the :tenant_api pipeline in the router
   plug :verify_test_mode_enabled
 
-  plug :verify_tenant_access
+  # The exchange reads resolve their tenant in the action, since it defaults
+  # to the key's own.
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "id", envelope: @envelope]
        when action in [
               :configure_tenant,
               :reset_tenant,
               :configure_passthrough,
-              :clear_passthrough,
-              :mint_test_identities,
-              :mint_test_client_cert,
-              :tenant_ca
+              :clear_passthrough
+            ]
+
+  plug AuthorizeApiTenant,
+       [role: :test_admin, param: "id", envelope: @envelope]
+       when action in [:mint_test_identities, :mint_test_client_cert, :tenant_ca]
+
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "tenant_id", envelope: @envelope]
+       when action in [
+              :compile_and_activate,
+              :deactivate_compiled,
+              :pause_rate_limiting,
+              :resume_rate_limiting
+            ]
+
+  # force-refresh-ip-cache takes a tenant only to seed one entry. The reset
+  # itself is installation-wide whether or not one is named, so a request that
+  # names none is judged installation-wide rather than waved through: it
+  # empties every tenant's cached entries and the per-IP auth rate limits with
+  # them, which is not something a log_viewer key in one tenant may do to the
+  # rest of the installation.
+  plug AuthorizeApiTenant,
+       [
+         role: :tenant_admin,
+         param: "tenant_id",
+         envelope: @envelope,
+         without_tenant: {:installation, :tenant_admin}
+       ]
+       when action in [:force_refresh_ip_cache]
+
+  # `AuthRateLimiter` is keyed on client address, not tenant, so clearing an
+  # address's failed-authentication block reaches past every tenant — the same
+  # effect `SystemController.reset_rate_limits/2` refuses a `tenant_admin` key
+  # outright. The system tests need it (they provoke the block on purpose and
+  # then clear it), so it is gated rather than removed, at the bar its
+  # neighbours use.
+  plug :authorize_installation, :tenant_admin when action in [:clear_auth_rate_limit]
+
+  plug AuthorizeApiTenant,
+       [role: :log_viewer, param: "tenant_id", envelope: @envelope]
+       when action in [
+              :get_evaluation_mode,
+              :get_compilation_status,
+              :get_rate_limit_stats,
+              :list_rule_executions
             ]
 
   plug :audit_log_request
+
+  # Names no tenant: the key's own is the scope. See
+  # `AuthorizeApiTenant.authorize_installation/3`.
+  defp authorize_installation(conn, required_role),
+    do: AuthorizeApiTenant.authorize_installation(conn, required_role, @envelope)
 
   # ============================================================================
   # Security Plugs
   # ============================================================================
 
   defp verify_test_mode_enabled(conn, _opts) do
-    if Application.get_env(:reactive_proxy, :test_mode_enabled, false) do
+    if OperationalApiAccess.test_mode?() do
       conn
     else
       conn
@@ -106,59 +178,6 @@ defmodule ReactiveProxyWeb.TestController do
         message: "Test API endpoints are only available when :test_mode_enabled is true in config"
       })
       |> halt()
-    end
-  end
-
-  defp verify_tenant_access(conn, _opts) do
-    {tenant_id, role} = actor_tenant_and_role(conn)
-    requested_tenant_id = conn.params["id"]
-
-    cond do
-      is_nil(tenant_id) or tenant_id != requested_tenant_id ->
-        Logger.warning(
-          "Test API tenant access denied: API key belongs to tenant #{inspect(tenant_id)}, " <>
-            "but request targets tenant #{requested_tenant_id}"
-        )
-
-        conn
-        |> put_status(:forbidden)
-        |> json(%{
-          error: "Tenant access denied",
-          message: "API key does not have access to this tenant"
-        })
-        |> halt()
-
-      role == :log_viewer ->
-        Logger.warning(
-          "Test API write access denied: log_viewer key for tenant #{inspect(tenant_id)}"
-        )
-
-        conn
-        |> put_status(:forbidden)
-        |> json(%{
-          error: "Insufficient role",
-          message: "log_viewer keys cannot perform write operations"
-        })
-        |> halt()
-
-      true ->
-        conn
-    end
-  end
-
-  defp actor_tenant_and_role(conn) do
-    actor = Ash.PlugHelpers.get_actor(conn)
-
-    cond do
-      is_struct(actor, ReactiveProxy.Accounts.User) ->
-        api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
-        {api_key && api_key.tenant_id, api_key && api_key.role}
-
-      is_struct(actor, ReactiveProxy.Accounts.Tenant) ->
-        {actor.id, :tenant_admin}
-
-      true ->
-        {nil, nil}
     end
   end
 
@@ -838,63 +857,24 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def list_exchanges(conn, params) do
-    # NOTE: conn.assigns.current_tenant was never assigned by the :tenant_api
-    # pipeline (the moduledoc's claim was aspirational) — the API key's tenant
-    # is the real identity, same source verify_tenant_access uses.
     case resolve_exchange_tenant(conn, params) do
-      {:ok, tenant_id} ->
-        do_list_exchanges(conn, params, tenant_id)
-
-      {:error, status, message} ->
-        conn
-        |> put_status(status)
-        |> json(%{error: message})
+      {:ok, tenant_id} -> do_list_exchanges(conn, params, tenant_id)
+      {:error, reason} -> AuthorizeApiTenant.refuse(conn, reason, @envelope)
     end
   end
 
-  # Resolves which tenant an exchange read is scoped to. An explicit
-  # ?tenant_id=... overrides the key's tenant: the suite records traffic under
-  # ephemeral per-test tenants, so the runner's key (bound to the System Test
-  # tenant) must be able to read them. This controller is only mounted when
-  # :test_mode_enabled, and /api/system/tenants/:id already grants any tenant
-  # API key cross-tenant WRITES, so the override is no wider than the existing
-  # trust model — except log_viewer keys, which keep their own-tenant-only
-  # scope (mirrors verify_tenant_access role semantics).
+  # Resolves which tenant an exchange read is scoped to: `?tenant_id=` when
+  # given, the key's own tenant otherwise. The suite records traffic under
+  # "System Test 2" as well as "System Test", so the runner's key (bound to
+  # the first) reads both — through the test-mode allowance in
+  # `OperationalApiAccess`, which lets it reach only tenants its user holds a
+  # role in.
   defp resolve_exchange_tenant(conn, params) do
-    {key_tenant_id, role} = actor_tenant_and_role(conn)
+    actor = Ash.PlugHelpers.get_actor(conn)
 
-    cond do
-      is_nil(role) ->
-        {:error, :forbidden, "Tenant-scoped API key required"}
-
-      is_nil(params["tenant_id"]) and is_binary(key_tenant_id) ->
-        {:ok, key_tenant_id}
-
-      is_nil(params["tenant_id"]) ->
-        {:error, :bad_request, "tenant_id required for keys without a tenant"}
-
-      true ->
-        validate_tenant_override(params["tenant_id"], key_tenant_id, role)
-    end
-  end
-
-  defp validate_tenant_override(override, key_tenant_id, role) do
-    with true <- is_binary(override),
-         {:ok, tenant_id} <- Ecto.UUID.cast(override) do
-      if role == :log_viewer and tenant_id != key_tenant_id do
-        Logger.warning(
-          "Test API cross-tenant read denied: log_viewer key for tenant " <>
-            "#{inspect(key_tenant_id)} requested tenant #{tenant_id}"
-        )
-
-        {:error, :forbidden, "log_viewer keys cannot read other tenants"}
-      else
-        {:ok, tenant_id}
-      end
-    else
-      _not_a_uuid ->
-        Logger.warning("Test API exchange query with invalid tenant_id: #{inspect(override)}")
-        {:error, :bad_request, "tenant_id must be a UUID"}
+    case params["tenant_id"] || OperationalApiAccess.key_tenant_id(actor) do
+      nil -> {:error, :tenant_id_required}
+      tenant_id -> OperationalApiAccess.authorize(actor, tenant_id, :log_viewer)
     end
   end
 
@@ -1068,16 +1048,10 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def get_exchange(conn, %{"id" => id} = params) do
-    # Same tenant resolution as list_exchanges (?tenant_id= override,
-    # log_viewer scoping, UUID validation).
+    # Same tenant resolution as list_exchanges.
     case resolve_exchange_tenant(conn, params) do
-      {:ok, tenant_id} ->
-        do_get_exchange(conn, id, tenant_id)
-
-      {:error, status, message} ->
-        conn
-        |> put_status(status)
-        |> json(%{error: message})
+      {:ok, tenant_id} -> do_get_exchange(conn, id, tenant_id)
+      {:error, reason} -> AuthorizeApiTenant.refuse(conn, reason, @envelope)
     end
   end
 
@@ -1124,24 +1098,7 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def compile_and_activate(conn, %{"tenant_id" => tenant_id} = params) do
-    {_tid, role} = actor_tenant_and_role(conn)
-
-    if role == :log_viewer do
-      conn
-      |> put_status(:forbidden)
-      |> json(%{
-        error: "Insufficient role",
-        message: "log_viewer keys cannot perform write operations"
-      })
-    else
-      do_compile_and_activate(conn, tenant_id, params)
-    end
-  end
-
-  def compile_and_activate(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
+    do_compile_and_activate(conn, tenant_id, params)
   end
 
   defp do_compile_and_activate(conn, tenant_id, params) do
@@ -1229,32 +1186,15 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def deactivate_compiled(conn, %{"tenant_id" => tenant_id}) do
-    {_tid, role} = actor_tenant_and_role(conn)
+    alias ReactiveProxy.Proxy.RoutingRuleEngine
+    alias ReactiveProxy.RoutingRules.{RuleEvaluator, Storage}
 
-    if role == :log_viewer do
-      conn
-      |> put_status(:forbidden)
-      |> json(%{
-        error: "Insufficient role",
-        message: "log_viewer keys cannot perform write operations"
-      })
-    else
-      alias ReactiveProxy.Proxy.RoutingRuleEngine
-      alias ReactiveProxy.RoutingRules.{RuleEvaluator, Storage}
+    Storage.set_active_version(tenant_id, nil)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+    RoutingRuleEngine.clear_cache(tenant_id)
 
-      Storage.set_active_version(tenant_id, nil)
-      RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-      RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-      RoutingRuleEngine.clear_cache(tenant_id)
-
-      json(conn, %{success: true, mode: "interpreted"})
-    end
-  end
-
-  def deactivate_compiled(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
+    json(conn, %{success: true, mode: "interpreted"})
   end
 
   @doc """
@@ -1285,12 +1225,6 @@ defmodule ReactiveProxyWeb.TestController do
       end
 
     json(conn, %{success: true, mode: mode_str})
-  end
-
-  def get_evaluation_mode(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
   end
 
   @doc """
@@ -1340,12 +1274,6 @@ defmodule ReactiveProxyWeb.TestController do
     end
   end
 
-  def get_compilation_status(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   GET /api/test/routing-rules/engine-stats
 
@@ -1374,6 +1302,14 @@ defmodule ReactiveProxyWeb.TestController do
   POST /api/test/auth/clear-rate-limit
 
   Clear authentication rate limit for a specific IP address.
+
+  Judged installation-wide: `tenant_admin` in the key's own tenant, or the
+  licensed super-admin bypass. `AuthRateLimiter` is keyed on client address,
+  so the block this lifts is not tenant state and is not the caller's to lift
+  on a role its tenant did not grant — the same reasoning that keeps
+  `SystemController.reset_rate_limits/2` away from the table entirely. The
+  bar is the one `force-refresh-ip-cache` uses, so the two ways to clear an
+  address's block cost the same.
 
   ## Request Body
   ```json
@@ -1477,6 +1413,14 @@ defmodule ReactiveProxyWeb.TestController do
   address made every later lookup for it crash. `proxy_user_id` and `tenant_id`
   are checked against the row the database actually holds; a mismatch, or an
   address with no active allowlist row, answers 422.
+
+  With `tenant_id` the call needs an effective `tenant_admin` role in that
+  tenant. Naming no tenant does not make the call smaller — the reset is
+  installation-wide either way — so it is judged installation-wide instead:
+  `tenant_admin` in the key's own tenant, or the licensed super-admin bypass.
+  Waving it through, as the other tenant-less routes here are, would have let
+  a `log_viewer` key in any one tenant clear every tenant's cached entries and
+  the failed-auth counters with them.
 
   ## Request Body
   ```json
@@ -1779,12 +1723,6 @@ defmodule ReactiveProxyWeb.TestController do
         |> put_status(:internal_server_error)
         |> json(%{error: "Failed to list rule executions"})
     end
-  end
-
-  def list_rule_executions(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
   end
 
   # ============================================================================

@@ -20,6 +20,11 @@ defmodule ReactiveProxyWeb.SystemControllerUpdateTenantLicensingTest do
 
     user = create_user()
 
+    # `OperationalApiAccess` caps the key's role at its user's current role in
+    # the tenant on every call, so the key needs a membership behind it or the
+    # gate refuses before any licensing question is reached.
+    create_membership(user, tenant, :tenant_admin)
+
     api_key =
       ApiKey
       |> Ash.Changeset.for_create(:create, %{

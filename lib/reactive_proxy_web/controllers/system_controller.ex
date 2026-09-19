@@ -3,7 +3,20 @@ defmodule ReactiveProxyWeb.SystemController do
   Controller for system administration operations.
   Used by system tests and maintenance scripts to interact with the running server.
 
-  Authentication: Requires tenant API key authentication.
+  The `:tenant_api` pipeline authenticates the API key; the plugs below decide
+  what it may do, through `ReactiveProxyWeb.OperationalApiAccess`. The actions
+  themselves run with `authorize?: false`, so those plugs are the only check.
+
+    * An action that names a tenant (the `:id` path segment of
+      `PATCH /tenants/:id`, the `tenant_id` parameter everywhere else) is judged
+      in that tenant. Changes need an effective `tenant_admin` role;
+      `tenant-connection-stats` needs any role.
+    * `refresh-settings` needs `tenant_admin` in the key's own tenant, and
+      `pool-stats` any role there. Both then reach only as far as the caller
+      does: `refresh-settings` reloads that tenant's settings and `pool-stats`
+      lists that tenant's pools, unless the key is an installation super
+      admin's, in which case both cover every tenant.
+    * `health` needs only a valid key.
   """
 
   use ReactiveProxyWeb, :controller
@@ -17,119 +30,83 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxyWeb.Plugs.AuthorizeApiTenant
 
-  # The :tenant_api pipeline only proves the caller holds *some* valid user API
-  # key — it says nothing about which tenant that key may act on. Without this
-  # gate, every tenant-scoped action below took its tenant id straight from the
-  # request and ran with `authorize?: false`, so any key could reconfigure any
-  # tenant (including `ssl_verification_mode` and `redaction_enabled`, i.e.
-  # disabling a victim tenant's upstream TLS verification and its redaction of
-  # recorded credentials). Mirrors TestController's `verify_tenant_access`.
-  plug :verify_tenant_access
+  @envelope :status
+
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "id", envelope: @envelope]
+       when action in [:update_tenant]
+
+  plug AuthorizeApiTenant,
+       [role: :tenant_admin, param: "tenant_id", envelope: @envelope]
        when action in [
-              :update_tenant,
-              :invalidate_settings_cache,
               :invalidate_routing_rules_cache,
               :invalidate_tests_cache,
               :invalidate_all_caches,
+              :invalidate_settings_cache,
               :reset_rate_limits,
-              :reset_connection_count,
-              :tenant_connection_stats
+              :reset_connection_count
             ]
 
-  # ============================================================================
-  # Security Plugs
-  # ============================================================================
+  plug AuthorizeApiTenant,
+       [role: :log_viewer, param: "tenant_id", envelope: @envelope]
+       when action in [:tenant_connection_stats]
 
-  defp verify_tenant_access(conn, _opts) do
-    {key_tenant_id, role} = actor_tenant_and_role(conn)
+  plug :authorize_installation, :tenant_admin when action in [:refresh_settings]
+  plug :authorize_installation, :log_viewer when action in [:pool_stats]
 
-    # EVERY tenant identifier in the request must match, not the first one
-    # found: `update_tenant` takes the tenant as `id` while the cache and reset
-    # actions take it as `tenant_id`, so checking `id || tenant_id` let a
-    # request carry a decoy — `{"id": "<own>", "tenant_id": "<victim>"}` passed
-    # the gate on `id` and then acted on `tenant_id`. Query params are merged
-    # into `conn.params`, so the same trick worked on the path-param actions.
-    requested_tenant_ids =
-      [conn.params["id"], conn.params["tenant_id"]]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
-
-    cond do
-      is_nil(role) ->
-        forbid(conn, "Tenant-scoped API key required", "API key has no tenant role")
-
-      # Writes are never a log_viewer's job. Reads (GET) stay allowed, subject
-      # to the same-tenant check below.
-      role == :log_viewer and conn.method != "GET" ->
-        Logger.warning(
-          "System API write denied: log_viewer key for tenant #{inspect(key_tenant_id)}"
-        )
-
-        forbid(conn, "Insufficient role", "log_viewer keys cannot perform write operations")
-
-      # A super_admin key cannot be scoped to a tenant (enforced in
-      # ApiKey.validate_role_and_tenant/3), so cross-tenant reach is its purpose.
-      role == :super_admin ->
-        conn
-
-      # No tenant id in the request: let the action return its own
-      # missing-parameter error rather than masking it as an access failure.
-      requested_tenant_ids == [] ->
-        conn
-
-      is_nil(key_tenant_id) or Enum.any?(requested_tenant_ids, &(&1 != key_tenant_id)) ->
-        Logger.warning(
-          "System API tenant access denied: API key belongs to tenant " <>
-            "#{inspect(key_tenant_id)}, but request targets " <>
-            "#{Enum.join(requested_tenant_ids, ", ")}"
-        )
-
-        forbid(conn, "Tenant access denied", "API key does not have access to this tenant")
-
-      true ->
-        conn
-    end
-  end
-
-  defp forbid(conn, error, message) do
-    conn
-    |> put_status(:forbidden)
-    |> json(%{status: "error", error: error, message: message})
-    |> halt()
-  end
-
-  defp actor_tenant_and_role(conn) do
-    actor = Ash.PlugHelpers.get_actor(conn)
-
-    cond do
-      is_struct(actor, ReactiveProxy.Accounts.User) ->
-        api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
-        {api_key && api_key.tenant_id, api_key && api_key.role}
-
-      is_struct(actor, ReactiveProxy.Accounts.Tenant) ->
-        {actor.id, :tenant_admin}
-
-      true ->
-        {nil, nil}
-    end
-  end
+  # Named no tenant, so there is nothing for `AuthorizeApiTenant` to read: the
+  # key's own tenant is the scope.
+  defp authorize_installation(conn, required_role),
+    do: AuthorizeApiTenant.authorize_installation(conn, required_role, @envelope)
 
   @doc """
   Refresh the settings cache and authenticator cache.
 
   POST /api/system/refresh-settings
+
+  The refresh reaches as far as the caller does, which the
+  `:authorize_installation` plug has already worked out: an installation-wide
+  key reloads every tenant, a tenant-bound one reloads its own. The route
+  names no tenant, so it used to reload every tenant's settings for whoever
+  called it — a read whose cost grows with the tenant count, set off by a
+  `tenant_admin` key on any one tenant, however new.
+
+  Reloading one tenant is also the stricter answer: `SettingsCache.refresh/0`
+  is a cast, so it returns before the settings are in the cache, while the
+  single-tenant path writes them before answering.
   """
   def refresh_settings(conn, _params) do
-    # Refresh the settings cache
-    SettingsCache.refresh()
+    scope = conn.assigns.visible_tenant_ids
 
-    # Reinitialize the authenticator cache
-    Authenticator.init_cache()
+    case refresh_scope(scope) do
+      :ok ->
+        # Reinitialize the authenticator cache
+        Authenticator.init_cache()
 
-    Logger.info("[SystemController] Settings cache refreshed via API")
+        Logger.info("[SystemController] Settings cache refreshed via API for #{inspect(scope)}")
 
-    json(conn, %{status: "ok", message: "Settings cache refreshed"})
+        json(conn, %{status: "ok", message: "Settings cache refreshed"})
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemController] Could not refresh settings for #{inspect(scope)}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:not_found)
+        |> json(%{status: "error", message: "Tenant not found", error: inspect(error)})
+    end
+  end
+
+  defp refresh_scope(:all), do: SettingsCache.refresh()
+
+  defp refresh_scope([tenant_id]) do
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} -> SettingsCache.update_tenant_settings_sync(tenant_id, tenant)
+      {:error, error} -> {:error, error}
+    end
   end
 
   @doc """
@@ -148,23 +125,43 @@ defmodule ReactiveProxyWeb.SystemController do
 
   Returns information about the current state of connection pools,
   including per-tenant pool counts and HTTP/2 connection statistics.
+
+  Every entry names its tenant and upstream host, so the lists are cut to the
+  tenants the caller may see. The `:authorize_installation` plug assigns them:
+  deciding who may call this and deciding what they see is one question, and
+  answering it twice left two places to disagree.
   """
   def pool_stats(conn, _params) do
-    pool_stats = PoolStats.get_stats()
+    visible = conn.assigns.visible_tenant_ids
+    pools = visible_only(PoolStats.get_stats().pools, visible)
     http2_stats = PoolStats.get_http2_connection_stats()
+    http2_hosts = visible_only(http2_stats.hosts, visible)
+
+    http2_stats = %{
+      http2_stats
+      | hosts: http2_hosts,
+        total_connections: http2_hosts |> Enum.map(& &1.connection_count) |> Enum.sum()
+    }
 
     streaming = %{
-      h1_pools: Enum.map(H1ConnectionPool.list_pools(), &Map.delete(&1, :pid)),
-      h2_holders: Enum.map(H2ConnectionHolder.list_holders(), &Map.delete(&1, :pid))
+      h1_pools:
+        H1ConnectionPool.list_pools() |> visible_only(visible) |> Enum.map(&Map.delete(&1, :pid)),
+      h2_holders:
+        H2ConnectionHolder.list_holders()
+        |> visible_only(visible)
+        |> Enum.map(&Map.delete(&1, :pid))
     }
 
     json(conn, %{
-      pool_count: pool_stats.pool_count,
-      pools: Enum.map(pool_stats.pools, &stringify_pool_name/1),
+      pool_count: length(pools),
+      pools: Enum.map(pools, &stringify_pool_name/1),
       http2: stringify_http2_pool_names(http2_stats),
       streaming: streaming
     })
   end
+
+  defp visible_only(entries, :all), do: entries
+  defp visible_only(entries, tenant_ids), do: Enum.filter(entries, &(&1.tenant_id in tenant_ids))
 
   # `PoolStats` reports each pool's live pid as `:pool_name` (consumed as a real
   # pid by PerformanceMetrics). Jason can't encode a pid, so render it as a
@@ -300,12 +297,6 @@ defmodule ReactiveProxyWeb.SystemController do
     json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
   end
 
-  def invalidate_routing_rules_cache(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Invalidate the tests (mocks/spies) cache for a tenant.
 
@@ -321,9 +312,6 @@ defmodule ReactiveProxyWeb.SystemController do
 
     # Invalidate the tests compilation status cache
     TestsStorage.invalidate_cache(tenant_id)
-
-    # Clear the pattern cache used by TestMatcher
-    TestMatcher.clear_cache()
 
     # Clear the host no-match cache - critical for newly created mocks
     TestMatcher.invalidate_host_no_match_cache(tenant_id)
@@ -348,12 +336,6 @@ defmodule ReactiveProxyWeb.SystemController do
     json(conn, %{status: "ok", message: "Tests cache invalidated", tenant_id: tenant_id})
   end
 
-  def invalidate_tests_cache(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Invalidate all caches for a tenant.
 
@@ -361,6 +343,20 @@ defmodule ReactiveProxyWeb.SystemController do
   Body: {"tenant_id": "uuid"}
 
   Convenience endpoint to invalidate routing rules, tests, and settings caches.
+
+  Every step names the tenant. This used to end in `SettingsCache.refresh/0`,
+  which reloads *every* tenant's settings from the database — an
+  installation-wide read any tenant's `tenant_admin` key could set off, and one
+  whose blast radius grows with the number of tenants. It reloads the named
+  tenant the way `update_tenant/2` does instead: read the row, write that
+  tenant's settings. That is also stricter than what it replaced, since
+  `refresh/0` is a cast and this returns only once the cache holds the new
+  settings.
+
+  Deleting the cached entry is not an option here — `SettingsCache.get_settings/1`
+  answers `%{}` for a missing tenant rather than loading one, so an
+  invalidation without a reload leaves the tenant running on defaults (no
+  ignored hosts, `:record_all`) until the periodic refresh.
   """
   def invalidate_all_caches(conn, %{"tenant_id" => tenant_id}) do
     # Invalidate routing rules cache
@@ -369,19 +365,27 @@ defmodule ReactiveProxyWeb.SystemController do
     # Invalidate tests cache
     invalidate_tests_cache_internal(tenant_id)
 
-    # Refresh settings
-    SettingsCache.refresh()
-    Authenticator.init_cache()
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} ->
+        SettingsCache.update_tenant_settings_sync(tenant_id, tenant)
 
-    Logger.info("[SystemController] Invalidated all caches for tenant #{tenant_id}")
+        # Creates the auth tables if they are somehow missing; it clears
+        # nothing. Kept for parity with `update_tenant/2`.
+        Authenticator.init_cache()
 
-    json(conn, %{status: "ok", message: "All caches invalidated", tenant_id: tenant_id})
-  end
+        Logger.info("[SystemController] Invalidated all caches for tenant #{tenant_id}")
 
-  def invalidate_all_caches(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+        json(conn, %{status: "ok", message: "All caches invalidated", tenant_id: tenant_id})
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemController] Could not reload settings for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:not_found)
+        |> json(%{status: "error", message: "Tenant not found", error: inspect(error)})
+    end
   end
 
   @doc """
@@ -399,12 +403,6 @@ defmodule ReactiveProxyWeb.SystemController do
     Logger.info("[SystemController] Invalidated settings cache for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Settings cache invalidated", tenant_id: tenant_id})
-  end
-
-  def invalidate_settings_cache(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
   end
 
   @doc """
@@ -442,12 +440,6 @@ defmodule ReactiveProxyWeb.SystemController do
     })
   end
 
-  def reset_rate_limits(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
-  end
-
   @doc """
   Reset connection count for a specific tenant.
 
@@ -463,12 +455,6 @@ defmodule ReactiveProxyWeb.SystemController do
     Logger.info("[SystemController] Reset connection count for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Connection count reset", tenant_id: tenant_id})
-  end
-
-  def reset_connection_count(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
   end
 
   @doc """
@@ -526,7 +512,6 @@ defmodule ReactiveProxyWeb.SystemController do
     alias ReactiveProxy.Testing.TestsStorage
 
     TestsStorage.invalidate_cache(tenant_id)
-    TestMatcher.clear_cache()
     # Also clear the host no-match cache - critical for newly created mocks
     TestMatcher.invalidate_host_no_match_cache(tenant_id)
     # Clear the test list cache
