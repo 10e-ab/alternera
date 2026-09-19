@@ -123,14 +123,133 @@ defmodule ReactiveProxy.StreamBufferTest do
         nil
       )
 
-      # Don't subscribe - messages will be dropped
-      StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+      # The server's own no-subscriber drop. `add_message/3` no longer sends a
+      # message nobody is watching, so this is the race it cannot close: the
+      # last subscriber left between the producer's check and its cast.
+      GenServer.cast(
+        StreamBuffer.server_name(),
+        {:add_message, :http_exchanges, {:test, %{}}, %{}}
+      )
 
       assert_receive {:telemetry, :message_dropped, _measurements,
-                      %{stream_type: :http_exchanges}},
+                      %{stream_type: :http_exchanges, reason: :no_subscribers}},
                      1000
 
       :telemetry.detach("test-message-dropped")
+    end
+  end
+
+  describe "watched?/1 — the producer-side gate" do
+    # Every subscriber-map change must reach the gate: a stream the gate calls
+    # unwatched never gets another message, so a missed publish is a live view
+    # that silently stops updating.
+
+    defp server_mailbox_and_buffer do
+      pid = StreamBuffer.server_name()
+      # A call drains every cast queued before it.
+      stats = StreamBuffer.get_stats(:http_exchanges)
+      {:message_queue_len, len} = Process.info(pid, :message_queue_len)
+      {len, stats}
+    end
+
+    test "an unwatched stream's message never reaches the server" do
+      test_pid = self()
+
+      :telemetry.attach(
+        "test-unwatched-drop",
+        [:reactive_proxy, :stream_buffer, :message_dropped],
+        fn _event, _measurements, metadata, _config -> send(test_pid, {:dropped, metadata}) end,
+        nil
+      )
+
+      refute StreamBuffer.watched?(:http_exchanges)
+      assert :ok = StreamBuffer.add_message(:http_exchanges, {:test, %{}})
+
+      assert {0, _stats} = server_mailbox_and_buffer()
+      refute_receive {:dropped, %{stream_type: :http_exchanges}}, 100
+
+      :telemetry.detach("test-unwatched-drop")
+    end
+
+    test "subscribe publishes before it replies, so the first message is delivered" do
+      :ok = StreamBuffer.subscribe([:http_exchanges], self())
+
+      assert StreamBuffer.watched?(:http_exchanges)
+      StreamBuffer.add_message(:http_exchanges, {:new_request, %{id: 1}})
+
+      assert_receive {:stream_batch, :http_exchanges, %{messages: [{:new_request, %{id: 1}}]}},
+                     1000
+    end
+
+    test "only the subscribed stream is watched" do
+      :ok = StreamBuffer.subscribe([:http_exchanges], self())
+
+      assert StreamBuffer.watched?(:http_exchanges)
+      refute StreamBuffer.watched?(:websocket_messages)
+    end
+
+    test "a subscriber that starts paused does not watch" do
+      :ok = StreamBuffer.subscribe([:http_exchanges], self(), paused: true)
+
+      refute StreamBuffer.watched?(:http_exchanges)
+    end
+
+    test "pause unwatches and resume watches again" do
+      :ok = StreamBuffer.subscribe([:http_exchanges], self())
+
+      StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+
+      StreamBuffer.update_pause_state(self(), :http_exchanges, false)
+      assert_eventually(fn -> StreamBuffer.watched?(:http_exchanges) end)
+    end
+
+    test "a tab switch moves the watch to the new tab's streams" do
+      :ok = StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self())
+
+      StreamBuffer.update_active_streams(self(), [:websocket_messages])
+
+      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+      assert StreamBuffer.watched?(:websocket_messages)
+    end
+
+    test "unsubscribe unwatches" do
+      :ok = StreamBuffer.subscribe([:http_exchanges], self())
+
+      StreamBuffer.unsubscribe(self())
+
+      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+    end
+
+    test "a subscriber that dies unwatches, unless another is still there" do
+      server = StreamBuffer.server_name()
+      subscriber = fn -> spawn(fn -> Process.sleep(:infinity) end) end
+      first = subscriber.()
+      second = subscriber.()
+
+      :ok = GenServer.call(server, {:subscribe, [:http_exchanges], first, []})
+      :ok = GenServer.call(server, {:subscribe, [:http_exchanges], second, []})
+
+      Process.exit(first, :kill)
+      # A call is answered after the :DOWN that preceded it.
+      _ = StreamBuffer.get_stats(:http_exchanges)
+      assert StreamBuffer.watched?(:http_exchanges)
+
+      Process.exit(second, :kill)
+      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+    end
+
+    test "one instance's subscribers do not open the gate of another" do
+      :ok = StreamBuffer.subscribe([:http_exchanges], self())
+      parent = self()
+
+      spawn_link(fn ->
+        {:ok, _other} = StreamBuffer.start_test_instance(self())
+        send(parent, {:other_instance_watched?, StreamBuffer.watched?(:http_exchanges)})
+      end)
+
+      assert_receive {:other_instance_watched?, false}, 1000
+      assert StreamBuffer.watched?(:http_exchanges)
     end
   end
 

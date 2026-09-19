@@ -95,6 +95,10 @@ defmodule ReactiveProxy.Application do
     # first outbound dial.
     H1Connection.init_tls_gate()
 
+    # Watched-streams table the StreamBuffer publishes to and every producer
+    # reads — owned here so it outlives a StreamBuffer restart.
+    ReactiveProxy.StreamBuffer.init_watch_table()
+
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
 

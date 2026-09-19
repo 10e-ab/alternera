@@ -284,8 +284,24 @@ design here, and it happens in five places, all of them protecting a
 screen rather than storage. A stream turned off in configuration, either
 the global `stream_buffer` flag or that stream's own `enabled` key, drops
 at the door with a telemetry event and no counter, since there is no batch
-for a count to arrive on. A message for a stream nobody is subscribed to
-is dropped at the door and never buffered. A full buffer is flushed inline
+for a count to arrive on. A message for a stream nobody is watching never
+leaves the producer. The buffer mirrors "which streams have an active,
+unpaused subscriber" into a public ETS table, `:stream_buffer_watched_streams`,
+keyed by its own pid and rewritten on every change to its subscriber map
+(subscribe, which publishes before it replies, unsubscribe, a subscriber's
+death, a tab switch, a pause or resume), and `add_message/3` reads that
+table before anything else. The recording path calls `add_message/3` twice
+per exchange, and before the table existed each call cost a
+`Process.info/2` against the singleton and a cast the buffer then
+discarded: sampled under HTTP/2 load with no monitor open, 7% of the node's
+busy processes were connection handlers in that mailbox check.
+`StreamBuffer.watched?/1` is the same read for a producer whose message is
+expensive to build, and `Recording.emit_pending/2` uses it to skip the
+header split and the two redaction passes behind a pending row nobody would
+see. The buffer keeps its own no-subscriber drop, with a telemetry event,
+for the race the table cannot close: the last subscriber leaving between a
+producer's read and its cast. A missing table fails open to that path. A
+full buffer is flushed inline
 instead, at most once every 100 ms; when that rate limit says no, the
 *oldest* message is dropped and the new one kept, so the live tail never
 lags behind reality. Messages that survived long enough to go stale (five
