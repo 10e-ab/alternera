@@ -145,25 +145,8 @@ defmodule ReactiveProxyWeb.AuthOverrides do
     set :text, nil
   end
 
-  # Magic link styling
-  override Components.MagicLink do
-    set :root_class,
-        "bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8 mt-4"
-
-    set :label_class, "text-2xl font-bold text-gray-900 dark:text-white mb-6"
-    set :form_class, "space-y-4"
-  end
-
-  override Components.MagicLink.Input do
-    set :submit_class, """
-    w-full py-3 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold
-    rounded-lg shadow-lg transition-all duration-200 focus:outline-none
-    focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-slate-800
-    disabled:opacity-50 disabled:cursor-not-allowed mt-4
-    """
-
-    set :submit_label, "Send magic link"
-  end
+  # No Components.MagicLink overrides: User has no magic_link strategy, so
+  # that component never renders (see the router's sign-in scope).
 
   # Reset form container
   override Components.Reset do

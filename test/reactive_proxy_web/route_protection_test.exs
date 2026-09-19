@@ -1,211 +1,291 @@
 defmodule ReactiveProxyWeb.RouteProtectionTest do
   @moduledoc """
-  Tests that all routes are properly protected by authentication.
+  Classifies every route the router exposes, and exercises the classification.
 
-  Every route must either:
-  1. Be explicitly listed as intentionally public
-  2. Redirect unauthenticated requests to /sign-in
-  3. Return 401/403 for unauthenticated API requests
+  The tables below are the single source: each `{verb, path}` is written
+  exactly as `Phoenix.Router.routes/1` reports it, so "every route is
+  classified" can diff the router against them. A route added to the router
+  and not classified here fails that test by name — the audit is not
+  informational, it is the gate.
+
+  The other tests fire a real anonymous request at every entry, so a route
+  cannot be parked in a table it does not actually behave like.
+
+    * `@sign_in_routes` — browser surface: anonymous is redirected to /sign-in
+    * `@api_routes`     — JSON surface: anonymous gets 401/403
+    * `@public_routes`  — deliberately served to anonymous callers
+    * `@open_routes`    — not session-gated; the answer depends on the payload
+      or on installation state, so only "not refused as unauthenticated" holds
   """
   use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
 
-  describe "unauthenticated access to protected routes" do
-    test "LiveView routes redirect to sign-in", %{conn: conn} do
-      live_routes = [
-        "/",
-        "/monitor",
-        "/search",
-        "/settings",
-        "/admin",
-        "/routing-rules",
-        "/routing-rules/new",
-        "/tests",
-        "/tests/new",
-        "/observatory",
-        "/observatory/runs/#{Ecto.UUID.generate()}",
-        "/observatory/compare"
-      ]
+  # Only compiled when :dev_routes is set (config/test.exs sets it).
+  @dev_only_sign_in_routes (if Application.compile_env(:reactive_proxy, :dev_routes) do
+                              [
+                                {:*, "/dev/mailbox"},
+                                {:get, "/admin/*route"}
+                              ]
+                            else
+                              []
+                            end)
 
-      for path <- live_routes do
-        resp = get(conn, path)
+  @sign_in_routes [
+                    # LiveViews behind LiveUserAuth :live_user_required
+                    {:get, "/"},
+                    {:get, "/monitor"},
+                    {:get, "/search"},
+                    {:get, "/settings"},
+                    {:get, "/admin"},
+                    {:get, "/tenants/:id"},
+                    {:get, "/users/:id"},
+                    {:get, "/routing-rules"},
+                    {:get, "/routing-rules/new"},
+                    {:get, "/routing-rules/:id/edit"},
+                    {:get, "/import"},
+                    {:get, "/tests"},
+                    {:get, "/tests/new"},
+                    {:get, "/tests/:id/edit"},
+                    {:get, "/tests/:id/history"},
+                    {:get, "/observatory"},
+                    {:get, "/observatory/runs/:id"},
+                    {:get, "/observatory/compare"},
+                    {:get, "/docs"},
+                    {:get, "/docs/:slug"},
+                    # Signed-in but deliberately outside the must_change_password
+                    # gate (LiveUserAuth :live_password_change)
+                    {:get, "/change-password"},
+                    # Controllers in the :browser_authenticated pipeline.
+                    # NOTE: /api/certificates/endpoint/download is commented in
+                    # the router as a public PEM for client pinning, but it sits
+                    # in the authenticated scope — session-gated in fact.
+                    {:get, "/api/certificates/endpoint/download"},
+                    {:get, "/api/certificates/tenant/:id/download"},
+                    {:get, "/api/certificates/tenant/:tenant_id/all-bundle"},
+                    {:get, "/api/certificates/tenant/:tenant_id/domain-bundle"},
+                    {:get, "/api/certificates/tenant/:tenant_id/domain/:domain"},
+                    {:get, "/api/certificates/tenant/:tenant_id/cert/:cert_id/bundle"},
+                    {:get, "/tests/:id/response-body"},
+                    {:post, "/switch-tenant/:tenant_id"},
+                    # Browser export downloads (session auth, not API key)
+                    {:get, "/export/all"},
+                    {:get, "/export/tests"},
+                    {:get, "/export/tests/:id"},
+                    {:get, "/export/rules"},
+                    {:get, "/export/rules/:id"},
+                    {:get, "/export/settings"},
+                    # Operator dashboards (:browser_operator, behind the runtime
+                    # kill switches — see the 404 test below)
+                    {:get, "/dev/dashboard"},
+                    {:get, "/dev/dashboard/:page"},
+                    {:get, "/dev/dashboard/:node/:page"},
+                    {:get, "/dev/dashboard/css-:md5"},
+                    {:get, "/dev/dashboard/js-:md5"},
+                    {:get, "/dev/oban"},
+                    {:get, "/dev/oban/:page"},
+                    {:get, "/dev/oban/:page/:id"},
+                    {:get, "/dev/oban/css-:md5"},
+                    {:get, "/dev/oban/js-:md5"},
+                    {:get, "/dev/oban/fonts/inter.woff2"}
+                  ] ++ @dev_only_sign_in_routes
+
+  @api_routes [
+    # Catch-all JSON:API and MCP forwards
+    {:*, "/api"},
+    {:*, "/api/json"},
+    {:*, "/mcp"},
+    # Bearer-token health endpoint (fails closed when the token is unset)
+    {:get, "/health"},
+    # System API (:tenant_api — API key)
+    {:get, "/api/system/health"},
+    {:get, "/api/system/pool-stats"},
+    {:get, "/api/system/tenant-connection-stats/:tenant_id"},
+    {:patch, "/api/system/tenants/:id"},
+    {:post, "/api/system/refresh-settings"},
+    {:post, "/api/system/invalidate-routing-rules-cache"},
+    {:post, "/api/system/invalidate-tests-cache"},
+    {:post, "/api/system/invalidate-all-caches"},
+    {:post, "/api/system/invalidate-settings-cache"},
+    {:post, "/api/system/reset-rate-limits"},
+    {:post, "/api/system/reset-connection-count"},
+    # Export/import API
+    {:get, "/api/tenants/:tenant_id/export"},
+    {:get, "/api/tenants/:tenant_id/tests/export"},
+    {:get, "/api/tenants/:tenant_id/tests/:id/export"},
+    {:get, "/api/tenants/:tenant_id/rules/export"},
+    {:get, "/api/tenants/:tenant_id/rules/:id/export"},
+    {:get, "/api/tenants/:tenant_id/settings/export"},
+    {:post, "/api/tenants/:tenant_id/import/validate"},
+    {:post, "/api/tenants/:tenant_id/import/apply"},
+    # Remote system-testing API (also gated on test_mode_enabled)
+    {:get, "/api/test/exchanges"},
+    {:get, "/api/test/exchanges/:id"},
+    {:get, "/api/test/metrics/report"},
+    {:get, "/api/test/rate-limiting/stats"},
+    {:get, "/api/test/routing-rules/compilation-status"},
+    {:get, "/api/test/routing-rules/engine-stats"},
+    {:get, "/api/test/routing-rules/evaluation-mode"},
+    {:get, "/api/test/rule-executions"},
+    {:get, "/api/test/tenants/:id/ca"},
+    {:post, "/api/test/tenants/:id/configure"},
+    {:post, "/api/test/tenants/:id/reset"},
+    {:post, "/api/test/tenants/:id/passthrough"},
+    {:post, "/api/test/tenants/:id/passthrough/clear"},
+    {:post, "/api/test/tenants/:id/test-identities"},
+    {:post, "/api/test/tenants/:id/test-client-certs"},
+    {:post, "/api/test/metrics/enable"},
+    {:post, "/api/test/metrics/disable"},
+    {:post, "/api/test/routing-rules/compile-and-activate"},
+    {:post, "/api/test/routing-rules/deactivate-compiled"},
+    {:post, "/api/test/auth/clear-rate-limit"},
+    {:post, "/api/test/auth/invalidate-proxy-user-cache"},
+    {:post, "/api/test/auth/force-refresh-ip-cache"},
+    {:post, "/api/test/rate-limiting/pause"},
+    {:post, "/api/test/rate-limiting/resume"},
+    {:post, "/api/test/passthrough-stats/flush"},
+    # Webhook: the :api pipeline authenticates first, the scenario token in
+    # the path is only resolved inside the caller's tenants afterwards
+    {:post, "/api/webhooks/scenarios/:token"}
+  ]
+
+  @public_routes [
+    # Authentication pages and the sign-out endpoints
+    {:get, "/sign-in"},
+    {:get, "/reset"},
+    {:get, "/password-reset/:token"},
+    {:get, "/confirm_new_user/:token"},
+    {:get, "/confirm_change/:token"},
+    {:get, "/sign-out"},
+    {:delete, "/sign-out"},
+    # Load-balancer readiness probe: no pipeline, no DB, no session
+    {:get, "/up"},
+    # API documentation (:api_public)
+    {:*, "/api/json/swaggerui"},
+    {:*, "/api/json/open_api"}
+  ]
+
+  @open_routes [
+    # AshAuthentication's own callback forward. /auth itself has no handler
+    # (404); the strategy routes live underneath it.
+    {:*, "/auth"},
+    # GraphQL is deliberately not gated in the router: :graphql loads an actor
+    # if one is presented and Ash policies decide from there. A bare GET is a
+    # malformed query (400), not a rejection.
+    {:*, "/gql"},
+    {:*, "/gql/playground"},
+    # First-run setup is deliberately unauthenticated (LiveUserAuth
+    # :live_no_user). Once the installation is claimed it redirects to
+    # /sign-in, so the reachable answer depends on installation state.
+    {:get, "/setup"}
+  ]
+
+  @classified @sign_in_routes ++ @api_routes ++ @public_routes ++ @open_routes
+
+  describe "route classification" do
+    test "every route is classified" do
+      router = MapSet.new(Phoenix.Router.routes(ReactiveProxyWeb.Router), &{&1.verb, &1.path})
+      classified = MapSet.new(@classified)
+
+      unclassified = MapSet.difference(router, classified)
+      stale = MapSet.difference(classified, router)
+
+      # Both halves in one assertion: a renamed route violates both, and seeing
+      # only the unclassified half sends you looking for a route that moved.
+      problems =
+        section("Routes the router defines that no table here classifies", unclassified) <>
+          section("Routes classified here that the router no longer defines", stale)
+
+      assert problems == "", """
+      #{problems}
+      Classify each new route in @sign_in_routes, @api_routes,
+      @public_routes or @open_routes and let the matching test fire a
+      real anonymous request at it — do not add it to a table without
+      checking what it actually answers. Drop the ones that are gone.
+      """
+    end
+
+    test "no route is classified twice" do
+      duplicates =
+        @classified
+        |> Enum.frequencies()
+        |> Enum.filter(fn {_route, count} -> count > 1 end)
+        |> Enum.map(fn {route, _count} -> route end)
+
+      assert duplicates == [], "Classified in more than one table: #{format_routes(duplicates)}"
+    end
+  end
+
+  describe "unauthenticated access to protected routes" do
+    test "browser routes redirect to sign-in", %{conn: conn} do
+      for {verb, path} <- @sign_in_routes do
+        resp = request(conn, verb, path)
+
+        # Status first: `redirected_to/2` raises on anything else, and its
+        # error does not say which route was being requested.
+        assert resp.status == 302,
+               "Expected #{label(verb, path)} to redirect to /sign-in, got: #{resp.status}"
 
         assert redirected_to(resp, 302) =~ "/sign-in",
-               "Expected #{path} to redirect to /sign-in, got: #{resp.status}"
+               "Expected #{label(verb, path)} to redirect to /sign-in, got: " <>
+                 redirected_to(resp, 302)
       end
     end
 
-    test "authenticated browser routes redirect to sign-in", %{conn: conn} do
-      uuid = Ecto.UUID.generate()
-
-      # /switch-tenant is POST-only — it writes user.current_tenant_id — so it
-      # carries its verb rather than sharing the loop's GET.
-      protected_routes = [
-        {:get, "/api/certificates/tenant/#{uuid}/download"},
-        {:get, "/api/certificates/tenant/#{uuid}/domain-bundle"},
-        {:post, "/switch-tenant/#{uuid}"}
-      ]
-
-      for {verb, path} <- protected_routes do
-        resp =
-          case verb do
-            :get -> get(conn, path)
-            :post -> post(conn, path)
-          end
-
-        assert resp.status in [302, 401, 403],
-               "Expected #{verb |> to_string() |> String.upcase()} #{path} to be protected, " <>
-                 "got: #{resp.status}"
-      end
-    end
-
-    test "API routes require authentication", %{conn: conn} do
+    test "JSON routes reject anonymous callers", %{conn: conn} do
       api_conn = put_req_header(conn, "accept", "application/json")
 
-      # GET API routes
-      get_routes = [
-        "/api/system/health",
-        "/api/system/pool-stats"
-      ]
-
-      for path <- get_routes do
-        resp = get(api_conn, path)
+      for {verb, path} <- @api_routes do
+        resp = request(api_conn, verb, path)
 
         assert resp.status in [401, 403],
-               "Expected GET #{path} to return 401/403, got: #{resp.status}"
-      end
-
-      # POST API routes
-      post_routes = [
-        "/api/system/refresh-settings",
-        "/api/system/invalidate-all-caches",
-        "/api/system/invalidate-routing-rules-cache",
-        "/api/system/invalidate-tests-cache",
-        "/api/system/invalidate-settings-cache",
-        "/api/system/reset-rate-limits",
-        "/api/system/reset-connection-count"
-      ]
-
-      for path <- post_routes do
-        resp = post(api_conn, path)
-
-        assert resp.status in [401, 403],
-               "Expected POST #{path} to return 401/403, got: #{resp.status}"
+               "Expected #{label(verb, path)} to return 401/403, got: #{resp.status}"
       end
     end
 
-    test "test API routes require authentication", %{conn: conn} do
-      api_conn = put_req_header(conn, "accept", "application/json")
-      uuid = Ecto.UUID.generate()
+    test "dev routes reject non-super-admin users", %{conn: conn} do
+      tenant = create_tenant()
+      regular_user = create_user(%{current_tenant_id: tenant.id})
+      conn = log_in_user(conn, regular_user)
 
-      get_routes = [
-        "/api/test/exchanges",
-        "/api/test/exchanges/#{uuid}",
-        "/api/test/metrics/report"
+      dev_routes = [
+        "/dev/dashboard/home",
+        "/admin/"
       ]
 
-      for path <- get_routes do
-        resp = get(api_conn, path)
+      for path <- dev_routes do
+        resp = get(conn, path)
 
-        assert resp.status in [401, 403],
-               "Expected GET #{path} to return 401/403, got: #{resp.status}"
-      end
+        assert resp.status in [302, 403],
+               "Expected GET #{path} to return 302/403 for non-admin, got: #{resp.status}"
 
-      post_routes = [
-        "/api/test/tenants/#{uuid}/configure",
-        "/api/test/tenants/#{uuid}/reset",
-        "/api/test/tenants/#{uuid}/passthrough",
-        "/api/test/tenants/#{uuid}/passthrough/clear",
-        "/api/test/metrics/enable",
-        "/api/test/metrics/disable"
-      ]
-
-      for path <- post_routes do
-        resp = post(api_conn, path)
-
-        assert resp.status in [401, 403],
-               "Expected POST #{path} to return 401/403, got: #{resp.status}"
-      end
-    end
-
-    if Application.compile_env(:reactive_proxy, :dev_routes) do
-      test "dev routes require authentication", %{conn: conn} do
-        dev_routes = [
-          "/dev/dashboard/home",
-          "/dev/mailbox",
-          "/dev/oban"
-        ]
-
-        for path <- dev_routes do
-          resp = get(conn, path)
-
-          assert resp.status in [302, 401, 403],
-                 "Expected GET #{path} to be protected, got: #{resp.status}"
-
-          if resp.status == 302 do
-            assert redirected_to(resp, 302) =~ "/sign-in",
-                   "Expected GET #{path} to redirect to /sign-in"
-          end
+        # If 302, should NOT grant access (redirect to sign-in or error page)
+        if resp.status == 302 do
+          refute redirected_to(resp, 302) =~ "/admin",
+                 "Non-admin should not be redirected within admin area for #{path}"
         end
       end
+    end
 
-      test "AshAdmin routes require authentication", %{conn: conn} do
-        resp = get(conn, "/admin/")
+    test "dev routes allow super admin users", %{conn: conn} do
+      tenant = create_tenant()
+      admin_user = create_user(%{current_tenant_id: tenant.id, is_super_admin: true})
+      conn = log_in_user(conn, admin_user)
 
-        assert resp.status in [302, 401, 403],
-               "Expected GET /admin/ to be protected, got: #{resp.status}"
+      # Skip /dev/oban - requires Oban.Met which isn't running in test
+      dev_routes = [
+        "/dev/dashboard/home"
+      ]
+
+      for path <- dev_routes do
+        resp = get(conn, path)
+
+        assert resp.status in [200, 302],
+               "Expected GET #{path} to allow super admin, got: #{resp.status}"
 
         if resp.status == 302 do
-          assert redirected_to(resp, 302) =~ "/sign-in",
-                 "Expected GET /admin/ to redirect to /sign-in"
-        end
-      end
-
-      test "dev routes reject non-super-admin users", %{conn: conn} do
-        tenant = create_tenant()
-        regular_user = create_user(%{current_tenant_id: tenant.id})
-        conn = log_in_user(conn, regular_user)
-
-        dev_routes = [
-          "/dev/dashboard/home",
-          "/admin/"
-        ]
-
-        for path <- dev_routes do
-          resp = get(conn, path)
-
-          assert resp.status in [302, 403],
-                 "Expected GET #{path} to return 302/403 for non-admin, got: #{resp.status}"
-
-          # If 302, should NOT grant access (redirect to sign-in or error page)
-          if resp.status == 302 do
-            refute redirected_to(resp, 302) =~ "/admin",
-                   "Non-admin should not be redirected within admin area for #{path}"
-          end
-        end
-      end
-
-      test "dev routes allow super admin users", %{conn: conn} do
-        tenant = create_tenant()
-        admin_user = create_user(%{current_tenant_id: tenant.id, is_super_admin: true})
-        conn = log_in_user(conn, admin_user)
-
-        # Skip /dev/oban - requires Oban.Met which isn't running in test
-        dev_routes = [
-          "/dev/dashboard/home"
-        ]
-
-        for path <- dev_routes do
-          resp = get(conn, path)
-
-          assert resp.status in [200, 302],
-                 "Expected GET #{path} to allow super admin, got: #{resp.status}"
-
-          if resp.status == 302 do
-            refute redirected_to(resp, 302) =~ "/sign-in",
-                   "Super admin should not be redirected to sign-in for #{path}"
-          end
+          refute redirected_to(resp, 302) =~ "/sign-in",
+                 "Super admin should not be redirected to sign-in for #{path}"
         end
       end
     end
@@ -235,49 +315,56 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
     end
   end
 
-  describe "public routes remain accessible" do
+  describe "routes that serve anonymous callers" do
     test "public routes work without auth", %{conn: conn} do
-      public_routes = [
-        "/sign-in"
-      ]
-
-      for path <- public_routes do
-        resp = get(conn, path)
+      for {verb, path} <- @public_routes do
+        resp = request(conn, verb, path)
 
         assert resp.status in [200, 302],
-               "Expected public route #{path} to be accessible, got: #{resp.status}"
+               "Expected public route #{label(verb, path)} to be served, got: #{resp.status}"
 
         if resp.status == 302 do
           refute redirected_to(resp, 302) =~ "/sign-in",
-                 "Public route #{path} should not redirect to sign-in"
+                 "Public route #{label(verb, path)} should not redirect to sign-in"
         end
+      end
+    end
+
+    test "open routes are not gated on a session", %{conn: conn} do
+      for {verb, path} <- @open_routes do
+        resp = request(conn, verb, path)
+
+        refute resp.status in [401, 403],
+               "Expected #{label(verb, path)} to answer an anonymous caller " <>
+                 "rather than refuse it, got: #{resp.status}"
       end
     end
   end
 
-  describe "route audit" do
-    test "all routes are accounted for" do
-      # Skip routes with custom auth mechanisms
-      skip_prefixes = ["/mcp", "/gql", "/api/webhooks"]
+  # A route pattern is not a request path: fill every :param and *glob with a
+  # value the routers will accept. The value never reaches a controller — every
+  # route here is answered by a pipeline plug or a LiveView mount first.
+  defp request(conn, verb, path) do
+    request_path =
+      path
+      |> String.replace(~r/\*[a-zA-Z_][a-zA-Z_0-9]*/, "probe")
+      |> String.replace(~r/:[a-zA-Z_][a-zA-Z_0-9]*/, Ecto.UUID.generate())
 
-      all_routes =
-        Phoenix.Router.routes(ReactiveProxyWeb.Router)
-        |> Enum.map(fn r -> {r.verb, r.path} end)
-        |> Enum.reject(fn {_verb, path} ->
-          Enum.any?(skip_prefixes, &String.starts_with?(path, &1))
-        end)
+    # `:*` is Phoenix's verb for a forward — any method reaches the plug.
+    method = if verb == :*, do: :get, else: verb
 
-      # Informational: print all routes for manual review
-      IO.puts("\n--- Route Protection Audit ---")
-      IO.puts("Total routes (excluding skipped): #{length(all_routes)}")
+    Phoenix.ConnTest.dispatch(conn, @endpoint, method, request_path, nil)
+  end
 
-      for {verb, path} <- Enum.sort(all_routes) do
-        IO.puts("  #{verb |> to_string() |> String.upcase()} #{path}")
-      end
+  defp label(verb, path), do: "#{verb |> to_string() |> String.upcase()} #{path}"
 
-      IO.puts("-----------------------------\n")
+  defp section(heading, routes) do
+    if Enum.empty?(routes), do: "", else: "#{heading}:\n\n#{format_routes(routes)}\n"
+  end
 
-      assert all_routes != []
-    end
+  defp format_routes(routes) do
+    routes
+    |> Enum.sort()
+    |> Enum.map_join("", fn {verb, path} -> "  #{label(verb, path)}\n" end)
   end
 end

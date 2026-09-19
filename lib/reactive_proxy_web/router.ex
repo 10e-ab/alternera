@@ -575,11 +575,11 @@ defmodule ReactiveProxyWeb.Router do
       auth_routes_prefix: "/auth",
       overrides: [ReactiveProxyWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
 
-    # Remove this if you do not use the magic link strategy.
-    magic_sign_in_route(ReactiveProxy.Accounts.User, :magic_link,
-      auth_routes_prefix: "/auth",
-      overrides: [ReactiveProxyWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
-    )
+    # No magic_sign_in_route here: User declares only the :password and
+    # :api_key strategies, and a route for a strategy the resource does not
+    # have raises on every visit rather than 404ing. Adding one back means
+    # adding the strategy (and its sender) to ReactiveProxy.Accounts.User
+    # first.
   end
 
   # Other scopes may use custom stacks.

@@ -25,7 +25,9 @@ defmodule ReactiveProxy.Accounts.User do
         confirm_on_update? false
         require_interaction? true
         confirmed_at_field :confirmed_at
-        auto_confirm_actions [:sign_in_with_magic_link, :reset_password_with_token]
+        # :sign_in_with_magic_link is deliberately absent — there is no
+        # magic_link strategy on this resource, so no such action exists.
+        auto_confirm_actions [:reset_password_with_token]
         sender ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
       end
 
