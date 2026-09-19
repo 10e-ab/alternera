@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.Layouts do
   import ReactiveProxyWeb.Components.CommandPalette
 
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
+  alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
 
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
@@ -534,111 +535,11 @@ defmodule ReactiveProxyWeb.Layouts do
       "the user's stored default tenant; nil when unknown (dead render), which makes the footer offer the action unconditionally"
 
   def tenant_switcher(assigns) do
-    alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
-
-    # Load the user's tenants and current tenant info.
-    # :not_loaded means the parent didn't pre-load — fall back to DB query.
-    # An explicit [] means genuinely no tenants (already loaded).
-    # This fallback is a safety net, not a normal path: LiveUserAuth.on_mount/4
-    # assigns :user_tenants on every render, disconnected included. It fires
-    # when an authenticated <Layouts.app> call site forgot
-    # `user_tenants={@user_tenants}` — which nothing else makes fail loudly,
-    # hence TenantSwitcherQueryCountTest.
-    #
-    # It is deliberately UNCAPPED where on_mount's list is capped on the Free
-    # tier, because it cannot distinguish "capped away" from "not there"; a
-    # forgotten attr therefore over-lists rather than hiding a tenant. The
-    # difference is unobservable today — the call site above only renders this
-    # component when :multi_tenant is on, which is the same flag the cap reads.
-    assigns =
-      if assigns.user_tenants == :not_loaded do
-        Logger.debug(
-          "tenant_switcher: user_tenants not pre-loaded for user #{assigns.current_user.id} — falling back to synchronous DB query (expected on HTTP render)"
-        )
-
-        user_id = assigns.current_user.id
-
-        query =
-          ReactiveProxy.Accounts.UserTenantMembership
-          |> Ash.Query.for_read(:enabled_for_user, %{user_id: user_id})
-          |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
-          |> Ash.Query.load(
-            tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
-          )
-
-        memberships =
-          case Ash.read(query, actor: assigns.current_user) do
-            {:ok, memberships} ->
-              memberships
-
-            {:error, error} ->
-              Logger.warning(
-                "Failed to load tenant memberships for user #{user_id}: #{inspect(error)}"
-              )
-
-              []
-          end
-
-        assign(assigns, :user_tenants, memberships)
-      else
-        assigns
-      end
-
     assigns =
       assigns
-      |> assign_new(:current_tenant, fn assigns ->
-        Enum.find_value(assigns.user_tenants, fn membership ->
-          if membership.tenant_id == assigns.current_user.current_tenant_id do
-            membership.tenant
-          end
-        end)
-      end)
-      |> then(fn assigns ->
-        # Disabled tenants are neither listed nor selectable in the switcher,
-        # even for members. The button label still resolves from the full
-        # membership list, so a user parked on a tenant that was disabled
-        # mid-session still sees its name.
-        # A disabled MEMBERSHIP is filtered too: the loaders above already
-        # exclude it, and this keeps a list built elsewhere from listing it.
-        selectable =
-          Enum.filter(assigns[:user_tenants] || [], fn m ->
-            not is_nil(m.tenant) and not m.tenant.disabled and
-              Map.get(m, :disabled) != true
-          end)
-
-        # Compute tenant switch paths from current URI so they reflect latest URL params
-        current_uri = assigns[:current_uri] || "/"
-
-        # The footer only offers a tenant the switch controller would actually
-        # accept: a disabled tenant still resolves for the button label (see
-        # above) but would come back as a flashed refusal.
-        offer_default_action? =
-          case assigns[:current_tenant] do
-            nil -> false
-            tenant -> Enum.any?(selectable, &(&1.tenant_id == tenant.id))
-          end
-
-        # nil default_tenant_id means "unknown", not "not the default" — the
-        # action is then always offered, and setting it again is idempotent.
-        current_tenant_is_default? =
-          case {assigns[:default_tenant_id], assigns[:current_tenant]} do
-            {nil, _} -> false
-            {_, nil} -> false
-            {default_id, tenant} -> tenant.id == default_id
-          end
-
-        assigns
-        |> assign(:selectable_tenants, selectable)
-        |> assign(:offer_default_action?, offer_default_action?)
-        |> assign(:current_tenant_is_default?, current_tenant_is_default?)
-        |> assign(
-          :tenant_switch_paths,
-          Enum.into(selectable, %{}, fn membership ->
-            {membership.tenant_id,
-             UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
-          end)
-        )
-      end)
+      |> ensure_user_tenants()
+      |> assign_current_tenant()
+      |> assign_selectable_tenants()
 
     ~H"""
     <%!--
@@ -811,6 +712,112 @@ defmodule ReactiveProxyWeb.Layouts do
     </div>
     """
   end
+
+  # Load the user's tenants and current tenant info.
+  # :not_loaded means the parent didn't pre-load — fall back to DB query.
+  # An explicit [] means genuinely no tenants (already loaded).
+  # This fallback is a safety net, not a normal path: LiveUserAuth.on_mount/4
+  # assigns :user_tenants on every render, disconnected included. It fires
+  # when an authenticated <Layouts.app> call site forgot
+  # `user_tenants={@user_tenants}` — which nothing else makes fail loudly,
+  # hence TenantSwitcherQueryCountTest.
+  #
+  # It is deliberately UNCAPPED where on_mount's list is capped on the Free
+  # tier, because it cannot distinguish "capped away" from "not there"; a
+  # forgotten attr therefore over-lists rather than hiding a tenant. The
+  # difference is unobservable today — the call site in app/1 only renders this
+  # component when :multi_tenant is on, which is the same flag the cap reads.
+  defp ensure_user_tenants(assigns) do
+    if assigns.user_tenants == :not_loaded do
+      Logger.debug(
+        "tenant_switcher: user_tenants not pre-loaded for user #{assigns.current_user.id} — falling back to synchronous DB query (expected on HTTP render)"
+      )
+
+      assign(assigns, :user_tenants, load_user_tenants(assigns.current_user))
+    else
+      assigns
+    end
+  end
+
+  defp load_user_tenants(user) do
+    user_id = user.id
+
+    query =
+      ReactiveProxy.Accounts.UserTenantMembership
+      |> Ash.Query.for_read(:enabled_for_user, %{user_id: user_id})
+      |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
+      |> Ash.Query.load(
+        tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
+      )
+
+    case Ash.read(query, actor: user) do
+      {:ok, memberships} ->
+        memberships
+
+      {:error, error} ->
+        Logger.warning("Failed to load tenant memberships for user #{user_id}: #{inspect(error)}")
+
+        []
+    end
+  end
+
+  defp assign_current_tenant(assigns) do
+    assign_new(assigns, :current_tenant, fn assigns ->
+      Enum.find_value(assigns.user_tenants, fn membership ->
+        if membership.tenant_id == assigns.current_user.current_tenant_id do
+          membership.tenant
+        end
+      end)
+    end)
+  end
+
+  defp assign_selectable_tenants(assigns) do
+    selectable = selectable_tenants(assigns[:user_tenants] || [])
+
+    # Compute tenant switch paths from current URI so they reflect latest URL params
+    current_uri = assigns[:current_uri] || "/"
+
+    assigns
+    |> assign(:selectable_tenants, selectable)
+    |> assign(:offer_default_action?, offer_default_action?(assigns[:current_tenant], selectable))
+    |> assign(
+      :current_tenant_is_default?,
+      current_tenant_is_default?(assigns[:default_tenant_id], assigns[:current_tenant])
+    )
+    |> assign(
+      :tenant_switch_paths,
+      Enum.into(selectable, %{}, fn membership ->
+        {membership.tenant_id, UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
+      end)
+    )
+  end
+
+  # Disabled tenants are neither listed nor selectable in the switcher,
+  # even for members. The button label still resolves from the full
+  # membership list, so a user parked on a tenant that was disabled
+  # mid-session still sees its name.
+  # A disabled MEMBERSHIP is filtered too: the loaders above already
+  # exclude it, and this keeps a list built elsewhere from listing it.
+  defp selectable_tenants(user_tenants) do
+    Enum.filter(user_tenants, fn m ->
+      not is_nil(m.tenant) and not m.tenant.disabled and
+        Map.get(m, :disabled) != true
+    end)
+  end
+
+  # The footer only offers a tenant the switch controller would actually
+  # accept: a disabled tenant still resolves for the button label (see
+  # above) but would come back as a flashed refusal.
+  defp offer_default_action?(nil, _selectable), do: false
+
+  defp offer_default_action?(tenant, selectable),
+    do: Enum.any?(selectable, &(&1.tenant_id == tenant.id))
+
+  # nil default_tenant_id means "unknown", not "not the default" — the
+  # action is then always offered, and setting it again is idempotent.
+  defp current_tenant_is_default?(nil, _tenant), do: false
+  defp current_tenant_is_default?(_default_id, nil), do: false
+  defp current_tenant_is_default?(default_id, tenant), do: tenant.id == default_id
 
   defp notification_icon(:error), do: "hero-exclamation-circle"
   defp notification_icon(:warning), do: "hero-exclamation-triangle"
