@@ -181,6 +181,21 @@ membership rather than only the tenant's own disabled flag. The two exceptions a
 tenant on every surface a user reaches it through; only a policy that
 reasons about membership rows directly still sees the row.
 
+A tenant that could not be read at all is the one case that does not
+re-home. `load_user_with_tenant/1` hands back a user whose
+`current_tenant` is still `%Ash.NotLoaded{}`, and the disabled check
+reads that as "not disabled", so a user parked on a disabled tenant kept
+mounting into it. Re-homing is not the answer either, because
+`claim_enabled_tenant/3` persists its choice through
+`set_current_tenant`: one transient read failure would move a user off
+their own tenant for good. The mount gets no tenant instead, written as
+an explicit nil rather than an absent assign — `effective_tenant_id/1`
+falls back to the user's stored default only when the key is missing, so
+only the nil makes the refusal stick, and nil is the value the switcher's
+footer already guards for. The stored default is untouched, and the next
+mount that can read the tenant restores it. Both the failed load and the
+refusal are logged; nothing else marks a mount that ran without a tenant.
+
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:
 
