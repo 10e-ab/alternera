@@ -220,10 +220,14 @@ behind a load balancer an MCP session must stick to one node.
   disabled tenant.
   `refresh-settings` and `pool-stats` name no tenant and are judged in the
   key's own tenant, needing `tenant_admin` and any role respectively; a
-  tenant-less key needs the licensed bypass. `pool-stats` reaches past one
-  tenant and is narrowed further: it lists only the key's own tenant's pools,
-  since every entry names a tenant and an upstream host, unless the key is
-  tenant-less and its user holds the licensed bypass. `reset-rate-limits`
+  tenant-less key needs the licensed bypass. Both then reach only as far as
+  the caller judged: `pool-stats` lists that tenant's pools, since every
+  entry names a tenant and an upstream host, and `refresh-settings` reloads
+  that tenant's settings rather than every tenant's — a read whose cost grows
+  with the tenant count, which any one tenant's `tenant_admin` key could set
+  off. The tenant-less key under the licensed bypass covers every tenant in
+  both. The single-tenant reload also settles before the call answers, where
+  the whole-cache one is a cast. `reset-rate-limits`
   resets only what belongs to the tenant; `AuthRateLimiter` is keyed by
   client address, so a per-tenant reset deliberately leaves it alone.
   `health` needs only a valid key.

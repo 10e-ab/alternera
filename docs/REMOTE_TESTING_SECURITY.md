@@ -85,10 +85,11 @@ tenant's cached IP entries and the failed-authentication counters with them.
 the client address, so that block is not tenant state, which is also why
 `reset-rate-limits` leaves the table alone entirely.
 
-The other side of the same rule: an endpoint that names a tenant confines its
-effect to that tenant. `invalidate-all-caches` reloads the named tenant's
-settings from the database rather than every tenant's, so one tenant's key
-cannot set off an installation-wide read.
+The other side of the same rule: an effect reaches only as far as the caller
+was judged. `invalidate-all-caches` reloads the tenant it names, and
+`refresh-settings`, which names none, reloads the tenant its key is bound to
+— so one tenant's key cannot set off a read of every tenant's settings. A
+tenant-less key under the licensed bypass still covers the installation.
 
 ### 4. Audit Logging
 

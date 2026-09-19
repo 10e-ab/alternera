@@ -366,6 +366,36 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
       assert {log_viewer.status, tenant_admin.status} == {403, 200}
     end
 
+    test "refresh-settings reloads the caller's tenant only", %{
+      conn: conn,
+      tenant_a: tenant_a,
+      tenant_b: tenant_b
+    } do
+      # The route names no tenant, so it used to reload every tenant for
+      # whoever called it. It reaches as far as the caller does now — and
+      # synchronously, where `SettingsCache.refresh/0` is a cast that returns
+      # before the settings are in the cache.
+      Ash.update!(tenant_a, %{ignored_hosts: ["a.example.com"]}, authorize?: false)
+      stale(tenant_a)
+      stale(tenant_b)
+
+      response = conn |> with_key(tenant_a, :tenant_admin) |> post("/api/system/refresh-settings")
+
+      assert response.status == 200
+      assert SettingsCache.get_settings(tenant_a.id)[:ignored_hosts] == ["a.example.com"]
+      assert SettingsCache.get_settings(tenant_b.id)[:ignored_hosts] == ["stale.example.com"]
+    end
+
+    test "an installation-wide key still refreshes every tenant", %{conn: conn} do
+      # Its scope is `:all`, so it takes the whole-cache reload rather than the
+      # single-tenant write — there is no tenant of its own to narrow to.
+      assert conn
+             |> super_admin_conn()
+             |> post("/api/system/refresh-settings")
+             |> Map.fetch!(:status) ==
+               200
+    end
+
     test "pool-stats shows the key's own tenant only; a super admin sees all", %{
       conn: conn,
       tenant_a: tenant_a,

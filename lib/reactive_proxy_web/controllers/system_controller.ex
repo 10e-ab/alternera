@@ -12,8 +12,10 @@ defmodule ReactiveProxyWeb.SystemController do
       in that tenant. Changes need an effective `tenant_admin` role;
       `tenant-connection-stats` needs any role.
     * `refresh-settings` needs `tenant_admin` in the key's own tenant, and
-      `pool-stats` any role there; `pool-stats` then shows that tenant's pools
-      only, unless the key is an installation super admin's.
+      `pool-stats` any role there. Both then reach only as far as the caller
+      does: `refresh-settings` reloads that tenant's settings and `pool-stats`
+      lists that tenant's pools, unless the key is an installation super
+      admin's, in which case both cover every tenant.
     * `health` needs only a valid key.
   """
 
@@ -63,17 +65,48 @@ defmodule ReactiveProxyWeb.SystemController do
   Refresh the settings cache and authenticator cache.
 
   POST /api/system/refresh-settings
+
+  The refresh reaches as far as the caller does, which the
+  `:authorize_installation` plug has already worked out: an installation-wide
+  key reloads every tenant, a tenant-bound one reloads its own. The route
+  names no tenant, so it used to reload every tenant's settings for whoever
+  called it — a read whose cost grows with the tenant count, set off by a
+  `tenant_admin` key on any one tenant, however new.
+
+  Reloading one tenant is also the stricter answer: `SettingsCache.refresh/0`
+  is a cast, so it returns before the settings are in the cache, while the
+  single-tenant path writes them before answering.
   """
   def refresh_settings(conn, _params) do
-    # Refresh the settings cache
-    SettingsCache.refresh()
+    scope = conn.assigns.visible_tenant_ids
 
-    # Reinitialize the authenticator cache
-    Authenticator.init_cache()
+    case refresh_scope(scope) do
+      :ok ->
+        # Reinitialize the authenticator cache
+        Authenticator.init_cache()
 
-    Logger.info("[SystemController] Settings cache refreshed via API")
+        Logger.info("[SystemController] Settings cache refreshed via API for #{inspect(scope)}")
 
-    json(conn, %{status: "ok", message: "Settings cache refreshed"})
+        json(conn, %{status: "ok", message: "Settings cache refreshed"})
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemController] Could not refresh settings for #{inspect(scope)}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:not_found)
+        |> json(%{status: "error", message: "Tenant not found", error: inspect(error)})
+    end
+  end
+
+  defp refresh_scope(:all), do: SettingsCache.refresh()
+
+  defp refresh_scope([tenant_id]) do
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} -> SettingsCache.update_tenant_settings_sync(tenant_id, tenant)
+      {:error, error} -> {:error, error}
+    end
   end
 
   @doc """
