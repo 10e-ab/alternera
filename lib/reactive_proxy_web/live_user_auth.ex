@@ -156,7 +156,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     # struct, so there `@current_user.current_tenant_id` is the per-tab tenant
     # and the stored default is nowhere in the assigns. `user` is the freshly
     # loaded record, untouched by that rewrite; in the fallback branches
-    # `ensure_user_has_tenant/2` may have re-homed the user in the database, so
+    # `ensure_user_has_tenant/3` may have re-homed the user in the database, so
     # those have to read the default back off the (updated) socket instead.
     socket =
       assign(
