@@ -74,6 +74,11 @@ signing in with the old address, so a typo costs you nothing and an
 address you cannot read never becomes your login. The card says which
 address the link went to.
 
+Your current address is told as well, while the change can still be
+stopped. Changing the address needs the account password, so a message
+you did not ask for means someone else knows it: change your password
+and tell an administrator.
+
 This matters most on an installation that was set up without a licence
 key. It signs in with the username `admin` and keeps the seeded address
 `admin@example.com`, which is nobody's mailbox: password reset has

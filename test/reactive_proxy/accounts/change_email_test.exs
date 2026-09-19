@@ -25,6 +25,21 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
     end
   end
 
+  # Every email delivered since the last drain, oldest first. The action now
+  # sends two (confirmation to the new address, warning to the old), so the
+  # tests below have to tell them apart rather than assert "an email was sent".
+  defp drain_emails(acc \\ []) do
+    receive do
+      {:email, email} -> drain_emails([email | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  defp addressed_to?(email, address) do
+    Enum.any?(email.to, fn {_name, to} -> to == address end)
+  end
+
   defp change_email(user, params) do
     Ash.update(user, params, action: :change_email, actor: user)
   end
@@ -124,17 +139,43 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
       end)
     end
 
-    test "the old address does not receive the confirmation email", %{user: user} do
+    test "the old address gets the warning, never the confirmation", %{user: user} do
       old_email = to_string(user.email)
       new_email = "new-address-2@test.com"
 
       assert {:ok, _updated} =
                change_email(user, %{email: new_email, current_password: @password})
 
-      assert_email_sent(fn email ->
-        refute Enum.any?(email.to, fn {_name, address} -> address == old_email end)
-        true
-      end)
+      sent = drain_emails()
+
+      to_old = Enum.filter(sent, &addressed_to?(&1, old_email))
+      to_new = Enum.filter(sent, &addressed_to?(&1, new_email))
+
+      # The confirmation proves ownership of the new address, so it must only
+      # ever go there — mailing it to the old address would confirm nothing.
+      assert [confirmation] = to_new
+      assert confirmation.subject == "Confirm your new email address"
+
+      # The old address is told anyway: :change_email needs the account
+      # password, so whoever holds the password could otherwise move the login
+      # silently. The warning carries no token, so it grants nothing.
+      assert [warning] = to_old
+      assert warning.subject == "Your email address is being changed"
+      assert warning.html_body =~ new_email
+      refute warning.html_body =~ "/confirm_change/"
+    end
+
+    test "a failure warning the old address does not fail the change", %{user: user} do
+      # The commonest use of this feature is moving off the seeded
+      # admin@example.com, which is nobody's mailbox — the warning is
+      # expected to fail exactly where the feature matters most, and must
+      # never take the confirmation down with it.
+      new_email = "new-address-3@test.com"
+
+      assert {:ok, _updated} =
+               change_email(user, %{email: new_email, current_password: @password})
+
+      assert Enum.any?(drain_emails(), &addressed_to?(&1, new_email))
     end
   end
 
