@@ -1,0 +1,236 @@
+defmodule ReactiveProxy.Accounts.ChangeEmailTest do
+  @moduledoc """
+  Covers the self-service `:change_email` action and its `confirm_change`
+  confirmation add-on: current-password gating, the self-only policy bypass,
+  and — the point of `inhibit_updates? true` — that the stored `email`
+  attribute never changes until the confirmation link is followed, with the
+  confirmation mailed to the NEW address rather than the old one.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers, only: [create_user: 1]
+  import Swoosh.TestAssertions
+
+  alias ReactiveProxy.Accounts.User
+
+  @password "password123"
+
+  # Registration (create_user) sends a confirm_new_user email; drain it so
+  # assertions below only see the email the action under test sends.
+  defp flush_emails do
+    receive do
+      {:email, _} -> flush_emails()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp change_email(user, params) do
+    Ash.update(user, params, action: :change_email, actor: user)
+  end
+
+  describe "current-password gating" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "wrong current password is refused", %{user: user} do
+      assert {:error, error} =
+               change_email(user, %{email: "new@test.com", current_password: "wrong-password"})
+
+      assert inspect(error) =~ "current_password" or inspect(error) =~ "Authentication"
+      assert_no_email_sent()
+    end
+
+    test "the stored email is unchanged after a refused attempt", %{user: user} do
+      change_email(user, %{email: "new@test.com", current_password: "wrong-password"})
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+
+    test "correct current password succeeds", %{user: user} do
+      assert {:ok, %User{}} =
+               change_email(user, %{email: "new@test.com", current_password: @password})
+    end
+  end
+
+  describe "self-only policy" do
+    setup do
+      user = create_user(%{password: @password})
+      other = create_user(%{})
+      flush_emails()
+      %{user: user, other: other}
+    end
+
+    test "another user's account is refused, even with that account's own password",
+         %{user: actor, other: target} do
+      # `target` was created with the default random password, so this also
+      # confirms the failure is the POLICY denying the actor, not a
+      # coincidental password mismatch making it look denied.
+      target_password = "password123"
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Ash.update(
+                 target,
+                 %{email: "hijacked@test.com", current_password: target_password},
+                 action: :change_email,
+                 actor: actor
+               )
+
+      assert {:ok, reloaded} = Ash.get(User, target.id, authorize?: false)
+      assert reloaded.email == target.email
+    end
+  end
+
+  describe "confirmation: the stored email is unchanged until confirmed" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "a successful call does not change the stored email, and does not auto-confirm",
+         %{user: user} do
+      original_email = user.email
+
+      assert {:ok, %User{} = updated} =
+               change_email(user, %{email: "new@test.com", current_password: @password})
+
+      # inhibit_updates? true: the change is held in the confirmation token,
+      # not applied to the record, until the link is followed.
+      assert updated.email == original_email
+
+      # Unlike :claim_initial_setup and :update (both in auto_confirm_actions,
+      # so they stamp confirmed_at and apply immediately), :change_email goes
+      # through the hold-for-confirmation path — it must NOT be stamped as
+      # confirmed until the link is actually followed.
+      refute updated.confirmed_at
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == original_email
+    end
+
+    test "the confirmation email is sent to the NEW address, not the old one", %{user: user} do
+      new_email = "new-address@test.com"
+
+      assert {:ok, _updated} =
+               change_email(user, %{email: new_email, current_password: @password})
+
+      assert_email_sent(fn email ->
+        Enum.any?(email.to, fn {_name, address} -> address == new_email end)
+      end)
+    end
+
+    test "the old address does not receive the confirmation email", %{user: user} do
+      old_email = to_string(user.email)
+      new_email = "new-address-2@test.com"
+
+      assert {:ok, _updated} =
+               change_email(user, %{email: new_email, current_password: @password})
+
+      assert_email_sent(fn email ->
+        refute Enum.any?(email.to, fn {_name, address} -> address == old_email end)
+        true
+      end)
+    end
+  end
+
+  describe "other actions that legitimately write :email are unaffected (auto_confirm_actions)" do
+    # confirm_change's hook is attached to EVERY :create/:update action on the
+    # resource (AshAuthentication can only tell actions apart by whether
+    # `email` is changing), so these two actions are explicitly listed in
+    # `auto_confirm_actions` to keep writing `email` immediately, exactly as
+    # before this add-on existed. Getting this wrong locks operators out of
+    # first-run setup and silently no-ops the admin user-edit page — regression
+    # coverage for both.
+    test "claim_initial_setup writes the chosen email immediately, with no confirmation email" do
+      user = create_user(%{is_super_admin: true})
+      user = Ash.Seed.update!(user, %{setup_pending: true})
+      flush_emails()
+
+      assert {:ok, claimed} =
+               user
+               |> Ash.Changeset.for_update(
+                 :claim_initial_setup,
+                 %{
+                   email: "operator@example.org",
+                   password: "brand-new-password",
+                   password_confirmation: "brand-new-password"
+                 },
+                 authorize?: false
+               )
+               |> Ash.update()
+
+      assert to_string(claimed.email) == "operator@example.org"
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert to_string(reloaded.email) == "operator@example.org"
+
+      assert_no_email_sent()
+    end
+
+    test "the admin :update path writes another user's email immediately, with no confirmation email" do
+      admin = create_user(%{is_super_admin: true})
+      target = create_user(%{})
+      flush_emails()
+
+      assert {:ok, updated} =
+               target
+               |> Ash.Changeset.for_update(:update, %{email: "changed-by-admin@test.com"},
+                 actor: admin
+               )
+               |> Ash.update()
+
+      assert to_string(updated.email) == "changed-by-admin@test.com"
+
+      assert {:ok, reloaded} = Ash.get(User, target.id, authorize?: false)
+      assert to_string(reloaded.email) == "changed-by-admin@test.com"
+
+      assert_no_email_sent()
+    end
+
+    test "an admin :update that only changes :name does not stamp :confirmed_at" do
+      # This is the exact bug the separate email_change_confirmed_at field
+      # avoids: auto_confirm_actions stamps confirmed_at_field
+      # UNCONDITIONALLY on every run of a listed action, even one that never
+      # touches :email. If confirm_change's confirmed_at_field pointed at
+      # the SHARED :confirmed_at (like confirm_new_user's), this admin
+      # name-only edit would flip an unconfirmed user's Confirmed/Pending
+      # badge, hide their "resend confirmation" affordance, and change the
+      # wording of their next password-reset email — despite the user never
+      # having confirmed anything.
+      admin = create_user(%{is_super_admin: true})
+      target = create_user(%{})
+      refute target.confirmed_at
+
+      assert {:ok, updated} =
+               target
+               |> Ash.Changeset.for_update(:update, %{name: "New Name"}, actor: admin)
+               |> Ash.update()
+
+      assert updated.name == "New Name"
+      refute updated.confirmed_at
+
+      assert {:ok, reloaded} = Ash.get(User, target.id, authorize?: false)
+      refute reloaded.confirmed_at
+    end
+  end
+
+  describe "disabled accounts" do
+    test "a disabled user cannot change their email" do
+      user = create_user(%{password: @password})
+      flush_emails()
+
+      user =
+        Ash.update!(user, %{disabled: true}, action: :update_admin_status, authorize?: false)
+
+      assert {:error, error} =
+               change_email(user, %{email: "new@test.com", current_password: @password})
+
+      assert inspect(error) =~ "account is disabled"
+    end
+  end
+end

@@ -18,7 +18,7 @@ existing_users =
 if Enum.empty?(existing_users) do
   IO.puts("No users found. Creating initial admin user...")
 
-  email = "admin@example.com"
+  email = ReactiveProxy.Admin.seeded_email()
 
   # First-run setup: no usable password is created. The first visit to the
   # web UI claims the installation by setting one (/setup, gated by

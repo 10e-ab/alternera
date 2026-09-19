@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.Settings.SecurityTab do
   @moduledoc """
   Security settings tab for Settings.
-  Handles password change and SSL certificate download.
+  Handles password change, email change and SSL certificate download.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
@@ -35,7 +35,13 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
       socket
       |> assign(:initialized, true)
       |> assign(:password_form, to_form(password_form_data))
+      |> assign(:email_form, to_form(blank_email_form_data()))
+      |> assign(:email_confirmation_sent_to, nil)
     end
+  end
+
+  defp blank_email_form_data do
+    %{"email" => "", "current_password" => ""}
   end
 
   @impl true
@@ -86,6 +92,81 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
       {:error, error} ->
         Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to load user data")}
+    end
+  end
+
+  def handle_event("change_email", %{"email_form" => params}, socket) do
+    current_user = socket.assigns.current_user
+    new_email = params |> Map.get("email", "") |> String.trim()
+
+    # Clear any notice left over from an earlier submission before re-running.
+    socket = assign(socket, :email_confirmation_sent_to, nil)
+
+    # Reload the user so the action sees hashed_password; actor: current_user
+    # satisfies the policy that lets a user read and update themselves.
+    case Ash.get(ReactiveProxy.Accounts.User, current_user.id, actor: current_user) do
+      {:ok, user_with_password} ->
+        case Ash.update(user_with_password, params, action: :change_email, actor: current_user) do
+          {:ok, _user} ->
+            # The stored address does NOT change here: :change_email emails a
+            # confirmation link to the new address and applies the change when
+            # that link is clicked. Say exactly that — a component's own flash
+            # is dropped, so notify_* (push_event toast) is the channel.
+            {:noreply,
+             socket
+             |> assign(:email_confirmation_sent_to, new_email)
+             |> assign(:email_form, to_form(blank_email_form_data()))
+             |> notify_success(
+               "Confirmation link sent to #{new_email}. Your current address stays active until you click it."
+             )}
+
+          # A rejected address or a wrong password is ordinary user input, not
+          # a fault: warning, like the password card above, so a typo does not
+          # land in logs/error.log.
+          {:error, %Ash.Error.Invalid{errors: errors} = error} ->
+            Logger.warning(
+              "Email change validation error for user #{current_user.id}: #{inspect(error)}"
+            )
+
+            {:noreply, notify_error(socket, humanize_ash_errors(errors, "email"))}
+
+          {:error,
+           %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
+            Logger.warning(
+              "Failed email change attempt for user #{current_user.id}: incorrect current password"
+            )
+
+            {:noreply, notify_error(socket, "Current password is incorrect")}
+
+          {:error, error} ->
+            Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
+
+            {:noreply, notify_error(socket, "Failed to change email address. Please try again.")}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to load user data")}
+    end
+  end
+
+  # Renders Ash errors as text for the user; never show the raw struct.
+  defp humanize_ash_errors(errors, default_field) do
+    messages =
+      errors
+      |> Enum.map(fn error ->
+        field = Map.get(error, :field) || default_field
+        message = Map.get(error, :message)
+
+        if is_binary(message) and message != "" do
+          "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
+        end
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    case messages do
+      [] -> "Failed to change email address. Please check the form and try again."
+      messages -> Enum.join(messages, ", ")
     end
   end
 end

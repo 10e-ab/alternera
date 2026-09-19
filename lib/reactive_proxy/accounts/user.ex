@@ -28,6 +28,54 @@ defmodule ReactiveProxy.Accounts.User do
         auto_confirm_actions [:sign_in_with_magic_link, :reset_password_with_token]
         sender ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
       end
+
+      # Self-service email change (the :change_email action below).
+      # confirm_on_update? true + inhibit_updates? true means the new
+      # address is held in the confirmation token, not written to the
+      # `email` attribute, until the user clicks the link — the stored
+      # login email is unchanged in the meantime. confirm_on_create? stays
+      # false so this add-on never fires for :confirm_new_user's territory
+      # (new-user registration); the two run independently per action type.
+      #
+      # AshAuthentication attaches this add-on's hook to EVERY :create/:update
+      # action on the resource, not just :change_email — it can only tell
+      # actions apart by whether `email` is changing. Two other update
+      # actions legitimately write `email` directly and must keep doing so
+      # immediately, unconfirmed, exactly as before this add-on existed:
+      # `:claim_initial_setup` (PRO first-run setup choosing the login email)
+      # and the primary `:update` (the admin user-detail page editing another
+      # user's profile). Both are listed in `auto_confirm_actions` so this
+      # add-on applies `email` changes from them at once instead of inhibiting
+      # them — only `:change_email` goes through the hold-for-confirmation
+      # path.
+      #
+      # `auto_confirm_actions` stamps `confirmed_at_field` UNCONDITIONALLY on
+      # every run of a listed action — even one that never touches `email`
+      # (e.g. an admin editing only a user's :name via :update). Sharing
+      # `confirmed_at` with confirm_new_user would therefore flip that
+      # user's Confirmed/Pending badge, hide the "resend confirmation"
+      # affordance, and change the wording of their next password-reset
+      # email (see user_show_live.ex, admin/users_tab.html.heex,
+      # tenant_show/members_tab.html.heex, send_password_reset_email.ex) —
+      # all for a user who never confirmed anything. `confirmed_at_field` is
+      # therefore its own attribute, `email_change_confirmed_at`, which
+      # nothing else reads: it is pure bookkeeping for this add-on. The
+      # actual email application is driven by `inhibit_updates?` and the
+      # confirmation token, not by this field.
+      confirmation :confirm_change do
+        monitor_fields [:email]
+        confirm_on_create? false
+        confirm_on_update? true
+        inhibit_updates? true
+        require_interaction? true
+        confirmed_at_field :email_change_confirmed_at
+        auto_confirm_actions [:claim_initial_setup, :update]
+        # confirm_new_user leaves this unset, so its generated action is
+        # named :confirm (the DSL default) — this add-on must pick a
+        # different name or the two collide on one action.
+        confirm_action_name :confirm_change
+        sender ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail
+      end
     end
 
     tokens do
@@ -144,6 +192,36 @@ defmodule ReactiveProxy.Accounts.User do
       # (bootstrap/console-reset passwords) no longer applies.
       change set_attribute(:must_change_password, false)
       change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
+    end
+
+    update :change_email do
+      description """
+      Self-service email change: requires the current password, same as
+      :change_password. The `confirm_change` add-on (inhibit_updates? true)
+      holds the new address in the confirmation token and clears it from
+      this changeset before it is applied — the stored `email` is
+      unchanged until the user clicks the confirmation link mailed to the
+      NEW address. Contract for the Settings UI: `Ash.update(user, %{email:
+      ..., current_password: ...}, action: :change_email, actor: user)`.
+      """
+
+      require_atomic? false
+      accept [:email]
+      argument :current_password, :string, sensitive?: true, allow_nil?: false
+
+      # Consistent with :change_password: a disabled account cannot change
+      # its email either.
+      validate fn changeset, _context ->
+        if changeset.data.disabled == true do
+          Logger.warning("Refused email change for disabled user #{changeset.data.id}")
+          {:error, message: "this account is disabled"}
+        else
+          :ok
+        end
+      end
+
+      validate {AshAuthentication.Strategy.Password.PasswordValidation,
+                strategy_name: :password, password_argument: :current_password}
     end
 
     update :claim_initial_setup do
@@ -615,6 +693,13 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if expr(id == ^actor(:id))
     end
 
+    # Allow users to change their own email (current-password gated, and
+    # held unapplied until confirmed — see :change_email and the
+    # confirm_change add-on)
+    bypass action(:change_email) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
     # Allow recording sign-in for the user themselves (called during auth flow)
     bypass action(:record_sign_in) do
       authorize_if expr(id == ^actor(:id))
@@ -676,6 +761,17 @@ defmodule ReactiveProxy.Accounts.User do
     end
 
     attribute :confirmed_at, :utc_datetime_usec
+
+    attribute :email_change_confirmed_at, :utc_datetime_usec do
+      description """
+      confirmed_at_field for the confirm_change add-on (self-service
+      :change_email) — deliberately separate from :confirmed_at so that
+      auto_confirm_actions on :claim_initial_setup/:update (which stamp
+      unconditionally, even for an update that never touches :email) cannot
+      flip a user's account-confirmed status. Nothing renders this field;
+      it exists only so confirm_change has somewhere to stamp.
+      """
+    end
 
     attribute :is_super_admin, :boolean do
       description "System-wide administrator with access to all tenants"

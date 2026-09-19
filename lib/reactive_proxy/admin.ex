@@ -32,6 +32,28 @@ defmodule ReactiveProxy.Admin do
 
   alias ReactiveProxy.Accounts.User
 
+  # Single source of truth for the bootstrap admin's seeded address —
+  # priv/repo/seeds.exs creates the account with this email, and
+  # Preparations.FreeModeAdminSignIn compares against it to decide whether the
+  # Free-mode `admin` alias is still safe to keep alive once a licence grants
+  # `multi_user` (see `seeded_email/0`).
+  @seeded_email "admin@example.com"
+
+  @doc """
+  The login email `priv/repo/seeds.exs` gives the bootstrap super admin on a
+  fresh installation.
+
+  `Preparations.FreeModeAdminSignIn` uses this to decide whether the Free-mode
+  `admin` alias is still safe to keep accepting once a licence grants
+  `multi_user`: the alias keeps resolving to the super admin only while the
+  stored address still matches this value. The moment it is changed (e.g. via
+  self-service email change, once that ships), `admin` stops being special —
+  it just becomes an ordinary, non-matching login and normal email sign-in
+  takes over for every account, including this one.
+  """
+  @spec seeded_email() :: String.t()
+  def seeded_email, do: @seeded_email
+
   @doc """
   Returns the primary super-admin user: the oldest ENABLED super admin.
   Disabled accounts are never returned — in Free mode this is the user the

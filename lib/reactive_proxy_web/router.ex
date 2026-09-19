@@ -566,6 +566,15 @@ defmodule ReactiveProxyWeb.Router do
       auth_routes_prefix: "/auth",
       overrides: [ReactiveProxyWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
 
+    # Self-service email change confirmation (see the confirm_change add-on
+    # and :change_email action on ReactiveProxy.Accounts.User). `as:` must
+    # differ from the :confirm_new_user route above — both otherwise build
+    # the same `:auth_confirm` live_session name and collide.
+    confirm_route ReactiveProxy.Accounts.User, :confirm_change,
+      as: :auth_change,
+      auth_routes_prefix: "/auth",
+      overrides: [ReactiveProxyWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
+
     # Remove this if you do not use the magic link strategy.
     magic_sign_in_route(ReactiveProxy.Accounts.User, :magic_link,
       auth_routes_prefix: "/auth",

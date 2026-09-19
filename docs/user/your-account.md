@@ -15,8 +15,11 @@ tabs — [**Personal Settings**](app:/settings?settings_tab=user),
 [**SSL Certificates**](app:/settings?settings_tab=certificates) — and
 the active tab is part of the URL (`settings_tab`, ids `user`,
 `security`, `api`, `certificates`), so a link can open a particular one.
-Your name and email are not editable here: only an installation
-administrator changes them, from
+You can change your own email address on the
+[**Security**](app:/settings?settings_tab=security) tab — the new
+address has to be confirmed from a link we email to it, and your
+current address keeps working until you click that link. Your name is
+not editable here: only an installation administrator changes it, from
 [the user's page](admin-users-and-tenants.md#a-users-page). Tenant-wide
 settings live on the tenant's own page; see
 [tenant settings](tenant-settings.md).
@@ -57,6 +60,26 @@ tenant's [Proxy Users](app:/tenants/{tenant}?tenants_tab=proxy) tab, and
 API keys are separate credentials. Saving signs you out of every
 session, this one included, and lands you on the sign-in page with
 "Password changed — sign in with your new password".
+
+### Changing your email
+
+Your email address is your login, so
+[**Change Email Address**](app:/settings?settings_tab=security) asks for
+the **New Email Address** and your **Current Password**; a wrong one
+answers "Current password is incorrect".
+
+Nothing changes when you submit. A confirmation link is sent to the new
+address, and only clicking it moves your login — until then you keep
+signing in with the old address, so a typo costs you nothing and an
+address you cannot read never becomes your login. The card says which
+address the link went to.
+
+This matters most on an installation that was set up without a licence
+key. It signs in with the username `admin` and keeps the seeded address
+`admin@example.com`, which is nobody's mailbox: password reset has
+nowhere to go until you replace it here. The username keeps working
+until you do, and stops once the address is confirmed — see
+[licensing an installation](admin-users-and-tenants.md#licensing-an-installation).
 
 Certificates are not on this tab: the current tenant's CA is downloaded
 from the [SSL Certificates](#ssl-certificates) tab.

@@ -40,4 +40,56 @@
       </div>
     </.form>
   </.reactive_section>
+
+  <.reactive_section title="Change Email Address">
+    <div class="max-w-md space-y-4">
+      <p class="text-sm text-gray-500 dark:text-gray-300">
+        Current address:
+        <span id="current-email-address" class="font-medium text-gray-900 dark:text-white">
+          {@current_user.email}
+        </span>
+      </p>
+
+      <p
+        :if={@email_confirmation_sent_to}
+        id="email-change-pending-notice"
+        class="rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/40 px-3 py-2 text-sm text-blue-800 dark:text-blue-200"
+      >
+        A confirmation link was sent to <span class="font-medium">{@email_confirmation_sent_to}</span>. Your current address stays
+        active until you click that link.
+      </p>
+
+      <.form
+        for={@email_form}
+        id="change-email-form"
+        phx-submit="change_email"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.reactive_input
+          label="New Email Address"
+          type="email"
+          name="email_form[email]"
+          value={@email_form[:email].value || ""}
+          help="We send a confirmation link to this address; it only becomes your sign-in address once you click that link."
+          required
+        />
+
+        <.reactive_input
+          label="Current Password"
+          type="password"
+          name="email_form[current_password]"
+          value={@email_form[:current_password].value || ""}
+          required
+        />
+
+        <div data-palette-section="Actions">
+          <.reactive_button type="submit">
+            <.icon name="hero-envelope" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">Send Confirmation Link</span>
+          </.reactive_button>
+        </div>
+      </.form>
+    </div>
+  </.reactive_section>
 </div>

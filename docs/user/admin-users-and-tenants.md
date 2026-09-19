@@ -346,13 +346,18 @@ crippled one.
    tenant switcher, and the tenant page gains its gated tabs.
 4. Restart once if the key is to turn on the reverse proxy or metrics
    collection, which start at boot.
-5. With `multi_user` now on, sign-in is by email and the username
-   `admin` is no longer accepted. An installation set up without a key
-   still has the seeded address `admin@example.com` on its admin
-   account, with the same password; nobody can edit their own email, so
-   create a second super admin ([creating a user](#creating-a-user),
-   then **Make Admin**) and have it correct the first one's address on
-   [the user's page](#a-users-page).
+5. With `multi_user` now on, sign-in is by email. An installation set up
+   without a key never asked for one, so its admin account still carries
+   the seeded address `admin@example.com`. Until that address is
+   changed the username `admin` keeps working, with the same password,
+   so licensing an installation never locks its administrator out.
+   Replace it from
+   [**Settings → Security**](app:/settings?settings_tab=security) (see
+   [changing your email](your-account.md#changing-your-email)): the
+   address only moves once you click the link sent to the new one, and
+   from then on `admin` is no longer accepted and the new address is the
+   login. Do it promptly — until you do, a password reset is mailed to
+   `admin@example.com`, which is nobody's mailbox.
 
 ### Installing, verifying and removing a key
 
