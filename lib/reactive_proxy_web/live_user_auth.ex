@@ -259,9 +259,20 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   # Notification loading and hooks
 
+  # The tenant this mount is actually working in. Tenant resolution assigns
+  # `:current_tenant_id` whenever it reached a verdict — including the verdict
+  # "no tenant", which it records as an explicit nil. So the fallback to the
+  # user's stored default is keyed on the assign being ABSENT (the state before
+  # resolution runs, and the degraded paths that never assign it) rather than on
+  # it being nil: an explicit nil is a refusal, and reading the stored default
+  # over it would hand back the very tenant that was just refused — including to
+  # `authorize_acknowledge/2`, which is a permission check.
+  defp effective_tenant_id(socket) do
+    Map.get(socket.assigns, :current_tenant_id, socket.assigns.current_user.current_tenant_id)
+  end
+
   defp load_and_subscribe_notifications(socket) do
-    tenant_id =
-      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+    tenant_id = effective_tenant_id(socket)
 
     socket = assign_notifications(socket, tenant_id)
 
@@ -476,8 +487,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   defp authorize_acknowledge(%{tenant_id: tenant_id}, socket) do
-    current =
-      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+    current = effective_tenant_id(socket)
 
     if to_string(tenant_id) == to_string(current) do
       :ok
@@ -539,8 +549,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     do: SystemNotifications.broadcast_change(tenant_id)
 
   defp handle_notification_info({:notifications_updated, scope}, socket) do
-    tenant_id =
-      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+    tenant_id = effective_tenant_id(socket)
 
     {:halt, socket |> assign_notifications(tenant_id, scope) |> bump_revision()}
   end
@@ -558,8 +567,24 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     case user.current_tenant do
       %Ash.NotLoaded{} ->
         case Ash.load(user, [:current_tenant], actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, loaded_user} -> loaded_user
-          _ -> user
+          {:ok, loaded_user} ->
+            loaded_user
+
+          {:error, error} ->
+            # The user is handed back with `current_tenant` still
+            # `%Ash.NotLoaded{}`, which `tenant_disabled?/1` reads as "not
+            # disabled": a failed load is indistinguishable from an enabled
+            # tenant. Deliberate, not an oversight — the alternative, treating
+            # unknown as disabled, sends the user through
+            # `claim_enabled_tenant/2`, and that PERSISTS the new choice via
+            # `set_user_tenant/3`. A transient read failure would then move
+            # users off their own default tenant for good. This log is the only
+            # signal that a mount ran on an unknown tenant.
+            Logger.error(
+              "Failed to load current_tenant #{inspect(user.current_tenant_id)} for user #{user.id}: #{inspect(error)}"
+            )
+
+            user
         end
 
       _ ->
@@ -567,7 +592,10 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     end
   end
 
-  defp ensure_user_has_tenant(socket, user) when not is_nil(user.current_tenant_id) do
+  @doc false
+  # Public only so the `%Ash.NotLoaded{}` branch below can be tested without
+  # faking an Ash failure; treat it as private.
+  def ensure_user_has_tenant(socket, user) when not is_nil(user.current_tenant_id) do
     # A user parked on a tenant that has since been disabled — or whose own
     # membership to it has been disabled or removed — is re-homed to an enabled
     # membership rather than left inside a tenant they no longer belong to.
@@ -575,6 +603,28 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     # persisted, so without the membership check a revoked membership kept full
     # session access to the tenant on every subsequent mount.
     cond do
+      tenant_unknown?(user.current_tenant) ->
+        # `load_user_with_tenant/1` could not read the tenant, so "is it
+        # disabled?" has no answer — and answering "no" let a user parked on a
+        # DISABLED tenant keep mounting into it. Re-homing is not the
+        # alternative: `claim_enabled_tenant/2` PERSISTS a new default via
+        # `set_user_tenant/3`, so a transient read failure would move the user
+        # off their own tenant for good. This mount gets no tenant instead, as
+        # an explicit nil rather than an absent assign: `effective_tenant_id/1`
+        # keys its fallback on the assign being ABSENT, so only the nil makes
+        # the refusal stick. nil is also the value the navbar's tenant switcher
+        # already guards for (`offer_default_action?`), where an absent assign
+        # is merely the untested path. The next mount that reads the tenant
+        # restores it untouched.
+        Logger.error(
+          "User #{user.id} default tenant #{user.current_tenant_id} could not be loaded — refusing tenant context for this mount"
+        )
+
+        socket
+        |> assign(:current_user, user)
+        |> assign(:current_tenant, nil)
+        |> assign(:current_tenant_id, nil)
+
       tenant_disabled?(user.current_tenant) ->
         Logger.info(
           "User #{user.id} default tenant #{user.current_tenant_id} is disabled — re-homing"
@@ -597,7 +647,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     end
   end
 
-  defp ensure_user_has_tenant(socket, user), do: claim_enabled_tenant(socket, user)
+  def ensure_user_has_tenant(socket, user), do: claim_enabled_tenant(socket, user)
 
   # Asks the one question this branch needs — "is there still an enabled
   # membership for the parked tenant?" — rather than going through
@@ -671,6 +721,11 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp tenant_disabled?(%{disabled: disabled}), do: disabled == true
   defp tenant_disabled?(_), do: false
 
+  # Distinct from "loaded and nil" (the tenant row is gone), which the
+  # membership check in `default_tenant_revoked?/1` already catches.
+  defp tenant_unknown?(%Ash.NotLoaded{}), do: true
+  defp tenant_unknown?(_), do: false
+
   defp set_user_tenant(socket, user, tenant_id) do
     case Ash.update(user, %{current_tenant_id: tenant_id},
            action: :set_current_tenant,
@@ -684,7 +739,14 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         |> assign(:current_tenant, updated_user.current_tenant)
         |> assign(:current_tenant_id, updated_user.current_tenant_id)
 
-      _ ->
+      {:error, error} ->
+        # The socket is returned without tenant assigns and the mount completes
+        # anyway, rendering a tenant-less page — so this log is the only trace a
+        # persistently failing re-home leaves behind.
+        Logger.error(
+          "Failed to set current tenant #{tenant_id} for user #{user.id}: #{inspect(error)}"
+        )
+
         socket
     end
   end
