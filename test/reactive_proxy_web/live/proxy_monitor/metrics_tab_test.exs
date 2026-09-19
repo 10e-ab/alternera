@@ -1496,19 +1496,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     # distinct minutes — which is also what makes the filtering visible as a
     # change in bucket count.
     defp seed_two_node_history do
-      seed_system_snapshot(%{
-        node: "node-a@127.0.0.1",
-        snapshot_at: minutes_ago(6),
-        inbound_queue_max: 3,
-        secure_handshakes: 3
-      })
+      a =
+        seed_system_snapshot(%{
+          node: "node-a@127.0.0.1",
+          snapshot_at: minutes_ago(6),
+          inbound_queue_max: 3,
+          secure_handshakes: 3
+        })
 
-      seed_system_snapshot(%{
-        node: "node-b@127.0.0.1",
-        snapshot_at: minutes_ago(4),
-        inbound_queue_max: 9,
-        secure_handshakes: 40
-      })
+      b =
+        seed_system_snapshot(%{
+          node: "node-b@127.0.0.1",
+          snapshot_at: minutes_ago(4),
+          inbound_queue_max: 9,
+          secure_handshakes: 40
+        })
+
+      MapSet.new([a, b], &DateTime.to_iso8601(&1.snapshot_at))
+    end
+
+    # The fixture's minutes, and only those. `PerformanceMetrics` is a global
+    # singleton that persists a real snapshot for THIS machine's node on its own
+    # connection — outside the sandbox, so the row is committed and visible to
+    # the test's query. A tick landing mid-test adds a third minute to the
+    # window, and an exact bucket count then fails on a row the test never
+    # seeded: CI saw 3 against this fixture's 2. Same root cause as the foreign
+    # `timeline:append` handled in `assert_provisional_append/5` below, one layer
+    # down — there it was which message you read, here it is which rows the
+    # window holds.
+    defp seeded_buckets(buckets, seeded) do
+      Enum.filter(buckets, &MapSet.member?(seeded, &1.t))
     end
 
     defp minutes_ago(n) do
@@ -1549,7 +1566,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     end
 
     test "narrows the chart to the selected node's rows", %{conn: conn} do
-      seed_two_node_history()
+      seeded = seed_two_node_history()
 
       view = mount_metrics_tab(conn)
       render_async(view)
@@ -1560,7 +1577,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       # Pin the graph: the tab's initial load pushes the DEFAULT series first,
       # and an unqualified match would assert against that empty chart.
       assert_push_event(view, "timeline:data", %{graph_type: "queue_pressure", buckets: both})
-      assert length(both) == 2
+      assert length(seeded_buckets(both, seeded)) == 2
 
       pick_node(view, "node-b@127.0.0.1")
       render_async(view)
@@ -1611,7 +1628,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     end
 
     test "an unknown node from the URL falls back to showing every node", %{conn: conn} do
-      seed_two_node_history()
+      seeded = seed_two_node_history()
 
       view = mount_metrics_tab(conn)
       render_async(view)
@@ -1625,9 +1642,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       render_async(view)
 
       # Filtering to a node that wrote nothing would render an empty page with
-      # no way back other than knowing to reset the filter.
+      # no way back other than knowing to reset the filter. Both seeded nodes
+      # still charting is what "every node" means here; a filter that took the
+      # unknown name literally leaves none of them.
       assert_push_event(view, "timeline:data", %{graph_type: "queue_pressure", buckets: buckets})
-      assert length(buckets) == 2
+      assert length(seeded_buckets(buckets, seeded)) == 2
     end
   end
 

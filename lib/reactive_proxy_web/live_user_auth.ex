@@ -141,15 +141,20 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     socket = subscribe_to_user_status(socket)
 
     # Load user tenant memberships on connected mount only — the tenant_switcher
-    # component already has a nil fallback that re-queries on its own if needed,
+    # component already has a `:not_loaded` fallback that re-queries on its own,
     # so there is no benefit to running this DB query on the initial HTTP render.
+    #
+    # The key is assigned either way. `Layouts.app/1` is a function component,
+    # so it only sees `:user_tenants` if the call site forwards it, and every
+    # authenticated call site now does — a missing key would raise a KeyError on
+    # the disconnected render instead of reaching the fallback.
     socket =
       if Phoenix.LiveView.connected?(socket) do
         Phoenix.Component.assign_new(socket, :user_tenants, fn ->
           load_user_tenants(socket.assigns.current_user)
         end)
       else
-        socket
+        Phoenix.Component.assign_new(socket, :user_tenants, fn -> :not_loaded end)
       end
 
     {:cont, socket}

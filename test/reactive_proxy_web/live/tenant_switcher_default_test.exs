@@ -16,9 +16,9 @@ defmodule ReactiveProxyWeb.TenantSwitcherDefaultTest do
 
   ## Why a mounted page and not only `render_component/2`
 
-  `Layouts.app/1` `assign_new`s `:default_tenant_id` to nil, which reads like
-  it picks up the socket assign. It does not: a function component receives
-  only what its tag writes, so the assign reaches
+  `Layouts.app/1` declares `attr :default_tenant_id` with a nil default, which
+  reads like it picks up the socket assign. It does not: a function component
+  receives only what its tag writes, so the assign reaches
   `Layouts.tenant_switcher/1` solely because every page that renders the
   navbar passes `default_tenant_id={@default_tenant_id}`. Miss that on one
   page and its footer offers "Make this my default" while you are already on
