@@ -2571,7 +2571,16 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Append: chunks scan newest→oldest, so each chunk has older results than the last.
     # O(length(accumulated)) per chunk, bounded by @max_accumulated_results (10K).
     # At 10K cap, each ++ is ~microseconds in BEAM; acceptable for infrequent chunk callbacks.
-    accumulated = socket.assigns.accumulated_results ++ chunk_results
+    # Consecutive chunks OVERLAP by one millisecond and both bounds are
+    # inclusive: the next chunk's upper is this chunk's lower boundary, which
+    # has millisecond precision, so every row in that millisecond is inside
+    # both ranges. A chunk that is not result-limited therefore returns the
+    # boundary rows its predecessor already returned. Deduplicate here rather
+    # than making a bound exclusive — exclusive would drop the rows of that
+    # millisecond the previous chunk stopped short of.
+    accumulated =
+      (socket.assigns.accumulated_results ++ chunk_results) |> Enum.uniq_by(& &1.id)
+
     accumulated_capped = length(accumulated) > @max_accumulated_results
     accumulated = Enum.take(accumulated, @max_accumulated_results)
 
@@ -3174,7 +3183,13 @@ defmodule ReactiveProxyWeb.SearchLive do
             order_by: [desc: e.id],
             offset: ^chunk_size,
             limit: 1,
-            select: e.id
+            # `type/2`, because this query is SCHEMALESS: over a string source
+            # Ecto has no type information, so a bare `e.id` comes back as the
+            # raw 16 bytes and `UUIDv7.to_datetime/1` — which dumps a string —
+            # rejected every one of them. The nil that produced reads as "last
+            # chunk" to the caller, so the chunked scan never chunked: it ran
+            # one unbounded pass, which is the thing chunking exists to avoid.
+            select: type(e.id, :binary_id)
           )
 
         query =

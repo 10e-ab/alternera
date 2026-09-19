@@ -54,6 +54,57 @@ defmodule ReactiveProxyWeb.SearchAdvancedChunkedTest do
     refute html =~ "rows scanned"
   end
 
+  # `@initial_chunk_size` is 25_000, so the boundary query only finds a row —
+  # and a second chunk only happens — past that many rows for the tenant. The
+  # ONE matching row is the oldest, which puts it exactly on the boundary
+  # millisecond that both chunks claim.
+  @tag timeout: 120_000
+  test "a scan past the chunk size runs more than one chunk and reports each row once",
+       %{conn: conn, user: user, tenant: tenant} do
+    boundary = exchange(tenant, "https://chunk-dup.example.test/boundary")
+
+    # Strictly older than every filler, so it is the 25_001st newest row.
+    Process.sleep(5)
+    insert_filler_rows(tenant, 25_000)
+
+    query =
+      tree([%{"field" => "url", "operator" => "contains", "value" => "chunk-dup.example.test"}])
+
+    {:ok, view, _html} = live(log_in_user(conn, user), search_path(query))
+
+    await(view, fn html -> html =~ "Searched all" end)
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+
+    # Without the boundary decode the first chunk reports itself as the last
+    # one and the scan is a single unbounded pass.
+    assert assigns.current_chunk_index > 1,
+           "expected more than one chunk, got #{assigns.current_chunk_index}"
+
+    ids = Enum.map(assigns.accumulated_results, & &1.id)
+
+    assert ids == Enum.uniq(ids),
+           "the boundary row was accumulated #{length(ids)} times: #{inspect(ids)}"
+
+    assert boundary.id in ids
+  end
+
+  # 25k rows through Ash would dominate the test; every column this leaves out
+  # either has a database default or is nullable.
+  defp insert_filler_rows(tenant, count) do
+    {:ok, tenant_uuid} = Ecto.UUID.dump(tenant.id)
+
+    ReactiveProxy.Repo.query!(
+      """
+      INSERT INTO http_exchanges (tenant_id, method, url)
+      SELECT $1::uuid, 'GET', 'https://filler.example.test/' || g
+      FROM generate_series(1, $2::int) g
+      """,
+      [tenant_uuid, count],
+      timeout: 60_000
+    )
+  end
+
   defp tree(conditions) do
     %{
       "combinator" => "and",

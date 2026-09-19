@@ -99,7 +99,13 @@ defmodule ReactiveProxy.Mcp.QueryGuards do
       when is_binary(tenant_id) and filter_count > 0 do
     alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
-    case ScanCap.scan_cap_cutoff(from_date, to_date, tenant_id, nil, table: table) do
+    # The tenant's own budget, as the monitor uses. This used to pass `nil`,
+    # which reads as "no offset" in the cap query — harmless only while the
+    # cutoff could not be decoded at all, and a window collapsed to the newest
+    # row the moment that was fixed.
+    max_scan_rows = ReactiveProxy.Settings.get_monitor_max_scan_rows(tenant_id)
+
+    case ScanCap.scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table: table) do
       {tightened_from, _scan_capped_from, _cap_limit} ->
         {tightened_from, to_date}
     end
