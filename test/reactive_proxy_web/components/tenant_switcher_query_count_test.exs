@@ -3,8 +3,9 @@ defmodule ReactiveProxyWeb.Components.TenantSwitcherQueryCountTest do
   The navbar's tenant switcher must not re-query the user's tenant memberships
   on every render.
 
-  `LiveUserAuth.on_mount/4` loads the memberships once per connected mount into
-  the `:user_tenants` assign. `Layouts.app/1` is a *function* component: its
+  `LiveUserAuth.on_mount/4` loads the memberships once per render — ONE query,
+  pinned exactly here — and answers both the tenant resolution and the
+  `:user_tenants` assign from it. `Layouts.app/1` is a *function* component: its
   assigns map is rebuilt from the call-site attrs on every invocation, so it
   only sees `:user_tenants` if the call site forwards it. When no call site did,
   `<.tenant_switcher>` always received `:not_loaded` and fired its synchronous
@@ -12,6 +13,11 @@ defmodule ReactiveProxyWeb.Components.TenantSwitcherQueryCountTest do
   three patches of `/docs` cost three membership queries, and the fix took that
   to zero. Nothing fails loudly if a new call site forgets the attr, which is
   what this test is for.
+
+  The per-render counts are exact rather than upper bounds, because every query
+  that used to push them above one was a duplicate of the same read: the
+  resolution path's membership check, which runs before `:user_tenants` exists,
+  and the switcher's own `:not_loaded` fallback on the HTTP render.
 
   Not async: the counter attaches to the global Ecto query telemetry event, so a
   concurrently running test's membership query would be counted here.
@@ -36,6 +42,10 @@ defmodule ReactiveProxyWeb.Components.TenantSwitcherQueryCountTest do
         current_tenant_id: tenant.id
       })
 
+    # `create_user/1` with a `current_tenant_id` also creates the membership, so
+    # this user really belongs to the tenant they are parked on — the mount
+    # takes the ordinary branch, not the re-homing one, which is the render
+    # this budget is about.
     {:ok, tenant: tenant, user: user}
   end
 
@@ -47,22 +57,28 @@ defmodule ReactiveProxyWeb.Components.TenantSwitcherQueryCountTest do
       handler_id = attach_membership_counter()
       on_exit(fn -> :telemetry.detach(handler_id) end)
 
-      # The disconnected HTTP render is deliberately excluded from the budget:
-      # `on_mount/4` skips the load there and the switcher's fallback covers it.
       conn = get(conn, "/docs")
       html = html_response(conn, 200)
 
       # Guard: we are measuring a page that really renders the switcher.
       assert html =~ ~s(id="tenant-switcher")
 
-      _dead_render_queries = drain_membership_queries()
+      dead_render_queries = drain_membership_queries()
+
+      assert dead_render_queries == 1,
+             "expected the disconnected HTTP render to read the memberships exactly once, " <>
+               "got #{dead_render_queries} — `on_mount/4` assigns `:user_tenants` from the " <>
+               "same read the tenant resolution uses, so neither the resolution path nor " <>
+               "the switcher's `:not_loaded` fallback should issue one of its own"
 
       {:ok, view, _html} = live(conn)
 
       mount_queries = drain_membership_queries()
 
-      assert mount_queries >= 1,
-             "expected the connected mount to load the memberships, saw no query at all"
+      assert mount_queries == 1,
+             "expected the connected mount to read the memberships exactly once, got " <>
+               "#{mount_queries} — `on_mount/4` reads them once and answers both the tenant " <>
+               "resolution and the `:user_tenants` assign from that one list"
 
       # Re-renders driven through handle_params. Each changes `current_uri`, so
       # `Layouts.app/1` — and with it `<.tenant_switcher>` — really is
