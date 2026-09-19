@@ -50,9 +50,9 @@ defmodule ReactiveProxyWeb.LiveUserAuthUnknownTenantTest do
 
     {socket, _log} = refuse(user)
 
-    # Explicit nil, not an absent key: five templates read `@current_tenant`
-    # unguarded, and `effective_tenant_id/1` only falls back to the user's
-    # stored default when the assign is absent.
+    # Explicit nil, not an absent key: `effective_tenant_id/1` only falls back
+    # to the user's stored default when the assign is absent, so an absent key
+    # would hand back the very tenant this branch refused.
     assert Map.has_key?(socket.assigns, :current_tenant)
     assert Map.has_key?(socket.assigns, :current_tenant_id)
     assert socket.assigns.current_tenant == nil

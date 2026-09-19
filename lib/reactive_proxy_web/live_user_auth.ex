@@ -610,11 +610,12 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         # alternative: `claim_enabled_tenant/2` PERSISTS a new default via
         # `set_user_tenant/3`, so a transient read failure would move the user
         # off their own tenant for good. This mount gets no tenant instead, as
-        # an explicit nil rather than an absent assign — `@current_tenant` is
-        # read unguarded by five templates, and `effective_tenant_id/1` keys its
-        # fallback on the assign being absent, so the nil is what makes the
-        # refusal stick. The next mount that reads the tenant restores it
-        # untouched.
+        # an explicit nil rather than an absent assign: `effective_tenant_id/1`
+        # keys its fallback on the assign being ABSENT, so only the nil makes
+        # the refusal stick. nil is also the value the navbar's tenant switcher
+        # already guards for (`offer_default_action?`), where an absent assign
+        # is merely the untested path. The next mount that reads the tenant
+        # restores it untouched.
         Logger.error(
           "User #{user.id} default tenant #{user.current_tenant_id} could not be loaded — refusing tenant context for this mount"
         )
