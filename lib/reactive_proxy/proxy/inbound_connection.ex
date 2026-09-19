@@ -155,19 +155,10 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
         allow_nil? false
       end
 
-      argument :close_reason, :atom do
+      # Free text, like the attribute: see its comment for why this is not an
+      # enum.
+      argument :close_reason, :string do
         allow_nil? true
-
-        constraints one_of: [
-                      :normal,
-                      :idle_timeout,
-                      :client_closed,
-                      :error,
-                      :killed,
-                      :handshake_error,
-                      :upstream_connection_failed,
-                      :server_restart
-                    ]
       end
 
       change set_attribute(:disconnected_at, arg(:disconnected_at))
@@ -303,34 +294,23 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       description "When the client disconnected"
     end
 
-    attribute :close_reason, :atom do
+    # Free text, not an enum. ConnectionRecorder.record_inbound_close/3 writes
+    # this column with schemaless Ecto, so nothing on the Ash side can reject
+    # what it stores — and what it stores is `stringify_reason/1` of whatever
+    # the codec closed with. That space is open-ended by design: besides the
+    # plain atoms (`normal`, `idle_timeout`, `ssrf_blocked`, …) H2HolderCodec
+    # closes with tagged tuples carrying the diagnostic detail the Monitor
+    # shows — `{:inbound_parse_error, :frame_size_error}`,
+    # `{:protocol_error, {:idle_stream, :headers}}`,
+    # `{:settings_error, "SETTINGS_MAX_FRAME_SIZE 16383 out of range"}`.
+    # Typing this `:atom` (with or without a `one_of` list) made Ecto's load
+    # raise on every such row — `String.to_existing_atom/1` on an inspected
+    # tuple — which took down the whole page, not just the offending row:
+    # `GET /api/json/tenants/:id/inbound-connections` answered 500 for hours
+    # after any h2spec run. Keep it a string; readers that want a vocabulary
+    # match on the stored text.
+    attribute :close_reason, :string do
       description "Why the connection closed"
-
-      # Must cover every reason ConnectionRecorder.record_inbound_close/3 is
-      # called with — the recorder writes the column via schemaless Ecto, so
-      # this constraint is only enforced (and can only reject) on Ash
-      # reads/writes of rows the recorder already stored.
-      constraints one_of: [
-                    :normal,
-                    :idle_timeout,
-                    :client_closed,
-                    :error,
-                    :killed,
-                    :handshake_error,
-                    :upstream_connection_failed,
-                    :server_restart,
-                    :invalid_h2_preface,
-                    :h2_preface_timeout,
-                    :closed_before_preface,
-                    :h2_preface_error,
-                    :ssrf_blocked,
-                    # Secure-ingress CONNECT refusals (029): the row already
-                    # exists (the cert named the tenant at handshake), so the
-                    # refusal has to close it rather than leave it open.
-                    :tenant_quota_exceeded,
-                    :unauthenticated,
-                    :rate_limited
-                  ]
     end
 
     attribute :handshake_duration_us, :integer do

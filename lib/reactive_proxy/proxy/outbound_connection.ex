@@ -127,20 +127,10 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
         allow_nil? false
       end
 
-      argument :close_reason, :atom do
+      # Free text, like the attribute: see its comment for why this is not an
+      # enum.
+      argument :close_reason, :string do
         allow_nil? true
-
-        constraints one_of: [
-                      :normal,
-                      :idle_timeout,
-                      :pool_eviction,
-                      :upstream_closed,
-                      :error,
-                      :http1_fallback,
-                      :disconnected,
-                      :server_restart,
-                      :request_failed
-                    ]
       end
 
       change set_attribute(:disconnected_at, arg(:disconnected_at))
@@ -276,20 +266,17 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       description "When the upstream connection was closed"
     end
 
-    attribute :close_reason, :atom do
+    # Free text, not an enum — see InboundConnection.close_reason for the full
+    # reasoning. ConnectionRecorder.record_outbound_close/3 writes this column
+    # with schemaless Ecto and stores `stringify_reason/1` of whatever it was
+    # handed, so an `:atom` type made Ecto's load raise on any value that is
+    # not already an existing atom, taking down the whole page rather than the
+    # one row. Every caller today happens to funnel through
+    # H2ConnectionHolder.close_reason_atom/1 and yields a bare atom; the first
+    # one that does not would otherwise break
+    # `GET /api/json/tenants/:id/outbound-connections`.
+    attribute :close_reason, :string do
       description "Why the connection closed"
-
-      constraints one_of: [
-                    :normal,
-                    :idle_timeout,
-                    :pool_eviction,
-                    :upstream_closed,
-                    :error,
-                    :http1_fallback,
-                    :disconnected,
-                    :request_failed,
-                    :server_restart
-                  ]
     end
 
     attribute :handshake_duration_us, :integer do
