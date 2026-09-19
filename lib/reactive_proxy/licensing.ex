@@ -449,7 +449,7 @@ defmodule ReactiveProxy.Licensing do
 
   @doc """
   Snapshots `feature_enabled?/1` for every feature into `persistent_term`.
-  Called once from `ReactiveProxy.Application.start/2`.
+  Called once from `Licensing.Loader.init/1`.
   """
   @spec snapshot_features_at_boot() :: :ok
   def snapshot_features_at_boot do
@@ -466,8 +466,22 @@ defmodule ReactiveProxy.Licensing do
   @spec feature_enabled_at_boot?(atom()) :: boolean()
   def feature_enabled_at_boot?(feature) when feature in @valid_features do
     case :persistent_term.get(@boot_snapshot_key, nil) do
-      nil -> feature_enabled?(feature)
-      snapshot -> Map.fetch!(snapshot, feature)
+      nil ->
+        feature_enabled?(feature)
+
+      snapshot ->
+        case Map.fetch(snapshot, feature) do
+          {:ok, enabled?} ->
+            enabled?
+
+          # The guard admits only @valid_features, so a missing key means the
+          # snapshot predates this feature atom: code was hot-reloaded after
+          # boot, the snapshot was not. Fall back to live evaluation — for a
+          # present key the snapshot still wins, so a licence flip cannot
+          # change what a half-open handshake negotiated.
+          :error ->
+            feature_enabled?(feature)
+        end
     end
   end
 

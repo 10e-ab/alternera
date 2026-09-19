@@ -183,4 +183,60 @@ defmodule ReactiveProxy.LicensingTest do
       end
     end
   end
+
+  describe "feature_enabled_at_boot?/1" do
+    # The snapshot key, as Licensing writes it. The suite boots the app, so a
+    # real snapshot is already in persistent_term — save and restore it.
+    @snapshot_key {ReactiveProxy.Licensing, :boot_features}
+
+    # The live value is driven through the :features config override, which
+    # feature_enabled?/1 consults before pro?() or the licence key, so these
+    # tests stay deterministic whatever licence state sibling files leave in
+    # persistent_term.
+    test "a feature missing from a stale snapshot resolves via live config instead of raising" do
+      original_snapshot = :persistent_term.get(@snapshot_key, nil)
+      original_features = Application.get_env(:reactive_proxy, :features)
+
+      try do
+        # A snapshot written before :secure_relay existed (node booted, code
+        # hot-reloaded): the key is absent, as in the 2026-08-18 incident.
+        stale = %{secure_ingress: true, reverse_proxy: true}
+        :persistent_term.put(@snapshot_key, stale)
+
+        Application.put_env(:reactive_proxy, :features, %{secure_relay: true})
+        assert Licensing.feature_enabled_at_boot?(:secure_relay)
+
+        Application.put_env(:reactive_proxy, :features, %{secure_relay: false})
+        refute Licensing.feature_enabled_at_boot?(:secure_relay)
+      after
+        if is_nil(original_snapshot),
+          do: :persistent_term.erase(@snapshot_key),
+          else: :persistent_term.put(@snapshot_key, original_snapshot)
+
+        if is_nil(original_features),
+          do: Application.delete_env(:reactive_proxy, :features),
+          else: Application.put_env(:reactive_proxy, :features, original_features)
+      end
+    end
+
+    test "a feature present in the snapshot wins over live config" do
+      original_snapshot = :persistent_term.get(@snapshot_key, nil)
+      original_features = Application.get_env(:reactive_proxy, :features)
+
+      try do
+        :persistent_term.put(@snapshot_key, %{secure_relay: false})
+        Application.put_env(:reactive_proxy, :features, %{secure_relay: true})
+
+        refute Licensing.feature_enabled_at_boot?(:secure_relay)
+      after
+        if is_nil(original_snapshot),
+          do: :persistent_term.erase(@snapshot_key),
+          else: :persistent_term.put(@snapshot_key, original_snapshot)
+
+        if is_nil(original_features),
+          do: Application.delete_env(:reactive_proxy, :features),
+          else: Application.put_env(:reactive_proxy, :features, original_features)
+      end
+    end
+  end
 end
