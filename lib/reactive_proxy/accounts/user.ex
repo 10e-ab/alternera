@@ -425,39 +425,61 @@ defmodule ReactiveProxy.Accounts.User do
       # users outside their own tenants, but this needs a yes/no answer
       # across the whole installation. That does mean this reveals whether
       # an address is registered on this installation at all (a
-      # user-enumeration surface). Accepted because :change_email requires
-      # the caller's current password, registration is disabled
-      # (registration_enabled? false above), and the cooldown validation
-      # below already caps this action to one accepted request a minute
-      # per caller, which caps how fast addresses could be probed this way.
-      validate fn changeset, _context ->
-        case submitted_email(changeset) do
-          :not_submitted ->
-            :ok
+      # user-enumeration surface).
+      #
+      # This runs in a `before_action` hook, not an ordinary `validate`, so
+      # that the password gate is real: `Ash.Changeset.run_before_actions/1`
+      # bails out (`%{valid?: false} = changeset -> changeset`) without
+      # invoking any queued hook once the changeset is already invalid, and
+      # that check happens once, after every `validate` on this action —
+      # including the `PasswordValidation` below — has run, regardless of
+      # where in this DSL block each one is declared. So a caller who gets
+      # the current password wrong never reaches this query at all: a
+      # wrong-password request for an address that IS taken and one for an
+      # address that is free come back with the same error list. Registration
+      # is disabled (registration_enabled? false above), and the cooldown
+      # validation below still caps this to one accepted request a minute
+      # per caller, capping how fast a correct password could be used to
+      # probe addresses this way. The residual race is still there:
+      # two callers can request the same free address concurrently, both
+      # pass this check before either commits, and the second to confirm
+      # still fails on `unique_email` at that point — that is acceptable,
+      # the identity remains the real enforcement, this only improves the
+      # common, non-concurrent case with a message the requester can act on
+      # immediately.
+      change fn changeset, _context ->
+        Ash.Changeset.before_action(changeset, fn changeset ->
+          case submitted_email(changeset) do
+            :not_submitted ->
+              changeset
 
-          {:error, _} = error ->
-            error
+            {:error, error} ->
+              Ash.Changeset.add_error(changeset, error)
 
-          {:ok, trimmed} ->
-            actor_id = changeset.data.id
+            {:ok, trimmed} ->
+              actor_id = changeset.data.id
 
-            require Ash.Query
+              require Ash.Query
 
-            taken? =
-              __MODULE__
-              |> Ash.Query.filter(email == ^trimmed and id != ^actor_id)
-              |> Ash.exists?(authorize?: false)
+              taken? =
+                __MODULE__
+                |> Ash.Query.filter(email == ^trimmed and id != ^actor_id)
+                |> Ash.exists?(authorize?: false)
 
-            if taken? do
-              Logger.warning(
-                "Refused email change for user #{changeset.data.id}: submitted address already belongs to another account"
-              )
+              if taken? do
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: submitted address already belongs to another account"
+                )
 
-              {:error, field: :email, message: "That address is already in use"}
-            else
-              :ok
-            end
-        end
+                Ash.Changeset.add_error(changeset,
+                  field: :email,
+                  message: "That address is already in use"
+                )
+              else
+                changeset
+              end
+          end
+        end)
       end
 
       # Store the address the way it will have to be typed back in to sign

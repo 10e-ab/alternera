@@ -362,6 +362,45 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
 
       assert Enum.any?(drain_emails(), &addressed_to?(&1, free_email))
     end
+
+    # The point of moving the uniqueness check into a `before_action` hook:
+    # `Ash.Changeset.run_before_actions/1` never invokes a queued hook once
+    # the changeset is already invalid, so a wrong password must short-circuit
+    # before this query ever runs — a caller without the account's password
+    # must not be able to use this action to learn whether an address is
+    # registered on the installation.
+    test "a wrong current password does not reveal that the target address is taken",
+         %{user: user, other: other} do
+      assert {:error, error} =
+               change_email(user, %{
+                 email: to_string(other.email),
+                 current_password: "wrong-password"
+               })
+
+      refute inspect(error) =~ "already in use"
+      assert drain_emails() == []
+    end
+
+    test "a wrong current password is refused identically for a taken and a free address",
+         %{user: user, other: other} do
+      taken_result =
+        change_email(user, %{
+          email: to_string(other.email),
+          current_password: "wrong-password"
+        })
+
+      free_email = "free-#{System.unique_integer([:positive])}@test.com"
+
+      free_result =
+        change_email(user, %{email: free_email, current_password: "wrong-password"})
+
+      assert {:error, %Ash.Error.Forbidden{errors: [taken_error]}} = taken_result
+      assert {:error, %Ash.Error.Forbidden{errors: [free_error]}} = free_result
+
+      assert Exception.message(taken_error) == Exception.message(free_error)
+      refute Exception.message(taken_error) =~ "already in use"
+      assert drain_emails() == []
+    end
   end
 
   describe "disabled accounts" do
