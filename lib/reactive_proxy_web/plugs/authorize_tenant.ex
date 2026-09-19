@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.Plugs.AuthorizeTenant do
   @moduledoc """
-  Refuses an export or import request whose caller may not act in the tenant
-  the path (or `?tenant_id=`) names.
+  Refuses an export, import or certificate-download request whose caller may
+  not act in the tenant the path (or `?tenant_id=`) names.
 
-  Both controllers mount this, and it answers through
+  All three controllers mount this, and it answers through
   `ReactiveProxyWeb.TenantAccess` — the same rules the JSON:API router and the
   webhook apply, including the one a hand-written membership check keeps
   missing: a **tenant-bound API key is confined to its own tenant**, whatever
@@ -17,14 +17,21 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeTenant do
 
   Options:
 
-    * `:browser_redirect` — the path a denied *browser* action (one whose name
-      ends in `_browser`) is sent to with a flash. API actions, and a request
-      with no actor at all, always get JSON.
+    * `:browser_redirect` — the path a denied *browser* request is sent to with
+      a flash. API requests, and a request with no actor at all, always get
+      JSON.
+
+  "Browser request" means the request negotiated HTML, which is what the
+  pipelines already encode: `:browser_authenticated` accepts only `html`,
+  `:tenant_api` only `json`. That is a wider net than the `_browser` action
+  suffix this started with — `CertificateController`'s downloads are browser
+  routes without the suffix — and it lands the same way for the export and
+  import actions the suffix was written for.
   """
 
   @behaviour Plug
 
-  import Phoenix.Controller, only: [action_name: 1, json: 2, put_flash: 3, redirect: 2]
+  import Phoenix.Controller, only: [get_format: 1, json: 2, put_flash: 3, redirect: 2]
   import Plug.Conn, only: [halt: 1, put_status: 2]
 
   require Logger
@@ -101,7 +108,6 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeTenant do
   # an authenticated live_session, so reaching here without one is a
   # misconfiguration, not a user mistake worth a flash.
   defp browser_action?(conn) do
-    conn.assigns[:current_user] != nil and
-      conn |> action_name() |> Atom.to_string() |> String.ends_with?("_browser")
+    conn.assigns[:current_user] != nil and get_format(conn) == "html"
   end
 end

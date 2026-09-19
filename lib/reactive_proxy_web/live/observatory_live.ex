@@ -2109,6 +2109,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       current_scope={@current_scope}
       current_user={@current_user}
       user_tenants={@user_tenants}
+      default_tenant_id={@default_tenant_id}
       current_uri={@current_uri}
       active_section={:observatory}
     >
@@ -5644,16 +5645,34 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     total_pages = max(ceil(total_count / @page_size), 1)
 
-    socket
-    |> stream(:runs, runs, reset: true)
-    |> assign(
-      total_count: total_count,
-      displayed_count: length(runs),
-      total_pages: total_pages,
-      expanded_ids: MapSet.new(),
-      expanded_data: %{}
-    )
-    |> unsubscribe_all_live_output()
+    # Unlike `maybe_reload_runs/4` and `goto_page/2`, this reload is not
+    # something the viewer asked for — it is the fallback for a `:run_created`
+    # broadcast about a run that may not even be theirs. Wiping `expanded_ids`
+    # here shut every open row whenever ANY run was created, losing the output
+    # someone was reading. Keep the expansions whose run is still listed and
+    # drop only those that fell out of the list.
+    #
+    # The suite felt this too: `observatory:runs` is one global topic, so a
+    # `TestWorker` call in one async test collapsed the expansions of every
+    # ObservatoryLive mounted in every other async test.
+    listed = MapSet.new(runs, & &1.id)
+    kept_ids = MapSet.intersection(socket.assigns.expanded_ids, listed)
+    dropped_ids = MapSet.difference(socket.assigns.expanded_ids, kept_ids)
+
+    socket =
+      socket
+      |> stream(:runs, runs, reset: true)
+      |> assign(
+        total_count: total_count,
+        displayed_count: length(runs),
+        total_pages: total_pages,
+        expanded_ids: kept_ids,
+        expanded_data: Map.take(socket.assigns.expanded_data, MapSet.to_list(kept_ids))
+      )
+
+    Enum.reduce(dropped_ids, socket, fn run_id, acc ->
+      maybe_unsubscribe_live_output(acc, run_id)
+    end)
   end
 
   # Trend data loading (from trends.ex)

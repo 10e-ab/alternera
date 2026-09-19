@@ -224,7 +224,16 @@ the token is unset, so the endpoint never falls open by accident.
 `ReactiveProxyWeb.LiveUserAuth` resolves the tenant on every LiveView
 mount. A `?tenant_id=` parameter selects the tenant *for that browser
 tab*, overriding the user's stored default, so two tabs can show two
-tenants. The tenant row is read through `Accounts.TenantCache`, a TTL
+tenants. It overrides it by rewriting `current_tenant_id` on the
+in-memory `current_user` struct, which is why downstream code reading
+that field gets the tab's tenant and why the stored default is not
+recoverable from it. Anything that needs the stored default — the
+switcher's footer, which offers to promote the tab's tenant through
+`TenantSwitchController`, the one writer of that column — reads the
+separate `:default_tenant_id` assign the same mount sets. It is assigned
+after the resolution, because the fallback branches call
+`ensure_user_has_tenant/2`, which may re-home the user in the database
+first. The tenant row is read through `Accounts.TenantCache`, a TTL
 cache in `RecordCache`, invalidated by a change hook on tenant writes so a
 tenant that was just disabled does not keep resolving from a warm entry.
 Disabling a tenant drives three change hooks in all. `RefreshSettingsCache`

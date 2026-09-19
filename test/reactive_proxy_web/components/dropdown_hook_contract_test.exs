@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
       id_prefix: "detail",
       target: nil,
       show_ignore_buttons: true,
-      show_ssl_skip_buttons: true,
+      show_extract_cert_button: true,
       show_file_storage_buttons: true,
       probes_enabled: true,
       recording_mode: :record_all

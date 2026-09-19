@@ -13,6 +13,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings
 
+  # Same indirection as `SearchLive.search_repo/0` and `Timeline.repo/0`, and
+  # for the same reason: read from application env so every process sees it.
+  # Production leaves `:search_repo` unset and gets `SearchRepo` (separate pool,
+  # 30s statement_timeout). The test env points it at the sandboxed `Repo` —
+  # without this, the cap query ran against COMMITTED data outside the test's
+  # sandbox transaction, on a pool of 2 shared by every concurrent test, which
+  # stalled monitor mounts for ~1s a time on dropped checkouts.
+  defp repo, do: Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
+
   # Allowlist of tables that may be passed to scan_cap_cutoff/5.
   # Ecto interpolates table names directly into SQL (not as bind parameters),
   # so we guard against injection by rejecting unknown tables.
@@ -100,7 +109,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
         query
       end
 
-    case ReactiveProxy.SearchRepo.one(query, timeout: 2_000) do
+    case repo().one(query, timeout: 2_000) do
       nil ->
         # Fewer than max_scan_rows in range — no cap needed
         {from_date, nil, nil}

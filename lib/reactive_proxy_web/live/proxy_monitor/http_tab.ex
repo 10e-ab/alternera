@@ -16,7 +16,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ProxyUser
-  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
@@ -986,39 +985,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         })
 
       {:noreply, socket}
-    end
-  end
-
-  def handle_event("skip_ssl_verification_host", %{"url" => url}, socket) do
-    current_user = socket.assigns[:current_user]
-
-    with {:ok, host} <- extract_host_from_url(url),
-         {:ok, tenant_id} <- get_current_tenant_id(current_user),
-         {:ok, tenant} <- get_tenant_cached(tenant_id, current_user),
-         :ok <- check_host_not_in_skip_list(host, tenant),
-         {:ok, updated_tenant} <- add_host_to_ssl_skip_list(tenant, host, current_user) do
-      Settings.update_tenant_settings(tenant.id, updated_tenant)
-      {:noreply, notify_ssl_skip_added(socket, host)}
-    else
-      {:error, reason} ->
-        {:noreply, notify_ssl_skip_error(socket, reason, %{entity: "Host"})}
-    end
-  end
-
-  def handle_event("skip_ssl_verification_domain", %{"url" => url}, socket) do
-    current_user = socket.assigns[:current_user]
-
-    with {:ok, domain} <- extract_domain_from_url(url),
-         pattern = "*.#{domain}",
-         {:ok, tenant_id} <- get_current_tenant_id(current_user),
-         {:ok, tenant} <- get_tenant_cached(tenant_id, current_user),
-         :ok <- check_pattern_not_in_skip_list(pattern, tenant, domain),
-         {:ok, updated_tenant} <- add_pattern_to_ssl_skip_list(tenant, pattern, current_user) do
-      Settings.update_tenant_settings(tenant.id, updated_tenant)
-      {:noreply, notify_ssl_domain_skip_added(socket, domain)}
-    else
-      {:error, reason} ->
-        {:noreply, notify_ssl_skip_error(socket, reason, %{entity: "Domain"})}
     end
   end
 
@@ -2639,102 +2605,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     )
   end
 
-  # Normalises a failed `with` step from the SSL-skip host/domain handlers into a
-  # flash event; the handlers keep a single `{:error, reason}` else clause.
-  # `ctx.entity` ("Host"/"Domain") is the only per-handler wording difference.
-  defp notify_ssl_skip_error(socket, :no_host, _ctx),
-    do: notify_with_push(socket, :error, "Could not extract host from URL")
-
-  defp notify_ssl_skip_error(socket, :no_domain, _ctx),
-    do: notify_with_push(socket, :error, "Could not extract domain from URL")
-
-  defp notify_ssl_skip_error(socket, :no_tenant, _ctx),
-    do: notify_with_push(socket, :error, "SSL configuration requires tenant context")
-
-  defp notify_ssl_skip_error(socket, {:already_in_list, value}, %{entity: entity}),
-    do: notify_with_push(socket, :info, "#{entity} #{value} already skips SSL verification")
-
-  defp notify_ssl_skip_error(socket, reason, _ctx) do
-    Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
-    notify_with_push(socket, :error, "Failed to update SSL skip verification list")
-  end
-
-  # SSL verification helper functions
-
-  defp extract_host_from_url(url) do
-    case URI.parse(url) do
-      %URI{host: nil} -> {:error, :no_host}
-      %URI{host: host} -> {:ok, host}
-    end
-  end
-
-  defp extract_domain_from_url(url) do
-    case URI.parse(url) do
-      %URI{host: nil} -> {:error, :no_domain}
-      %URI{host: host} -> {:ok, Settings.extract_top_domain(host)}
-    end
-  end
-
-  defp get_current_tenant_id(nil), do: {:error, :no_tenant}
-  defp get_current_tenant_id(%{current_tenant_id: nil}), do: {:error, :no_tenant}
-  defp get_current_tenant_id(%{current_tenant_id: tenant_id}), do: {:ok, tenant_id}
-
-  defp check_host_not_in_skip_list(host, tenant) do
-    current_hostnames = tenant.ssl_skip_verification_hostnames || []
-    if host in current_hostnames, do: {:error, {:already_in_list, host}}, else: :ok
-  end
-
-  defp check_pattern_not_in_skip_list(pattern, tenant, domain) do
-    current_hostnames = tenant.ssl_skip_verification_hostnames || []
-    if pattern in current_hostnames, do: {:error, {:already_in_list, domain}}, else: :ok
-  end
-
-  defp add_host_to_ssl_skip_list(tenant, host, current_user) do
-    current_hostnames = tenant.ssl_skip_verification_hostnames || []
-    updated_hostnames = [host | current_hostnames]
-
-    Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_hostnames},
-      actor: current_user
-    )
-  end
-
-  defp add_pattern_to_ssl_skip_list(tenant, pattern, current_user) do
-    current_hostnames = tenant.ssl_skip_verification_hostnames || []
-    updated_hostnames = [pattern | current_hostnames]
-
-    Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_hostnames},
-      actor: current_user
-    )
-  end
-
-  defp notify_ssl_skip_added(socket, target) do
-    socket
-    |> notify_success("Added #{target} to SSL skip verification list")
-    |> push_event("notification", %{
-      type: "success",
-      message: "Successfully added #{target} to SSL skip verification list."
-    })
-  end
-
-  defp notify_ssl_domain_skip_added(socket, domain) do
-    socket
-    |> notify_success("Added domain #{domain} to SSL skip verification list")
-    |> push_event("notification", %{
-      type: "success",
-      message: "Successfully added domain #{domain} to SSL skip verification list."
-    })
-  end
-
   defp notify_with_push(socket, :error, message) do
     socket
     |> notify_error(message)
     |> push_event("notification", %{type: "error", message: message})
-  end
-
-  defp notify_with_push(socket, :info, message) do
-    socket
-    |> notify_info(message)
-    |> push_event("notification", %{type: "info", message: message})
   end
 
   # Render the expanded state for a row. For completed exchanges: load the
@@ -2918,28 +2792,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
-
-  # Get tenant with shared TTL caching to avoid repeated DB queries.
-  # Actor-scoped for the same policy-bypass reason as `load_proxy_user_cached/3`.
-  defp get_tenant_cached(tenant_id, current_user) do
-    cache_key = {:tenant_full, tenant_id, current_user.id}
-
-    case RecordCache.get(cache_key) do
-      {:ok, result} ->
-        result
-
-      :miss ->
-        case Tenant.get_by_id(%{id: tenant_id}, actor: current_user) do
-          {:ok, _tenant} = result ->
-            RecordCache.put(cache_key, result, Defaults.monitor_record_cache_ttl_ms())
-            result
-
-          error ->
-            Logger.warning("[HttpTab] Failed to load tenant #{tenant_id}: #{inspect(error)}")
-            error
-        end
-    end
-  end
 
   # Loads all rule executions recorded for a given HTTP exchange (typically 1-3),
   # with the routing rule loaded for display in the rule-executions modal.

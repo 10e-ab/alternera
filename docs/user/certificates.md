@@ -117,8 +117,9 @@ same files. The table lists **Domain** and **Created** with a download
 (`<domain>.pem`, with `wildcard` in place of `*`) and a delete per row,
 and **Download Bundle** fetches every leaf under the chosen CA as one
 `domain-certificates-<8 characters of the CA id>.pem`. That link is a
-plain HTTP download bound to your current tenant, so it answers 403 if
-the tenant page you are on is not the tenant you are switched to.
+plain HTTP download, and it follows the tenant page you are on rather
+than your default tenant; a tenant you are not a member of is refused
+and returns you to the page.
 
 The MCP tools cover listing, reading, activating, deactivating and
 deleting a CA (`list_tenant_certificates`, `get_tenant_certificate`,
@@ -155,7 +156,10 @@ leaf, not its issuer — and shows it for review with the name prefilled
 from the subject and the description "Extracted from host:port";
 **Save Certificate** stores it. The monitor's
 [SSL errors tab](monitor-tabs.md#ssl-errors) offers the same two steps
-per failed upstream from its own rows. The table lists
+per failed upstream from its own rows, and the
+[HTTP](app:/monitor?monitor_tab=http) tab's **Extract cert from host**
+action opens this panel with the exchange's host and port filled in.
+The table lists
 **Name**, **Subject** and **Valid Until**, newest first, ten per page,
 with **View Details** (subject, issuer, validity, fingerprint, serial,
 key type and size), **Download** (`<name>_ca.crt`) and delete; nothing
