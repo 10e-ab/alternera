@@ -87,14 +87,35 @@ System.put_env("DISABLE_PROXY_SERVER", "true")
 # Every sandbox checkout pins one real Postgres backend for the length of the
 # test, so a repo's pool has to cover the tests that check it out CONCURRENTLY
 # — not the whole suite. `Repo` is checked out by every test, so it needs
-# `max_cases` (ExUnit's own default is `schedulers_online() * 2`). The other
-# three are opt-in per `DataCase.setup_sandbox/1` tags and only a handful of
-# files carry them, nearly all `async: false` and therefore serialized.
+# `max_cases`. The other three are opt-in per `DataCase.setup_sandbox/1` tags
+# and only a handful of files carry them, nearly all `async: false` and
+# therefore serialized.
 #
 # This matters beyond tidiness: four `max_cases` pools meant ONE `mix test`
 # opened 80 backends. Against a `max_connections=200` server also serving a dev
 # instance (34) and any second app, two concurrent runs could not both start.
-db_pool_size = System.schedulers_online() * 2
+#
+# ExUnit's concurrency IS `max_cases`, so the pool is derived from it rather
+# than from a second copy of ExUnit's default formula. The two used to agree
+# only by both hardcoding `schedulers_online() * 2`, which would have drifted
+# silently the day ExUnit changed its default. Set here rather than in
+# `test_helper.exs` because the pool is sized when the repo starts, which is
+# before `ExUnit.start/1` runs — `ExUnit.configuration/0` reads this app env
+# (`ExUnit.max_cases/1` prefers a configured value over its own default).
+#
+# `mix test --max-cases N` still overrides ExUnit alone: lowering it is safe,
+# raising it above `pool_size` is not.
+max_cases = System.schedulers_online() * 2
+config :ex_unit, max_cases: max_cases
+
+# Headroom over `max_cases`, not a bigger concurrency budget. `Sandbox.stop_owner/1`
+# stops the owner process, but the proxy holding its real connection only checks
+# that connection back in once it observes the owner's DOWN — so during teardown
+# the connections HELD briefly exceed the tests RUNNING. At exactly `max_cases`
+# the next test's checkout can lose that race, and a proxy whose first checkout
+# is dropped dies, failing the test with `(EXIT) no process` from
+# `Holder.checkout` rather than anything that names the real cause.
+db_pool_size = max_cases + 4
 
 config :reactive_proxy, ReactiveProxy.Repo,
   username: "postgres",
