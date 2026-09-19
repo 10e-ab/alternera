@@ -661,6 +661,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
         on_exit(fn -> :sys.resume(pid) end)
       end
 
+      # The window has to START after the suspension. `setup` reset the
+      # accumulator a moment ago, and the sampler ticks once a second, so a
+      # tick landing in that gap folded a depth-0 gauge into the min — which
+      # is precisely how this test failed intermittently under a loaded full
+      # run (`exchange_depth_min` came back 0). Resetting here discards
+      # anything the sampler managed to emit before it was stopped.
+      PerformanceMetrics.reset()
+
       for depth <- [2, 8, 5] do
         :telemetry.execute(
           @buffer_depth,

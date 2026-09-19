@@ -4,7 +4,10 @@ defmodule ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange do
   1. Limits read queries to the last 24 hours by default when no date filter is provided
   2. Applies scan cap (max_scan_rows) to prevent unbounded scans on traffic tables
 
-  Uses the same scan cap logic as the monitor UI (ScanCap module).
+  The cap here is a row LIMIT on the query, sharing only the tenant's
+  `monitor_max_scan_rows` budget with the monitor UI. It is not
+  `ProxyMonitor.Shared.ScanCap`, which narrows the TIME WINDOW to the most
+  recent N rows by reading the id at that offset.
   """
 
   use Ash.Resource.Preparation

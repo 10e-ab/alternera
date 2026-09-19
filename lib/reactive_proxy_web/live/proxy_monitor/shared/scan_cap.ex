@@ -64,10 +64,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   def scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, opts) do
     table = Keyword.fetch!(opts, :table)
 
-    if table in @allowed_tables do
-      do_scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table)
-    else
-      raise ArgumentError, "[ScanCap] disallowed table: #{inspect(table)}"
+    cond do
+      table not in @allowed_tables ->
+        raise ArgumentError, "[ScanCap] disallowed table: #{inspect(table)}"
+
+      # The budget IS the offset, and Ecto reads `offset: ^nil` as no offset at
+      # all rather than raising — so a nil or zero budget would make the query
+      # return the NEWEST row and cap the window at the last millisecond of
+      # traffic. Capping at nothing is the only safe reading of "no budget".
+      not (is_integer(max_scan_rows) and max_scan_rows > 0) ->
+        Logger.warning(
+          "[ScanCap] #{table}: row budget #{inspect(max_scan_rows)} cannot cap anything, " <>
+            "leaving the date range alone"
+        )
+
+        {from_date, nil, nil}
+
+      true ->
+        do_scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table)
     end
   end
 
@@ -90,7 +104,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
         order_by: [desc: e.id],
         offset: ^max_scan_rows,
         limit: 1,
-        select: e.id
+        # `type/2`, because this query is SCHEMALESS: `from(e in table, ...)`
+        # over a string source gives Ecto no type information, so a bare
+        # `e.id` comes back as the raw 16 bytes rather than the canonical
+        # "xxxxxxxx-xxxx-..." string. `UUIDv7.to_datetime/1` dumps a string,
+        # so it answered `{:error, :invalid_uuid}` for every row and the cap
+        # below silently never capped. The `id` BOUNDS a few lines down have
+        # always carried `type(..., :binary_id)`; the projection needs it too.
+        select: type(e.id, :binary_id)
       )
 
     query =
@@ -123,7 +144,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
               {cutoff_dt, cutoff_dt, max_scan_rows}
             end
 
-          {:error, _} ->
+          {:error, reason} ->
+            # Until the projection above carried `type/2` this fired on EVERY
+            # call, so a log here would have been pure noise. Now it should
+            # never fire, which is exactly what makes a stray one worth
+            # seeing: an id in this table that is not a decodable UUIDv7.
+            Logger.warning(
+              "[ScanCap] #{table}: cutoff id #{inspect(cutoff_id)} did not decode " <>
+                "(#{inspect(reason)}), leaving the date range alone"
+            )
+
             {from_date, nil, nil}
         end
     end
