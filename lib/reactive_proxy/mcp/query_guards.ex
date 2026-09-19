@@ -110,8 +110,20 @@ defmodule ReactiveProxy.Mcp.QueryGuards do
         {tightened_from, to_date}
     end
   rescue
-    error ->
-      Logger.warning("ScanCap failed for #{table}: #{Exception.message(error)}")
+    # Same policy as `ScanCap` itself: tolerate a database that cannot answer
+    # right now, let our own bugs propagate. This clause still earns its keep
+    # after `scan_cap_cutoff/5` was narrowed, because the `Settings` lookup
+    # above is also a read that can fail.
+    #
+    # A catch-all here would have made that narrowing inert for this caller:
+    # every exception `ScanCap` stopped swallowing would have been swallowed
+    # one frame higher instead, with the same plausible `{from_date, to_date}`
+    # and the same silence.
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "ScanCap query timed out for #{table}, using original date range: #{Exception.message(error)}"
+      )
+
       {from_date, to_date}
   end
 

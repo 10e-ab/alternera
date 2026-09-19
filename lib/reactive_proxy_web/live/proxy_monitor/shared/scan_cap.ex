@@ -158,16 +158,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
         end
     end
   rescue
+    # ONLY a database that cannot answer right now. The cap is an optimisation
+    # with a 2s timeout, so degrading to the untightened range beats breaking
+    # the page — and the row LIMIT in `LimitDefaultDateRange` still applies, so
+    # "no cap" was never "unbounded".
+    #
+    # There is deliberately NO catch-all below. Everything else reaching here —
+    # an `ArgumentError` from a bad bound, a `FunctionClauseError` after a
+    # refactor, an `Ecto.QueryError`, a `DBConnection.OwnershipError` from a
+    # call that bypassed `repo/0` — is OUR bug, and a bug that returns a
+    # plausible `{from_date, nil, nil}` is invisible: the test logger is
+    # `:none` (config/test.exs), so the only evidence is suppressed in the one
+    # environment that should catch it. That is how the schemaless-uuid defect
+    # in 4b68804b shipped. Let them propagate.
     e in [DBConnection.ConnectionError, Postgrex.Error] ->
       Logger.warning(
         "[ScanCap] Scan cap query timed out for #{table}, using original date range: #{Exception.message(e)}"
-      )
-
-      {from_date, nil, nil}
-
-    e ->
-      Logger.error(
-        "[ScanCap] Scan cap query failed for #{table}, using original date range: #{Exception.message(e)}"
       )
 
       {from_date, nil, nil}
