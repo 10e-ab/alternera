@@ -297,8 +297,7 @@ behind a load balancer an MCP session must stick to one node.
   `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions
   the file format and migrates older exports forward. The exporter covers
   tests, rules and settings only; certificate material is deliberately
-  excluded. Both mount `Plugs.AuthorizeTenant`, as `CertificateController`
-  below does, which answers through
+  excluded. Both mount `Plugs.AuthorizeTenant`, which answers through
   `TenantAccess` like the webhook above and then refuses a disabled
   tenant: the `:tenant_api` pipeline authenticates the key but says
   nothing about which tenant it may act in, and the importer reads and
@@ -313,8 +312,11 @@ behind a load balancer an MCP session must stick to one node.
   the selector changes, so what it shows is what Apply does.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate. Every action but
-  `download_endpoint_cert`, which is installation-wide, mounts
-  `Plugs.AuthorizeTenant`. The tenant is the one the *request* names —
+  `download_endpoint_cert`, which is installation-wide, mounts the same
+  `Plugs.AuthorizeTenant` the export and import controllers do — though
+  only their routes are reachable with an API key, so the plug's
+  key-pinning rule has no path here; these are browser-session routes.
+  The tenant is the one the *request* names —
   the `:tenant_id` path segment, or `?tenant_id=` where the route carries
   only a certificate id — and not the caller's stored
   `current_tenant_id`: the navbar switcher sets `?tenant_id=` per browser

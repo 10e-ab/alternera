@@ -8,8 +8,11 @@ defmodule ReactiveProxyWeb.CertificateController do
   # not the user's stored default. The switcher sets `?tenant_id=` per browser
   # tab, so reading the stored default meant a tab switched to another tenant
   # got a refusal on its own certificates. The plug resolves the same way the
-  # export routes do and answers through `TenantAccess`, so a tenant-bound API
-  # key stays pinned and a disabled tenant is refused.
+  # export routes do and answers through `TenantAccess`, which also refuses a
+  # disabled tenant and lets a licensed super admin through where the old
+  # exact-match check did not. Its remaining rule, pinning a tenant-bound API
+  # key to its own tenant, has no path here: every route below is session-
+  # authenticated under `:browser_authenticated`.
   plug ReactiveProxyWeb.Plugs.AuthorizeTenant,
        [browser_redirect: "/settings"] when action != :download_endpoint_cert
 
