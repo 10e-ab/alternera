@@ -38,7 +38,7 @@ defmodule ReactiveProxyWeb.ChangePasswordLiveTest do
     end
 
     test "the browser_authenticated pipeline is gated too", %{conn: conn} do
-      resp = get(conn, "/switch-tenant/#{Ecto.UUID.generate()}")
+      resp = post(conn, "/switch-tenant/#{Ecto.UUID.generate()}")
       assert redirected_to(resp) == "/change-password"
     end
 

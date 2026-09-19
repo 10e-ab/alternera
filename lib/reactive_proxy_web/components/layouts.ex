@@ -718,28 +718,66 @@ defmodule ReactiveProxyWeb.Layouts do
                 <span>Your default tenant</span>
               </div>
             <% else %>
-              <%!-- Deliberately a plain GET, not a phx link and not
-                    data-tenant-switch. The row links above only set ?tenant_id=
-                    for this browser tab; this one asks the server to change the
-                    user's stored default. live_link_urls.js rewrites only
-                    a[data-tenant-switch] / a[data-return-to-current] and
-                    LiveView intercepts only a[data-phx-link], so neither touches
-                    this href and the browser performs a real navigation — which
-                    is what we want, since the full page load is the only thing
-                    that re-renders this phx-update="ignore" dropdown with the
-                    new marker. It must stay a SIBLING of the row anchor: nested
-                    inside one, `closest` would resolve to the outer link.
-                    The controller redirects back to the referer with its query
-                    string intact, so the tab keeps looking at the same tenant. --%>
-              <a
-                id="tenant-switcher-set-default"
-                href={~p"/switch-tenant/#{@current_tenant.id}"}
-                aria-label={"Make #{@current_tenant.name} my default tenant"}
-                class="flex items-center gap-1.5 px-4 py-2 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+              <%!-- A real form, not a link. The row links above only set
+                    ?tenant_id= for this browser tab; this one asks the server
+                    to change the user's stored default, so it writes and must
+                    not be reachable by navigation. The submit is a native full
+                    page load, which is what we want: it is the only thing that
+                    re-renders this phx-update="ignore" dropdown with the new
+                    marker. The controller redirects back to the referer with
+                    its query string intact, so the tab keeps looking at the
+                    same tenant.
+
+                    Not `<.link method="post">`: that anchor needs JavaScript,
+                    and phoenix_html binds `click` only — a middle-click or
+                    "open in new tab" would issue a plain GET, which this route
+                    no longer serves. (The navbar's sign-out link gets away
+                    with it because AshAuthentication registers a real GET
+                    /sign-out beside the DELETE; there is no such companion
+                    here.) `<.link>` would also route class, id and aria-label
+                    through the single `{@rest}` global, which cannot be diffed
+                    apart — the same reason the row anchors above are written
+                    out literally. This subtree re-renders on every URL patch:
+                    `tenant_switcher/1` takes `current_uri`, and its
+                    `assign_new(:current_tenant, …)` force-assigns on every
+                    invocation because a function component gets a fresh
+                    assigns map. So keep the long class string a static.
+
+                    It must stay a SIBLING of the row anchors: nested inside
+                    one, `closest` in live_link_urls.js would resolve to the
+                    outer link. `contents` keeps the button laid out exactly
+                    where the anchor was, and leaves the wrapper below as the
+                    box the focus outline is drawn on. --%>
+              <%!-- data-tenant-item puts this in the same roving index as the
+                    tenant rows, so ArrowDown walks off the last row onto it
+                    and Enter submits. It is the last item, hence the row count
+                    as its index — the rows above are `Enum.with_index`ed from
+                    0. The other branch of this `if` is a non-interactive
+                    label, so it deliberately carries no marker and the index
+                    then stops at the last row. The style expression has to
+                    match the rows' character for character. --%>
+              <div
+                data-tenant-item="true"
+                data-tenant-index={length(@selectable_tenants)}
+                x-bind:style="activeIndex === parseInt($el.dataset.tenantIndex, 10) ? 'outline: 2px solid rgb(96 165 250); outline-offset: -2px;' : ''"
               >
-                <.icon name="hero-star" class="w-3.5 h-3.5" />
-                <span>Make this my default</span>
-              </a>
+                <form
+                  action={~p"/switch-tenant/#{@current_tenant.id}"}
+                  method="post"
+                  class="contents"
+                >
+                  <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+                  <button
+                    id="tenant-switcher-set-default"
+                    type="submit"
+                    aria-label={"Make #{@current_tenant.name} my default tenant"}
+                    class="w-full flex items-center gap-1.5 px-4 py-2 text-xs text-left text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                  >
+                    <.icon name="hero-star" class="w-3.5 h-3.5" />
+                    <span>Make this my default</span>
+                  </button>
+                </form>
+              </div>
             <% end %>
           </div>
         <% end %>

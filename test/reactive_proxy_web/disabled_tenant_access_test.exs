@@ -317,7 +317,7 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
              "a disabled membership must not be offered by the switcher: #{inspect(hrefs)}"
     end
 
-    test "GET /switch-tenant refuses it and leaves the current tenant alone", %{conn: conn} do
+    test "POST /switch-tenant refuses it and leaves the current tenant alone", %{conn: conn} do
       enable_multi_tenant!()
       home = create_tenant()
       revoked = create_tenant()
@@ -333,14 +333,14 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
 
       disable_membership!(user, revoked)
 
-      conn = conn |> log_in_user(user) |> get("/switch-tenant/#{revoked.id}")
+      conn = conn |> log_in_user(user) |> post("/switch-tenant/#{revoked.id}")
 
       assert redirected_to(conn)
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "don't have access"
       assert reload_user(user).current_tenant_id == home.id
     end
 
-    test "GET /switch-tenant still works for an enabled membership", %{conn: conn} do
+    test "POST /switch-tenant still works for an enabled membership", %{conn: conn} do
       enable_multi_tenant!()
       home = create_tenant()
       other = create_tenant()
@@ -354,7 +354,7 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
           authorize?: false
         )
 
-      conn = conn |> log_in_user(user) |> get("/switch-tenant/#{other.id}")
+      conn = conn |> log_in_user(user) |> post("/switch-tenant/#{other.id}")
 
       assert redirected_to(conn)
       assert is_nil(Phoenix.Flash.get(conn.assigns.flash, :error))

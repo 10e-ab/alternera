@@ -39,17 +39,24 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
     test "authenticated browser routes redirect to sign-in", %{conn: conn} do
       uuid = Ecto.UUID.generate()
 
+      # /switch-tenant is POST-only — it writes user.current_tenant_id — so it
+      # carries its verb rather than sharing the loop's GET.
       protected_routes = [
-        "/api/certificates/tenant/#{uuid}/download",
-        "/api/certificates/tenant/#{uuid}/domain-bundle",
-        "/switch-tenant/#{uuid}"
+        {:get, "/api/certificates/tenant/#{uuid}/download"},
+        {:get, "/api/certificates/tenant/#{uuid}/domain-bundle"},
+        {:post, "/switch-tenant/#{uuid}"}
       ]
 
-      for path <- protected_routes do
-        resp = get(conn, path)
+      for {verb, path} <- protected_routes do
+        resp =
+          case verb do
+            :get -> get(conn, path)
+            :post -> post(conn, path)
+          end
 
         assert resp.status in [302, 401, 403],
-               "Expected GET #{path} to be protected, got: #{resp.status}"
+               "Expected #{verb |> to_string() |> String.upcase()} #{path} to be protected, " <>
+                 "got: #{resp.status}"
       end
     end
 

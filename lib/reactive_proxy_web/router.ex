@@ -165,8 +165,11 @@ defmodule ReactiveProxyWeb.Router do
     # tenant and refuses paths outside the body storage root.
     get "/tests/:id/response-body", TestBodyController, :download_response_body
 
-    # Tenant switching route (requires authentication)
-    get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
+    # Promotes a tenant to the user's stored default. POST, not GET: it writes
+    # `user.current_tenant_id`, so it must not be reachable by navigation, and
+    # this pipeline's `protect_from_forgery` is what covers it. The switcher
+    # footer submits a real form to it; there is deliberately no GET companion.
+    post "/switch-tenant/:tenant_id", TenantSwitchController, :switch
   end
 
   # Browser-authenticated export routes (session auth, not API key)

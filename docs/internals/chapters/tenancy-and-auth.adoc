@@ -233,9 +233,22 @@ switcher's footer, which offers to promote the tab's tenant through
 separate `:default_tenant_id` assign the same mount sets. It is assigned
 after the resolution, because the fallback branches call
 `ensure_user_has_tenant/2`, which may re-home the user in the database
-first. The tenant row is read through `Accounts.TenantCache`, a TTL
-cache in `RecordCache`, invalidated by a change hook on tenant writes so a
-tenant that was just disabled does not keep resolving from a warm entry.
+first.
+
+The footer submits a form: `POST /switch-tenant/:tenant_id` is the only
+route to that controller, because promoting a tenant writes
+`current_tenant_id` and a write must not sit behind a URL anyone can
+navigate to. The `:browser_authenticated` pipeline's
+`protect_from_forgery` is what covers it, and the form carries the token.
+A full page load is also what the switcher needs: its dropdown is
+`phx-update="ignore"`, so only a navigation re-renders it with the new
+marker. The controller redirects to the `referer`, keeping its query
+string, so the tab stays on the page and the tenant it was already
+viewing.
+
+The tenant row is read through `Accounts.TenantCache`, a TTL cache in
+`RecordCache`, invalidated by a change hook on tenant writes so a tenant
+that was just disabled does not keep resolving from a warm entry.
 Disabling a tenant drives three change hooks in all. `RefreshSettingsCache`
 reloads the settings row, `InvalidateTenantCache` cuts that TTL short, and
 `RefreshAuthCachesOnDisabledChange`, which runs only when the flag actually

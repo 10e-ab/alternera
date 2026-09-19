@@ -50,9 +50,15 @@ export function tenantSwitcherData() {
         event.stopPropagation();
         if (this.activeIndex >= 0) {
           const items = Array.from(this.$el.querySelectorAll("[data-tenant-item]"));
-          const link = items[this.activeIndex]?.querySelector("a");
+          // A tenant row holds an anchor; the "Make this my default" footer
+          // holds a submit button, because promoting a tenant is a write and
+          // posts a form. Both are activated the same way — a click on a
+          // submit button submits its form even though close() has just
+          // hidden the panel, since display has no bearing on a synthetic
+          // click's default action.
+          const target = items[this.activeIndex]?.querySelector("a, button");
           this.close();
-          if (link) link.click();
+          if (target) target.click();
         } else {
           this.close();
         }
