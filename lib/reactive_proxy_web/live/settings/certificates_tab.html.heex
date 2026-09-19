@@ -41,7 +41,9 @@
           </div>
           <div class="flex flex-col gap-2" data-palette-section="Actions">
             <a
-              href={~p"/api/certificates/tenant/#{@active_ca.id}/download"}
+              href={
+                ~p"/api/certificates/tenant/#{@active_ca.id}/download?tenant_id=#{@current_tenant.id}"
+              }
               aria-label="Download tenant CA certificate"
               class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
             >
@@ -1143,7 +1145,9 @@ systemProp.https.proxyPort=8888</pre>
               </div>
               <div class="flex flex-col gap-2" data-palette-section="Actions">
                 <a
-                  href={~p"/api/certificates/tenant/#{cert.id}/download"}
+                  href={
+                    ~p"/api/certificates/tenant/#{cert.id}/download?tenant_id=#{@current_tenant.id}"
+                  }
                   aria-label={"Download #{cert.name} Certificate"}
                   class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
                 >

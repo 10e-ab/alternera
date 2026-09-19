@@ -2108,6 +2108,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
+      default_tenant_id={@default_tenant_id}
       current_uri={@current_uri}
       active_section={:observatory}
     >

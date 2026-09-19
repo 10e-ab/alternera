@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
       assert conn.status == 404
     end
 
-    test "returns 403 for certificate belonging to different tenant", %{conn: conn, user: user} do
+    test "returns 404 for certificate belonging to different tenant", %{conn: conn, user: user} do
       # Create another tenant with a certificate
       other_tenant = create_tenant()
       {:ok, other_cert} = create_tenant_certificate(other_tenant)
@@ -104,6 +104,23 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
         |> get(~p"/api/certificates/tenant/#{other_cert.id}/download")
 
       assert conn.status == 404
+    end
+
+    test "redirects when ?tenant_id= names a tenant the user cannot reach", %{
+      conn: conn,
+      user: user
+    } do
+      other_tenant = create_tenant()
+      {:ok, other_cert} = create_tenant_certificate(other_tenant)
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(
+          ~p"/api/certificates/tenant/#{other_cert.id}/download?tenant_id=#{other_tenant.id}"
+        )
+
+      assert redirected_to(conn) == "/settings"
     end
   end
 
@@ -145,7 +162,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
       assert conn.status == 400
     end
 
-    test "returns 403 for different tenant", %{conn: conn, user: user} do
+    test "redirects a tenant the user is not a member of", %{conn: conn, user: user} do
       other_tenant = create_tenant()
 
       conn =
@@ -153,7 +170,9 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
         |> log_in_user(user)
         |> get(~p"/api/certificates/tenant/#{other_tenant.id}/domain-bundle")
 
-      assert conn.status == 403
+      # AuthorizeTenant answers an HTML request with a flash and a real 302;
+      # the 403-with-a-Location this used to send was a blank page in a browser.
+      assert redirected_to(conn) == "/settings"
     end
   end
 
@@ -193,7 +212,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
       assert conn.status == 403
     end
 
-    test "returns 403 for different tenant", %{conn: conn, user: user} do
+    test "redirects a tenant the user is not a member of", %{conn: conn, user: user} do
       other_tenant = create_tenant()
 
       conn =
@@ -201,7 +220,74 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
         |> log_in_user(user)
         |> get(~p"/api/certificates/tenant/#{other_tenant.id}/domain/example.com")
 
-      assert conn.status == 403
+      assert redirected_to(conn) == "/settings"
+    end
+  end
+
+  # The switcher sets `?tenant_id=` per browser tab without touching the user's
+  # stored default, so these downloads have to follow the request's tenant. They
+  # used to compare against the stored default and refuse, which meant a tab
+  # switched to a second tenant got a refusal on that tenant's own certificates.
+  describe "a tenant other than the user's stored default" do
+    setup %{user: user, tenant: tenant} do
+      second = create_tenant()
+      {:ok, _ca} = TenantCaProvisioner.provision_default_ca(second.id, second.name)
+      Settings.update_tenant_settings_sync(second.id, second)
+      _membership = create_membership(user, second, "tenant_admin")
+
+      # The user's default stays on the first tenant: that is the whole point.
+      assert user.current_tenant_id == tenant.id
+
+      %{second: second}
+    end
+
+    test "serves the domain bundle for the tenant the path names", %{
+      conn: conn,
+      user: user,
+      second: second
+    } do
+      update_recorded_hosts(second.id, ["example.com"])
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/api/certificates/tenant/#{second.id}/domain-bundle")
+
+      assert conn.status == 200
+      assert response(conn, 200) =~ "-----BEGIN CERTIFICATE-----"
+    end
+
+    test "serves a CA certificate when ?tenant_id= names the tenant", %{
+      conn: conn,
+      user: user,
+      second: second
+    } do
+      {:ok, cert} = create_tenant_certificate(second)
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/api/certificates/tenant/#{cert.id}/download?tenant_id=#{second.id}")
+
+      assert conn.status == 200
+      assert response(conn, 200) =~ "-----BEGIN CERTIFICATE-----"
+    end
+
+    test "serves an individual domain certificate for that tenant", %{
+      conn: conn,
+      user: user,
+      second: second
+    } do
+      domain = "secure.example.com"
+      update_recorded_hosts(second.id, [domain])
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/api/certificates/tenant/#{second.id}/domain/#{domain}")
+
+      assert conn.status == 200
+      assert response(conn, 200) =~ "-----BEGIN CERTIFICATE-----"
     end
   end
 

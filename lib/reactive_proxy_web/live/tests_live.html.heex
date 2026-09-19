@@ -2,6 +2,7 @@
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
+  default_tenant_id={@default_tenant_id}
   current_uri={@current_uri}
   active_section={:tests}
   navbar_memory={@memory_usage}
@@ -23,8 +24,11 @@
       </p>
     </div>
     <div class="flex items-center gap-2">
+      <%!-- The tenant is named explicitly: without it the controller falls
+            back to the user's stored default, so a tab switched to another
+            tenant would silently download the wrong tenant's tests. --%>
       <a
-        href="/export/tests"
+        href={~p"/export/tests?tenant_id=#{@tenant_id}"}
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
       >
         <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export

@@ -116,6 +116,24 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
           |> assign(:tenant_from_url, false)
       end
 
+    # The user's STORED default tenant, as distinct from the tenant this tab is
+    # looking at. The layout cannot read this off `@current_user`: the
+    # `?tenant_id=` branch above rewrites `current_tenant_id` on the in-memory
+    # struct, so there `@current_user.current_tenant_id` is the per-tab tenant
+    # and the stored default is nowhere in the assigns. `user` is the freshly
+    # loaded record, untouched by that rewrite; in the fallback branches
+    # `ensure_user_has_tenant/2` may have re-homed the user in the database, so
+    # those have to read the default back off the (updated) socket instead.
+    socket =
+      assign(
+        socket,
+        :default_tenant_id,
+        if(socket.assigns[:tenant_from_url],
+          do: user.current_tenant_id,
+          else: socket.assigns.current_user.current_tenant_id
+        )
+      )
+
     # Load persistent notifications and subscribe to updates
     socket = load_and_subscribe_notifications(socket)
 
