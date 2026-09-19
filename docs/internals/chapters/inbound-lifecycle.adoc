@@ -118,6 +118,17 @@ ceiling on concurrent live connections from one source address, which is
 what makes it the limit that matters behind a NAT or the companion relay,
 where the observed peer address is shared by every client behind it.
 
+Every slot's monitor is held by the `ConnectionAdmission` process, so each
+connection that closes sends it a `DOWN`, and that process is also the one
+every new connection makes its admission call to. Handling a `DOWN` is
+therefore kept independent of how many connections are open: a pending
+handshake is found by its monitor ref, and a tenant or IP slot through a
+reverse index keyed by the pid (`:tenant_connection_pid_index`,
+`:ip_connection_pid_index`), with the ref checked against the slot's row so
+that a stale `DOWN` cannot release a slot twice. An explicit release asks
+the owning process to drop the monitor, because `Process.demonitor/2`
+called from any other process does nothing.
+
 Then `ConnectionProtocolDetector.detect_protocol/2` reads the first bytes
 and returns one of three shapes. The handshake token is released at this
 point, whatever the outcome: the "handshake phase" it protects is exactly
