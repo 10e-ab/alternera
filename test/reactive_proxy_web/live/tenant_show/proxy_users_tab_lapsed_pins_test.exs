@@ -108,7 +108,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabLapsedPinsTest do
 
       refute has_element?(view, "#proxy-users-lapsed-pins-notice")
       refute has_element?(view, "#proxy-user-lapsed-pins-#{plain.id}")
-      refute has_element?(view, "select[phx-change='update_user_version']")
+      refute has_element?(view, "form[phx-change='update_user_version']")
     end
 
     test "pinning stays refused, also as a direct event", %{conn: conn, tenant: tenant} do
