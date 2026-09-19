@@ -25,11 +25,13 @@ or path changes what a mock sees.
 3. **Create Rule**, then expand the rule in the
    [list](app:/routing-rules?rules_tab=rules) and check that the
    transformation shows the header.
-4. Press **Test Rule** and run the pre-filled request: **Transformations
-   Applied** should name `X-Env` ([the rule tester](#the-rule-tester)).
-5. On a tenant with a compiled rule version active, compile and activate
+4. On a tenant with a compiled rule version active, compile and activate
    a new version; interpreted tenants pick the rule up on the next
    request ([compilation status](#compilation-status)).
+5. Press **Test Rule** and run the pre-filled request: **Transformations
+   Applied** should name `X-Env` ([the rule tester](#the-rule-tester)).
+   The tester runs in the tenant's current mode, which is why it comes
+   after the compile.
 6. Send a real request through the proxy. The exchange's **Rules** badge
    on the monitor's [HTTP](app:/monitor?monitor_tab=http) tab opens the
    firing, which is also listed under [Executions](#executions).
@@ -285,10 +287,10 @@ Nothing is sent upstream.
 
 The result shows the original request, the transformed request and
 **Transformations Applied**: the URL change, if any, and the names of
-headers added or removed. "Rule matched" means the request came out
-different from how it went in — a rule that only sets a response
-transformation, or transforms nothing, reports **Rule did not match**
-even when its conditions held.
+headers added or removed. **✓ Rule matched and applied** means the
+engine applied this rule to the request — its host pattern and
+conditions held — whether or not it changed anything; **⚠ Rule did not
+match** means it was not among the rules applied.
 
 ## The rule editor
 

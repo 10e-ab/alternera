@@ -275,6 +275,12 @@ tab (tenant admins) is rarely needed:
 - **Extract Cert from Host** connects to the host again, fetches its
   certificate and saves it the same way.
 
+The two that save a certificate only help a tenant that verifies with
+its own list: upstream CAs are consulted in **Verify with Custom CA
+Certificates** mode and ignored in the default system-bundle mode, where
+**Skip Verification for Host** is the remedy
+([when an upstream's certificate is not trusted](certificates.md#when-an-upstreams-certificate-is-not-trusted)).
+
 Each of them deletes the error row once it succeeds, returns the list to
 page 1 and confirms with a toast.
 

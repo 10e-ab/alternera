@@ -96,7 +96,7 @@ Because a new CA starts inactive, a rotation need not interrupt HTTPS:
    step, the cached leaf certificates are dropped and each host is
    re-signed under the new CA on its next connection.
 4. Watch the monitor's [SSL errors tab](monitor-tabs.md#ssl-errors) for
-   a client-side `alert_unknown_ca`, which names a client that missed
+   a **Client: Unknown CA** row (`alert_unknown_ca`), which names a client that missed
    step 2.
 5. When none appear, **Delete** the old CA; its domain certificates go
    with it.
@@ -119,7 +119,8 @@ and **Download Bundle** fetches every leaf under the chosen CA as one
 `domain-certificates-<8 characters of the CA id>.pem`. That link is a
 plain HTTP download, and it follows the tenant page you are on rather
 than your default tenant; a tenant you are not a member of is refused
-and returns you to the page.
+and sends you to your account's [Settings](app:/settings) page with the
+reason.
 
 The MCP tools cover listing, reading, activating, deactivating and
 deleting a CA (`list_tenant_certificates`, `get_tenant_certificate`,
@@ -274,7 +275,8 @@ rather than switching the whole tenant to **No Verification**.
 
 ### When an upstream's certificate is not trusted
 
-An `unknown_ca` or `self_signed` error on the
+An **Unknown CA** or **Self-Signed** error (`unknown_ca`,
+`self_signed`) on the
 [SSL errors tab](monitor-tabs.md#ssl-errors) for a private upstream has
 two fixes. For one or a few hosts, add them to the skip list above and
 leave the mode alone. To verify them properly, add their CA (or the

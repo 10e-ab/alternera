@@ -63,8 +63,8 @@ from the [SSL Certificates](#ssl-certificates) tab.
 
 ## API keys and integrations
 
-[**My API Keys**](app:/settings?settings_tab=api) lists the keys you own
-across your tenants (one tenant without the `multi_tenant` feature): **Name** with the creation date, **Client ID** (the
+[**My API Keys**](app:/settings?settings_tab=api) lists every key you own,
+across your tenants: **Name** with the creation date, **Client ID** (the
 key's id, with a copy button), **Tenant** (with the `multi_tenant`
 feature; a **Super Admin** badge for a tenant-less key), **Role**,
 **Expires** and **Status** (**Valid**, **Expired** or **Disabled**), ten

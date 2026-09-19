@@ -36,8 +36,9 @@ profiles, no scenarios, no proxy users or members, and no recorded traffic.
    a first copy, **Update existing** to refresh a copy made earlier.
    Ids survive the trip, so a later import updates the same tests
    instead of creating twins.
-5. **Apply Import** and read **Results**; a **Failed** count names its
-   reason.
+5. **Apply Import** and read **Results**: a failed settings group names
+   its reason there, a failed test or rule is only counted and its
+   reason is in the server log.
 6. Recreate what does not travel: variables, auth profiles,
    certificates, proxy users and members. On a target that uses
    compiled matching, compile and activate a new version, since an

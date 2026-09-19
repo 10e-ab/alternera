@@ -73,7 +73,7 @@ environments, auth profiles — because those rows
 the tab is delete-only: a notice, the list without values, credentials
 or token status, and **Delete**; every create, edit, toggle, upload,
 generate and token fetch is gone and refused. When the last row goes,
-so does the tab, and the page returns to **Settings**, which is also
+so does the tab, and the page returns to **Configuration**, which is also
 where the id of one of these three tabs in the URL leads without the
 gate and without rows. The id of another gated tab without its gate
 shows an empty page, and an unknown id shows "Unknown tab".
@@ -143,8 +143,11 @@ the stored policy with **Reset bridging policy**, which allows all
 bridging again and empties the explicit bridge list. Both ask for
 confirmation, neither value can be set again without the feature, and
 once everything is back at its default the card or the item is gone.
-`update_tenant_rate_limits`, `update_tenant_protocol`, the API and an
-import do the same. The MCP tools and the importer strip the
+`update_tenant_protocol`, the JSON:API and an import do the same.
+`update_tenant_rate_limits` can switch rate limiting off and clear the
+persisted-counter flags but cannot remove a stored limit, because it
+ignores null arguments; use **Reset to defaults** or the JSON:API
+`PATCH` for that. The MCP tools and the importer strip the
 gated fields that are not at their default and apply the rest, noting
 what they dropped only in the server log; the one exception is
 `update_tenant_rate_limits`, which refuses the whole call with "Rate

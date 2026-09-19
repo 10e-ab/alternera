@@ -41,7 +41,8 @@ The gates open in this order:
 5. Point DNS for the hostname at the proxy, or test before DNS moves:
    `curl --resolve api.example.com:8443:<proxy address> https://api.example.com:8443/`.
 6. The exchange appears in the monitor's
-   [HTTP](app:/monitor?monitor_tab=http) tab with direction **reverse**.
+   [HTTP](app:/monitor?monitor_tab=http) tab with the **IN** direction badge (**Inbound (reverse proxy)** in the
+   expanded row).
    A `421`, or a cancelled handshake, means one of the gates or the
    hostname does not match; see [Sites](#sites).
 
@@ -50,7 +51,7 @@ The gates open in this order:
 The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
 tab (`?tenants_tab=reverse_sites`) exists while the feature is
 licensed. Without it the tab is gone and a direct link lands on
-**Settings** — unless the tenant still holds a site or a server
+**Configuration** — unless the tenant still holds a site or a server
 certificate, when the tab stays in a delete-only form: a notice, both
 lists and their **Delete** buttons, and nothing else. The sites are not
 served in that state; they are kept visible because they block deleting

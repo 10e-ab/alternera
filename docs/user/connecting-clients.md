@@ -225,10 +225,11 @@ client-certificate method enabled. See
    `/api/certificates/endpoint/download` for `--proxy-cacert`.
 4. Run the command below.
 5. On the monitor's [Connections](app:/monitor?monitor_tab=connections)
-   tab the connection's **Auth Method** reads `cert`. A refused
-   certificate is listed on the
-   [SSL errors tab](monitor-tabs.md#ssl-errors) as
-   `proxy_client_cert_rejected`.
+   tab expand the connection: under **Client Identity**, **Auth Method**
+   reads `CERT` (`CERT+BASIC` when a password is required as well). A
+   refused certificate is listed on the
+   [SSL errors tab](monitor-tabs.md#ssl-errors) as **Client Cert
+   Rejected** (`proxy_client_cert_rejected`).
 
 ```bash
 curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \

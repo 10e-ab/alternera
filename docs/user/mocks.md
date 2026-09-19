@@ -26,14 +26,17 @@ To answer for an upstream that is down, slow or not built yet:
 3. Look at **Match Conditions**. Unless the recorded request carried a
    `REACTIVE-PROXY-TEST-ID` header, the editor has added a condition on
    that header with a generated id, which no ordinary client sends:
-   untick or remove it to make the mock answer ordinary traffic, or
-   keep it and have the client send the header
+   untick it, or remove it with its bin icon, to make the mock answer
+   ordinary traffic — the method and URL conditions stay and keep the
+   mock to this request — or keep it and have the client send the header
    ([selecting a mock with a header](#selecting-a-mock-with-a-header)).
 4. Press **Create Test**. On a tenant with a compiled mock version
    active, compile and activate a new version first
    ([compiled mocks and spies](#compiled-mocks-and-spies)).
-5. Repeat the request. The exchange's **Test** column names the mock,
-   and the [Executions](tests.md#executions) tab lists the match
+5. Repeat the request. The exchange's **Test** column shows a **Mock**
+   badge that opens the execution, and the
+   [Executions](tests.md#executions) tab lists the match under the
+   mock's name
    ([checking that a mock answered](#checking-that-a-mock-answered)).
 
 ## Mock responses
@@ -72,10 +75,12 @@ rewrites the host changes what the mock sees. When the tenant has
 compiled tests active, the same conditions are matched by a generated
 module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
 
-A mock with no enabled condition never matches, and a mock created
+A mock with no conditions at all never matches, but one whose
+conditions are all unticked matches every request, so always leave at
+least a **Method** and a **URL Pattern** enabled. A mock created
 [from an exchange](tests.md#making-the-mock-answer-ordinary-traffic) or
-from scratch starts with a `REACTIVE-PROXY-TEST-ID` header condition
-that ordinary traffic does not satisfy.
+with **New Mock** starts with a `REACTIVE-PROXY-TEST-ID` header
+condition that ordinary traffic does not satisfy.
 
 ### Selecting a mock with a header
 

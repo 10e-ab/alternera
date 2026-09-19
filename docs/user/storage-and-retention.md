@@ -95,7 +95,7 @@ Retention is a number of partition periods, and `0` keeps data forever.
 The [**Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
 card offers one field, **Retention (weeks, 0 = keep forever)**, from 0
 to 12, and that value drives all ten tables; the read-only view shows
-**Keep forever** or "N weeks, applied to all data". The field is the
+**Keep forever** or "N week(s), applied to all data". The field is the
 tenant's HTTP exchanges retention, and its default comes from the
 installation: 4 weeks unless `RETENTION_DEFAULT_WEEKS` says otherwise.
 Partitions are weekly and the cleanup cadence is the default of one

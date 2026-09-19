@@ -17,8 +17,8 @@ where the **Update** badge and **Review N updates** point at it.
 1. On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab
    press **Check Staleness** on a mock, or on a group to check every
    mock under it ([checking a mock now](#checking-a-mock-now)). With the
-   gated [automatic scan](#automatic-scanning) this happens hourly on
-   its own.
+   gated [automatic scan](#automatic-scanning) this happens on its own,
+   every four hours per mock by default.
 2. A mock whose recorded response no longer matches live traffic gets an
    **Update** badge, and its group an amber count.
 3. Press **Review N updates** to step through the findings.

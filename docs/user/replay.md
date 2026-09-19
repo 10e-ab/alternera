@@ -82,8 +82,8 @@ exchange.
 
 1. Find the failing exchange in [Search](app:/search) — by status, URL
    or time — and expand it.
-2. **Actions → Replay**, leave **Through proxy** and tick **Record this
-   replay**.
+2. **Actions → Replay**, and leave **Through proxy** and **Record this
+   replay** as they are; both are the default.
 3. Change what you suspect: disable a header, edit the body, or replace
    an expired credential with the pencil button
    ([replacing a masked value](#replacing-a-masked-value)) or

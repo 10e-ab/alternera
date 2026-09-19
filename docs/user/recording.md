@@ -209,7 +209,10 @@ in the tenant's
 admins) the body is spilled to a file instead, and the expanded row
 offers **Download full content**. The row's **Actions** menu adds a host
 or domain to that list with **Store Large Payloads (Host)** or
-**(Domain)**.
+**(Domain)**. On the monitor the menu ends with **Extract cert from
+host**, which opens the tenant's SSL Verification tab with the host and
+port filled in
+([adding a CA from a host](certificates.md#adding-a-ca-by-upload-or-from-a-host)).
 
 A body larger than the tenant's **Max Body Size** (100 MiB by default) is not stored at all; the exchange is still recorded. A
 compressed body is decompressed before storage so that it can be searched,

@@ -93,8 +93,10 @@ Tools run as the key's user with the key's role, through the same
 authorization policies the UI and the JSON:API enforce. A tool the role may
 not call returns an error naming the missing permission rather than
 silently doing less. The one exception is licensing on the settings
-tools: `update_tenant_rate_limits` is refused without `rate_limiting`,
-while the other `update_tenant_<group>` tools drop their gated fields
+tools: without `rate_limiting`, `update_tenant_rate_limits` is refused
+whenever it sets anything other than a default ("Rate limiting requires
+a license"), and `update_tenant_reverse_proxy` refuses to turn the
+switch on without `reverse_proxy`, while the other `update_tenant_<group>` tools drop their gated fields
 (the bridging policy, per-table retention and the cleanup cadence, the
 staleness knobs) and apply the rest, as described under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
@@ -130,7 +132,8 @@ the role: `compile_rules` and `set_active_rule_version` with a version
 tools (`auth_profiles`), configuration overrides in a rule's
 `metadata` (`rule_overrides`), `add_tenant_member` and
 `update_member_role` (`multi_tenant`), the version tools
-(`version_history`), the server-certificate tools (`reverse_proxy`) and
+(`version_history`), the server-certificate tools with
+`create_reverse_site` and `update_reverse_site` (`reverse_proxy`) and
 `create_user` (`multi_user`), and `update_proxy_user` with a
 `mock_version`, `spy_version` or `rule_version` (`compiled_proxy_users`).
 What undoes a gated feature stays open: `deactivate_rules` and

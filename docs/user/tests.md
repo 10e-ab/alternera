@@ -197,9 +197,12 @@ When the recorded request had no `REACTIVE-PROXY-TEST-ID` header, the
 pre-filled conditions include that header with a generated id. Every
 enabled condition must hold, and no ordinary client sends that id, so
 the mock as created answers only a client that adds the header. To mock
-ordinary traffic, untick the condition (or remove it with its ×) before
-saving; to keep several mocks for one URL apart, keep it and send the
-header. The same applies to a mock made with **New Mock**.
+ordinary traffic, untick the condition (or remove it with its bin icon)
+before saving; the method and URL conditions remain. To keep several
+mocks for one URL apart, keep it and send the header. A mock made with
+**New Mock** has that condition and no other: add a **Method** and a
+**URL Pattern** before unticking it, because a mock whose conditions are
+all unticked matches every request.
 
 ### Saving
 
@@ -300,11 +303,13 @@ a delay is configured and, when its request assertions ran,
 ## Creating a test from scratch
 
 On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab **New**
-opens a menu with [**New Mock**](app:/tests/new) and **New Spy**. The
-[editor](#the-test-editor) opens with one match condition, a
-`REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID; replace it with
-the conditions the test should match on — a **Method** and a **URL
-Pattern** at least — or keep it and have the client send the header
+opens a menu with [**New Mock**](app:/tests/new) and **New Spy**. For a
+mock the [editor](#the-test-editor) opens with one match condition, a
+`REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID; a spy opens with
+none, and a test without conditions never matches. Add the conditions
+the test should match on — a **Method** and a **URL Pattern** at least —
+and then remove the header condition, or keep it and have the client
+send the header
 ([making the mock answer ordinary traffic](#making-the-mock-answer-ordinary-traffic)).
 Fill in the **Mock Response** for a mock or the **Request Assertions**
 for a spy, and press **Create Test**. Starting from a
