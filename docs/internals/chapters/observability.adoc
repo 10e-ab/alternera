@@ -15,6 +15,10 @@ session. This chapter is about how the pieces are wired.
 | The aggregator. Receives telemetry events, folds them into a minute
   window per tenant and one for the installation, flushes snapshots.
 
+| `Telemetry.MetricsAccumulator`
+| The ETS table the per-request events are counted in by the process that
+  emits them; the aggregator drains it.
+
 | `Telemetry.PerformanceMetricSnapshot`, `Telemetry.SystemMetricSnapshot`
 | The two snapshot tables: per tenant, and per node.
 
@@ -38,9 +42,33 @@ session. This chapter is about how the pieces are wired.
 
 === Metrics
 
-Hot paths emit `:telemetry` events fire-and-forget. A handler sends each
-event to `PerformanceMetrics`, a single GenServer that accumulates them in
-memory and flushes a snapshot every minute. Nothing on a hot path ever
+Hot paths emit `:telemetry` events fire-and-forget, and the handler runs in
+the emitting process. `PerformanceMetrics` is a single GenServer that holds
+the windows in memory and flushes a snapshot every minute, and events reach
+it by two roads. The ones that fire per connection or less (a holder
+opening, a handshake, a refusal) are sent to it as messages. The ones that
+fire per request, per WebSocket message or per database query are not:
+the handler counts them where it stands, in `MetricsAccumulator`'s public
+ETS table, and the aggregator drains that table into its windows whenever
+it is about to read or flush them, which includes its pool tick every five
+seconds. Those events used to be messages too, and on a saturated node a
+single process gets one scheduler slice among hundreds: under load its
+mailbox ran to 109,000 messages, and each database query event copied
+Ecto's whole metadata, bulk-insert parameters included, into it to read
+one integer.
+
+In that table a counter is one `:ets.update_counter/4` and is exact: the
+drain removes rows with `:ets.take/2`, so an increment lands in this window
+or the next. A duration is offered to a reservoir (Algorithm R), and a
+window keeps at most 10,000 samples per series, so percentiles and averages
+are estimates once a series passes that, and a sample count stops there.
+Every row is keyed by the writing scheduler as well, and the drain sums the
+shards: with one shared row per counter the schedulers queued on the same
+few bucket locks, which cost about 4% more scheduler time per request than
+the messages had. A telemetry handler that raises is detached by
+`:telemetry`, so the periodic flush re-attaches it if it has gone.
+
+Nothing on a hot path ever
 blocks on this process. The list of subscribed events is exposed as `subscribed_events/0`, so a
 test can hold the module to its contract. That contract
 was rebuilt from scratch: before the rework the aggregator subscribed to

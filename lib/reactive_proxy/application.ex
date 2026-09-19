@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
+  alias ReactiveProxy.Telemetry.MetricsAccumulator
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.AuthHostMatcher
@@ -98,6 +99,10 @@ defmodule ReactiveProxy.Application do
     # Watched-streams table the StreamBuffer publishes to and every producer
     # reads — owned here so it outlives a StreamBuffer restart.
     ReactiveProxy.StreamBuffer.init_watch_table()
+
+    # Per-request metrics table that every emitting process writes to and
+    # PerformanceMetrics drains — owned here so it outlives that process.
+    MetricsAccumulator.init()
 
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
