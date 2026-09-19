@@ -212,3 +212,22 @@ end
 if Process.whereis(ReactiveProxy.ObanRepo) do
   Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.ObanRepo, :manual)
 end
+
+# SearchRepo was the one repo left in `:auto`, and `:auto` does not refuse an
+# unowned caller — the ownership manager mints a proxy for it on demand. So a
+# direct `SearchRepo.…` call from application code did not raise: it quietly
+# read COMMITTED data outside the test's transaction (never the rows the test
+# had just written) and drew on a pool of 2 shared by every concurrent test.
+#
+# That is how `ProxyMonitor.Shared.ScanCap` shipped a cap query that could not
+# see its own fixtures, and 540 dropped checkouts across 12 short runs went
+# unnoticed behind its `rescue`. `:manual` makes the next one an
+# `OwnershipError` on its first run instead.
+#
+# `:search_repo` and `:traffic_repo` point application code at the sandboxed
+# `Repo` in this env, so nothing should need SearchRepo directly. A test that
+# genuinely does — `HealthCheck` pings all four repos by design — opts in with
+# `@moduletag :use_search_repo`.
+if Process.whereis(ReactiveProxy.SearchRepo) do
+  Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.SearchRepo, :manual)
+end
