@@ -76,13 +76,15 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :user_tenants, :any,
     default: :not_loaded,
     doc: """
-    The caller's `UserTenantMembership` list, loaded once per connected mount by
-    `LiveUserAuth.on_mount/4` and forwarded to `<.tenant_switcher>`.
+    The caller's `UserTenantMembership` list, loaded once per render by
+    `LiveUserAuth.on_mount/4` — connected and disconnected alike — and forwarded
+    to `<.tenant_switcher>`.
 
     `:not_loaded` means "fall back to a live query" — distinct from `[]`, which
-    means "loaded, and this user has no tenants". It is the value on the
-    disconnected HTTP render, where `on_mount/4` deliberately skips the query
-    that the connected mount is about to repeat.
+    means "loaded, and this user has no tenants". It should no longer be the
+    value anywhere in normal operation: `on_mount/4` needs the same list to
+    resolve the tenant, so assigning it costs nothing and the fallback below is
+    now only a safety net for a call site that forgot the attr.
 
     This MUST be passed by every authenticated call site. `app/1` is a function
     component: its assigns map is rebuilt from the call-site attrs on every
@@ -537,10 +539,17 @@ defmodule ReactiveProxyWeb.Layouts do
     # Load the user's tenants and current tenant info.
     # :not_loaded means the parent didn't pre-load — fall back to DB query.
     # An explicit [] means genuinely no tenants (already loaded).
-    # Note: :not_loaded is expected on the initial HTTP render (disconnected mount).
-    # LiveUserAuth.on_mount/4 skips loading user_tenants for disconnected sockets
-    # to avoid a redundant DB query that will be repeated on the connected mount.
-    # The fallback here ensures the HTTP render still shows the correct tenant list.
+    # This fallback is a safety net, not a normal path: LiveUserAuth.on_mount/4
+    # assigns :user_tenants on every render, disconnected included. It fires
+    # when an authenticated <Layouts.app> call site forgot
+    # `user_tenants={@user_tenants}` — which nothing else makes fail loudly,
+    # hence TenantSwitcherQueryCountTest.
+    #
+    # It is deliberately UNCAPPED where on_mount's list is capped on the Free
+    # tier, because it cannot distinguish "capped away" from "not there"; a
+    # forgotten attr therefore over-lists rather than hiding a tenant. The
+    # difference is unobservable today — the call site above only renders this
+    # component when :multi_tenant is on, which is the same flag the cap reads.
     assigns =
       if assigns.user_tenants == :not_loaded do
         Logger.debug(

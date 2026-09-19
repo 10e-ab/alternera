@@ -168,16 +168,29 @@ Gates the ability to belong to, switch between, and manage membership of more th
 one tenant, plus cross-tenant search sharing. The multi-tenancy engine itself
 always runs (every install has ≥1 tenant, `tenant_id` scoping is everywhere);
 what's gated is the multi-org controls layered on top. One functional exception:
-`load_user_tenants/1` truncates the membership list to the first tenant on free
-tier.
+`licensed_tenants/1` truncates the switcher's membership list to the first
+tenant on free tier. It caps the *list only* — never an access check and never
+the re-homing choice, both of which read the uncapped
+`load_enabled_memberships/1`. Capping those refuses a free-tier user every
+membership but the first, and a licence lapse leaves extra membership rows
+behind for exactly that to bite.
 
 **Free tier:** Single-organization experience. Tenant switcher hidden; switching
 rejected; member add/role/disable return "requires a PRO license" (member
 *removal* stays allowed — it moves back toward the single-user shape); saved
 searches can only be private.
 
+What "switching rejected" gates is the *write*. A free-tier user who still holds
+a second membership — the create action is gated, so these come from a licence
+lapse — can open it as a `?tenant_id=` tab context, but cannot make it their
+stored default: `TenantSwitchController` and the MCP `switch_tenant` tool both
+refuse. Reading a tenant you hold a live membership in is not the licensed
+thing; managing more than one of them is.
+
 **Enforcement:**
-- `lib/reactive_proxy_web/live_user_auth.ex` — membership list truncated to 1 (functional)
+- `lib/reactive_proxy_web/live_user_auth.ex` — `licensed_tenants/1` truncates the
+  `:user_tenants` switcher list to 1 (functional, but see below: nothing renders
+  it on free tier)
 - `lib/reactive_proxy_web/controllers/tenant_switch_controller.ex` — switch blocked
 - `lib/reactive_proxy_web/components/layouts.ex` — tenant switcher hidden (UI only)
 - `lib/reactive_proxy_web/live/tenant_show/users_tab.ex` — member CRUD events

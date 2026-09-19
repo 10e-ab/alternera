@@ -27,11 +27,17 @@ defmodule ReactiveProxyWeb.LiveUserAuthUnknownTenantTest do
     :ok
   end
 
+  # The empty membership list is not a fixture shortcut: the `%Ash.NotLoaded{}`
+  # branch is the first one `ensure_user_has_tenant/3` tests, so it returns
+  # before anything reads the list. Passing `[]` is what keeps this test off the
+  # database — a list with rows in it would be the thing that never gets looked
+  # at, and would only disguise that.
   defp refuse(user) do
     with_log(fn ->
       LiveUserAuth.ensure_user_has_tenant(
         Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, :current_user, user),
-        user
+        user,
+        []
       )
     end)
   end

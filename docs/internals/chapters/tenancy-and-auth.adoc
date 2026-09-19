@@ -219,7 +219,8 @@ the clause. `by_user_and_tenant` deliberately still sees disabled rows:
 membership administration has to be able to see what it is re-enabling.
 `LiveUserAuth.has_tenant_access?/2` still checks the flag itself on the
 preloaded membership list, which is the one path that answers without a
-query. Re-homing also fires for the tenant a user is
+query — and on a LiveView mount it is the path taken, because the mount
+preloads that list for it. Re-homing also fires for the tenant a user is
 already parked on: `current_tenant_id` persists on the user row, so that
 is the branch every returning mount takes, and it re-checks the
 membership rather than only the tenant's own disabled flag. The two exceptions are the Ash policies on
@@ -227,6 +228,21 @@ membership rather than only the tenant's own disabled flag. The two exceptions a
 `user_id` and `role` alone. Disabling a membership therefore revokes the
 tenant on every surface a user reaches it through; only a policy that
 reasons about membership rows directly still sees the row.
+
+A tenant that could not be read at all is the one case that does not
+re-home. `load_user_with_tenant/1` hands back a user whose
+`current_tenant` is still `%Ash.NotLoaded{}`, and the disabled check
+reads that as "not disabled", so a user parked on a disabled tenant kept
+mounting into it. Re-homing is not the answer either, because
+`claim_enabled_tenant/3` persists its choice through
+`set_current_tenant`: one transient read failure would move a user off
+their own tenant for good. The mount gets no tenant instead, written as
+an explicit nil rather than an absent assign — `effective_tenant_id/1`
+falls back to the user's stored default only when the key is missing, so
+only the nil makes the refusal stick, and nil is the value the switcher's
+footer already guards for. The stored default is untouched, and the next
+mount that can read the tenant restores it. Both the failed load and the
+refusal are logged; nothing else marks a mount that ran without a tenant.
 
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:
@@ -280,8 +296,35 @@ switcher's footer, which offers to promote the tab's tenant through
 `TenantSwitchController`, the one writer of that column — reads the
 separate `:default_tenant_id` assign the same mount sets. It is assigned
 after the resolution, because the fallback branches call
-`ensure_user_has_tenant/2`, which may re-home the user in the database
+`ensure_user_has_tenant/3`, which may re-home the user in the database
 first.
+
+The mount reads the user's enabled memberships exactly once, on the
+disconnected render and the connected one alike, and answers every tenant
+question from that one list: whether a `?tenant_id=` context is allowed,
+whether the stored default is still a live membership, which tenant to
+re-home to when it is not, and what the switcher's `:user_tenants` assign
+lists. The list is uncapped. The free tier's one-tenant limit applies to
+the switcher's list alone, at the assign; applying it in the loader
+instead — which is where it used to live, back when the loader served
+only the switcher — refuses a free-tier user every membership but the
+first, and a licence lapse leaves extra membership rows behind for
+exactly that to bite. That leaves a deliberate asymmetry on the free
+tier: a second membership is reachable as a `?tenant_id=` tab context but
+cannot be made the stored default, because `TenantSwitchController` and
+the MCP `switch_tenant` tool gate the write on the feature. Reading a
+tenant you hold a live membership in is not the licensed thing; managing
+more than one of them is.
+
+The list is threaded as an argument rather than preloaded onto the user
+struct. It is the enabled-only subset, so a struct carrying it would
+claim a `tenant_memberships` load it does not have — a real load includes
+disabled rows, which is why the membership check still tests the flag per
+row. And that struct becomes `:current_user`: a membership list cached
+there would outlive the mount, while the `handle_params` tenant switches
+re-ask `resolve_tenant_from_params/2` on every switch precisely so a
+mid-session revocation lands. Only the mount has a list to offer; every
+other caller of that function pays for its own read.
 
 The footer submits a form: `POST /switch-tenant/:tenant_id` is the only
 route to that controller, because promoting a tenant writes
