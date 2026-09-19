@@ -233,8 +233,12 @@ behind a load balancer an MCP session must stick to one node.
   so a containerised client can trust intercepted traffic. It is off by
   default: with
   `test_mode_enabled` false every route answers 403 before anything else,
-  and every authorised call is audit-logged with the caller's address and
-  agent. Routes that name a tenant go through the same
+  and every call that clears the gates is audit-logged with the caller's
+  address and agent. The log is written by a plug, so it records what the
+  plugs allowed through: a call one of them refuses never reaches it, while
+  the two exchange reads, which resolve their tenant inside the action, are
+  logged before that check runs and so appear even when it refuses them.
+  Routes that name a tenant go through the same
   `OperationalApiAccess` check, with the role the resources' own policies
   would demand: `tenant_admin` to change tenant settings, compile rules,
   pause rate limiting or seed the IP cache with a tenant; `test_admin` to
