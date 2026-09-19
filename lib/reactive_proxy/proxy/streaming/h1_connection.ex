@@ -758,11 +758,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
   end
 
+  # Socket options for every upstream dial, plain and TLS alike. They belong
+  # on `:gen_tcp.connect/4`: `:ssl.connect/3` on an already-connected socket
+  # drops transport options without an error. Until 2026-09-19 `nodelay`,
+  # `sndbuf` and `recbuf` sat in the TLS option list and none of them took
+  # effect — `:ssl.getopts/2` on a dialed socket read `nodelay: false` with
+  # the OS default buffers (OTP 29, ssl 11.7.4) — and the plain dial never
+  # asked for `nodelay` at all.
+  #
+  # `nodelay`: a request goes out as a head write followed by body writes
+  # (and, chunked, a last-chunk write). With Nagle on, a write smaller than
+  # one segment waits for the ACK of the one before it, and a Linux peer
+  # that has nothing to send yet delays that ACK ~40 ms. Measured 2026-09-19
+  # with this module in a Linux container, 200 keep-alive POSTs with a
+  # 100-byte body against an origin that answers once it has the whole
+  # request: median 42.1 ms per request without `nodelay` (plain and TLS
+  # dial alike), 30-40 µs with it. macOS loopback ACKs at once, so the same
+  # run costs ~75 µs vs ~50 µs there and the load test on a Mac cannot see
+  # the difference (https Heavy with POST bodies: 32 ms median, 26.4k
+  # reductions per request, either way).
+  #
+  # `sndbuf`/`recbuf` (256 KB, the other two ignored options) and `buffer`
+  # were tried on the TCP dial the same day and NOT kept. A bare `:ssl.recv`
+  # loop gains from a 256 KB `buffer` (1.2 -> 1.8 GB/s, 26% fewer
+  # reductions, with a read length of 0 and of 64 KB alike), and `recbuf`
+  # only helps by raising `buffer` with it. Through the proxy it bought
+  # nothing, with the option confirmed on the live upstream sockets: 50 MB
+  # downloads, 3 replicates, 10,698,870 ± 4,128 reductions per request
+  # before and 10,707,230 ± 5,266 after; 1,244 vs 1,262 MB/s. Why the bare
+  # loop's gain does not carry over is not known. An explicit SO_RCVBUF
+  # would also turn Linux receive autotuning off and clamp the window to
+  # `net.core.rmem_max`.
+  @tcp_connect_opts [
+    :binary,
+    {:active, false},
+    {:packet, :raw},
+    {:linger, {true, 0}},
+    {:nodelay, true}
+  ]
+
   defp connect_tcp(host, port, timeout) do
-    opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
     started = System.monotonic_time(:microsecond)
 
-    case :gen_tcp.connect(String.to_charlist(host), port, opts, timeout) do
+    case :gen_tcp.connect(String.to_charlist(host), port, @tcp_connect_opts, timeout) do
       {:ok, socket} ->
         {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started, <<>>}
 
@@ -965,15 +1003,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       :binary,
       {:active, false},
       {:packet, :raw},
-      {:linger, {true, 0}},
       {:alpn_advertised_protocols, ["http/1.1"]},
       {:server_name_indication, String.to_charlist(host)},
       {:versions, [:"tlsv1.3", :"tlsv1.2"]},
       {:session_tickets, :auto},
-      {:reuse_sessions, true},
-      {:sndbuf, 256 * 1024},
-      {:recbuf, 256 * 1024},
-      {:nodelay, true}
+      {:reuse_sessions, true}
     ]
 
     case tenant_tls_opts(tenant_id, host) do
@@ -996,18 +1030,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
         # is measured separately from TLS negotiation for the outbound row's
-        # tcp_connect_duration_us. Equivalent to the one-call :ssl.connect/4
-        # — SNI, mode, and verification are all explicit in `opts`.
+        # tcp_connect_duration_us. SNI, mode, and verification are all
+        # explicit in `opts`; the transport options are NOT in there — the
+        # upgrade ignores them, so they ride on the TCP dial
+        # (see @tcp_connect_opts).
         #
         # Only the TLS upgrade runs inside the connect gate: the gate bounds
         # pressure on OTP's singleton tls_connection_sup, which plain TCP
         # never touches — and doing TCP first keeps the gated section (and
         # thus gate occupancy per dial) as short as possible. On a gate shed
         # or TLS failure the TCP socket is closed, never leaked.
-        tcp_opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
         started = System.monotonic_time(:microsecond)
 
-        case :gen_tcp.connect(String.to_charlist(host), port, tcp_opts, timeout) do
+        case :gen_tcp.connect(String.to_charlist(host), port, @tcp_connect_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
             upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp)

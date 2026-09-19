@@ -514,6 +514,11 @@ a passthrough dials exactly the authority the client named; on the
 intercepted path rules may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection` resolves the host and refuses
 private, loopback, link-local and cloud-metadata ranges unless allowlisted.
+The dial sets `nodelay`: the relay forwards each read as one write, so a
+request whose head and body reach the proxy separately goes upstream as two
+writes, and with Nagle's algorithm on the second waits for the origin's
+delayed ACK of the first (42 ms per request against a Linux origin, 2 ms
+with `nodelay`). The client side inherits `nodelay` from the listener.
 
 That relay is one process, not three. The loop is transport-generic, so the
 same code carries a CONNECT tunnel established on the TLS leg, and both

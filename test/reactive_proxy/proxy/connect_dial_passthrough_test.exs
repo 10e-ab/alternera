@@ -42,6 +42,20 @@ defmodule ReactiveProxy.Proxy.ConnectDialPassthroughTest do
     :gen_tcp.close(listener)
   end
 
+  # The relay forwards each read as one write, so with Nagle on a request
+  # whose head and body arrive separately stalls on the origin's delayed ACK
+  # (42 ms per request on Linux — see the comment at dial_passthrough/3).
+  test "the default dial has Nagle off" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    assert {:ok, upstream} = Connect.dial_passthrough("127.0.0.1", port)
+    assert {:ok, [nodelay: true]} = :inet.getopts(upstream, [:nodelay])
+
+    :gen_tcp.close(upstream)
+    :gen_tcp.close(listener)
+  end
+
   test "a dial failure is tagged separately from an SSRF refusal" do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, dead_port} = :inet.port(listener)

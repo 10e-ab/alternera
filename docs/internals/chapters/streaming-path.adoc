@@ -265,12 +265,16 @@ rather than as the "nothing was sent" `:noproc`.
 By default a pool dials lazily: the first caller to check out a
 never-connected worker performs the `:gen_tcp` or `:ssl` connect inline,
 behind the TLS connect gate in `H1Connection`. A TLS dial is two steps, a
-bare `:gen_tcp.connect` and then `:ssl.connect/3` on that socket, and the
-socket tuning (`nodelay`, 256 KiB `sndbuf` and `recbuf`) is passed to the
-second step, where OTP ignores transport options on an already-connected
-socket. Upstream TLS sockets therefore run with Nagle's algorithm on and
-the kernel's default buffers; plain upstream sockets set no `nodelay`
-either. Eager dialling, connecting
+`:gen_tcp.connect` and then `:ssl.connect/3` on that socket. OTP ignores
+transport options on an already-connected socket, so `nodelay` rides on
+the first step, and the plain dial uses the same option list. A request is
+a head write followed by body writes, and with Nagle's algorithm on, a
+short body write waits for the peer's delayed ACK of the head: against a
+Linux peer that measured 42 ms per small-bodied POST, and 30 to 40 µs
+with `nodelay`. The kernel's `sndbuf` and `recbuf` are left at their
+defaults: on Linux an explicit receive buffer switches receive autotuning
+off, and a larger read buffer measured no gain through the proxy. Eager
+dialling, connecting
 workers at pool-init time so checkout always hands out a warm socket, sits
 behind `:h1_eager_dial`, which ships off; with the flag off the dialer
 fleet is not even started (<<boot-and-supervision>>).
