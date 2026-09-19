@@ -63,8 +63,11 @@ flowchart TD
 ....
 endif::[]
 
-A codec calls `Streaming.Recording.emit_pending/2` as soon as it has a
-request head, before any upstream work. The pending request goes to
+A codec calls `Streaming.Recording.emit_pending/2` before it sends a byte
+of the request upstream. On the HTTP/1.1 pool path that is inside the pool
+transaction, after the worker checkout and therefore after any inline dial,
+so a request that is still waiting for a worker or a TLS handshake has no
+pending row yet. The pending request goes to
 `StreamBuffer` on the `:http_exchanges` stream and appears in the monitor
 immediately, with no database write. (`HttpExchangeRecorder.broadcast_request/5`
 is the `CONNECT` path's variant: it builds the prepared request for a

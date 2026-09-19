@@ -74,9 +74,10 @@ running at all the connection is admitted, so a crash there degrades to
 "no overload protection" rather than "no service".
 
 With a token in hand, the worker spawns the *handler process* for the
-connection, registers it in `ConnectionTracker` under a unique connection
-id, transfers the admission token to it, asks `ConnectionReaper` to monitor
-it, and hands over socket ownership with `:gen_tcp.controlling_process/2`.
+connection, which registers itself in `ConnectionTracker` under a unique
+connection id. The worker transfers the admission token to it, asks
+`ConnectionReaper` to monitor it, and hands over socket ownership with
+`:gen_tcp.controlling_process/2`.
 The handler's `after` block unregisters, releases the token and closes the
 socket on every exit path.
 
@@ -548,7 +549,11 @@ receives nothing for five minutes is torn down, whatever protocol it
 speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
 calls are for: the streaming forwarder, the H2 holder, the WebSocket
 relay and the blind `CONNECT` tunnel loop touch their row as bytes move,
-and the intercepted-HTTPS keep-alive loop touches once per request.
+and the intercepted-HTTPS keep-alive loop touches once per request. One
+path does not: the HTTP/1.1 codec relays a response body inside
+`H1Connection.recv_body_to`, which writes to the inbound socket directly
+and never touches the row, so a single response body that streams for
+longer than the idle timeout is eligible for this sweep mid-transfer.
 `touch/1` skips the write when the row is already stamped with the current
 second, which is what makes per-chunk call sites affordable. A passthrough
 tunnel that goes quiet is therefore reaped by this sweep after five minutes,
@@ -557,9 +562,12 @@ closed it, and one that keeps relaying lives until the tunnel timeout or
 either side closes.
 
 `ConnectionRecorder` writes the inbound and outbound connection rows
-through `TrafficRepo` in a `Task`, never on the connection's own process.
-Connection volume is orders of magnitude below exchange volume, so unlike
-exchanges these writes are not buffered or batched.
+through `TrafficRepo` in a spawned writer process per write, never on the
+connection's own process. These writes are not buffered or batched the way
+exchanges are, on the assumption that connection volume is far below
+exchange volume. That holds for keep-alive and HTTP/2 clients; a client
+that opens one `CONNECT` per request produces as many connection rows as
+exchanges, each an insert and a close update of its own.
 
 === Where a timeout comes from
 

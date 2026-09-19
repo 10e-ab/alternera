@@ -202,7 +202,9 @@ bridged; plain HTTP/1.1 traffic for such a tenant is unaffected.
 Everything else reaches `BridgePolicy.check_outbound_policy/3`, which
 checks the result against `allowed_outbound_protocols`,
 `protocol_bridging` and `allowed_protocol_bridges`. It is a pure function
-and the single policy gate for both codecs, evaluated at connect time. A
+and the single policy gate for both codecs, evaluated before an upstream
+is contacted: for every request on this codec, for every stream on the
+HTTP/2 one. A
 refusal from either gate is a 403 with a recorded exchange, not a 502.
 
 ==== The pool
@@ -238,8 +240,9 @@ unsafe: the upstream announcing `Connection: close` (or answering
 HTTP/1.0 without `keep-alive`), bytes left unread in the receive buffer,
 a bodyless response (`HEAD`, 204 or 304) that the upstream nevertheless
 followed with bytes on the socket, which the next request on this worker
-would parse as its own response head, or an upstream dripping more than
-eight interim 1xx heads. `confirm_drain/1`
+would parse as its own response head, or an upstream dripping eight
+interim 1xx heads (seven are tolerated ahead of the final response).
+`confirm_drain/1`
 reports any of these to the codec, which drops the worker from the pool
 rather than race the upstream's `FIN` into a 502 on the next request.
 
@@ -251,8 +254,8 @@ checkout instead of used, because a middlebox that silently reaps an idle
 keep-alive flow leaves the socket looking open and the next request would
 block for the full read timeout. Whatever survives both is caught by the
 first write: `send_request_head/3` is the liveness probe, and a transport
-error there (`:closed`, `:tls_closed`, `:epipe`, `:econnreset`, a TLS
-alert) returns `{:retry, _}` to the pool, which drops the worker and runs
+error there (`:closed`, `:tls_closed`, `:enotconn`, `:ehostunreach`,
+`:epipe`, `:econnreset`, a TLS alert) returns `{:retry, _}` to the pool, which drops the worker and runs
 the exchange once more on a fresh one. The retry is safe precisely because
 nothing has been consumed from the inbound socket yet; when it too fails
 the codec answers 502 and records the exchange, and a pool that
@@ -261,7 +264,13 @@ rather than as the "nothing was sent" `:noproc`.
 
 By default a pool dials lazily: the first caller to check out a
 never-connected worker performs the `:gen_tcp` or `:ssl` connect inline,
-behind the TLS connect gate in `H1Connection`. Eager dialling, connecting
+behind the TLS connect gate in `H1Connection`. A TLS dial is two steps, a
+bare `:gen_tcp.connect` and then `:ssl.connect/3` on that socket, and the
+socket tuning (`nodelay`, 256 KiB `sndbuf` and `recbuf`) is passed to the
+second step, where OTP ignores transport options on an already-connected
+socket. Upstream TLS sockets therefore run with Nagle's algorithm on and
+the kernel's default buffers; plain upstream sockets set no `nodelay`
+either. Eager dialling, connecting
 workers at pool-init time so checkout always hands out a warm socket, sits
 behind `:h1_eager_dial`, which ships off; with the flag off the dialer
 fleet is not even started (<<boot-and-supervision>>).
@@ -358,11 +367,13 @@ admission.
 
 ==== What the client gets when it fails
 
-Every refusal below records an exchange row before answering, so the
-monitor and the wire agree.
+Every refusal below except the first records an exchange row before
+answering, so the monitor and the wire agree.
 
 * A head that will not parse: 431 when a header field blew a cap, 505 for
-  an unsupported version, 400 otherwise. An empty `Host` is 400.
+  an unsupported version, 400 otherwise. An empty `Host` is 400. These are
+  answered and logged but leave no exchange row: there is no parsed request
+  to record.
 * A bridge or outbound-protocol refusal: 403, naming the policy in the
   body so it is distinguishable from an auth 403.
 * Capacity: 503 with `Retry-After: 2`, and the specific gate named in the
@@ -569,14 +580,19 @@ When the inbound and outbound protocols differ, the codec delegates the
 exchange to a translator process. `Bridge.H2ToH1Translator` holds an H1
 pool checkout open for the length of one exchange and is driven by the H2
 codec with body chunks, trailers and aborts; `Bridge.H1ToH2Translator` is
-its inverse, taking ownership of the inbound H1 socket, acquiring a holder,
-opening a stream and writing the body as `DATA` frames. `HeaderTranslator`
+its inverse: it acquires a holder, opens a stream, writes the body as
+`DATA` frames and writes the response to the inbound H1 socket. It does
+not own that socket. The forwarder keeps ownership, goes on reading the
+request body from it and feeds the translator chunk by chunk.
+`HeaderTranslator`
 and `TrailerTranslator` are the pure parts: pseudo-headers in and out,
 hop-by-hop headers dropped at the boundary, names lowercased on the H2
 side, and a fixed refusal set in trailers in both directions:
 pseudo-headers, so an upstream cannot smuggle `:status` into an H1 trailer
-line; the framing fields `content-length` and `transfer-encoding`, which a
-lenient downstream would otherwise re-read as framing and desync on; and
+line; the ten fields RFC 9110 §6.5.1 forbids in a trailer section, led by
+the framing fields `content-length` and `transfer-encoding`, which a
+lenient downstream would otherwise re-read as framing and desync on, and
+including `host`, `authorization` and the content-description fields; and
 any name or value carrying CR, LF or NUL, which would inject a line into
 the H1 trailer block or draw a `GOAWAY(PROTOCOL_ERROR)` from a strict H2
 upstream.
@@ -590,8 +606,14 @@ therefore refuses the message instead.
 
 Response-side backpressure on an H2-to-H1 bridge uses watermarks: the
 codec pauses the translator once 1 MiB is queued toward a slow inbound
-stream and resumes at 256 KiB. A bridge that cannot get an H1 pool worker
-synthesises a 503 with a two-second `Retry-After`. Cross-protocol exchanges
+stream and resumes at 256 KiB. The count is per stream and covers only
+bytes the codec has queued, not chunks still in its mailbox, and nothing
+bounds the sum across the streams of one connection. A bridge that cannot
+get an H1 pool worker
+synthesises a 503 with a two-second `Retry-After`. Its checkout wait is the
+tenant's `http1_pool_timeout_ms` when the tenant has set one and five
+seconds otherwise; it does not fall back to the global default of 30
+seconds that the HTTP/1.1 codec's own checkout uses. Cross-protocol exchanges
 are recorded like any other, and both directions keep auto-mock and spy
 injection, so a bridged exchange behaves exactly like a same-protocol one.
 Where the work sits differs: the H1-to-H2 translator runs the spy
@@ -674,8 +696,11 @@ long-running node leaked one slot per such kill.
 `MemoryPressure` polls available RAM every five seconds and publishes an
 HTTP/2 receive-window size in a `persistent_term`, from 4 MiB with more
 than 6 GB available down to the protocol default of 65,535 bytes under
-256 MB. It writes only when the tier changes, since a `persistent_term`
-write triggers a global GC scan.
+256 MB. It writes the window only when the tier changes, since a
+`persistent_term` write triggers a global GC scan. The raw free-memory
+reading the dashboard shows lives in a second `persistent_term`, which is
+rewritten whenever free memory has moved by more than 1 MiB since the last
+write; on a busy node that is most ticks.
 
 The tier is read once per connection, at establishment, and fixed for
 that connection's life: HTTP/2 cannot retroactively shrink a window it has
