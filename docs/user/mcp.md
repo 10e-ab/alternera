@@ -101,6 +101,12 @@ switch on without `reverse_proxy`, while the other `update_tenant_<group>` tools
 staleness knobs) and apply the rest, as described under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
+An `update_tenant_<group>` tool changes only the fields the call names.
+A field set to `null` is cleared where an empty field has a meaning of
+its own: no limit for a rate limit or the connection quota, the global
+default for the pool and storage tuning, the storage caps, the cleanup
+cadence and the monitor scan cap. On any other field a `null` is ignored.
+
 ## Tools
 
 The full list, with every argument, is generated from the code on

@@ -375,6 +375,8 @@ defmodule ReactiveProxy.Mcp do
       Fields: http_exchanges_retention, websocket_sessions_retention,
       rule/test_executions_retention, passthrough_stats_retention,
       certificate_errors_retention, max storage MB, cleanup_interval_hours.
+      Set a max storage MB field or cleanup_interval_hours to null for the
+      global default.
       Every retention field except http_exchanges_retention, and
       cleanup_interval_hours, need the advanced_retention licensed
       feature; without it a non-default value is dropped, the rest applies
@@ -388,7 +390,7 @@ defmodule ReactiveProxy.Mcp do
       description """
       Update rate limiting configuration.
       Toggle with rate_limit_enabled. Set per-protocol limits
-      (rate_limit_http_per_second, etc.). Set to null to remove a limit.
+      (rate_limit_http_per_second, etc.). Set a limit to null to remove it.
       Refused without the rate_limiting licensed feature, except to put
       values back to their defaults.
       """
@@ -406,6 +408,7 @@ defmodule ReactiveProxy.Mcp do
       description """
       Update body storage size limits.
       Fields: body_max_size_bytes, websocket_max_body_size_bytes.
+      Set to 0 for no limit, null for the global default.
       """
     end
 
@@ -438,7 +441,7 @@ defmodule ReactiveProxy.Mcp do
 
     tool :update_tenant_monitor, ReactiveProxy.Mcp.SettingsTools, :update_tenant_monitor do
       description """
-      Update the monitor row-scan cap.
+      Update the monitor row-scan cap. Set to null for the global default.
       """
     end
 

@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Mcp.SettingsTools
@@ -147,6 +148,135 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
                run(:update_tenant_monitor, %{monitor_max_scan_rows: 250_000}, tenant, :log_viewer)
 
       assert reload(tenant).monitor_max_scan_rows == nil
+    end
+  end
+
+  # An argument left out is "do not touch"; an argument sent as null is a
+  # write, but only on an attribute where nil is a state of its own (allows
+  # nil AND defaults to nil: "no limit" / "global default").
+  describe "null arguments" do
+    # A valid non-nil value for every clearable field that the generic 100
+    # would not pass validation for.
+    @sample_values %{
+      http2_max_connections_per_host: 5,
+      http2_busy_threshold: 0.5,
+      http2_fallback_to_http1: true,
+      streaming_h1_pool_size: 8,
+      cleanup_interval_hours: 24,
+      monitor_max_scan_rows: 250_000,
+      http1_pool_timeout_ms: 5_000,
+      http1_idle_timeout_ms: 30_000,
+      http2_idle_timeout_ms: 30_000,
+      read_timeout_ms: 30_000,
+      upstream_connect_timeout_ms: 5_000
+    }
+
+    defp clearable_fields(fields) do
+      Enum.filter(fields, fn field ->
+        match?(%{allow_nil?: true, default: nil}, Info.attribute(Tenant, field))
+      end)
+    end
+
+    test "null clears every clearable field of every settings tool", %{tenant: tenant} do
+      cleared =
+        for {group, _action, fields} <- Tenant.settings_field_groups(),
+            clearable = clearable_fields(fields),
+            clearable != [] do
+          tool = :"update_tenant_#{group}"
+          values = Map.new(clearable, &{&1, Map.get(@sample_values, &1, 100)})
+
+          assert {:ok, _} = run(tool, values, tenant)
+          stored = reload(tenant)
+
+          for {field, value} <- values do
+            assert Map.fetch!(stored, field) == value, "#{tool} did not store #{field}"
+          end
+
+          assert {:ok, _} = run(tool, Map.new(clearable, &{&1, nil}), tenant)
+          reloaded = reload(tenant)
+
+          for field <- clearable do
+            assert Map.fetch!(reloaded, field) == nil, "#{tool} did not clear #{field}"
+          end
+
+          group
+        end
+
+      assert Enum.sort(cleared) ==
+               [:connection_quota, :monitor, :pool, :rate_limits, :retention, :storage]
+    end
+
+    test "an argument left out is not touched, a null one next to it is cleared", %{
+      tenant: tenant
+    } do
+      assert {:ok, _} =
+               run(
+                 :update_tenant_rate_limits,
+                 %{rate_limit_http_per_second: 10, rate_limit_http_per_minute: 300},
+                 tenant
+               )
+
+      assert {:ok, _} =
+               run(:update_tenant_rate_limits, %{rate_limit_http_per_second: nil}, tenant)
+
+      reloaded = reload(tenant)
+      assert reloaded.rate_limit_http_per_second == nil
+      assert reloaded.rate_limit_http_per_minute == 300
+    end
+
+    test "null on a field where nil is not a state of its own is ignored", %{tenant: tenant} do
+      assert {:ok, _} =
+               run(
+                 :update_tenant_rate_limits,
+                 %{
+                   rate_limit_enabled: true,
+                   rate_limit_http_per_minute: 300,
+                   rate_limit_persist_minute: true
+                 },
+                 tenant
+               )
+
+      assert {:ok, _} =
+               run(
+                 :update_tenant_rate_limits,
+                 %{rate_limit_enabled: nil, rate_limit_persist_minute: nil},
+                 tenant
+               )
+
+      assert {:ok, _} = run(:update_tenant_basic, %{name: nil}, tenant)
+
+      reloaded = reload(tenant)
+      assert reloaded.rate_limit_enabled
+      assert reloaded.rate_limit_persist_minute
+      assert reloaded.name == tenant.name
+    end
+
+    test "a stored rate limit can be removed after the rate_limiting licence lapsed", %{
+      tenant: tenant
+    } do
+      assert {:ok, _} =
+               run(
+                 :update_tenant_rate_limits,
+                 %{rate_limit_enabled: true, rate_limit_http_per_minute: 300},
+                 tenant
+               )
+
+      with_feature_disabled(:rate_limiting, fn ->
+        # Still refused: a move away from the default.
+        assert {:error, _} =
+                 run(:update_tenant_rate_limits, %{rate_limit_http_per_minute: 600}, tenant)
+
+        assert {:ok, _} =
+                 run(
+                   :update_tenant_rate_limits,
+                   %{rate_limit_enabled: false, rate_limit_http_per_minute: nil},
+                   tenant
+                 )
+      end)
+
+      reloaded = reload(tenant)
+      refute reloaded.rate_limit_enabled
+      assert reloaded.rate_limit_http_per_minute == nil
     end
   end
 end
