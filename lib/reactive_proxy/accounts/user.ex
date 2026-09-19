@@ -323,6 +323,73 @@ defmodule ReactiveProxy.Accounts.User do
         end
       end
 
+      # A submitted address that already belongs to a DIFFERENT account would
+      # otherwise sail through every check above, get the same "Confirmation
+      # link sent…" response as a genuine change, and only surface the
+      # conflict days later when the confirmation link is clicked and
+      # `:confirm_change` trips the `unique_email` identity — a confusing
+      # failure on an action the requester is no longer present for (see
+      # the PR #148 review finding). Refuse it up front instead.
+      #
+      # This is a BETTER ERROR, not a guarantee: two users can request the
+      # same free address concurrently, both pass this check before either
+      # one commits, and the second to confirm still fails on
+      # `unique_email` at that point. That residual race is acceptable —
+      # the identity remains the real enforcement; this only improves the
+      # common, non-concurrent case with a message the requester can act
+      # on immediately.
+      #
+      # Reads the RAW submitted value from changeset.params and trims it,
+      # same as the checks above and for the same reason: for a
+      # `:ci_string`, Ash drops a case-only-equal change before validations
+      # run, so `get_attribute/2` can't be trusted here, and this must
+      # compare against the same trimmed value the `change` below will
+      # actually store. The match is case-insensitive (`email` is a
+      # `:ci_string`, matching `unique_email`), and excludes the actor's
+      # own row so resubmitting your own address — in any casing or with
+      # padding — is left to the "already your email address" check above
+      # to report, not double-reported here.
+      #
+      # `authorize?: false`: this is an existence check for validation, not
+      # a read of another user's data — the actor legitimately cannot read
+      # users outside their own tenants, but this needs a yes/no answer
+      # across the whole installation. That does mean this reveals whether
+      # an address is registered on this installation at all (a
+      # user-enumeration surface). Accepted because :change_email requires
+      # the caller's current password, registration is disabled
+      # (registration_enabled? false above), and the cooldown validation
+      # below already caps this action to one accepted request a minute
+      # per caller, which caps how fast addresses could be probed this way.
+      validate fn changeset, _context ->
+        submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
+
+        case submitted do
+          nil ->
+            :ok
+
+          submitted ->
+            trimmed = submitted |> to_string() |> String.trim()
+            actor_id = changeset.data.id
+
+            require Ash.Query
+
+            taken? =
+              __MODULE__
+              |> Ash.Query.filter(email == ^trimmed and id != ^actor_id)
+              |> Ash.exists?(authorize?: false)
+
+            if taken? do
+              Logger.warning(
+                "Refused email change for user #{changeset.data.id}: submitted address already belongs to another account"
+              )
+
+              {:error, field: :email, message: "That address is already in use"}
+            else
+              :ok
+            end
+        end
+      end
+
       # Store the address the way it will have to be typed back in to sign
       # in with, not whatever whitespace the caller happened to send.
       # `accept [:email]` has already put the raw submitted string on the

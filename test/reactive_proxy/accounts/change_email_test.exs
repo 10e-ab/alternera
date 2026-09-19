@@ -302,6 +302,68 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
     end
   end
 
+  describe "changing to an address already in use by another account" do
+    setup do
+      user = create_user(%{password: @password})
+      other = create_user(%{})
+      flush_emails()
+      %{user: user, other: other}
+    end
+
+    test "an address that already belongs to another user is refused, and no mail is sent",
+         %{user: user, other: other} do
+      result =
+        change_email(user, %{email: to_string(other.email), current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already in use"
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+
+    test "the same address in different casing is also refused", %{user: user, other: other} do
+      differently_cased = other.email |> to_string() |> String.upcase()
+
+      result = change_email(user, %{email: differently_cased, current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already in use"
+      assert drain_emails() == []
+    end
+
+    test "a padded copy of another user's address is refused (trim happens before the query)",
+         %{user: user, other: other} do
+      padded_other = "  " <> to_string(other.email) <> "  "
+
+      result = change_email(user, %{email: padded_other, current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already in use"
+      assert drain_emails() == []
+    end
+
+    test "resubmitting your OWN current address still reports 'already your email address', not this message",
+         %{user: user} do
+      result = change_email(user, %{email: to_string(user.email), current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already your email address"
+      refute inspect(error) =~ "already in use"
+      assert drain_emails() == []
+    end
+
+    test "a genuinely free address still succeeds", %{user: user} do
+      free_email = "free-#{System.unique_integer([:positive])}@test.com"
+
+      assert {:ok, _updated} =
+               change_email(user, %{email: free_email, current_password: @password})
+
+      assert Enum.any?(drain_emails(), &addressed_to?(&1, free_email))
+    end
+  end
+
   describe "disabled accounts" do
     test "a disabled user cannot change their email" do
       user = create_user(%{password: @password})
