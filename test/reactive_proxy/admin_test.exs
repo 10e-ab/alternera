@@ -106,6 +106,37 @@ defmodule ReactiveProxy.AdminTest do
     assert id == second.id
   end
 
+  # `admin` stopped being a Free-mode-only login: it also resolves on a
+  # licensed installation while the super admin is still on the seeded
+  # address. The console cannot know the server's mode, but it can see the
+  # address, so its wording has to distinguish the two — labelling `admin`
+  # "Free mode" on a freshly licensed install would send the operator away
+  # from a login that does work.
+  test "the admin username is not labelled Free-mode while the address is still seeded" do
+    create_user(%{is_super_admin: true, email: ReactiveProxy.Admin.seeded_email()})
+
+    output =
+      capture_io(fn ->
+        assert {:ok, %User{}} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ "Username: admin"
+    refute output =~ "(Free mode)"
+    assert output =~ "if this installation is licensed"
+  end
+
+  test "the admin username is labelled Free-mode once the address has been changed" do
+    create_user(%{is_super_admin: true, email: "operator@test.com"})
+
+    output =
+      capture_io(fn ->
+        assert {:ok, %User{}} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ "Username: admin (Free mode)"
+    assert output =~ "operator@test.com"
+  end
+
   test "does not promise the Free-mode admin username for another account" do
     free_mode_admin = create_user(%{is_super_admin: true})
     other = create_user(%{is_super_admin: true})

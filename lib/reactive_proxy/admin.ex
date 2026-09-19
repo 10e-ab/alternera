@@ -378,17 +378,33 @@ defmodule ReactiveProxy.Admin do
   defp identity_lines(user) do
     case super_admin() do
       {:ok, %User{id: id}} when id == user.id ->
-        "  Username: admin (Free mode) — or Email: #{user.email} (Pro)"
+        admin_identity_line(user)
 
       {:ok, %User{} = other} ->
         """
           Email: #{user.email}
-          NOTE: Free-mode "admin" signs in as #{other.email}, NOT this account.
-                In Free mode reset that account instead.\
+          NOTE: the "admin" username signs in as #{other.email}, NOT this account.
+                Reset that account instead if that is the login you meant.\
         """
 
       {:error, _reason} ->
         "  Email: #{user.email}"
+    end
+  end
+
+  # `admin` is NOT only a Free-mode login any more: it also resolves on a
+  # licensed installation while this account is still on the seeded address,
+  # so that licensing an installation set up without a key does not move the
+  # login out from under the operator (`Preparations.FreeModeAdminSignIn`).
+  # The mode cannot be known from here, but the address can, so say which of
+  # the two situations the operator is actually in rather than labelling
+  # `admin` "Free mode" and sending someone on a licensed installation to a
+  # login they will wrongly believe is unavailable.
+  defp admin_identity_line(%User{} = user) do
+    if String.downcase(to_string(user.email)) == String.downcase(seeded_email()) do
+      "  Username: admin — or Email: #{user.email} if this installation is licensed"
+    else
+      "  Username: admin (Free mode) — or Email: #{user.email} (licensed)"
     end
   end
 
