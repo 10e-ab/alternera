@@ -38,6 +38,31 @@ This means:
 
 **If you push without explicit permission, you are violating a critical rule.**
 
+## 🚫 NEVER MERGE main INTO A BRANCH — REBASE 🚫
+**ABSOLUTE RULE: to bring a branch up to date with `main`, REBASE onto it. NEVER merge `main` into the branch.**
+
+This means:
+- ✅ `git fetch origin main && git rebase origin/main`
+- ❌ DO NOT run `git merge origin/main` on a feature branch
+- ❌ DO NOT "merge main in" to resolve a PR's conflicts, or because CI ran against an older base
+- ❌ DO NOT leave `Merge remote-tracking branch 'origin/main'` commits in a PR
+
+A rebase puts the branch's own commits on top of `main`, so the PR shows
+only its own work and its history reads as one line. Merging `main` in
+buries the branch's commits among upstream ones and adds merge commits that
+say nothing about the change.
+
+A rebase rewrites the branch's commits, so pushing it afterwards needs
+`--force-with-lease` (never a bare `--force`). That is still a push: the
+push rule above applies unchanged, and force-pushing a branch someone else
+may have checked out needs the user's explicit go. Rebase BEFORE the first
+push where you can — there is nothing to force then.
+
+Rebasing a branch onto `main` is not the same thing as squashing or
+rewriting commits the user asked to keep; those remain off limits.
+
+**If you merge `main` into a branch, you are violating a critical rule.**
+
 ## 🛠️ MUST RUN `mix format` BEFORE EVERY COMMIT 🛠️
 **ABSOLUTE RULE: When the user asks to commit, the FIRST thing you do — before `git add`, before `git status`, before anything else — is run `mix format` on the WHOLE TREE (no path arguments).**
 
