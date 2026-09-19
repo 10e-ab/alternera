@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  import Ecto.Query
   import ReactiveProxy.TestHelpers, only: [create_user: 1]
   import Swoosh.TestAssertions
 
@@ -42,6 +43,19 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
 
   defp change_email(user, params) do
     Ash.update(user, params, action: :change_email, actor: user)
+  end
+
+  # `:close_session`-style direct write: the generic `:update` action does
+  # not accept `email_change_requested_at`, so backdating it through Ash
+  # would require going through :change_email itself (which would just set
+  # it to "now" again). Same pattern as
+  # ws_sessions_tab_alive_window_test.exs's `disconnected_at` backdating.
+  defp backdate_email_change_requested_at(user, %DateTime{} = at) do
+    {1, _} =
+      from(u in "users", where: u.id == type(^user.id, :binary_id))
+      |> ReactiveProxy.Repo.update_all(set: [email_change_requested_at: DateTime.to_naive(at)])
+
+    :ok
   end
 
   describe "current-password gating" do
@@ -300,6 +314,122 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
                change_email(user, %{email: "new@test.com", current_password: @password})
 
       assert inspect(error) =~ "account is disabled"
+    end
+  end
+
+  describe "blank and malformed addresses" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "a blank address is refused", %{user: user} do
+      assert {:error, error} = change_email(user, %{email: "", current_password: @password})
+
+      assert inspect(error) =~ "blank"
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+
+    test "a whitespace-only address is refused", %{user: user} do
+      assert {:error, error} = change_email(user, %{email: "   ", current_password: @password})
+
+      assert inspect(error) =~ "blank"
+      assert drain_emails() == []
+    end
+
+    test "an address with no @ is refused", %{user: user} do
+      assert {:error, error} =
+               change_email(user, %{email: "not-an-email", current_password: @password})
+
+      assert inspect(error) =~ "@"
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+  end
+
+  describe "per-user cooldown" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "a second request inside the cooldown is refused, with no mail sent", %{user: user} do
+      assert {:ok, updated} =
+               change_email(user, %{email: "first-attempt@test.com", current_password: @password})
+
+      assert drain_emails() != []
+
+      # `Ash.update/3` reads `changeset.data` from the struct handed to it,
+      # so — same as a real caller reloading between requests — the second
+      # call has to be made against the struct the first call returned
+      # (which now carries the freshly-stamped email_change_requested_at),
+      # not the stale pre-request `user`.
+      assert {:error, error} =
+               change_email(updated, %{
+                 email: "second-attempt@test.com",
+                 current_password: @password
+               })
+
+      assert inspect(error) =~ "Wait a minute"
+      assert drain_emails() == []
+
+      # The stored email is still unchanged either way (inhibit_updates?),
+      # but this confirms the second request didn't even get that far.
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+
+    test "a request after the cooldown has elapsed is accepted", %{user: user} do
+      assert {:ok, updated} =
+               change_email(user, %{
+                 email: "first-attempt-2@test.com",
+                 current_password: @password
+               })
+
+      drain_emails()
+
+      backdate_email_change_requested_at(
+        updated,
+        DateTime.add(DateTime.utc_now(), -61, :second)
+      )
+
+      # Reload so the changeset's `data` sees the backdated timestamp
+      # rather than the freshly-stamped one still held on `updated`.
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+
+      assert {:ok, _updated} =
+               change_email(reloaded, %{
+                 email: "second-attempt-2@test.com",
+                 current_password: @password
+               })
+
+      assert Enum.any?(drain_emails(), &addressed_to?(&1, "second-attempt-2@test.com"))
+    end
+
+    test "email_change_requested_at is persisted despite inhibit_updates? holding back :email",
+         %{user: user} do
+      refute user.email_change_requested_at
+
+      assert {:ok, updated} =
+               change_email(user, %{email: "third-attempt@test.com", current_password: @password})
+
+      # `:email` itself IS held back (inhibit_updates? clears monitor_fields
+      # from the changeset before it commits) — confirm that's still true,
+      # then confirm the non-monitored cooldown field was NOT held back the
+      # same way.
+      assert updated.email == user.email
+      assert %DateTime{} = updated.email_change_requested_at
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+      assert %DateTime{} = reloaded.email_change_requested_at
     end
   end
 end

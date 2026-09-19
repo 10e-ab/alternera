@@ -135,6 +135,18 @@ defmodule ReactiveProxy.Accounts.User do
     ]
   end
 
+  # :change_email is the only action on this resource that mails an address
+  # the caller supplies rather than the account's own stored address (every
+  # other outbound-mail flow — request_password_reset_token,
+  # confirm_new_user — only ever mails the account's OWN email). Without a
+  # throttle, one valid session plus the account password could trigger two
+  # emails (confirmation to the new address, warning to the old) to any
+  # recipient, as often as the caller likes, from the installation's sender
+  # identity. 60 seconds is long enough to make bulk-sending pointless, and
+  # short enough that correcting a typo right after submitting isn't
+  # painful.
+  @email_change_cooldown_seconds 60
+
   actions do
     defaults [:read, :create, :destroy]
 
@@ -220,6 +232,51 @@ defmodule ReactiveProxy.Accounts.User do
         end
       end
 
+      # `:email` is `allow_nil? false`, but that does not reject an empty
+      # string: "" can never equal the current stored value, so it sails
+      # through the "already your email address" check below, then through
+      # the password validation, and reaches
+      # Ash.Changeset.change_attribute(:email, "") — which SendEmailChange-
+      # ConfirmationEmail.send/3 then tries to mail. This action is also the
+      # one path that turns caller-supplied input into a login identity
+      # (JSON:API and MCP can reach it, not just the trimmed/required
+      # Settings form), so also refuse a value with no "@" — deliberately
+      # not real email-format validation, which rejects valid exotic
+      # addresses; just enough to keep an address that cannot receive mail
+      # from becoming a login. Same raw-params reasoning as the check below:
+      # for a `:ci_string`, Ash drops a case-only-equal change before
+      # validations run, so `get_attribute/2` can't be trusted here either.
+      validate fn changeset, _context ->
+        submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
+
+        case submitted do
+          nil ->
+            :ok
+
+          submitted ->
+            trimmed = submitted |> to_string() |> String.trim()
+
+            cond do
+              trimmed == "" ->
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: blank address"
+                )
+
+                {:error, field: :email, message: "can't be blank"}
+
+              not String.contains?(trimmed, "@") ->
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: address has no @"
+                )
+
+                {:error, field: :email, message: "must contain @"}
+
+              true ->
+                :ok
+            end
+        end
+      end
+
       # `:email` is `:ci_string`, and Ash.Changeset.change_attribute/3 treats
       # a case-only-different value as NO change at all (Ash.Type.equal?/3
       # is case-insensitive for ci_string, so the attribute change is
@@ -258,6 +315,39 @@ defmodule ReactiveProxy.Accounts.User do
 
       validate {AshAuthentication.Strategy.Password.PasswordValidation,
                 strategy_name: :password, password_argument: :current_password}
+
+      # Throttle: see @email_change_cooldown_seconds above for why this
+      # action in particular needs one. changeset.data is the record as
+      # loaded, so this reads the timestamp from the PREVIOUS accepted
+      # request, never the one this changeset is about to make.
+      validate fn changeset, _context ->
+        case changeset.data.email_change_requested_at do
+          nil ->
+            :ok
+
+          last_requested_at ->
+            elapsed_seconds = DateTime.diff(DateTime.utc_now(), last_requested_at, :second)
+
+            if elapsed_seconds >= @email_change_cooldown_seconds do
+              :ok
+            else
+              Logger.warning(
+                "Refused email change for user #{changeset.data.id}: requested again #{elapsed_seconds}s after the previous request (cooldown #{@email_change_cooldown_seconds}s)"
+              )
+
+              {:error, message: "Wait a minute before requesting another email change"}
+            end
+        end
+      end
+
+      # Stamped on every ACCEPTED request (i.e. only once every validation
+      # above has passed — an invalid changeset never commits, so a refused
+      # attempt never starts the cooldown). `email_change_requested_at` is
+      # not one of the confirm_change add-on's monitor_fields, so
+      # inhibit_updates? does not clear it the way it clears `:email` —
+      # this write reaches the database even though the email change itself
+      # is held for confirmation.
+      change set_attribute(:email_change_requested_at, &DateTime.utc_now/0)
     end
 
     update :claim_initial_setup do
@@ -806,6 +896,19 @@ defmodule ReactiveProxy.Accounts.User do
       unconditionally, even for an update that never touches :email) cannot
       flip a user's account-confirmed status. Nothing renders this field;
       it exists only so confirm_change has somewhere to stamp.
+      """
+    end
+
+    attribute :email_change_requested_at, :utc_datetime_usec do
+      description """
+      Stamped by :change_email on every accepted request (not just
+      confirmed ones) and checked by that action's cooldown validation —
+      a second request within #{@email_change_cooldown_seconds} seconds of
+      the last one is refused. Deliberately not one of the confirm_change
+      add-on's monitor_fields: inhibit_updates? only clears monitor_fields
+      (`:email`) from the changeset, so this attribute is still written
+      even though `:email` itself is held back for confirmation. Nothing
+      renders this field either; it exists only for the throttle.
       """
     end
 

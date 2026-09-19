@@ -79,6 +79,12 @@ stopped. Changing the address needs the account password, so a message
 you did not ask for means someone else knows it: change your password
 and tell an administrator.
 
+Because this is the one place where what you type decides where the
+application sends mail, requests are limited to one a minute; a second
+one inside that window answers "Wait a minute before requesting another
+email change". An address that is blank, or that has no `@`, is refused
+outright.
+
 This matters most on an installation that was set up without a licence
 key. It signs in with the username `admin` and keeps the seeded address
 `admin@example.com`, which is nobody's mailbox: password reset has

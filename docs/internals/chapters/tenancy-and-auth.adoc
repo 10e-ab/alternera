@@ -99,6 +99,16 @@ commonest use of the feature is moving off the seeded
 `admin@example.com`, where that warning cannot be delivered and must not
 fail the confirmation.
 
+It is also the only action on the resource that mails an address the
+caller supplies rather than the account's own stored one — password
+reset and new-user confirmation both write to the record's address — so
+it is the only one that can be pointed at a third party. It is therefore
+throttled to one request a minute per user, through an
+`email_change_requested_at` attribute the action stamps, and refuses a
+blank address or one without an `@` before any mail is sent. The
+throttle attribute survives `inhibit_updates?` because that clears only
+the add-on's `monitor_fields`.
+
 Two traps live here, both from one fact: a confirmation add-on attaches
 to *every* action that writes a monitored field, not the one it was
 added for. `claim_initial_setup` and the primary `:update` also write
