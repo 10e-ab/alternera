@@ -3206,8 +3206,20 @@ defmodule ReactiveProxyWeb.SearchLive do
 
           id when is_binary(id) ->
             case UUIDv7.to_datetime(id) do
-              {:ok, dt} -> dt
-              {:error, _} -> nil
+              {:ok, dt} ->
+                dt
+
+              # As in `ScanCap`: this fired on every call until the projection
+              # above carried `type/2`, and should now never fire. A stray one
+              # silently downgrades the scan to a single unbounded chunk, so
+              # it is worth a line.
+              {:error, reason} ->
+                Logger.warning(
+                  "[Search] Chunk boundary id #{inspect(id)} did not decode " <>
+                    "(#{inspect(reason)}); treating this as the last chunk"
+                )
+
+                nil
             end
         end
 

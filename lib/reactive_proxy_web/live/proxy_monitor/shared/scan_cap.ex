@@ -144,7 +144,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
               {cutoff_dt, cutoff_dt, max_scan_rows}
             end
 
-          {:error, _} ->
+          {:error, reason} ->
+            # Until the projection above carried `type/2` this fired on EVERY
+            # call, so a log here would have been pure noise. Now it should
+            # never fire, which is exactly what makes a stray one worth
+            # seeing: an id in this table that is not a decodable UUIDv7.
+            Logger.warning(
+              "[ScanCap] #{table}: cutoff id #{inspect(cutoff_id)} did not decode " <>
+                "(#{inspect(reason)}), leaving the date range alone"
+            )
+
             {from_date, nil, nil}
         end
     end
