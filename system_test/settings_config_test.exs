@@ -428,10 +428,13 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
   end
 
   describe "connection pool settings" do
+    # `http1_pool_size` is the LEGACY pool's size: retired, no longer accepted
+    # by any action and not read by anything. The streaming path's size is
+    # `streaming_h1_pool_size` (max 32).
     test "can configure HTTP/1.1 pool settings", %{tenant: tenant} do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          http1_pool_size: 20,
+          streaming_h1_pool_size: 20,
           http1_pool_timeout_ms: 10_000,
           http1_idle_timeout_ms: 60_000
         })
@@ -439,7 +442,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.http1_pool_size == 20
+      assert settings.streaming_h1_pool_size == 20
       assert settings.http1_pool_timeout_ms == 10_000
       assert settings.http1_idle_timeout_ms == 60_000
     end
@@ -464,7 +467,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Set custom values
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          http1_pool_size: 50,
+          streaming_h1_pool_size: 24,
           http2_max_connections_per_host: 10
         })
 
@@ -473,14 +476,14 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Reset to defaults (nil)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          http1_pool_size: nil,
+          streaming_h1_pool_size: nil,
           http2_max_connections_per_host: nil
         })
 
       Process.sleep(100)
 
       settings = get_all_settings(tenant.id)
-      assert settings.http1_pool_size == nil
+      assert settings.streaming_h1_pool_size == nil
       assert settings.http2_max_connections_per_host == nil
     end
   end
@@ -667,7 +670,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       rule_executions_retention: tenant.rule_executions_retention,
       max_http_exchanges_storage_mb: tenant.max_http_exchanges_storage_mb,
       max_websocket_messages_storage_mb: tenant.max_websocket_messages_storage_mb,
-      http1_pool_size: tenant.http1_pool_size,
+      streaming_h1_pool_size: tenant.streaming_h1_pool_size,
       http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
       http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,
       http2_max_connections_per_host: tenant.http2_max_connections_per_host,
@@ -702,7 +705,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       ssl_verification_mode: to_string(get(settings, :ssl_verification_mode, :verify_peer)),
       ssl_skip_verification_hostnames: get(settings, :ssl_skip_verification_hostnames, []),
       read_timeout_ms: settings[:read_timeout_ms],
-      http1_pool_size: settings[:http1_pool_size],
+      streaming_h1_pool_size: settings[:streaming_h1_pool_size],
       http2_max_connections_per_host: settings[:http2_max_connections_per_host],
       http2_busy_threshold: settings[:http2_busy_threshold],
       http2_fallback_to_http1: settings[:http2_fallback_to_http1],
