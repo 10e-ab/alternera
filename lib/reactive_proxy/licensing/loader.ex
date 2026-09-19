@@ -66,6 +66,12 @@ defmodule ReactiveProxy.Licensing.Loader do
         {:error, _reason} -> state
       end
 
+    # This process is the snapshot's single writer: hot-reloaded code can add
+    # feature atoms the boot snapshot predates, and healing them here keeps
+    # the `:persistent_term.put/2` global GC cost off the connection paths
+    # that read the snapshot. One get and a list diff when nothing is missing.
+    Licensing.heal_boot_snapshot()
+
     schedule_reload()
     {:noreply, state}
   end
