@@ -7,9 +7,9 @@ JSON:API is generated from the Ash resources, so a permission holds there
 exactly as it does in the UI. The other two each carry an authorization
 layer of their own: MCP has per-tool policies, described below, and the
 operational controllers under `/api/system` and `/api/test` do their work
-as the system actor or with `authorize?: false`, gated by the API key, an
-explicit tenant-and-role check in the controller, and the test-mode flag
-rather than by resource policies.
+as the system actor or with `authorize?: false`, gated by the API key, a
+tenant-and-role check the two controllers share, and for `/api/test` the
+test-mode flag, rather than by resource policies.
 
 [cols="1,1,3"]
 |===
@@ -149,7 +149,9 @@ policies do not run at all on this path; that is why licence gates are
 restated on this path rather than inherited, in two shapes. `:variables`
 and `:auth_profiles` are `forbid_unless {Policies.FeatureEnabled, ...}`
 clauses in `AdminTools`'s own policy block, so an unlicensed call is a
-policy refusal. `:multi_tenant`, `:secure_ingress`, `:compiled_rules`,
+policy refusal; `delete_variable` and `delete_auth_profile` sit in
+role-only policies of their own, because a delete is never gated.
+`:multi_tenant`, `:secure_ingress`, `:compiled_rules`,
 `:rate_limiting` and `:protocol_bridging` are checked inside the action
 bodies instead, a raise or an error tuple that each action's rescue clause
 turns into a tool error. Either way, changing a resource policy does not
@@ -183,15 +185,84 @@ behind a load balancer an MCP session must stick to one node.
 === Controllers
 
 * `SystemController` under `/api/system` serves the system tests and
-  maintenance scripts: pool statistics, cache invalidation and similar
-  operations, behind a tenant API key.
+  maintenance scripts: pool statistics, cache invalidation, rate-limit and
+  connection-count resets, and `PATCH /api/system/tenants/:id`, which
+  writes tenant settings with `authorize?: false`. No policy stands behind
+  these actions, so `ReactiveProxyWeb.OperationalApiAccess`, shared with
+  `TestController`, is the whole check. The tenant's licence policies do
+  not run either, so the `PATCH` gates itself: it passes its parameters
+  through `Tenant.strip_unlicensed_settings/1`, which reads the same table
+  (`Tenant.licensed_settings_gates/0`) those policies do, rather than a
+  hand-copied list that once let the per-table retention fields through.
+  Only a non-default value is dropped, so a tenant whose licence has
+  lapsed can still revert a gated setting. An action that names a tenant, by
+  the `:id` segment of the `PATCH` or by `tenant_id` everywhere else, is
+  judged in that tenant, and each action is judged on the parameter it
+  reads rather than on whichever one is present, so a caller cannot pass
+  its own tenant for the check and another for the work. The key must
+  reach the tenant by the `TenantAccess` rule described under the webhook
+  below. Its effective role, the lower of the key's role and its user's
+  current enabled membership role there (`super_admin` under the licensed
+  bypass), must be `tenant_admin` for a change and may be any role for
+  `tenant-connection-stats`. The membership is read on every call because
+  a key's role is capped by its creator's membership only when the key is
+  minted; without the read a key would outlive its user's demotion or
+  removal. While `test_mode_enabled` is true, and only then, a
+  tenant-bound key may also reach another tenant. The role test still
+  applies there, answered by an enabled membership alone: the licensed
+  bypass never carries a bound key out of its tenant, as in `TenantAccess`,
+  so a super admin's bound key reaches only the tenants its user is a member
+  of. The system tests depend on the allowance: their runner key is bound to
+  System Test, while a test that needs a tenant of its own creates one and
+  configures it through these routes. The named
+  tenant may be disabled, which is how the `PATCH` can re-enable one;
+  `Plugs.RequireEnabledKeyTenant` has already refused a key bound to a
+  disabled tenant.
+  `refresh-settings` and `pool-stats` name no tenant and are judged in the
+  key's own tenant, needing `tenant_admin` and any role respectively; a
+  tenant-less key needs the licensed bypass. Both then reach only as far as
+  the caller judged: `pool-stats` lists that tenant's pools, since every
+  entry names a tenant and an upstream host, and `refresh-settings` reloads
+  that tenant's settings rather than every tenant's — a read whose cost grows
+  with the tenant count, which any one tenant's `tenant_admin` key could set
+  off. The tenant-less key under the licensed bypass covers every tenant in
+  both. The single-tenant reload also settles before the call answers, where
+  the whole-cache one is a cast. `reset-rate-limits`
+  resets only what belongs to the tenant; `AuthRateLimiter` is keyed by
+  client address, so a per-tenant reset deliberately leaves it alone.
+  `health` needs only a valid key.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,
   including minting a test identity on a tenant and serving a tenant's CA
   so a containerised client can trust intercepted traffic. It is off by
   default: with
   `test_mode_enabled` false every route answers 403 before anything else,
-  and every call is audit-logged with the caller's address and agent.
+  and every call that clears the gates is audit-logged with the caller's
+  address and agent. The log is written by a plug, so it records what the
+  plugs allowed through: a call one of them refuses never reaches it, while
+  the two exchange reads, which resolve their tenant inside the action, are
+  logged before that check runs and so appear even when it refuses them.
+  Routes that name a tenant go through the same
+  `OperationalApiAccess` check, with the role the resources' own policies
+  would demand: `tenant_admin` to change tenant settings, compile rules,
+  pause rate limiting or seed the IP cache with a tenant; `test_admin` to
+  mint test identities or read the CA; any role to read exchanges, rule
+  executions, compilation state and rate-limit statistics. Test mode is
+  always on by the time the check runs, so the cross-tenant allowance
+  always applies here: `GET /api/test/exchanges?tenant_id=` reads another
+  tenant's traffic only where the key's user holds a role, and without the
+  parameter reads the key's own tenant. The installation-wide routes
+  (metrics, engine statistics, the proxy-user cache, the
+  passthrough flush) name no tenant and need only a valid key. Two are
+  judged installation-wide instead — `tenant_admin` in the key's own
+  tenant, or the licensed bypass for a tenant-less one — because what they
+  clear belongs to every tenant at once. `force-refresh-ip-cache` takes a
+  tenant only to reseed one address, while the reset that precedes it
+  empties every tenant's cached entries and the per-address
+  authentication rate limits with them; `clear-rate-limit` lifts one
+  address's failed-authentication block, which `AuthRateLimiter` keys on
+  the address and not on a tenant. Between them they are the two ways to
+  clear such a block, and they cost the same.
 * `WebhookController` triggers a scenario by `POST` to
   `/api/webhooks/scenarios/:token`. Despite the name, the token is not the
   credential: the route runs through the JSON:API pipeline, so the request

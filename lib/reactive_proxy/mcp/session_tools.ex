@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Mcp.SessionTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Mcp.SessionStore
 
   require Ash.Query
@@ -30,7 +31,7 @@ defmodule ReactiveProxy.Mcp.SessionTools do
           actor.__struct__ == ReactiveProxy.Accounts.User ->
             import Ash.Query
 
-            api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+            api_key = ApiKey.from_actor(actor)
 
             cond do
               # Tenant-scoped key — return only its one tenant
@@ -121,7 +122,7 @@ defmodule ReactiveProxy.Mcp.SessionTools do
         if is_nil(actor) do
           {:error, "Authentication required"}
         else
-          api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+          api_key = ApiKey.from_actor(actor)
           tenant_id = context.tenant
 
           if is_nil(tenant_id) do
@@ -187,7 +188,7 @@ defmodule ReactiveProxy.Mcp.SessionTools do
   end
 
   defp handle_switch_body(session_id, tenant_id, actor) do
-    api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+    api_key = ApiKey.from_actor(actor)
 
     cond do
       api_key && !is_nil(api_key.tenant_id) ->

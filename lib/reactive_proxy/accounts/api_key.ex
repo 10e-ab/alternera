@@ -236,9 +236,41 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     end
   end
 
-  defp role_weight(:super_admin), do: 4
-  defp role_weight(:tenant_admin), do: 3
-  defp role_weight(:test_admin), do: 2
-  defp role_weight(:log_viewer), do: 1
-  defp role_weight(_), do: 0
+  @doc """
+  The rank of a key or membership role: `super_admin` over `tenant_admin`
+  over `test_admin` over `log_viewer`, and anything else `0`, so an unknown
+  role outranks nothing. The one ordering behind both the cap on a key's role
+  at creation and the effective role `ReactiveProxyWeb.OperationalApiAccess`
+  computes on every request.
+  """
+  @spec role_weight(atom()) :: 0..4
+  def role_weight(:super_admin), do: 4
+  def role_weight(:tenant_admin), do: 3
+  def role_weight(:test_admin), do: 2
+  def role_weight(:log_viewer), do: 1
+  def role_weight(_), do: 0
+
+  @doc """
+  The API key an actor authenticated with, or `nil` when it did not come from
+  one. `AshAuthentication.Strategy.ApiKey` hangs the key's record on the
+  user's `__metadata__`, and the tenant and role every surface judges a
+  request by are read off it.
+
+  The one place that knows that shape, and the only one: every site that used
+  to match `__metadata__` by hand calls this — `ReactiveProxyWeb`'s
+  `OperationalApiAccess`, `TenantAccess`, `Plugs.RequireEnabledKeyTenant` and
+  `Plugs.McpSessionTenant`, the `Checks.ApiKeyRole` and
+  `Checks.ApiKeyInsufficientRole` policy checks, and the `Mcp.SessionTools`
+  and `Mcp.ObservatoryTools` tools. They matched it in several slightly
+  different ways, so a change to how the key rides along meant finding all of
+  them; a `grep` for `Access.key(:__metadata__` is how the last four were
+  found after the first pass claimed to have caught everything. Callers still
+  say what they need of the key (a `role`, a binary `tenant_id`); what they no
+  longer repeat is where to find it.
+  """
+  @spec from_actor(term()) :: map() | nil
+  def from_actor(%{__metadata__: metadata}) when is_map(metadata),
+    do: Map.get(metadata, :api_key)
+
+  def from_actor(_actor), do: nil
 end

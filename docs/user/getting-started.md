@@ -98,7 +98,9 @@ also finds it on the tenant's
 [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab.
 Without it the handshake fails and `curl` reports an unknown issuer.
 [Connecting clients](connecting-clients.md) covers browsers, language
-runtimes and trusting the CA system-wide.
+runtimes and trusting the CA system-wide, and
+[troubleshooting HTTPS](troubleshooting-https.md) what to check when a
+host is not recorded or a handshake fails.
 
 ## How the proxy knows the tenant
 
@@ -146,17 +148,20 @@ so a membership added meanwhile appears after a reload.
 
 ### Changing your default tenant
 
-Your default tenant is the one you land on when you sign in, and the one
-a link that names no tenant of its own uses. Picking a tenant from the
-switcher does not change it — that choice belongs to the browser tab.
+Your account also has a default tenant: the one you land in at sign-in,
+and the one a link that names no tenant of its own uses. Picking a
+tenant from the switcher does not change it — that choice belongs to the
+browser tab.
 
 To change it, switch to the tenant you want and open the switcher again:
 below the list it reads **Make this my default**. The page reloads, the
 default is saved against your account, and the footer becomes **Your
 default tenant**. The tab stays where it was, so nothing you were
-looking at moves. The action is offered only for a tenant you can
-actually switch into; a disabled tenant you are parked on does not get
-it.
+looking at moves. The action needs the `multi_tenant` feature and an
+enabled membership in an enabled tenant — the super-admin bypass is not
+enough — so a disabled tenant you are parked on does not get it. A
+default that is disabled or revoked is replaced by your next enabled
+membership at the next page load.
 
 ### The command palette
 

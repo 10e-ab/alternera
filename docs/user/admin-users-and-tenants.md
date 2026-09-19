@@ -85,6 +85,18 @@ server console instead". The public **Forgot your password?** form is
 absent without `multi_user`, where the sign-in page names the console
 command instead.
 
+### Resetting a forgotten password
+
+With the `multi_user` feature: on the sign-in page click **Forgot your
+password?**, enter the account's email and press **Request reset
+link**. The **Reset your password** email carries a link to a page
+where you type the new password and press **Change password**; the
+reset also confirms the address, and a disabled account is refused. A
+super admin can send the same email for someone else with **Send
+Password Reset** on [the user's page](#a-users-page). Without
+`multi_user` there is no email reset: the sign-in page shows the console
+command described next.
+
 ### The first sign-in and the console reset
 
 A fresh installation has one account, a super admin, with no usable
@@ -140,17 +152,42 @@ The [**Tenants**](app:/admin?admin_tab=tenants) tab lists tenants with
 **Members** and **Created** (sortable), newest first, 20 per page, with
 a search box on the name; click a row to open the tenant's page. The
 member count leaves disabled memberships out, like the tenant page.
-**New Tenant** asks for a **Tenant Name**, unique across the
+**New Tenant** is described next.
+
+### Creating a tenant
+
+On the [**Tenants**](app:/admin?admin_tab=tenants) tab click **New
+Tenant**. The dialog asks for a **Tenant Name**, unique across the
 installation ("has already been taken"), and, with the
 `advanced_retention` feature, a **Partition Interval** — **Weekly
 (default)**, **Daily (high-traffic tenants)** or **Monthly (low-traffic
 tenants)** — which decides how the tenant's recorded traffic is
-partitioned for retention and cleanup. Without the feature traffic is
-partitioned weekly and the dialog says so. A new tenant gets its own
-interception CA at creation, generated in the background, and no
-members: the creator adds them from the new tenant's **Tenant Members**
-tab. Creating a tenant is a super-admin action and does not itself need
-`multi_tenant`.
+partitioned for [retention and cleanup](storage-and-retention.md#partitions).
+Without the feature traffic is partitioned weekly and the dialog says
+so. A successful save toasts "Tenant created successfully" and the
+tenant appears at the top of the list. Creating a tenant is a
+super-admin action and does not itself need `multi_tenant`; the
+`create_tenant` MCP tool does the same with a super-admin key.
+
+A new tenant gets its own interception CA at creation, generated in the
+background, and the default settings. It has no members and no proxy
+users, so nothing can reach it yet. To put it to use, click its row to
+open the tenant's page and:
+
+1. Add the people who will work in it on its **Tenant Members** tab
+   ([members and roles](members-and-proxy-users.md#members-and-roles),
+   gated by `multi_tenant`). The creator is not added automatically and
+   reaches the tenant through the super-admin bypass.
+2. Create at least one [proxy user](members-and-proxy-users.md#proxy-users):
+   the credentials a client presents are what tell the proxy which
+   tenant its traffic belongs to
+   ([how the proxy knows the tenant](getting-started.md#how-the-proxy-knows-the-tenant)).
+3. Hand clients the tenant's CA so intercepted HTTPS is trusted
+   ([trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca)),
+   and point them at the proxy
+   ([configuring a client](connecting-clients.md#configuring-a-client)).
+4. Review the [tenant settings](tenant-settings.md) — recording mode,
+   masking and retention start at their defaults.
 
 ### Disabling a tenant
 
@@ -184,9 +221,12 @@ still enabled (disable it first); 3 environments, 1 routing rule remain
   access certificates
 - reverse-proxy sites
 
-Remove those by hand first. Deleting a reverse site or a server
-certificate itself needs the `reverse_proxy` feature, so remove them
-before a licence lapses. What goes with the tenant when it is deleted:
+Remove those by hand first. Deleting is never gated by licensing, so
+rows of a feature the licence no longer covers — reverse sites, server
+certificates, variables, environments, auth profiles — can still be
+removed: their [tabs](tenant-settings.md#the-tenant-page) stay in a
+delete-only form while rows remain, and the MCP delete tools and the
+JSON:API `DELETE`s stay open, each for the role it always needed. What goes with the tenant when it is deleted:
 its proxy users and their IP addresses, memberships, all recorded traffic
 (its partitions are dropped), version history, notifications, rate-limit
 state, compiled rule modules, scenario executions, stored body files and
@@ -211,6 +251,43 @@ whatever its owner could otherwise reach.
 
 **Make Admin** and **Remove Admin** on a user's page toggle the flag, as
 does the MCP tool `update_user_admin_status`. You cannot change your own.
+
+## Onboarding and offboarding a person [pro]
+
+There are two ways to bring in someone who has no account, and both end
+with a membership in a tenant:
+
+- **Create the account, then add it.** A super admin creates the user
+  with **New User** ([creating a user](#creating-a-user), `multi_user`)
+  and sets the password; a tenant admin then adds the address with
+  **Add Member** on the tenant's **Tenant Members** tab
+  (`multi_tenant`). Use this when you hand the password over yourself.
+- **Invite by email.** A super admin opens the tenant's **Tenant
+  Members** tab, enters the unknown address under **Add Member** and
+  picks the role. The person gets **You've been invited to Reactive
+  Proxy**, follows **Set Up Your Account** within three days and
+  chooses a password
+  ([adding or inviting a member](members-and-proxy-users.md#adding-or-inviting-a-member)).
+
+Either way the person then needs a way to send traffic — a
+[proxy user](members-and-proxy-users.md#creating-a-proxy-user) of their
+own or a shared one — and the tenant CA
+([connecting clients](connecting-clients.md)).
+
+To take access away, pick the narrowest tool that does it:
+
+| Goal | Action |
+|------|--------|
+| Out of one tenant, account kept | **Remove member**, or **Disable member** to keep the row, on the tenant's **Tenant Members** tab; or **Disable** on the membership card of [the user's page](#a-users-page) |
+| Out of the installation, history kept | [**Disable User**](#disabling-a-user): every session ends and every API key the user owns stops working at once |
+| Gone for good | [**Delete User**](#deleting-a-user) |
+
+A proxy user is not tied to a person: deactivate or re-key the ones the
+person held credentials for
+([regenerating a lost password](members-and-proxy-users.md#regenerating-a-lost-password)),
+and revoke keys they created for shared use on the tenant's
+[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab
+([managing a tenant's keys](api.md#managing-a-tenants-keys)).
 
 ## A user's page [pro]
 
@@ -254,6 +331,31 @@ installation's key. Most of the proxy works without one — see
 and an installation with no key runs in free mode rather than in a
 crippled one.
 
+### Licensing an installation
+
+1. Sign in as the installation's admin — on a fresh installation the
+   setup page takes the key directly
+   ([the first sign-in](#the-first-sign-in-and-the-console-reset)).
+2. Paste the key on the [**License**](app:/admin?admin_tab=license) tab,
+   or, where the Admin Panel is not reachable yet, on the licence card
+   of the tenant's
+   [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab;
+   **Verify**, then **Save license**.
+3. Features switch on at once on this instance and within a minute on
+   the others. Reload the page: the navbar gains **Admin** and the
+   tenant switcher, and the tenant page gains its gated tabs.
+4. Restart once if the key is to turn on the reverse proxy or metrics
+   collection, which start at boot.
+5. With `multi_user` now on, sign-in is by email and the username
+   `admin` is no longer accepted. An installation set up without a key
+   still has the seeded address `admin@example.com` on its admin
+   account, with the same password; nobody can edit their own email, so
+   create a second super admin ([creating a user](#creating-a-user),
+   then **Make Admin**) and have it correct the first one's address on
+   [the user's page](#a-users-page).
+
+### Installing, verifying and removing a key
+
 Paste the key (they begin `RPL1-`) into **License key** and press
 **Verify** to check it without saving — "This key verifies. It is not
 saved until you click Save license." with the details below — or **Save
@@ -277,6 +379,8 @@ on with a key needs one restart. An installation can also be licensed
 through its configuration rather than a key, in which case the badge
 reads **Licensed by configuration** and the card says every feature is
 on without one.
+
+### Licence states
 
 Once a key is installed the card shows its **Licensee**, **Key id**,
 **Issued**, **Expires** (with the days left) and **Scope** — **All

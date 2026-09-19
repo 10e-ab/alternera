@@ -1,4 +1,4 @@
-<div>
+<div id={@id}>
   <%!-- Loading indicator --%>
   <%= if @loading do %>
     <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6 -ml-1">
@@ -117,6 +117,16 @@
       </div>
     <% end %>
 
+    <div
+      :if={any_lapsed_version_pins?(@all_proxy_users, @compiled_versions_licensed?)}
+      id="proxy-users-lapsed-pins-notice"
+      class="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-800 dark:text-amber-200"
+    >
+      Licensing no longer covers per-user version pins. A pin that is already set keeps
+      applying to that user's traffic until it is cleared: choose "Tenant Default" in the
+      user's row to clear it. New pins cannot be set.
+    </div>
+
     <%!-- Existing proxy users --%>
     <.reactive_simple_table
       min_width="min-w-[64rem]"
@@ -140,18 +150,29 @@
               <.reactive_badge color="gray">Inactive</.reactive_badge>
             <% end %>
           </div>
-          <%!-- Version selectors (only show when compiled versions exist) --%>
-          <%= if has_any_versions?(@available_versions, @rule_available_versions) do %>
+          <%!-- Version selectors (only show when compiled versions exist). Each is
+               a form, not a bare select: LiveView's client refuses a phx-change
+               from an input outside a form, and reads phx-value-* off the form. --%>
+          <%= if has_any_versions?(@compiled_versions_licensed?, @available_versions, @rule_available_versions) do %>
             <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
               <%= if Map.get(@available_versions, "mock", []) != [] do %>
-                <div class="flex items-center gap-1">
-                  <label class="text-xs text-gray-500 dark:text-gray-300">Mock:</label>
+                <form
+                  id={"proxy-user-version-mock-#{user.id}"}
+                  phx-change="update_user_version"
+                  phx-target={@myself}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="user-id" value={user.id} />
+                  <input type="hidden" name="type" value="mock" />
+                  <label
+                    for={"proxy-user-version-mock-#{user.id}-select"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Mock:
+                  </label>
                   <select
-                    phx-change="update_user_version"
-                    phx-target={@myself}
+                    id={"proxy-user-version-mock-#{user.id}-select"}
                     name="version"
-                    phx-value-user-id={user.id}
-                    phx-value-type="mock"
                     class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
                     <option value="" selected={user.mock_version == nil}>
@@ -169,17 +190,26 @@
                       </option>
                     <% end %>
                   </select>
-                </div>
+                </form>
               <% end %>
               <%= if Map.get(@available_versions, "spy", []) != [] do %>
-                <div class="flex items-center gap-1">
-                  <label class="text-xs text-gray-500 dark:text-gray-300">Spy:</label>
+                <form
+                  id={"proxy-user-version-spy-#{user.id}"}
+                  phx-change="update_user_version"
+                  phx-target={@myself}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="user-id" value={user.id} />
+                  <input type="hidden" name="type" value="spy" />
+                  <label
+                    for={"proxy-user-version-spy-#{user.id}-select"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Spy:
+                  </label>
                   <select
-                    phx-change="update_user_version"
-                    phx-target={@myself}
+                    id={"proxy-user-version-spy-#{user.id}-select"}
                     name="version"
-                    phx-value-user-id={user.id}
-                    phx-value-type="spy"
                     class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
                     <option value="" selected={user.spy_version == nil}>
@@ -197,17 +227,26 @@
                       </option>
                     <% end %>
                   </select>
-                </div>
+                </form>
               <% end %>
               <%= if @rule_available_versions != [] do %>
-                <div class="flex items-center gap-1">
-                  <label class="text-xs text-gray-500 dark:text-gray-300">Rule:</label>
+                <form
+                  id={"proxy-user-version-rule-#{user.id}"}
+                  phx-change="update_user_version"
+                  phx-target={@myself}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="user-id" value={user.id} />
+                  <input type="hidden" name="type" value="rule" />
+                  <label
+                    for={"proxy-user-version-rule-#{user.id}-select"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Rule:
+                  </label>
                   <select
-                    phx-change="update_user_version"
-                    phx-target={@myself}
+                    id={"proxy-user-version-rule-#{user.id}-select"}
                     name="version"
-                    phx-value-user-id={user.id}
-                    phx-value-type="rule"
                     class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
                     <option value="" selected={user.rule_version == nil}>
@@ -225,10 +264,49 @@
                       </option>
                     <% end %>
                   </select>
-                </div>
+                </form>
               <% end %>
             </div>
           <% end %>
+          <%!-- Licensing lapsed: a stored pin still applies on the data plane, so a
+               row that HOLDS one keeps a reduced selector that can only clear it. --%>
+          <div
+            :if={lapsed_version_pins(user, @compiled_versions_licensed?) != []}
+            id={"proxy-user-lapsed-pins-#{user.id}"}
+            class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1"
+          >
+            <%!-- A form, not a bare select: LiveView's client refuses a phx-change
+                 from an input outside a form, and reads phx-value-* off the form. --%>
+            <form
+              :for={
+                {type, label, version} <- lapsed_version_pins(user, @compiled_versions_licensed?)
+              }
+              id={"proxy-user-lapsed-pin-#{type}-#{user.id}"}
+              phx-change="update_user_version"
+              phx-target={@myself}
+              class="flex items-center gap-1"
+            >
+              <input type="hidden" name="user-id" value={user.id} />
+              <input type="hidden" name="type" value={type} />
+              <label
+                for={"proxy-user-lapsed-pin-#{type}-#{user.id}-select"}
+                class="text-xs text-gray-500 dark:text-gray-300"
+              >
+                {label}:
+              </label>
+              <select
+                id={"proxy-user-lapsed-pin-#{type}-#{user.id}-select"}
+                name="version"
+                title="Not covered by the current licence. The pin keeps applying until it is cleared."
+                class="text-xs py-0.5 px-1.5 border border-amber-300 dark:border-amber-700 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+              >
+                <option value="">Tenant Default (clear pin)</option>
+                <option value={version} selected disabled>
+                  {pinned_version_label(version)}
+                </option>
+              </select>
+            </form>
+          </div>
         </div>
       </:col>
 

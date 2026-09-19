@@ -11,8 +11,10 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   import Ecto.Query, only: [from: 2]
   import ReactiveProxy.TestHelpers
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.AuthRateLimiter
+  alias ReactiveProxy.TrafficRepo
 
   # All test API routes grouped by HTTP method
   @post_routes [
@@ -48,6 +50,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   setup do
     tenant = create_tenant()
     user = create_user()
+    # The key's role is capped by its user's role in the tenant on every call.
+    create_membership(user, tenant, :tenant_admin)
 
     api_key =
       ReactiveProxy.Accounts.ApiKey
@@ -357,6 +361,178 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert response.status == 400
       assert Jason.decode!(response.resp_body)["error"] =~ "Invalid traffic_type"
     end
+  end
+
+  describe "tenant and role (OperationalApiAccess)" do
+    setup do
+      # Exchange reads hit TrafficRepo, which ConnCase does not sandbox.
+      traffic_pid = Sandbox.start_owner!(TrafficRepo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(traffic_pid) end)
+      %{other_tenant: create_tenant()}
+    end
+
+    test "a key reads another tenant's exchanges only where its user holds a role", %{
+      conn: conn,
+      tenant: tenant,
+      other_tenant: other_tenant
+    } do
+      {conn, user} = member_key(conn, tenant, :log_viewer)
+      path = "/api/test/exchanges?tenant_id=#{other_tenant.id}"
+
+      refused = get(conn, path)
+      create_membership(user, other_tenant, :log_viewer)
+      allowed = get(conn, path)
+
+      assert {refused.status, allowed.status} == {403, 200}
+    end
+
+    test "endpoints naming a tenant refuse one the key's user has no role in", %{
+      conn: conn,
+      raw_key: raw_key,
+      other_tenant: other_tenant
+    } do
+      conn =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+
+      id = other_tenant.id
+
+      gets =
+        for path <- [
+              "/api/test/exchanges?tenant_id=#{id}",
+              "/api/test/rule-executions?tenant_id=#{id}",
+              "/api/test/routing-rules/evaluation-mode?tenant_id=#{id}",
+              "/api/test/routing-rules/compilation-status?tenant_id=#{id}",
+              "/api/test/rate-limiting/stats?tenant_id=#{id}&traffic_type=http",
+              "/api/test/tenants/#{id}/ca"
+            ],
+            do: {path, get(conn, path).status}
+
+      body = %{"tenant_id" => id, "traffic_type" => "http"}
+
+      posts =
+        for path <- [
+              "/api/test/routing-rules/compile-and-activate",
+              "/api/test/routing-rules/deactivate-compiled",
+              "/api/test/rate-limiting/pause",
+              "/api/test/rate-limiting/resume",
+              "/api/test/auth/force-refresh-ip-cache",
+              "/api/test/tenants/#{id}/passthrough/clear",
+              "/api/test/tenants/#{id}/test-identities"
+            ],
+            do: {path, post(conn, path, body).status}
+
+      assert Enum.reject(gets ++ posts, &match?({_, 403}, &1)) == []
+    end
+
+    test "a key reaches another tenant where its user is tenant_admin", %{
+      conn: conn,
+      tenant: tenant,
+      other_tenant: other_tenant
+    } do
+      {conn, user} = member_key(conn, tenant, :tenant_admin)
+      create_membership(user, other_tenant, :tenant_admin)
+
+      response = post(conn, "/api/test/tenants/#{other_tenant.id}/passthrough/clear", %{})
+
+      assert response.status == 200, response.resp_body
+    end
+
+    test "a test_admin key mints identities but cannot change tenant settings", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {conn, _user} = member_key(conn, tenant, :test_admin)
+
+      settings = post(conn, "/api/test/tenants/#{tenant.id}/passthrough/clear", %{})
+      mint = post(conn, "/api/test/tenants/#{tenant.id}/test-identities", %{})
+
+      assert {settings.status, mint.status} == {403, 200}
+      assert Jason.decode!(settings.resp_body)["error"] == "Insufficient role"
+    end
+
+    test "a low-role key cannot reset the IP cache for the whole installation", %{
+      conn: conn,
+      tenant: tenant,
+      raw_key: raw_key
+    } do
+      # No tenant_id, so nothing names a tenant to be judged in — but
+      # `Authenticator.clear_ip_cache/0` empties every tenant's entries and the
+      # per-IP auth rate limits with them. The call is judged installation-wide
+      # instead of waved through, so the key's own tenant has to trust it with
+      # `tenant_admin`.
+      {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
+
+      refused = post(viewer_conn, "/api/test/auth/force-refresh-ip-cache", %{})
+
+      assert refused.status == 403
+      assert Jason.decode!(refused.resp_body)["error"] == "Insufficient role"
+
+      # The same call from a tenant_admin key still goes through: the gate is a
+      # role bar, not a ban on the reset.
+      allowed =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/test/auth/force-refresh-ip-cache", %{})
+
+      assert allowed.status == 200, allowed.resp_body
+    end
+
+    test "a low-role key cannot lift an address's failed-authentication block", %{
+      conn: conn,
+      tenant: tenant,
+      raw_key: raw_key
+    } do
+      # `AuthRateLimiter` is keyed on client address, so the block is not the
+      # caller's tenant's to lift — the same reason `reset-rate-limits` will
+      # not touch the table at all. Judged installation-wide, at the bar
+      # `force-refresh-ip-cache` uses.
+      {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
+      body = %{"ip" => "203.0.113.64"}
+
+      refused = post(viewer_conn, "/api/test/auth/clear-rate-limit", body)
+
+      assert refused.status == 403
+      assert Jason.decode!(refused.resp_body)["error"] == "Insufficient role"
+
+      allowed =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/test/auth/clear-rate-limit", body)
+
+      assert allowed.status == 200, allowed.resp_body
+    end
+
+    test "a tenant_admin key whose user was demoted cannot compile rules", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      user = create_user()
+      membership = create_membership(user, tenant, :tenant_admin)
+      key = create_api_key(user, tenant, %{role: :tenant_admin})
+      Ash.update!(membership, %{role: :test_admin}, authorize?: false)
+
+      response =
+        conn
+        |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+        |> post("/api/test/routing-rules/deactivate-compiled", %{"tenant_id" => tenant.id})
+
+      assert response.status == 403
+    end
+  end
+
+  # A member of `tenant` holding `role`, with a key bound to `tenant` of the
+  # same role.
+  defp member_key(conn, tenant, role) do
+    user = create_user()
+    create_membership(user, tenant, role)
+    key = create_api_key(user, tenant, %{role: role})
+
+    {put_req_header(conn, "authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}"),
+     user}
   end
 
   describe "POST /api/test/auth/invalidate-proxy-user-cache" do

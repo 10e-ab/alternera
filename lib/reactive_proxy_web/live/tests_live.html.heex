@@ -61,11 +61,22 @@
   </div>
 
   <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
-  <%= if @active_tab == "mocks_spies" and ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do %>
+  <%= if @active_tab == "mocks_spies" and
+        show_compile_panel?(@compiled_tests_licensed, @active_versions, @available_versions_by_type) do %>
     <div
+      id="tests-compile-panel"
       data-palette-section="Actions"
+      data-licensed={to_string(@compiled_tests_licensed)}
       class="flex flex-col gap-2 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700"
     >
+      <p
+        :if={!@compiled_tests_licensed}
+        id="compiled-tests-lapsed-notice"
+        class="text-sm text-amber-800 dark:text-amber-200"
+      >
+        <.icon name="hero-exclamation-triangle" class="h-4 w-4 mr-1 inline" />
+        Licensing no longer covers compiled mocks and spies. An active version keeps serving until you switch it to None (Interpreted).
+      </p>
       <%!-- One row per test type: Compile button + version selector + controls --%>
       <.compile_type_row
         type={:mock}
@@ -74,6 +85,7 @@
         active_version={@active_versions.mock}
         selected_version={@selected_versions.mock}
         version_names={@version_names_by_type.mock}
+        licensed={@compiled_tests_licensed}
       />
       <.compile_type_row
         type={:spy}
@@ -82,6 +94,7 @@
         active_version={@active_versions.spy}
         selected_version={@selected_versions.spy}
         version_names={@version_names_by_type.spy}
+        licensed={@compiled_tests_licensed}
       />
 
       <%!-- Shared status line --%>

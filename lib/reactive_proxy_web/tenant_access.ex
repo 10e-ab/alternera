@@ -29,7 +29,14 @@ defmodule ReactiveProxyWeb.TenantAccess do
 
   require Logger
 
-  alias ReactiveProxy.Accounts.{TenantCache, UserTenantMembership}
+  alias ReactiveProxy.Accounts.{ApiKey, TenantCache, UserTenantMembership}
+
+  @typedoc """
+  Which of the three rules let the actor in. `{:membership, membership}`
+  carries the row that allowed it, so a caller that also needs the role does
+  not read it again.
+  """
+  @type grant :: :key_pinned | :super_admin_bypass | {:membership, struct()}
 
   @doc """
   `:ok` when `actor` may act in `tenant_id`, `{:error, :forbidden}` otherwise.
@@ -40,9 +47,23 @@ defmodule ReactiveProxyWeb.TenantAccess do
   """
   @spec allows?(map(), String.t()) :: :ok | {:error, :forbidden}
   def allows?(actor, tenant_id) when is_binary(tenant_id) do
-    case Map.get(actor.__metadata__ || %{}, :api_key) do
+    with {:ok, _grant} <- reach(actor, tenant_id), do: :ok
+  end
+
+  @doc """
+  `allows?/2`, but saying which rule allowed it.
+
+  `ReactiveProxyWeb.OperationalApiAccess` asks reach and role of the same
+  request, and both come off one membership row. Asking `allows?/2` and then
+  reading the membership again cost two round trips for one question, and left
+  two reads — one policy-checked here, one as the system actor there — that a
+  later change to the resource's read policy could answer differently.
+  """
+  @spec reach(map(), String.t()) :: {:ok, grant()} | {:error, :forbidden}
+  def reach(actor, tenant_id) when is_binary(tenant_id) do
+    case ApiKey.from_actor(actor) do
       %{tenant_id: key_tenant_id} when is_binary(key_tenant_id) and key_tenant_id == tenant_id ->
-        :ok
+        {:ok, :key_pinned}
 
       %{tenant_id: key_tenant_id} when is_binary(key_tenant_id) ->
         Logger.warning(
@@ -110,7 +131,7 @@ defmodule ReactiveProxyWeb.TenantAccess do
 
   defp user_allows?(%{is_super_admin: true} = actor, tenant_id) do
     if ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
-      :ok
+      {:ok, :super_admin_bypass}
     else
       membership_allows?(actor, tenant_id)
     end
@@ -128,8 +149,8 @@ defmodule ReactiveProxyWeb.TenantAccess do
       |> Ash.Query.limit(1)
 
     case Ash.read(query, actor: actor) do
-      {:ok, [_membership | _]} ->
-        :ok
+      {:ok, [membership | _]} ->
+        {:ok, {:membership, membership}}
 
       {:ok, []} ->
         Logger.warning(

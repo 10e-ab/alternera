@@ -10,11 +10,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
+  alias ReactiveProxy.Proxy.ReverseSite
 
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.SSL.TenantCertificate
+  alias ReactiveProxy.SSL.{ServerCertificate, TenantCertificate}
 
-  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.{AuthProfile, Environment, Test, Variable}
 
   # Tab components
   alias ReactiveProxyWeb.TenantShow.{
@@ -56,6 +57,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     AND c.relkind = 'r'
     AND n.nspname = 'public'
   """
+
+  # Tabs whose rows block tenant deletion (`TenantDeletion`'s `@blockers`) and
+  # sit behind a licensed feature. Licensed, the tab is what it always was.
+  # Unlicensed with rows left, it stays reachable in a delete-only mode — a
+  # move back to the free-tier default is never gated, so a tenant whose
+  # licence lapsed can still be emptied and deleted. Unlicensed and empty, it
+  # is hidden. `{tab id, feature, resources whose rows keep the tab alive}`.
+  @lapsable_tabs [
+    {:reverse_sites, "reverse_sites", :reverse_proxy, [ReverseSite, ServerCertificate]},
+    {:variables, "variables", :variables, [Variable, Environment]},
+    {:authorization, "authorization", :auth_profiles, [AuthProfile]}
+  ]
+
+  @default_tab "settings"
 
   @impl true
   def mount(%{"id" => tenant_id} = params, _session, socket) do
@@ -111,7 +126,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp mount_tenant_success(socket, tenant, current_user, is_super_admin, current_uri, params) do
     {show_extract_form, extract_form_data} = extract_mount_cert_form_state(params)
-    active_tab = params["tenants_tab"] || "settings"
+    active_tab = params["tenants_tab"] || @default_tab
 
     # Attach visibility hook for hibernation support
     socket =
@@ -218,6 +233,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # membership must not be able to switch every other tenant to Free mode.
     |> assign(:can_manage_license, ReactiveProxy.Licensing.manageable_by?(current_user))
     |> assign(:active_tab, active_tab)
+    # Placeholder: handle_params/3 always runs before the first render and
+    # computes the real modes, so mount does not pay for the checks twice.
+    |> assign(:tab_modes, Map.new(@lapsable_tabs, fn {key, _, _, _} -> {key, :hidden} end))
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
     |> assign(:error, nil)
@@ -507,8 +525,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   @impl true
   def handle_params(params, uri, socket) do
-    active_tab = params["tenants_tab"] || socket.assigns.active_tab || "settings"
+    active_tab = params["tenants_tab"] || socket.assigns.active_tab || @default_tab
     {show_extract_form, extract_form_data} = extract_cert_form_state(params, socket)
+
+    tab_modes = current_tab_modes(socket)
+    {active_tab, params, fallback?} = resolve_active_tab(tab_modes, active_tab, params)
 
     # Rebuild rather than taking the raw browser URI, exactly as mount does:
     # `current_uri` is what the navbar carries to other pages, and it has to
@@ -523,6 +544,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     socket =
       socket
       |> assign(:active_tab, active_tab)
+      |> assign(:tab_modes, tab_modes)
       |> assign(:current_uri, current_uri)
       |> assign(:query_string, get_query_string(current_uri))
       |> assign(:show_extract_cert_form, show_extract_form)
@@ -530,7 +552,91 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> maybe_load_storage_stats(active_tab)
       |> LicenseCard.refresh_license_status()
 
+    socket = if fallback?, do: push_patch(socket, to: current_uri), else: socket
+
     {:noreply, socket}
+  end
+
+  # Recomputed on every navigation: the licence can change under an open
+  # page, and the last row of a delete-only tab can be gone by now.
+  defp current_tab_modes(socket) do
+    case socket.assigns[:tenant] do
+      %{id: tenant_id} -> tab_modes(tenant_id)
+      _ -> socket.assigns[:tab_modes] || %{}
+    end
+  end
+
+  # A hidden tab's id in the URL (bookmark, stale link, the tab that just
+  # lost its last row) lands on the default tab instead of an empty page.
+  defp resolve_active_tab(tab_modes, active_tab, params) do
+    if tab_hidden?(tab_modes, active_tab) do
+      {@default_tab, Map.put(params, "tenants_tab", @default_tab), true}
+    else
+      {active_tab, params, false}
+    end
+  end
+
+  # `:licensed`, `:delete_only` or `:hidden` per lapsable tab. Licensed costs
+  # nothing; only an unlicensed feature pays for the existence checks.
+  defp tab_modes(tenant_id) do
+    Map.new(@lapsable_tabs, fn {key, _tab, feature, resources} ->
+      mode =
+        cond do
+          ReactiveProxy.Licensing.feature_enabled?(feature) -> :licensed
+          Enum.any?(resources, &rows_left?(&1, tenant_id)) -> :delete_only
+          true -> :hidden
+        end
+
+      {key, mode}
+    end)
+  end
+
+  # Unauthorized on purpose: reading variables and auth profiles stays
+  # licence-gated for a normal actor, and this only asks "is anything left?".
+  defp rows_left?(resource, tenant_id) do
+    case Ash.exists(resource, tenant: tenant_id, authorize?: false) do
+      {:ok, exists?} ->
+        exists?
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to check for remaining #{inspect(resource)} rows of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        false
+    end
+  end
+
+  defp tab_hidden?(tab_modes, active_tab) do
+    Enum.any?(@lapsable_tabs, fn {key, tab, _feature, _resources} ->
+      tab == active_tab and Map.get(tab_modes, key) == :hidden
+    end)
+  end
+
+  # After a write in a delete-only tab: once its last row is gone the tab is
+  # hidden, and a page still sitting on it moves to the default tab.
+  defp refresh_lapsed_tab(socket, key) do
+    if socket.assigns.tab_modes[key] == :delete_only do
+      tab_modes = tab_modes(socket.assigns.tenant.id)
+      socket = assign(socket, :tab_modes, tab_modes)
+
+      if tab_hidden?(tab_modes, socket.assigns.active_tab) do
+        uri = URI.parse(socket.assigns.current_uri)
+        params = URI.decode_query(uri.query || "")
+
+        push_patch(socket,
+          to:
+            build_tenant_uri(
+              socket.assigns.tenant.id,
+              Map.put(params, "tenants_tab", @default_tab)
+            )
+        )
+      else
+        socket
+      end
+    else
+      socket
+    end
   end
 
   defp extract_cert_form_state(params, socket) do
@@ -650,15 +756,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:variables_tab_notify, msg}, socket) do
-    handle_component_notification(socket, msg)
+    socket |> refresh_lapsed_tab(:variables) |> handle_component_notification(msg)
   end
 
   def handle_info({:authorization_tab_notify, msg}, socket) do
-    handle_component_notification(socket, msg)
+    socket |> refresh_lapsed_tab(:authorization) |> handle_component_notification(msg)
   end
 
   def handle_info({:reverse_sites_tab_notify, msg}, socket) do
-    handle_component_notification(socket, msg)
+    socket |> refresh_lapsed_tab(:reverse_sites) |> handle_component_notification(msg)
   end
 
   def handle_info({:server_certificates_tab_notify, msg}, socket) do
@@ -673,7 +779,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         :ok
     end
 
-    handle_component_notification(socket, msg)
+    socket |> refresh_lapsed_tab(:reverse_sites) |> handle_component_notification(msg)
   end
 
   def handle_info({:client_certificates_tab_notify, msg}, socket) do
@@ -871,7 +977,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # `Licensing.manageable_by?/1`, not the tenant role.
   def handle_event("license_" <> _ = event, params, socket) do
     if socket.assigns.can_manage_license do
-      LicenseCard.handle_event(event, params, socket)
+      # A key installed or removed here changes which tabs exist.
+      with {:noreply, socket} <- LicenseCard.handle_event(event, params, socket) do
+        {:noreply, assign(socket, :tab_modes, tab_modes(socket.assigns.tenant.id))}
+      end
     else
       {:noreply,
        notify_error(socket, "Only the installation's administrator can change the license")}

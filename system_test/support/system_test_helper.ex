@@ -9,7 +9,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Accounts
-  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Partition.Naming, as: PartitionNaming
   alias ReactiveProxy.Proxy.HttpExchange
@@ -670,9 +670,51 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
     ResourceTracker.track_tenant(tenant.id)
+    grant_runner_memberships(tenant.id)
     Logger.info("Created test tenant: #{tenant_name} (#{tenant.id})")
 
     tenant
+  end
+
+  # The runner's API key may act only in tenants its user holds a role in
+  # (`ReactiveProxyWeb.OperationalApiAccess`), and nobody is a member of a
+  # tenant this function just made — so every `/api/system` and `/api/test`
+  # call against it would be refused, the seeding ones fatally. The new tenant
+  # therefore gets the same admins the seeded System Test tenant has, whichever
+  # user the run's key belongs to. The rows go with the tenant in
+  # `cleanup_test_tenant/1`.
+  defp grant_runner_memberships(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.for_read(:by_tenant, %{tenant_id: @system_test_tenant_id})
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        memberships
+        |> Enum.filter(&(&1.role == :tenant_admin and not &1.disabled))
+        |> Enum.each(&grant_runner_membership(&1.user_id, tenant_id))
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not read the System Test admins to mirror onto tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp grant_runner_membership(user_id, tenant_id) do
+    case UserTenantMembership.create(
+           %{user_id: user_id, tenant_id: tenant_id, role: :tenant_admin},
+           authorize?: false
+         ) do
+      {:ok, _membership} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not give user #{user_id} a membership in test tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+    end
   end
 
   @doc """
@@ -2125,8 +2167,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # at each other: IP addresses before proxy users, scenario executions before
   # scenarios, reverse sites before the server certificates they restrict.
   # Tables whose FK already cascades (tests' candidates, reverse-site
-  # hostnames, memberships, compiled modules, rate-limit rows) are omitted —
-  # Postgres removes those for us. So are the ten partitioned traffic tables
+  # hostnames, memberships, compiled modules, rate-limit rows, proxy users and
+  # their IP addresses) are omitted — Postgres removes those for us. Proxy
+  # users must be: `ProxyUser.destroy` refuses one that has carried traffic
+  # (the audit-trail rule), which every proxy user a test authenticates with
+  # has, while the tenant delete takes them with it by design. So are the ten partitioned traffic tables
   # (http_exchanges and friends): Postgres has no FK to a partitioned table,
   # so they never block the delete, and dropping the tenant's partitions
   # removes their rows wholesale — see purge_partitioned_rows/1 for the one
@@ -2145,8 +2190,6 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     ReactiveProxy.Testing.Environment,
     ReactiveProxy.RoutingRules.RoutingRule,
     ReactiveProxy.SSL.ProxyClientCertificate,
-    ReactiveProxy.Accounts.ProxyIpAddress,
-    ReactiveProxy.Accounts.ProxyUser,
     ReactiveProxy.Proxy.ReverseSite,
     ReactiveProxy.SSL.ServerCertificate,
     ReactiveProxy.SSL.UpstreamClientCertificate,
@@ -2190,6 +2233,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     Logger.info("Cleaning up test tenant #{tenant_id}")
 
     await_tenant_ca(tenant)
+    deactivate_tenant_cas(tenant_id)
 
     Enum.each(@tenant_child_resources, &destroy_tenant_rows(&1, tenant_id))
     Enum.each(@tenant_child_tables, &delete_tenant_table_rows(&1, tenant_id))
@@ -2221,6 +2265,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         # returns an error, and deletes NOTHING — which is what the old
         # `return_errors?: false` version was hiding.
         strategy: [:atomic, :atomic_batches, :stream],
+        # A primary read without pagination (RoutingRule's) cannot be streamed
+        # by keyset, so without this the stream strategy is refused too and
+        # the tenant's rules are never deleted — the tenant delete then refuses
+        # on them. A test tenant's rows fit in memory.
+        allow_stream_with: :full_read,
         return_errors?: true,
         stop_on_error?: false
       )
@@ -2248,6 +2297,36 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
       :ok
+  end
+
+  # Every new tenant is provisioned an active CA (`GenerateTenantCa`), and an
+  # active CA refuses `:destroy` (`RefuseDestroyingActiveCertificate`), which
+  # left every ephemeral tenant behind on the tenant_certificates blocker.
+  # Deactivating first is what an operator does by hand before deleting a
+  # tenant; the refusal stays in place for everyone else. The atomic update
+  # sends no notification, and needs none: the `:destroy` that follows
+  # delivers `ReleaseTenantCertificate`'s full cleanup, CA files included.
+  defp deactivate_tenant_cas(tenant_id) do
+    result =
+      ReactiveProxy.SSL.TenantCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant_id and active == true)
+      |> Ash.bulk_update(:deactivate, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        strategy: [:atomic],
+        return_errors?: true
+      )
+
+    case result.status do
+      :success ->
+        :ok
+
+      status ->
+        Logger.error(
+          "[SystemTest] Deactivating the CA of tenant #{tenant_id} before delete finished " <>
+            "with status #{inspect(status)}: #{inspect(result.errors)}"
+        )
+    end
   end
 
   defp delete_tenant_table_rows(table, tenant_id) do
@@ -2312,7 +2391,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     |> Ash.read!(authorize?: false, tenant: tenant_id)
     |> Enum.any?()
   rescue
-    _ -> false
+    e ->
+      Logger.warning(
+        "[SystemTest] Could not check for a CA on tenant #{tenant_id}: #{Exception.message(e)}"
+      )
+
+      false
   end
 
   # Rows a partition drop cannot reach. Each partitioned parent has a GLOBAL
@@ -2391,31 +2475,68 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     Logger.info("Cleaning up all tracked test resources...")
 
     # Clean up in reverse order of dependencies
-    for proxy_user_id <- resources.proxy_users do
-      try do
-        case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
-          {:ok, proxy_user} -> ProxyUser.destroy(proxy_user, authorize?: false)
-          _ -> :ok
-        end
-      rescue
-        _ -> :ok
-      end
-    end
-
-    for tenant_id <- resources.tenants do
-      try do
-        case Tenant |> Ash.get(tenant_id, authorize?: false) do
-          {:ok, tenant} -> cleanup_test_tenant(tenant)
-          _ -> :ok
-        end
-      rescue
-        _ -> :ok
-      end
-    end
+    Enum.each(resources.proxy_users, &cleanup_tracked_proxy_user/1)
+    Enum.each(resources.tenants, &cleanup_tracked_tenant/1)
 
     ResourceTracker.clear()
 
     Logger.info("Cleaned up all tracked resources")
+  end
+
+  defp cleanup_tracked_proxy_user(proxy_user_id) do
+    case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
+      {:ok, proxy_user} ->
+        with {:error, error} <- ProxyUser.destroy(proxy_user, authorize?: false) do
+          Logger.error(
+            "[SystemTest] Could not delete tracked proxy user #{proxy_user_id}: " <>
+              inspect(error)
+          )
+        end
+
+      # Already gone, typically with its tenant. Ash wraps NotFound in an
+      # Invalid, but not always — both shapes are benign here (same
+      # double-match as `TestController.tenant_ca/2`).
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        :ok
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not look up tracked proxy user #{proxy_user_id}: " <>
+            inspect(error)
+        )
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[SystemTest] Cleanup of tracked proxy user #{proxy_user_id} crashed: " <>
+          Exception.message(e)
+      )
+  end
+
+  defp cleanup_tracked_tenant(tenant_id) do
+    case Tenant |> Ash.get(tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        cleanup_test_tenant(tenant)
+
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        :ok
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not look up tracked tenant #{tenant_id}: #{inspect(error)}"
+        )
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[SystemTest] Cleanup of tracked tenant #{tenant_id} crashed: " <> Exception.message(e)
+      )
   end
 
   @doc """

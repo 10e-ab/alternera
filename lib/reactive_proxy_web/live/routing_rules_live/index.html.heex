@@ -69,7 +69,16 @@
           <.help_link topic={:rules_list} />
         </div>
         <.compilation_status_bar
-          :if={has_compile_permission?(@current_user, @tenant_id)}
+          :if={
+            show_compilation_bar?(
+              @current_user,
+              @tenant_id,
+              @compiled_rules_licensed,
+              @active_version,
+              @available_versions
+            )
+          }
+          licensed={@compiled_rules_licensed}
           tenant_id={@tenant_id}
           current_user={@current_user}
           compiling={@compiling}

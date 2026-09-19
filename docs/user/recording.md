@@ -199,7 +199,11 @@ forwarding. Up to the installation's inline threshold (64 KiB unless
 stored in the database with the exchange. Beyond that the default is to
 keep the first 64 KiB and count the rest: the record is marked
 **truncated** with the true total size, and the client still receives the
-whole response. For domains listed under **Large Payload File Storage**
+whole response.
+
+### Storing and downloading large bodies
+
+For domains listed under **Large Payload File Storage**
 in the tenant's
 [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab (tenant
 admins) the body is spilled to a file instead, and the expanded row
@@ -276,13 +280,22 @@ a row has to be expanded before it is reachable. It offers **Replay**
 (see [replaying an exchange](replay.md)) for HTTP exchanges, and, once
 the exchange has a status code, **Create Mock**, **Create Spy** and, when
 probes are enabled, **Create Probe** — all pre-filled from the exchange.
+
+### Ignoring a host or domain
+
 In **Record All** mode **Ignore Host** and **Ignore Domain** (the
 registrable domain, so every subdomain) add the host to the tenant's
 ignored hosts after a confirmation; in **Record Selected** mode the same
 entries read **Stop Recording Host** and **Stop Recording Domain**. An
 ignored HTTPS host is tunnelled without interception; a plain-HTTP
 request to one is still forwarded but no exchange is written. Both count
-on the [Passthrough tab](monitor-tabs.md).
+on the [Passthrough tab](monitor-tabs.md#passthrough), whose own
+**Actions** menu
+[starts recording the host again](monitor-tabs.md#recording-a-passthrough-host-again).
+These entries, like **Store Large Payloads**, change the tenant's
+settings, so they work for tenant admins only: every member sees them,
+and anyone else gets "Failed to update ignore list" (or "… recorded
+list", "… file storage domains").
 
 ## Retention
 

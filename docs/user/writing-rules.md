@@ -14,6 +14,26 @@ itself — for that, use a [mock](mocks.md#mock-responses). Rules are
 evaluated before mock and spy matching, so a rule that rewrites the host
 or path changes what a mock sees.
 
+## Walkthrough: add a header for one host
+
+1. Open [**New Rule**](app:/routing-rules/new). Give it a **Name** and
+   the **Host Pattern** `api.example.com`.
+2. Under **Request Transformations** pick **Header Manipulation** and
+   put `{"X-Env": "staging"}` in **Add Headers**. The value must be a
+   JSON object: anything else is stored as an empty one without a
+   warning.
+3. **Create Rule**, then expand the rule in the
+   [list](app:/routing-rules?rules_tab=rules) and check that the
+   transformation shows the header.
+4. Press **Test Rule** and run the pre-filled request: **Transformations
+   Applied** should name `X-Env` ([the rule tester](#the-rule-tester)).
+5. On a tenant with a compiled rule version active, compile and activate
+   a new version; interpreted tenants pick the rule up on the next
+   request ([compilation status](#compilation-status)).
+6. Send a real request through the proxy. The exchange's **Rules** badge
+   on the monitor's [HTTP](app:/monitor?monitor_tab=http) tab opens the
+   firing, which is also listed under [Executions](#executions).
+
 ## Conditions
 
 Every rule has a **Host Pattern** (required) and any number of match
@@ -139,10 +159,10 @@ Compiling rules and activating a version are gated by the
 `compiled_rules` licensing feature; without it the compile controls are
 not shown and a tenant runs on the interpreted matcher, which is the
 default and needs no configuration. A version that was active when a licence lapsed
-keeps serving, and the compile controls that would switch it off are no
-longer shown; return to interpreted with the MCP tools
-`deactivate_rules` or `set_active_rule_version` with a null version,
-which stay ungated. The rest of this section describes what compilation adds.
+keeps serving, and the [compilation bar](#after-a-licence-lapse) stays
+for as long as the tenant holds a version, reduced to switching back to
+interpreted and deleting versions. The rest of this section describes
+what compilation adds.
 
 With compiled rules the same rules become one Elixir module per version.
 Each rule is a function clause whose head carries what can be proved
@@ -179,6 +199,8 @@ flowchart LR
   G -- yes --> C
 ```
 
+### Restoring an earlier version of a rule
+
 Every save records a version of the rule, and so does clicking the
 Enabled/Disabled toggle in the [list](app:/routing-rules?rules_tab=rules).
 With the `version_history` feature
@@ -200,6 +222,8 @@ downloads a ZIP with one YAML file per rule and **Import** leads to the
 collapses to a bar showing how many filters are active, narrows the list
 by **Name/Description** (a substring of either), **Pattern** (a substring
 of the host pattern), **Status** and **Continue**.
+
+### Grouping and filtering the list
 
 **Tree** is the default view. It groups rules by a key you pick: the
 synthetic keys `host` (the host pattern, the default) and `name`, plus
@@ -232,6 +256,16 @@ parameter whose name looks like a credential — it contains `auth`,
 rule also deletes its rows on the
 [Executions](app:/routing-rules?rules_tab=executions) tab.
 
+### Enabling, disabling and deleting rules
+
+One rule: the pause or play button on a tree leaf, a click on the
+**Status** badge in the table, or **Enable**/**Disable** and **Delete**
+in the expanded row's **Actions** menu. Many rules: **Enable all**,
+**Disable all** and **Delete all** on a tree group, the last after a
+confirmation. Any member of the tenant may create, change and delete
+rules in the UI; over the JSON:API a key needs the tenant admin role. Deleting a rule
+deletes its executions with it.
+
 The view, grouping, expanded rows and sort order are kept in the URL, so
 a bookmarked or shared link opens the list the same way. A disabled rule
 is skipped by the interpreted engine at once; a compiled version keeps
@@ -257,6 +291,8 @@ transformation, or transforms nothing, reports **Rule did not match**
 even when its conditions held.
 
 ## The rule editor
+
+### Creating a rule
 
 [**New Rule**](app:/routing-rules/new) and **Edit** open the editor at
 `/routing-rules/new` and `/routing-rules/<id>/edit`. On the left:
@@ -287,6 +323,16 @@ one row per rule that fired on a request. In interpreted mode every
 firing is recorded, written in the background
 after the request has gone on; a compiled version records them only when
 compiled with **Record rule execution**.
+
+### Checking that a rule fired
+
+Find the request on the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab: its **Rules** badge says
+whether rules acted on it and opens its rows here, already filtered by
+**Exchange ID**. No row for a request you expected to match means the
+host pattern or a condition did not hold, the rule is disabled, or — on
+a compiled tenant — the active version predates the rule or was
+compiled without **Record rule execution**.
 
 | Column      | Meaning                                                      |
 |-------------|--------------------------------------------------------------|
@@ -355,6 +401,20 @@ active version switches the tenant to interpreted first. The cleanup
 worker prunes versions beyond the retention count but never the active
 one or one pinned to a proxy user. Activating is how you roll back too:
 pick the previous version and activate it.
+
+### After a licence lapse
+
+Nothing on the proxy path checks the licence, so a version that was
+active keeps serving. While the tenant has an active or a stored version
+the bar stays, with a notice in place of **Compile Rules** and
+**Source**: **Activate** appears only with **None (Use Interpreted)**
+selected, and the bin still deletes any version, the active one
+included. Once the last version is deleted the bar is gone. Activating a
+version is refused with "Compiled rules are not covered by the current
+licence. Only None (Use Interpreted) can be activated." The MCP tools
+follow the same rule: `deactivate_rules` and `set_active_rule_version`
+with a null version stay open, `compile_rules` and a version number do
+not.
 
 Badges describe the selected version: **Active**, **Metrics** (rule
 executions recorded), **Recording**, **Debug** or **No Recording**. Two

@@ -23,6 +23,8 @@ settings live on the tenant's own page; see
 
 ## Personal settings
 
+### Timezone and monitor pausing
+
 The [**Personal Preferences**](app:/settings?settings_tab=user) card has
 three settings saved together with **Save Preferences**:
 
@@ -35,12 +37,16 @@ three settings saved together with **Save Preferences**:
 Both pause preferences are described from the monitor's side under
 [live updates and pausing](recording.md#live-updates-and-pausing).
 
+### Light and dark theme
+
 **Theme Preference** below the form offers **Light theme**, **Dark
 theme** and **System theme (follows OS setting)**. The choice is stored
 in the browser, not in your account, and this card is the only place to
 change it.
 
 ## Security
+
+### Changing your password
 
 [**Change Password**](app:/settings?settings_tab=security) takes your
 **Current Password**, a **New Password** of at least 8 characters and
@@ -137,9 +143,10 @@ with recorded hosts configured, a **Recorded Hosts Bundle** card offers
 **Download Bundle** (`domain-certificates-bundle.pem`) holding only the
 certificates of the hosts you record. Both bundles cover hosts already
 accessed through the proxy and are counted when the tab opens, so
-download again after visiting new hosts. The downloads are bound to the
-tenant you are switched to: on a Settings page opened for another tenant
-they answer 403 and return you to the page. The condensed install and
+download again after visiting new hosts. The downloads follow the tenant
+the page is showing, so they work on a Settings page opened for any
+tenant you are a member of; one you cannot reach is refused and returns
+you to the page. The condensed install and
 tool guides are in [connecting clients](connecting-clients.md). The CA is
 per tenant: after switching tenants, come back here for the other
 tenant's CA.

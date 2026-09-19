@@ -20,6 +20,8 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
     mine = create_tenant(%{name: "Gate Mine #{System.unique_integer([:positive])}"})
     victim = create_tenant(%{name: "Gate Victim #{System.unique_integer([:positive])}"})
     user = create_user()
+    # The key's role is capped by its user's role in the tenant on every call.
+    create_membership(user, mine, :tenant_admin)
 
     api_key =
       ApiKey
@@ -115,6 +117,50 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
         })
 
       refute response.status == 403
+    end
+
+    test "the same tenant in two letter cases is one tenant, not a decoy", %{
+      conn: conn,
+      mine: mine
+    } do
+      # The gate cast only the parameter the route declares, and `Ecto.UUID.cast/1`
+      # downcases; comparing the raw strings made a client that attaches
+      # `tenant_id` beside the path `id` in a different case look like it had
+      # named two tenants, and refused it.
+      upper = String.upcase(mine.id)
+
+      decoy_upper =
+        post(conn, "/api/system/invalidate-settings-cache", %{
+          "id" => upper,
+          "tenant_id" => mine.id
+        })
+
+      decoy_lower =
+        post(conn, "/api/system/invalidate-settings-cache", %{
+          "id" => mine.id,
+          "tenant_id" => upper
+        })
+
+      refute decoy_upper.status == 403
+      refute decoy_lower.status == 403
+    end
+
+    test "the action is handed the canonical id, not the case the client sent", %{
+      conn: conn,
+      mine: mine
+    } do
+      # The gate casts before judging and `Ecto.UUID.cast/1` downcases, but the
+      # action reads the parameter rather than the gate's verdict. A tenant id
+      # is an ETS key in there (`:routing_rules_cache`), written under the
+      # canonical form — so an upper-cased id used to authorize and then
+      # invalidate nothing, and answer 200 about it.
+      response =
+        post(conn, "/api/system/invalidate-routing-rules-cache", %{
+          "tenant_id" => String.upcase(mine.id)
+        })
+
+      assert response.status == 200
+      assert Jason.decode!(response.resp_body)["tenant_id"] == mine.id
     end
   end
 end

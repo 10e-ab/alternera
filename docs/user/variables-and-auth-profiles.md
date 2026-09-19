@@ -13,7 +13,13 @@ gated by licensing: the
 tabs (`?tenants_tab=variables` and `?tenants_tab=authorization`) appear
 only when the `variables` and `auth_profiles` features are enabled, and
 with the features off no token is attached. Variables already stored
-keep being substituted, since the runtime reads them as the system. The
+keep being substituted, since the runtime reads them as the system.
+After a licence lapse a tab whose rows are still there stays in a
+delete-only form, because variables, environments and auth profiles
+block deleting the tenant: names without values, profiles without
+credentials or token status, and **Delete** as the only action
+(deleting an environment still deletes its variables). With the last
+row gone the tab goes too. The
 tenant page itself opens for tenant admins and for super admins with
 the `super_admin_bypass` gate; see
 [the tenant page](tenant-settings.md#the-tenant-page).
@@ -46,7 +52,7 @@ an error with the reason "Missing variable: {{NAME}}". An auth profile
 with an unresolved reference sends no token request and reports
 "unresolved variable {{NAME}} in <field>".
 
-### Environments
+### Creating and deleting environments
 
 The tab opens with
 [**Environments**](app:/tenants/{tenant}?tenants_tab=variables): named
@@ -73,6 +79,8 @@ fixed when it is created. Both lists show **Key**, **Value**,
 **Description** and **Actions** (**Edit**, **Delete**), by key, ten
 rows per page.
 
+### Adding a variable
+
 The dialog takes the **Key** (the browser and the server both enforce
 the uppercase rule; the message on save is "must contain only uppercase
 letters, numbers, and underscores"), the **Value**, a **Description**
@@ -81,6 +89,8 @@ and once in each environment; a second copy in the same scope is refused
 with "Global variable with this key already exists" or "Variable with
 this key already exists in this environment". Only tenant admins and
 test admins may write; a log viewer sees the lists.
+
+### Choosing the environment a test uses
 
 A test picks its environment in the editor's **Environment** field;
 **(Global variables only)** is the default. That choice is honoured
@@ -148,11 +158,21 @@ host pattern, ten per page. The status is *no token*, *valid* (a token
 with no expiry), *valid until …* in UTC, *expired*, or *last fetch
 failed:* with the reason; it is read when the tab opens and after one
 of the tab's own actions, so a token that expires while you look at the
-page keeps reading *valid until*. The **Fetch token now** button
+page keeps reading *valid until*.
+
+### Testing a profile
+
+The **Fetch token now** button
 acquires a token immediately — use it to check a new profile — and
 reports "Token fetched for <name>" or "Token fetch failed: <detail>". A
 second press within five seconds is not a new fetch: it answers with
-the token or error already in hand and says so. The pause, pencil and
+the token or error already in hand and says so.
+
+### Creating, disabling and deleting a profile
+
+**New Profile** opens the form described under
+[Profile fields](#profile-fields); press **Fetch token now** afterwards
+to prove it works. The pause, pencil and
 trash buttons disable, edit and delete; delete asks for confirmation
 and drops the profile's cached tokens.
 
