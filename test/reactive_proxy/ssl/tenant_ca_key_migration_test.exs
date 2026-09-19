@@ -29,7 +29,21 @@ defmodule ReactiveProxy.SSL.TenantCaKeyMigrationTest do
   end
 
   describe "ca_key_path/2" do
+    # Both tests set `:storage_paths` rather than reading whatever is ambient:
+    # config/runtime.exs overlays that key from CA_CERT_FILE, SSL_CERTS_DIR and
+    # friends in EVERY environment, :test included. A shell that exports them —
+    # the one the dev server runs in, typically — would otherwise make the
+    # default-path test assert against the developer's own data directory.
+    setup do
+      original = Application.get_env(:reactive_proxy, :storage_paths, [])
+      on_exit(fn -> Application.put_env(:reactive_proxy, :storage_paths, original) end)
+
+      :ok
+    end
+
     test "defaults to priv/ssl and carries no domains segment" do
+      Application.put_env(:reactive_proxy, :storage_paths, [])
+
       path = Migration.ca_key_path(@tenant_id, @cert_id)
 
       assert path ==
@@ -39,9 +53,6 @@ defmodule ReactiveProxy.SSL.TenantCaKeyMigrationTest do
     end
 
     test "honours a relocated :storage_paths" do
-      original = Application.get_env(:reactive_proxy, :storage_paths, [])
-      on_exit(fn -> Application.put_env(:reactive_proxy, :storage_paths, original) end)
-
       Application.put_env(:reactive_proxy, :storage_paths,
         ca_cert_file: "/var/lib/rp/tls/ca-cert.pem"
       )

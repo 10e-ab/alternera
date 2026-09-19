@@ -6,6 +6,13 @@ defmodule ReactiveProxy.Logging.FileLogFormatTest do
   """
   use ExUnit.Case, async: false
 
+  # The handler test raises this module's log level to punch through the test
+  # env's `level: :none`, which also lets the event reach the default console
+  # handler and prints it in the middle of a suite run. Capturing keeps the
+  # output for a failure and off the screen otherwise; the file handler the
+  # test installs receives the event either way.
+  @moduletag :capture_log
+
   require Logger
 
   alias ReactiveProxy.Logging.FileLogFormat
