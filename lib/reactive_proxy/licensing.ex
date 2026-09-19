@@ -461,7 +461,9 @@ defmodule ReactiveProxy.Licensing do
   Boot-time snapshot of `feature_enabled?/1`, for supervisor `init/1` paths:
   stable across supervisor restarts and guaranteed not to raise or block.
   Falls back to the live check when no snapshot exists (standalone/test
-  starts).
+  starts). A feature the snapshot predates (its atom arrived with
+  hot-reloaded code after boot) is evaluated live once and frozen into the
+  snapshot from then on.
   """
   @spec feature_enabled_at_boot?(atom()) :: boolean()
   def feature_enabled_at_boot?(feature) when feature in @valid_features do
@@ -471,18 +473,29 @@ defmodule ReactiveProxy.Licensing do
 
       snapshot ->
         case Map.fetch(snapshot, feature) do
-          {:ok, enabled?} ->
-            enabled?
-
-          # The guard admits only @valid_features, so a missing key means the
-          # snapshot predates this feature atom: code was hot-reloaded after
-          # boot, the snapshot was not. Fall back to live evaluation — for a
-          # present key the snapshot still wins, so a licence flip cannot
-          # change what a half-open handshake negotiated.
-          :error ->
-            feature_enabled?(feature)
+          {:ok, enabled?} -> enabled?
+          :error -> heal_stale_snapshot(snapshot, feature)
         end
     end
+  end
+
+  # The guard admits only @valid_features, so a missing key means the snapshot
+  # predates this feature atom: code was hot-reloaded after boot, the snapshot
+  # was not. Evaluate live once and write the result back, so the flag is
+  # boot-frozen again from here on — supervisors restart without a node
+  # restart, and a permanently live flag would let a licence flip change a
+  # child set mid-run, exactly what the snapshot exists to prevent. Concurrent
+  # healers can race; a lost write just heals again on the next call.
+  defp heal_stale_snapshot(snapshot, feature) do
+    enabled? = feature_enabled?(feature)
+
+    Logger.warning(
+      "Boot feature snapshot predates #{inspect(feature)} (code hot-reloaded since boot); " <>
+        "freezing it at its live value: #{enabled?}"
+    )
+
+    :persistent_term.put(@boot_snapshot_key, Map.put(snapshot, feature, enabled?))
+    enabled?
   end
 
   @doc """

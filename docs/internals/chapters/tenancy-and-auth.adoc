@@ -402,7 +402,10 @@ purpose: gating it would push unlicensed installations into sending proxy
 passwords in cleartext, so only the companion relay's channel is
 licensed. Supervisor `init/1` callbacks read `feature_enabled_at_boot?/1`,
 a `persistent_term` snapshot, because they re-run on every restart and
-must never block on a live check.
+must never block on a live check. A feature the snapshot predates — its
+atom arrived with hot-reloaded code after boot — is evaluated live once
+and written back into the snapshot, so it is frozen again from then on
+instead of raising `KeyError` or staying permanently live.
 
 `pro?()` is true on either of two grounds. The compile-time flag
 `config :reactive_proxy, :pro` is `false` in `config.exs` and `true` in

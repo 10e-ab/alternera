@@ -193,7 +193,7 @@ defmodule ReactiveProxy.LicensingTest do
     # feature_enabled?/1 consults before pro?() or the licence key, so these
     # tests stay deterministic whatever licence state sibling files leave in
     # persistent_term.
-    test "a feature missing from a stale snapshot resolves via live config instead of raising" do
+    test "a feature missing from a stale snapshot is evaluated live once and frozen" do
       original_snapshot = :persistent_term.get(@snapshot_key, nil)
       original_features = Application.get_env(:reactive_proxy, :features)
 
@@ -203,10 +203,20 @@ defmodule ReactiveProxy.LicensingTest do
         stale = %{secure_ingress: true, reverse_proxy: true}
         :persistent_term.put(@snapshot_key, stale)
 
+        # Regression: resolves via live config instead of raising KeyError.
         Application.put_env(:reactive_proxy, :features, %{secure_relay: true})
         assert Licensing.feature_enabled_at_boot?(:secure_relay)
 
+        # That first evaluation healed the snapshot, so the flag is
+        # boot-frozen again: a later live flip no longer changes the answer.
+        assert %{secure_relay: true} = :persistent_term.get(@snapshot_key)
         Application.put_env(:reactive_proxy, :features, %{secure_relay: false})
+        assert Licensing.feature_enabled_at_boot?(:secure_relay)
+
+        # Same in the other direction: frozen at false, live flip ignored.
+        :persistent_term.put(@snapshot_key, stale)
+        refute Licensing.feature_enabled_at_boot?(:secure_relay)
+        Application.put_env(:reactive_proxy, :features, %{secure_relay: true})
         refute Licensing.feature_enabled_at_boot?(:secure_relay)
       after
         if is_nil(original_snapshot),

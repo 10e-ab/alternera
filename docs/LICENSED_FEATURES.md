@@ -59,7 +59,9 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
   forces them off.
 - **Boot-safe variant:** `feature_enabled_at_boot?/1` reads a `persistent_term`
   snapshot taken at app start; used only in supervisor `init/1` (must not call
-  `feature_enabled?/1` there).
+  `feature_enabled?/1` there). A feature added by hot-reloaded code after boot
+  is missing from the snapshot: it is evaluated live once and frozen into the
+  snapshot from then on.
 - **Canonical enumeration:** `@valid_features` in
   `lib/reactive_proxy/licensing.ex`. `feature_enabled?/1` raises `ArgumentError`
   on unknown atoms.
