@@ -25,14 +25,16 @@ defmodule ReactiveProxyWeb.TestController do
      the IP cache with a tenant (the same bar the resources' own policies
      set); `test_admin` to mint test identities or read the tenant CA; any
      role to read exchanges, rule executions, compilation state and
-     rate-limit stats. The installation-wide endpoints (metrics, engine stats,
-     the proxy-user cache, passthrough flush) name no tenant and need only a
-     valid key. Two of them do not, because what they clear belongs to every
-     tenant at once: `force-refresh-ip-cache`, whose reset empties every
-     tenant's IP cache and the per-address auth rate limits with it, and
-     `clear-rate-limit`, which lifts one address's failed-authentication
-     block. Both are judged installation-wide — `tenant_admin` in the key's
-     own tenant, or the licensed super-admin bypass.
+     rate-limit stats. The installation-wide endpoints (the metrics report,
+     engine stats, the proxy-user cache, passthrough flush) name no tenant and
+     need only a valid key. Four of them do not, because what they change
+     belongs to every tenant at once: `force-refresh-ip-cache`, whose reset
+     empties every tenant's IP cache and the per-address auth rate limits with
+     it; `clear-rate-limit`, which lifts one address's failed-authentication
+     block; and `metrics/enable` and `metrics/disable`, the one switch behind
+     every tenant's collection. All four are judged installation-wide —
+     `tenant_admin` in the key's own tenant, or the licensed super-admin
+     bypass.
 
   All authorised requests are audit-logged with IP and user-agent.
 
@@ -146,6 +148,16 @@ defmodule ReactiveProxyWeb.TestController do
   # then clear it), so it is gated rather than removed, at the bar its
   # neighbours use.
   plug :authorize_installation, :tenant_admin when action in [:clear_auth_rate_limit]
+
+  # Metrics collection is one switch for the whole installation, and turning it
+  # off detaches the telemetry handlers every tenant's numbers come from.
+  # `PerformanceMetrics.disable/0` also writes the state to `:persistent_term`,
+  # so it outlives the call, and nothing in the UI turns it back on — the
+  # sibling endpoint or a restart is the whole recovery path. `enable/0` starts
+  # by resetting the metrics, so flipping the switch back discards the window
+  # rather than resuming it. None of that is a `log_viewer`'s to do to the
+  # tenants beside it.
+  plug :authorize_installation, :tenant_admin when action in [:enable_metrics, :disable_metrics]
 
   plug AuthorizeApiTenant,
        [role: :log_viewer, param: "tenant_id", envelope: @envelope]
@@ -767,6 +779,12 @@ defmodule ReactiveProxyWeb.TestController do
   POST /api/test/metrics/enable
 
   Enable performance metrics collection.
+
+  Judged installation-wide: `tenant_admin` in the key's own tenant, or the
+  licensed super-admin bypass. Collection is one switch for every tenant, and
+  this end of it is not the harmless one — `PerformanceMetrics.enable/0`
+  starts by resetting the metrics, so calling it on a running installation
+  throws the current window away.
   """
   def enable_metrics(conn, _params) do
     case PerformanceMetrics.enable() do
@@ -795,6 +813,11 @@ defmodule ReactiveProxyWeb.TestController do
   POST /api/test/metrics/disable
 
   Disable performance metrics collection.
+
+  Judged installation-wide, like `metrics/enable`. This detaches the telemetry
+  handlers every tenant's numbers come from, writes the off state to
+  `:persistent_term` so it outlives the call, and has no counterpart in the
+  UI — the sibling endpoint or a restart is the whole way back.
   """
   def disable_metrics(conn, _params) do
     case PerformanceMetrics.disable() do

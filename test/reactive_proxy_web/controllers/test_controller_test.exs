@@ -506,6 +506,38 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert allowed.status == 200, allowed.resp_body
     end
 
+    test "a low-role key cannot switch the installation's metrics collection", %{
+      conn: conn,
+      tenant: tenant,
+      raw_key: raw_key
+    } do
+      # One switch for every tenant: `disable` detaches the telemetry handlers
+      # all of them feed and writes the off state to `:persistent_term`, so it
+      # outlives the call, and nothing in the UI turns it back on. `enable` is
+      # no gentler — it resets the metrics, discarding the running window.
+      {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
+
+      for path <- ["/api/test/metrics/enable", "/api/test/metrics/disable"] do
+        response = post(viewer_conn, path, %{})
+
+        assert response.status == 403, "#{path} let a log_viewer key through"
+        assert Jason.decode!(response.resp_body)["error"] == "Insufficient role"
+      end
+
+      # A tenant_admin key still gets through: the gate is a role bar, not a
+      # ban. `disable` rather than `enable` on purpose — disabled is the
+      # suite's baseline, since collection left on keeps the queue sampler
+      # calling into whatever holds the AcceptWorkerSupervisor name for the
+      # rest of the run. This lands where it started.
+      allowed =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/test/metrics/disable", %{})
+
+      assert allowed.status == 200, allowed.resp_body
+    end
+
     test "a tenant_admin key whose user was demoted cannot compile rules", %{
       conn: conn,
       tenant: tenant

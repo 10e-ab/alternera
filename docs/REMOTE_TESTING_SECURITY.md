@@ -76,14 +76,25 @@ is tenant-less and its user holds the licensed super-admin bypass.
 failed-authentication blocks are not tenant state and are left alone.
 
 An endpoint whose effect is installation-wide is judged installation-wide
-even when it names no tenant: `refresh-settings`, `force-refresh-ip-cache`
-and `clear-rate-limit` need `tenant_admin` in the key's own tenant, or the
-licensed bypass for a tenant-less key. `force-refresh-ip-cache` accepts a
-`tenant_id` only to reseed one address; the reset itself clears every
-tenant's cached IP entries and the failed-authentication counters with them.
-`clear-rate-limit` lifts one address's block — `AuthRateLimiter` is keyed on
-the client address, so that block is not tenant state, which is also why
-`reset-rate-limits` leaves the table alone entirely.
+even when it names no tenant: `refresh-settings`, `force-refresh-ip-cache`,
+`clear-rate-limit`, `metrics/enable` and `metrics/disable` need
+`tenant_admin` in the key's own tenant, or the licensed bypass for a
+tenant-less key. `force-refresh-ip-cache` accepts a `tenant_id` only to
+reseed one address; the reset itself clears every tenant's cached IP entries
+and the failed-authentication counters with them. `clear-rate-limit` lifts
+one address's block — `AuthRateLimiter` is keyed on the client address, so
+that block is not tenant state, which is also why `reset-rate-limits` leaves
+the table alone entirely. The two metrics routes are one switch behind every
+tenant's collection: turning it off detaches the telemetry handlers for the
+whole installation and survives the call, turning it back on discards the
+running window, and no UI does either.
+
+`GET /api/test/metrics/report` is deliberately not in that list. It needs
+only a valid key, and it answers with every tenant's traffic folded into one
+aggregate — request volume, status distribution, latency percentiles,
+handshake and refusal counts. There are no per-tenant figures in it, but an
+installation that hands keys to people who should not see its total volume
+should know that this route shows it.
 
 The other side of the same rule: an effect reaches only as far as the caller
 was judged. `invalidate-all-caches` reloads the tenant it names, and

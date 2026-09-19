@@ -252,17 +252,24 @@ behind a load balancer an MCP session must stick to one node.
   always applies here: `GET /api/test/exchanges?tenant_id=` reads another
   tenant's traffic only where the key's user holds a role, and without the
   parameter reads the key's own tenant. The installation-wide routes
-  (metrics, engine statistics, the proxy-user cache, the
-  passthrough flush) name no tenant and need only a valid key. Two are
+  (the metrics report, engine statistics, the proxy-user cache, the
+  passthrough flush) name no tenant and need only a valid key. Four are
   judged installation-wide instead — `tenant_admin` in the key's own
   tenant, or the licensed bypass for a tenant-less one — because what they
-  clear belongs to every tenant at once. `force-refresh-ip-cache` takes a
+  change belongs to every tenant at once. `force-refresh-ip-cache` takes a
   tenant only to reseed one address, while the reset that precedes it
   empties every tenant's cached entries and the per-address
   authentication rate limits with them; `clear-rate-limit` lifts one
   address's failed-authentication block, which `AuthRateLimiter` keys on
   the address and not on a tenant. Between them they are the two ways to
-  clear such a block, and they cost the same.
+  clear such a block, and they cost the same. `metrics/enable` and
+  `metrics/disable` are the third pair: collection is one switch for the
+  whole installation, `disable` detaches the telemetry handlers every
+  tenant's numbers come from and writes the off state to
+  `:persistent_term` so it outlives the call, and `enable` resets the
+  metrics rather than resuming them. Nothing in the UI turns collection
+  back on — the sibling route or a restart is the whole recovery path,
+  which is why neither end of the switch is a `log_viewer`'s to touch.
 * `WebhookController` triggers a scenario by `POST` to
   `/api/webhooks/scenarios/:token`. Despite the name, the token is not the
   credential: the route runs through the JSON:API pipeline, so the request
