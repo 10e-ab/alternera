@@ -84,6 +84,8 @@ PROXY_INGRESS="none"
 SCENARIO=""
 MULTIPLIER="${LOAD_TEST_MULTIPLIER:-}"
 WARMUP=""
+REPLICATES=""
+SAMPLER_ARGS=""
 DELAY=""
 PAYLOAD=""
 METHODS=""
@@ -140,6 +142,9 @@ show_usage() {
     echo "  -s, --scenario <filter>   Run specific scenario(s): 1-5, name, or comma-separated"
     echo "  -m, --multiplier <float>  Multiply request count (e.g., 2.0 doubles requests)"
     echo "  -w, --warmup <rounds>     Run warmup rounds before measuring (uses highest scenario)"
+    echo "  -r, --replicates <n>      Run every scenario n times and report mean ± stddev and the"
+    echo "                            paired overhead (default: 1). Use 3+ to compare two builds:"
+    echo "                            a single run is within run-to-run noise."
     echo "  -d, --delay <ms>          Add delay between requests in ms (default: 0 = stress test)"
     echo "  -P, --payload <mode>      Payload mode: 'small' (default) or 'large' (MB/s throughput)"
     echo "  -M, --methods <methods>   HTTP methods: get, post, put, patch, delete, or 'all'"
@@ -150,6 +155,16 @@ show_usage() {
     echo "  -S, --summary             Show summary/tips at end of test (default: off)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
+    echo ""
+    echo "Proxy-node sampling (memory, deepest mailbox, largest process, recording queue),"
+    echo "on by default during every proxy phase:"
+    echo "  --sample-interval <ms>      Sampling interval (default: 250)"
+    echo "  --no-sampler                Do not sample the proxy node"
+    echo "  --max-mem-growth-mb <n>     FAIL if peak memory grows more than n MB over baseline"
+    echo "  --max-binary-growth-mb <n>  FAIL if peak binary memory grows more than n MB"
+    echo "  --max-mailbox <n>           FAIL if any process mailbox exceeds n messages"
+    echo "  --max-process-mb <n>        FAIL if any single process exceeds n MB"
+    echo ""
     echo "  --setup-network           Add loopback alias 127.0.0.4 (Load Test tenant IP) before running"
     echo "  --cleanup-network         Remove the loopback alias after the test completes"
     echo "  -h, --help                Show this help message"
@@ -169,6 +184,8 @@ show_usage() {
     echo "  $0 https -m 2.0             # Double all request counts"
     echo "  $0 http2 -s 5 -m 3.0        # Overload with 3x requests"
     echo "  $0 http -w 1                # Run 1 warmup round first"
+    echo "  $0 https -s 3 -w 1 -r 3     # Comparable numbers: warmed, 3 replicates"
+    echo "  $0 http2 -P large -s 3 --max-binary-growth-mb 256   # Backpressure bound as a gate"
     echo "  $0 http -d 5                # Realistic load with 5ms delay"
     echo "  $0 http -l                  # List scenarios"
     echo "  $0 https -P large           # Large file throughput test (MB/s)"
@@ -256,6 +273,18 @@ while [[ $# -gt 0 ]]; do
             WARMUP="$2"
             shift 2
             ;;
+        -r|--replicates)
+            REPLICATES="$2"
+            shift 2
+            ;;
+        --sample-interval|--max-mem-growth-mb|--max-binary-growth-mb|--max-mailbox|--max-process-mb)
+            SAMPLER_ARGS="$SAMPLER_ARGS $1 $2"
+            shift 2
+            ;;
+        --no-sampler)
+            SAMPLER_ARGS="$SAMPLER_ARGS --no-sampler"
+            shift
+            ;;
         -d|--delay)
             DELAY="$2"
             shift 2
@@ -323,6 +352,14 @@ fi
 
 if [ -n "$WARMUP" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --warmup $WARMUP"
+fi
+
+if [ -n "$REPLICATES" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --replicates $REPLICATES"
+fi
+
+if [ -n "$SAMPLER_ARGS" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS$SAMPLER_ARGS"
 fi
 
 if [ -n "$DELAY" ]; then

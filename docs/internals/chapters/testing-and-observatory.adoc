@@ -108,6 +108,33 @@ whose output says metrics could not be enabled, but the exit code is
 checked first and the runner exits 1 on that path, so such a run is
 recorded `:failed` in practice.
 
+Two things make a run say more than one timing. `-r <n>` runs every
+scenario `n` times with the direct and proxy runs alternating inside each
+replicate, and reports the mean, the standard deviation and the *paired*
+overhead, which is computed per replicate and then averaged so that drift
+between replicates cancels. A single run is inside the run-to-run noise
+of a developer machine, so comparing two builds needs replicates. The JSON
+keeps the mean in the fields `MetricsParser` reads and adds the spread and
+the per-replicate results beside them.
+
+The second is the proxy-node sampler. Latency cannot tell a proxy that
+pushed back on a fast peer from one that buffered the body, so every proxy
+phase is sampled over distribution, every 250 ms, through
+`Testing.LoadTestProbe.snapshot/1`: memory by allocator class, the deepest
+mailbox and the largest process with the process named, the recording
+buffers' depth and the connection count, each reported as a peak, as
+growth over the pre-scenario baseline, and again after socket cleanup. The
+probe lives in `lib/` because a closure from an `.exs` script cannot run on
+a remote node. It only reads. Its process scan is one `Process.info/2` per
+live process, a few milliseconds at ten thousand processes, so
+the interval is not shorter than that. Four optional
+ceilings (`--max-mem-growth-mb`, `--max-binary-growth-mb`, `--max-mailbox`,
+`--max-process-mb`) fail the run when the worst replicate exceeds them;
+the slow-client and slow-upstream scenarios apply a binary-growth ceiling
+of 32 MB by default. A proxy build without the probe, or a run without
+distribution, turns the sampler off with one line and leaves the rest of
+the run as it was, except that a ceiling set on an unsampled run fails.
+
 A load run is not one row. The run `PullWorker` creates is a wrapper
 parent with a `nil` protocol that the run list hides once it starts;
 while it is still `:pending` it is shown, because it has no children yet

@@ -66,6 +66,44 @@ defmodule LoadTest.Scenarios.ByteFaithfulHelper do
   end
 
   @doc """
+  Run a transfer under the proxy sampler and halt with the verdict.
+
+  `fun` returns the transfer's own exit code. The proxy's memory is sampled
+  every 250 ms while it runs and read once more a second after it ends. The
+  run fails when the transfer failed, or when the proxy's binary memory grew
+  past `LOAD_TEST_MAX_BINARY_GROWTH_MB` (default 32): the body in these
+  scenarios is a hundred megabytes, so a proxy that held it instead of pushing
+  back on the fast side lands far over that. When the proxy node cannot be
+  sampled the transfer's code stands and the bound is reported as not judged.
+  """
+  def run_sampled(fun) do
+    ceiling_mb = String.to_integer(System.get_env("LOAD_TEST_MAX_BINARY_GROWTH_MB", "32"))
+
+    {code, summary} = LoadTest.ProxySampler.measure(fun, interval_ms: 250)
+    Process.sleep(1_000)
+    summary = LoadTest.ProxySampler.settle(summary)
+
+    LoadTest.ProxySampler.print(summary)
+
+    verdict =
+      case summary && LoadTest.ProxySampler.violations(summary, max_binary_growth_mb: ceiling_mb) do
+        nil ->
+          IO.puts("Backpressure bound: NOT JUDGED (proxy node could not be sampled)")
+          code
+
+        [] ->
+          IO.puts("Backpressure bound: PASS (binary growth ≤ #{ceiling_mb} MB)")
+          code
+
+        violations ->
+          Enum.each(violations, &IO.puts("Backpressure bound: FAIL — #{&1}"))
+          1
+      end
+
+    System.halt(verdict)
+  end
+
+  @doc """
   Standard `x-load-test-*` headers for proxy-side correlation.
   """
   def correlation_headers(run_id, scenario_id) do

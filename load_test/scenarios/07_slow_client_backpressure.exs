@@ -14,7 +14,10 @@
 # connection through the proxy, reads bytes at a rate limited to a target
 # bps, and times the full transfer. The proxy memory must be observed
 # externally (Observatory / `:erlang.memory/0` snapshots / `:recon`) — this
-# script does not attempt to read the proxy's internals.
+# script samples it over distribution while the transfer runs
+# (`support/proxy_sampler.exs`) and fails when binary memory grows past
+# LOAD_TEST_MAX_BINARY_GROWTH_MB (default 32) — a bound far below the response
+# size, so a proxy that buffered the body instead of pushing back cannot pass.
 #
 # Usage:
 #   LOAD_TEST_TENANT_ID=<id> \
@@ -24,6 +27,8 @@
 #     [--target-url http://upstream/large.bin] \
 #     [--rate-mbps 10]
 
+Code.require_file(Path.join(__DIR__, "../support/common.exs"))
+Code.require_file(Path.join(__DIR__, "../support/proxy_sampler.exs"))
 Code.require_file(Path.join(__DIR__, "byte_faithful_helper.exs"))
 
 defmodule LoadTest.Scenarios.SlowClient do
@@ -142,8 +147,8 @@ IO.puts("  Target URL:     #{target_url}")
 IO.puts("  Client rate:    #{rate_mbps} Mbit/s (#{bytes_per_window} B / #{window_ms}ms)")
 IO.puts("  Duration cap:   #{duration_s} s")
 IO.puts("")
-IO.puts("  Observe peak proxy memory externally (Observatory / :erlang.memory/0).")
-IO.puts("  Pass: peak per-connection memory ≤ 256 KB and NOT scaling with response size.")
+IO.puts("  Pass: proxy binary memory growth stays under the ceiling, i.e. does NOT scale")
+IO.puts("  with response size. Sampled from the proxy node during the transfer.")
 IO.puts("")
 
 H.set_path_mode(mode)
@@ -151,33 +156,39 @@ H.set_path_mode(mode)
 request = SlowClient.request_bytes(target_url, run_id, mode)
 deadline = System.monotonic_time(:millisecond) + duration_s * 1000
 
-case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
-       [:binary, active: false, packet: :raw, nodelay: true],
-       5_000
-     ) do
-  {:ok, sock} ->
-    :ok = :gen_tcp.send(sock, request)
+# The transfer runs under the proxy sampler: whether backpressure held is read
+# from the proxy's own memory, not from this client's timings.
+H.run_sampled(
+  fn ->
+    case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
+           [:binary, active: false, packet: :raw, nodelay: true],
+           5_000
+         ) do
+      {:ok, sock} ->
+        :ok = :gen_tcp.send(sock, request)
 
-    case SlowClient.rate_limited_drain(sock, bytes_per_window, window_ms, deadline) do
-      {:ok, stats} ->
-        :gen_tcp.close(sock)
+        case SlowClient.rate_limited_drain(sock, bytes_per_window, window_ms, deadline) do
+          {:ok, stats} ->
+            :gen_tcp.close(sock)
 
-        IO.puts(String.duplicate("-", 70))
-        IO.puts("Bytes received:    #{stats.total_bytes} (#{Float.round(stats.total_bytes / 1_048_576, 2)} MB)")
-        IO.puts("Elapsed:           #{Float.round(stats.elapsed_us / 1_000_000, 2)} s")
-        IO.puts("Effective rate:    #{Float.round(stats.mbps, 2)} Mbit/s (target: #{rate_mbps} Mbit/s)")
-        IO.puts("First byte:        #{Float.round(stats.first_byte_us / 1000, 1)} ms")
-        IO.puts("End reason:        #{inspect(stats.end_reason)}")
-        IO.puts(String.duplicate("=", 70))
-        System.halt(0)
+            IO.puts(String.duplicate("-", 70))
+            IO.puts("Bytes received:    #{stats.total_bytes} (#{Float.round(stats.total_bytes / 1_048_576, 2)} MB)")
+            IO.puts("Elapsed:           #{Float.round(stats.elapsed_us / 1_000_000, 2)} s")
+            IO.puts("Effective rate:    #{Float.round(stats.mbps, 2)} Mbit/s (target: #{rate_mbps} Mbit/s)")
+            IO.puts("First byte:        #{Float.round(stats.first_byte_us / 1000, 1)} ms")
+            IO.puts("End reason:        #{inspect(stats.end_reason)}")
+            IO.puts(String.duplicate("=", 70))
+            0
 
-      {:error, reason, _stats} ->
-        :gen_tcp.close(sock)
-        IO.puts("ERROR during transfer: #{inspect(reason)}")
-        System.halt(1)
+          {:error, reason, _stats} ->
+            :gen_tcp.close(sock)
+            IO.puts("ERROR during transfer: #{inspect(reason)}")
+            1
+        end
+
+      {:error, reason} ->
+        IO.puts("ERROR connecting to proxy: #{inspect(reason)}")
+        1
     end
-
-  {:error, reason} ->
-    IO.puts("ERROR connecting to proxy: #{inspect(reason)}")
-    System.halt(1)
-end
+  end
+)

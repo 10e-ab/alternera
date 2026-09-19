@@ -27,6 +27,8 @@
 #     --mode byte_faithful [--duration 30] \
 #     [--target-url http://upstream/upload]
 
+Code.require_file(Path.join(__DIR__, "../support/common.exs"))
+Code.require_file(Path.join(__DIR__, "../support/proxy_sampler.exs"))
 Code.require_file(Path.join(__DIR__, "byte_faithful_helper.exs"))
 
 defmodule LoadTest.Scenarios.SlowUpstream do
@@ -112,62 +114,69 @@ IO.puts("  Upload size:    #{upload_mb} MB (#{upload_bytes} bytes)")
 IO.puts("  Duration cap:   #{duration_s} s")
 IO.puts("")
 IO.puts("  NOTE: Upstream must be configured to receive at ~10 Mbit/s for the")
-IO.puts("  backpressure assertion to be meaningful. Observe proxy memory")
-IO.puts("  externally; pass criterion is peak per-connection memory ≤ 256 KB.")
+IO.puts("  backpressure assertion to be meaningful. Proxy memory is sampled during")
+IO.puts("  the upload; pass criterion is binary growth under the ceiling")
+IO.puts("  (LOAD_TEST_MAX_BINARY_GROWTH_MB, default 32), far below the body size.")
 IO.puts("")
 
 H.set_path_mode(mode)
 
 head = SlowUpstream.request_head_bytes(target_url, upload_bytes, run_id, mode)
 
-case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
-       [:binary, active: false, packet: :raw, nodelay: true, sndbuf: 65_536],
-       5_000
-     ) do
-  {:ok, sock} ->
-    :ok = :gen_tcp.send(sock, head)
-    upload_start = System.monotonic_time(:microsecond)
+# The transfer runs under the proxy sampler: whether backpressure held is read
+# from the proxy's own memory, not from this client's timings.
+H.run_sampled(
+  fn ->
+    case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
+           [:binary, active: false, packet: :raw, nodelay: true, sndbuf: 65_536],
+           5_000
+         ) do
+      {:ok, sock} ->
+        :ok = :gen_tcp.send(sock, head)
+        upload_start = System.monotonic_time(:microsecond)
 
-    case SlowUpstream.send_body(sock, upload_bytes) do
-      {:ok, send_us} ->
-        :inet.setopts(sock, [{:packet, :raw}])
+        case SlowUpstream.send_body(sock, upload_bytes) do
+          {:ok, send_us} ->
+            :inet.setopts(sock, [{:packet, :raw}])
 
-        case SlowUpstream.drain_response(sock) do
-          {:ok, response} ->
-            :gen_tcp.close(sock)
-            total_us = System.monotonic_time(:microsecond) - upload_start
-            send_mbps = upload_bytes * 8 / send_us
+            case SlowUpstream.drain_response(sock) do
+              {:ok, response} ->
+                :gen_tcp.close(sock)
+                total_us = System.monotonic_time(:microsecond) - upload_start
+                send_mbps = upload_bytes * 8 / send_us
 
-            IO.puts(String.duplicate("-", 70))
-            IO.puts("Bytes uploaded:    #{upload_bytes} (#{upload_mb} MB)")
-            IO.puts("Send time:         #{Float.round(send_us / 1_000_000, 2)} s (#{Float.round(send_mbps, 1)} Mbit/s)")
-            IO.puts("Total time:        #{Float.round(total_us / 1_000_000, 2)} s")
+                IO.puts(String.duplicate("-", 70))
+                IO.puts("Bytes uploaded:    #{upload_bytes} (#{upload_mb} MB)")
+                IO.puts("Send time:         #{Float.round(send_us / 1_000_000, 2)} s (#{Float.round(send_mbps, 1)} Mbit/s)")
+                IO.puts("Total time:        #{Float.round(total_us / 1_000_000, 2)} s")
 
-            status_line =
-              response
-              |> :binary.split("\r\n")
-              |> List.first()
-              |> Kernel.||("<no response>")
+                status_line =
+                  response
+                  |> :binary.split("\r\n")
+                  |> List.first()
+                  |> Kernel.||("<no response>")
 
-            IO.puts("Response line:     #{status_line}")
-            IO.puts(String.duplicate("=", 70))
-            System.halt(0)
+                IO.puts("Response line:     #{status_line}")
+                IO.puts(String.duplicate("=", 70))
+                0
+
+              {:error, reason} ->
+                :gen_tcp.close(sock)
+                IO.puts("ERROR draining response: #{inspect(reason)}")
+                1
+            end
 
           {:error, reason} ->
             :gen_tcp.close(sock)
-            IO.puts("ERROR draining response: #{inspect(reason)}")
-            System.halt(1)
+            IO.puts("ERROR sending body: #{inspect(reason)}")
+            1
         end
 
       {:error, reason} ->
-        :gen_tcp.close(sock)
-        IO.puts("ERROR sending body: #{inspect(reason)}")
-        System.halt(1)
+        IO.puts("ERROR connecting to proxy: #{inspect(reason)}")
+        1
     end
-
-  {:error, reason} ->
-    IO.puts("ERROR connecting to proxy: #{inspect(reason)}")
-    System.halt(1)
-end
+  end
+)
 
 _ = duration_s
