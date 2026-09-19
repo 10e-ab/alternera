@@ -14,15 +14,20 @@ defmodule ReactiveProxyWeb.TenantSwitcherDefaultTest do
   `current_tenant_id` on the in-memory `@current_user`, so the layout cannot
   read the stored default off the user struct.
 
-  ## Known gap
+  ## Why a mounted page and not only `render_component/2`
 
-  `Layouts.app/1` `assign_new`s `:default_tenant_id` to nil and no LiveView
-  template passes it in, so through a real mount the assign never reaches
-  `Layouts.tenant_switcher/1` and the footer always offers "Make this my
-  default" — including when you are already on your default. The first two
-  tests below pin that: the component honours the value, the mounted page
-  never gets it. The fix is `default_tenant_id={@default_tenant_id}` on the
-  `<Layouts.app>` call site of every page that renders the navbar.
+  `Layouts.app/1` `assign_new`s `:default_tenant_id` to nil, which reads like
+  it picks up the socket assign. It does not: a function component receives
+  only what its tag writes, so the assign reaches
+  `Layouts.tenant_switcher/1` solely because every page that renders the
+  navbar passes `default_tenant_id={@default_tenant_id}`. Miss that on one
+  page and its footer offers "Make this my default" while you are already on
+  your default, with no warning and no crash.
+
+  A component-level test cannot see that — it hands the value in directly and
+  passes either way. So the first test below drives
+  `Layouts.tenant_switcher/1` in isolation to pin the component's own logic,
+  and the rest mount a real page, which is what pins the wiring.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -107,7 +112,7 @@ defmodule ReactiveProxyWeb.TenantSwitcherDefaultTest do
 
       refute has_element?(view, "#tenant-switcher-set-default"),
              "already on the stored default, yet the footer offers to set it again — " <>
-               "the page does not pass default_tenant_id into <Layouts.app>"
+               "check that this page passes default_tenant_id into <Layouts.app>"
 
       assert has_element?(view, "#tenant-switcher .hero-star-solid"),
              "the footer should mark the current tenant as the stored default"

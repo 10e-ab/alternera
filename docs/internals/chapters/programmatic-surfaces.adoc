@@ -297,7 +297,8 @@ behind a load balancer an MCP session must stick to one node.
   `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions
   the file format and migrates older exports forward. The exporter covers
   tests, rules and settings only; certificate material is deliberately
-  excluded. Both mount `Plugs.AuthorizeTenant`, which answers through
+  excluded. Both mount `Plugs.AuthorizeTenant`, as `CertificateController`
+  below does, which answers through
   `TenantAccess` like the webhook above and then refuses a disabled
   tenant: the `:tenant_api` pipeline authenticates the key but says
   nothing about which tenant it may act in, and the importer reads and
@@ -311,7 +312,20 @@ behind a load balancer an MCP session must stick to one node.
   write, bodies included. The import page recomputes the preview when
   the selector changes, so what it shows is what Apply does.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
-  the public endpoint certificate.
+  the public endpoint certificate. Every action but
+  `download_endpoint_cert`, which is installation-wide, mounts
+  `Plugs.AuthorizeTenant`. The tenant is the one the *request* names —
+  the `:tenant_id` path segment, or `?tenant_id=` where the route carries
+  only a certificate id — and not the caller's stored
+  `current_tenant_id`: the navbar switcher sets `?tenant_id=` per browser
+  tab, so reading the stored default refused a tab its own certificates.
+  Access therefore follows `TenantAccess`, which lets a licensed super
+  admin reach any tenant where the old check demanded an exact match.
+  A refusal is a redirect with a flash for a request that negotiated
+  HTML and JSON otherwise; `AuthorizeTenant` decides that on the
+  negotiated format rather than on an action-name suffix, because the
+  `:browser_authenticated` pipeline accepts only `html` and `:tenant_api`
+  only `json`.
 * `HealthController` at `/health` and `UpController` at `/up` are the
   deep and the shallow health answers described in <<observability>>.
   Keep them apart: one is a body an operator reads, the other a verdict a
