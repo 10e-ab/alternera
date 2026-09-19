@@ -220,6 +220,42 @@ defmodule ReactiveProxy.Accounts.User do
         end
       end
 
+      # `:email` is `:ci_string`, and Ash.Changeset.change_attribute/3 treats
+      # a case-only-different value as NO change at all (Ash.Type.equal?/3
+      # is case-insensitive for ci_string, so the attribute change is
+      # dropped from the changeset before any validation runs). Without this
+      # check, submitting the current address — including with different
+      # casing — makes :change_email a silent no-op: it returns `{:ok,
+      # user}` with the record untouched, the confirm_change add-on never
+      # fires (nothing is "changing" for it to monitor), and no mail goes
+      # out at all, while the Settings UI still reports a confirmation link
+      # was sent. Compare the RAW submitted value from changeset.params
+      # (before that dropping happens) against the current stored address,
+      # rather than relying on changing_attribute?/2 or get_attribute/2 —
+      # both already see the post-drop changeset and would miss this.
+      validate fn changeset, _context ->
+        submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
+
+        case submitted do
+          nil ->
+            :ok
+
+          submitted ->
+            current = changeset.data.email
+
+            if to_string(submitted) |> String.downcase() ==
+                 current |> to_string() |> String.downcase() do
+              Logger.warning(
+                "Refused email change for user #{changeset.data.id}: submitted address matches the current one"
+              )
+
+              {:error, field: :email, message: "This is already your email address"}
+            else
+              :ok
+            end
+        end
+      end
+
       validate {AshAuthentication.Strategy.Password.PasswordValidation,
                 strategy_name: :password, password_argument: :current_password}
     end

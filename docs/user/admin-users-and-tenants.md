@@ -112,7 +112,10 @@ this before exposing the instance to a network: the claim is one-shot
 and logged with the client's IP, but whoever gets there first owns the
 installation. Without the `multi_user` feature the login is the
 literal username `admin`, whatever the account's email says; with it,
-the email.
+the email — though `admin` keeps working until that email is changed
+away from the seeded one, so licensing an installation set up without a
+key does not move the login out from under you (see
+[licensing an installation](#licensing-an-installation)).
 
 The password of the super admin can always be reset from the server
 console, whether or not the web reset works:

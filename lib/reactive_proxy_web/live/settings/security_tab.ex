@@ -99,6 +99,15 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
     current_user = socket.assigns.current_user
     new_email = params |> Map.get("email", "") |> String.trim()
 
+    # Submit the trimmed address, not the raw one. `:email` is a ci_string,
+    # which does not trim, and a phx-submit payload is whatever the client
+    # sent — not what a browser's type="email" would have sanitised. Passing
+    # `params` through meant surrounding whitespace was stored in the pending
+    # confirmation and mailed to, while the toast below reported the trimmed
+    # address: the user would be told about a cleaner address than the one
+    # actually queued.
+    params = Map.put(params, "email", new_email)
+
     # Clear any notice left over from an earlier submission before re-running.
     socket = assign(socket, :email_confirmation_sent_to, nil)
 

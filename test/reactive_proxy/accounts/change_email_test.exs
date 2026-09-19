@@ -260,6 +260,34 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
     end
   end
 
+  describe "changing to the same address" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    test "submitting the current address exactly is refused, not a silent success",
+         %{user: user} do
+      result = change_email(user, %{email: to_string(user.email), current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already your email address"
+      assert drain_emails() == []
+    end
+
+    test "submitting the current address with different casing is refused, not a silent success",
+         %{user: user} do
+      differently_cased = user.email |> to_string() |> String.upcase()
+
+      result = change_email(user, %{email: differently_cased, current_password: @password})
+
+      assert {:error, error} = result
+      assert inspect(error) =~ "already your email address"
+      assert drain_emails() == []
+    end
+  end
+
   describe "disabled accounts" do
     test "a disabled user cannot change their email" do
       user = create_user(%{password: @password})
