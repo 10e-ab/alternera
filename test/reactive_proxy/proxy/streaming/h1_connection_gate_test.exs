@@ -1,6 +1,8 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest do
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias ReactiveProxy.Proxy.Streaming.H1Connection
 
   # The gate reads its config per call, so per-test app-env overrides work.
@@ -111,5 +113,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest do
     # this leaked forever and every subsequent dial shed.
     assert {:ok, :reclaimed} =
              H1Connection.with_tls_connect_gate(fn -> {:ok, :reclaimed} end)
+  end
+
+  describe "reclaim_dead_gate_slots/1" do
+    @gate_table :tls_connect_gate_slots
+
+    setup do
+      # Module-scoped: the primary level is global, so raising it here would
+      # unmute every other test and background worker for the duration.
+      Logger.put_module_level(H1Connection, :warning)
+      on_exit(fn -> Logger.delete_module_level(H1Connection) end)
+      :ok
+    end
+
+    defp dead_pid do
+      pid = spawn(fn -> :ok end)
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}
+      pid
+    end
+
+    test "reclaims a leaked row and says so once, however many rows leaked" do
+      leaked = [dead_pid(), dead_pid(), dead_pid()]
+      rows = Enum.map(leaked, &{&1, System.monotonic_time(:millisecond)})
+      :ets.insert(@gate_table, rows)
+
+      log =
+        capture_log(fn ->
+          assert H1Connection.reclaim_dead_gate_slots(rows) == 3
+        end)
+
+      assert log =~ "reclaimed 3 TLS gate slot(s)"
+      assert length(String.split(log, "reclaimed")) == 2
+      assert Enum.all?(leaked, &(:ets.lookup(@gate_table, &1) == []))
+    end
+
+    test "a holder that released and exited normally after the snapshot is not a dead holder" do
+      # The stale-snapshot case: the row was in the table when the sweep read
+      # it, and by the time the sweep reaches it the process has released its
+      # slot and exited normally. Dead pid, no row: nothing leaked, so nothing
+      # may be reclaimed or logged. Reading this as a kill produced thousands
+      # of warnings per load-test run with no kill anywhere.
+      stale_snapshot = [{dead_pid(), System.monotonic_time(:millisecond)}]
+
+      log =
+        capture_log(fn ->
+          assert H1Connection.reclaim_dead_gate_slots(stale_snapshot) == 0
+        end)
+
+      refute log =~ "TLS gate slot"
+    end
+
+    test "leaves a live holder's row alone" do
+      parent = self()
+
+      holder =
+        spawn(fn ->
+          H1Connection.with_tls_connect_gate(fn ->
+            send(parent, :holding)
+
+            receive do
+              :release -> :ok
+            end
+          end)
+        end)
+
+      assert_receive :holding
+
+      log = capture_log(fn -> assert H1Connection.reclaim_dead_gate_slots() == 0 end)
+
+      refute log =~ "TLS gate slot"
+      assert [{^holder, _}] = :ets.lookup(@gate_table, holder)
+      send(holder, :release)
+    end
   end
 end

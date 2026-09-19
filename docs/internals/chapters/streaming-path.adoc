@@ -356,6 +356,19 @@ node restarted. With pid-keyed rows the waiters reclaim them: a caller that
 finds the gate saturated sweeps rows whose holder is no longer alive before
 sleeping, which costs microseconds and only under contention.
 
+The sweep reads a snapshot of the table, and the snapshot goes stale while
+it is walked: a holder that was mid-handshake when it was taken can release
+its slot, finish its exchange and exit normally before its row is reached.
+A dead pid is therefore only a nomination. `:ets.take/2` decides: a process
+that exited normally removed its own row on the way out, so the take finds
+nothing and nothing is reclaimed; only a row still present for a dead pid
+was leaked. A sweep logs one warning with the number of slots it reclaimed,
+and nothing when it reclaimed none. It used to judge on aliveness alone and
+warn per row, from inside the path every saturated dial waits in, and the
+warning fed itself: each blocking log call let more of the snapshot go
+stale. A cold-dial herd with no kill anywhere logged a "dead holder" line
+for more rows than it had dials, and the waiters paid for each of them.
+
 The deadline is 20 seconds, not the 4 it started at. Shedding here surfaces
 to the client as a 503, while waiting only delays a request the client is
 still willing to wait for. Draining a full cold herd takes 15 to 25

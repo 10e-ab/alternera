@@ -925,18 +925,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # Sweep slot rows whose holder died without releasing (brutal kills skip
   # `after` blocks). Runs only in the saturated-waiter path; the table holds
   # at most ~cap rows, so the scan is microseconds.
-  defp reclaim_dead_gate_slots do
-    for {pid, _claimed_at} <- :ets.tab2list(@tls_gate_table),
-        not Process.alive?(pid) do
+  #
+  # The snapshot goes stale while it is being walked: a holder that was mid
+  # handshake when `tab2list` ran can release its slot, finish its exchange
+  # and exit NORMALLY before its row is reached. `Process.alive?/1` alone then
+  # reads that as a dead holder. So aliveness only nominates a row, and
+  # `:ets.take/2` decides: a process that exited normally removed its own row
+  # on the way out, the take finds nothing, and nothing is reclaimed or
+  # reported. Only a row that is still there for a dead pid was leaked.
+  #
+  # One warning per sweep, never one per row. This runs in the path every
+  # saturated dial waits in, and a per-row warning fed itself: each blocking
+  # log call let more of the snapshot go stale, so under a cold-dial herd a
+  # run with no kill at all logged thousands of "dead holder" lines (measured
+  # 2026-09-19: 1,600 gated dials, 0 exits inside the gate, 2,003 warnings)
+  # and the waiters paid for every one of them.
+  #
+  # Public (`@doc false`) so the unit tests can hand it a stale snapshot.
+  @doc false
+  @spec reclaim_dead_gate_slots([{pid(), integer()}]) :: non_neg_integer()
+  def reclaim_dead_gate_slots(rows \\ :ets.tab2list(@tls_gate_table)) do
+    reclaimed =
+      Enum.count(rows, fn {pid, _claimed_at} ->
+        not Process.alive?(pid) and :ets.take(@tls_gate_table, pid) != []
+      end)
+
+    if reclaimed > 0 do
       Logger.warning(
-        "[H1Connection] reclaiming TLS gate slot from dead holder #{inspect(pid)} " <>
+        "[H1Connection] reclaimed #{reclaimed} TLS gate slot(s) from dead holder(s) " <>
           "(killed mid-dial)"
       )
-
-      :ets.delete(@tls_gate_table, pid)
     end
 
-    :ok
+    reclaimed
   end
 
   defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
