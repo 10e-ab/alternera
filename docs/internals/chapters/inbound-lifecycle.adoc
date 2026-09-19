@@ -565,11 +565,14 @@ receives nothing for five minutes is torn down, whatever protocol it
 speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
 calls are for: the streaming forwarder, the H2 holder, the WebSocket
 relay and the blind `CONNECT` tunnel loop touch their row as bytes move,
-and the intercepted-HTTPS keep-alive loop touches once per request. One
-path does not: the HTTP/1.1 codec relays a response body inside
-`H1Connection.recv_body_to`, which writes to the inbound socket directly
-and never touches the row, so a single response body that streams for
-longer than the idle timeout is eligible for this sweep mid-transfer.
+and the intercepted-HTTPS keep-alive loop touches once per request. The
+HTTP/1.1 response body needs a touch of its own, because it is the one
+stretch of an exchange that bypasses the forwarder's `send_inbound/2`:
+`H1Connection.recv_body_to` is handed the inbound socket and writes to it
+directly. The forwarder therefore passes a tee that touches the row after
+each chunk has been written to the client (and, for a spy-buffered body,
+touches as chunks arrive), so a download or event stream outlives the idle
+timeout for as long as the client keeps reading.
 `touch/1` skips the write when the row is already stamped with the current
 second, which is what makes per-chunk call sites affordable. A passthrough
 tunnel that goes quiet is therefore reaped by this sweep after five minutes,

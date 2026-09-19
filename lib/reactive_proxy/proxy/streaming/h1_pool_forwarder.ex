@@ -5513,7 +5513,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # feeds the decoded bytes into the recording acc (`rec`) per chunk.
     fold0 = %{buf: [], size: 0, head_sent?: false, rec: acc}
 
+    # Bytes arriving from the upstream are liveness here as well: while the
+    # body is being buffered for the spy nothing reaches `send_inbound/2`.
     collector = fn bytes, fold ->
+      touch_tracker_activity()
       spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, bytes, fold)
     end
 
@@ -6916,7 +6919,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         fold0 = %{rec: acc, decoder: decoder}
 
         case H1Connection.recv_body_to(conn, state.inbound_socket, fold0,
-               tee: &capture_response_chunk/2,
+               tee: &touch_and_capture_response_chunk/2,
                timeout_ms: response_recv_timeout(state)
              ) do
           {:ok, total, fold, conn} -> {:ok, total, fold.rec, conn}
@@ -6930,9 +6933,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # configured a short read timeout to fail fast on stalled upstreams
         # still waited the full default.
         H1Connection.recv_body_to(conn, state.inbound_socket, acc,
+          tee: &touch_on_response_chunk/1,
           timeout_ms: response_recv_timeout(state)
         )
     end
+  end
+
+  # The response body is the one stretch of an exchange that does not pass
+  # through `send_inbound/2`: `H1Connection.recv_body_to/4` is handed the
+  # client socket and writes to it itself, so nothing touched the
+  # ConnectionTracker row between the response head and the next request.
+  # `cleanup_stale/0` therefore hard-killed any download or event stream
+  # still running `connection_idle_timeout_s` (300 s) after its head went
+  # out, however fast it was moving (reproduced 2026-09-19 —
+  # h1_pool_forwarder_tracker_touch_test.exs). A tee runs only after a
+  # successful write to the client, so this is liveness in the same sense as
+  # `send_inbound/2`: a client that has stopped reading still goes stale.
+  #
+  # Cost, measured the same day on 50 MB downloads (https Heavy, large
+  # payloads, old and new forwarder interleaved twice, 3 replicates each):
+  # 14,190,334 -> 14,209,775 reductions per request, +0.14%, which is ~24
+  # per 64 KB chunk; throughput 855 vs 869 MB/s, inside the noise.
+  defp touch_on_response_chunk(_bytes), do: touch_tracker_activity()
+
+  defp touch_and_capture_response_chunk(bytes, fold) do
+    touch_tracker_activity()
+    capture_response_chunk(bytes, fold)
   end
 
   # Fold tee for response body bytes: runs IN THIS PROCESS (we own the
