@@ -32,6 +32,28 @@ defmodule ReactiveProxy.Admin do
 
   alias ReactiveProxy.Accounts.User
 
+  # Single source of truth for the bootstrap admin's seeded address —
+  # priv/repo/seeds.exs creates the account with this email, and
+  # Preparations.FreeModeAdminSignIn compares against it to decide whether the
+  # Free-mode `admin` alias is still safe to keep alive once a licence grants
+  # `multi_user` (see `seeded_email/0`).
+  @seeded_email "admin@example.com"
+
+  @doc """
+  The login email `priv/repo/seeds.exs` gives the bootstrap super admin on a
+  fresh installation.
+
+  `Preparations.FreeModeAdminSignIn` uses this to decide whether the Free-mode
+  `admin` alias is still safe to keep accepting once a licence grants
+  `multi_user`: the alias keeps resolving to the super admin only while the
+  stored address still matches this value. The moment it is changed — from
+  Settings → Security, through `User`'s `:change_email` — `admin` stops being
+  special: it just becomes an ordinary, non-matching login and normal email
+  sign-in takes over for every account, including this one.
+  """
+  @spec seeded_email() :: String.t()
+  def seeded_email, do: @seeded_email
+
   @doc """
   Returns the primary super-admin user: the oldest ENABLED super admin.
   Disabled accounts are never returned — in Free mode this is the user the
@@ -356,17 +378,33 @@ defmodule ReactiveProxy.Admin do
   defp identity_lines(user) do
     case super_admin() do
       {:ok, %User{id: id}} when id == user.id ->
-        "  Username: admin (Free mode) — or Email: #{user.email} (Pro)"
+        admin_identity_line(user)
 
       {:ok, %User{} = other} ->
         """
           Email: #{user.email}
-          NOTE: Free-mode "admin" signs in as #{other.email}, NOT this account.
-                In Free mode reset that account instead.\
+          NOTE: the "admin" username signs in as #{other.email}, NOT this account.
+                Reset that account instead if that is the login you meant.\
         """
 
       {:error, _reason} ->
         "  Email: #{user.email}"
+    end
+  end
+
+  # `admin` is NOT only a Free-mode login any more: it also resolves on a
+  # licensed installation while this account is still on the seeded address,
+  # so that licensing an installation set up without a key does not move the
+  # login out from under the operator (`Preparations.FreeModeAdminSignIn`).
+  # The mode cannot be known from here, but the address can, so say which of
+  # the two situations the operator is actually in rather than labelling
+  # `admin` "Free mode" and sending someone on a licensed installation to a
+  # login they will wrongly believe is unavailable.
+  defp admin_identity_line(%User{} = user) do
+    if String.downcase(to_string(user.email)) == String.downcase(seeded_email()) do
+      "  Username: admin — or Email: #{user.email} if this installation is licensed"
+    else
+      "  Username: admin (Free mode) — or Email: #{user.email} (licensed)"
     end
   end
 

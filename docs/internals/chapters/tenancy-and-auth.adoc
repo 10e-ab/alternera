@@ -57,7 +57,18 @@ one usable login, the literal username `admin` rather than an email
 (`Preparations.FreeModeAdminSignIn` maps it to the super admin and
 refuses everything else), and password reset by email is refused
 server-side; a subset key that grants `multi_user` lifts both, the same
-as a full licence. A successful password check mints a one-time sign-in
+as a full licence.
+
+`admin` does not stop working the moment `multi_user` arrives, though.
+The same preparation keeps mapping it to the super admin while that
+account is still on the address `priv/repo/seeds.exs` seeds
+(`Admin.seeded_email/0`), because Free-mode first-run setup never asked
+for an address and licensing would otherwise move the login to one
+nobody had been told. In that state every identity other than `admin`
+passes through untouched — denying them, as the Free-mode branch does,
+would refuse every other account's email sign-in. Changing the address
+through `:change_email` ends it: from then on `admin` is an ordinary
+non-matching email. A successful password check mints a one-time sign-in
 token, and both sign-in forms (the stock component and Free mode's own
 form in `SignInLive`) hand it to the `sign_in_with_token` exchange in a
 hidden POST form, because the strategy sets `sign_in_token_via_post?`:
@@ -73,6 +84,43 @@ the library's confirmation page, so the navbar link sends the DELETE
 itself. The seeds create that admin with an unusable random password,
 and the one-shot `/setup` page sets the first one; a completed setup or a
 password reset closes it.
+
+Changing one's own address is the `:change_email` action, gated on the
+current password by the same `PasswordValidation` `:change_password`
+uses. The `confirm_change` add-on holds the new address in its token
+rather than writing it (`inhibit_updates?`), so the stored login moves
+only when the link mailed to the new address is followed and an address
+nobody can read never becomes a login. The sender reads that address off
+the changeset, not off the record, and refuses to send if it cannot find
+it — mailing the old address would confirm nothing. It also warns the
+address being replaced, best effort: `:change_email` needs the password,
+so whoever has it could otherwise redirect the login silently, but the
+commonest use of the feature is moving off the seeded
+`admin@example.com`, where that warning cannot be delivered and must not
+fail the confirmation.
+
+It is also the only action on the resource that mails an address the
+caller supplies rather than the account's own stored one — password
+reset and new-user confirmation both write to the record's address — so
+it is the only one that can be pointed at a third party. It is therefore
+throttled to one request a minute per user, through an
+`email_change_requested_at` attribute the action stamps, and refuses a
+blank address or one without an `@` before any mail is sent. The
+throttle attribute survives `inhibit_updates?` because that clears only
+the add-on's `monitor_fields`.
+
+Two traps live here, both from one fact: a confirmation add-on attaches
+to *every* action that writes a monitored field, not the one it was
+added for. `claim_initial_setup` and the primary `:update` also write
+`email`, so both are listed in `auto_confirm_actions` — otherwise
+first-run setup reports a login the account does not have, and an
+admin's edit of someone else's address silently does nothing. That
+listing in turn stamps the add-on's confirmed-at field unconditionally,
+even on a name-only edit, which is why `confirm_change` carries its own
+`email_change_confirmed_at`: sharing `:confirmed_at` would flip a
+never-confirmed user to *Confirmed* on the user page, the admin users
+tab and the members tab, drop the resend action and reword their next
+reset mail as a reset rather than an invite.
 
 A user can be disabled without being deleted, and the flag is enforced in
 more than one place because no single one is enough.

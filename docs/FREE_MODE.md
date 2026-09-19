@@ -33,8 +33,14 @@ Free mode is a single-user installation:
   `reset_password_with_token` refuses even a valid token, so a token minted
   before a PRO downgrade cannot be used to sign in by email.
 
-PRO installations are unaffected: the sign-in page renders the stock
-email + password form and `admin` is not a valid login there.
+PRO installations render the stock email + password form. `admin` stays
+accepted there while the super admin is still on the address
+`priv/repo/seeds.exs` seeds (`ReactiveProxy.Admin.seeded_email/0`): an
+installation set up without a key was never asked for an address, so
+licensing it would otherwise move the login to one nobody had been told.
+Every other identity goes to the normal email lookup, untouched. Once
+the address is changed — Settings → Security, confirmed from a link sent
+to the new address — `admin` stops being accepted.
 
 The page itself is `ReactiveProxyWeb.SignInLive`, wired via
 `sign_in_route live_view: ...` in the router. It renders the stock

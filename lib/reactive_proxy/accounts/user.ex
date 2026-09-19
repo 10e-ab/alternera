@@ -28,6 +28,54 @@ defmodule ReactiveProxy.Accounts.User do
         auto_confirm_actions [:sign_in_with_magic_link, :reset_password_with_token]
         sender ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
       end
+
+      # Self-service email change (the :change_email action below).
+      # confirm_on_update? true + inhibit_updates? true means the new
+      # address is held in the confirmation token, not written to the
+      # `email` attribute, until the user clicks the link — the stored
+      # login email is unchanged in the meantime. confirm_on_create? stays
+      # false so this add-on never fires for :confirm_new_user's territory
+      # (new-user registration); the two run independently per action type.
+      #
+      # AshAuthentication attaches this add-on's hook to EVERY :create/:update
+      # action on the resource, not just :change_email — it can only tell
+      # actions apart by whether `email` is changing. Two other update
+      # actions legitimately write `email` directly and must keep doing so
+      # immediately, unconfirmed, exactly as before this add-on existed:
+      # `:claim_initial_setup` (PRO first-run setup choosing the login email)
+      # and the primary `:update` (the admin user-detail page editing another
+      # user's profile). Both are listed in `auto_confirm_actions` so this
+      # add-on applies `email` changes from them at once instead of inhibiting
+      # them — only `:change_email` goes through the hold-for-confirmation
+      # path.
+      #
+      # `auto_confirm_actions` stamps `confirmed_at_field` UNCONDITIONALLY on
+      # every run of a listed action — even one that never touches `email`
+      # (e.g. an admin editing only a user's :name via :update). Sharing
+      # `confirmed_at` with confirm_new_user would therefore flip that
+      # user's Confirmed/Pending badge, hide the "resend confirmation"
+      # affordance, and change the wording of their next password-reset
+      # email (see user_show_live.ex, admin/users_tab.html.heex,
+      # tenant_show/members_tab.html.heex, send_password_reset_email.ex) —
+      # all for a user who never confirmed anything. `confirmed_at_field` is
+      # therefore its own attribute, `email_change_confirmed_at`, which
+      # nothing else reads: it is pure bookkeeping for this add-on. The
+      # actual email application is driven by `inhibit_updates?` and the
+      # confirmation token, not by this field.
+      confirmation :confirm_change do
+        monitor_fields [:email]
+        confirm_on_create? false
+        confirm_on_update? true
+        inhibit_updates? true
+        require_interaction? true
+        confirmed_at_field :email_change_confirmed_at
+        auto_confirm_actions [:claim_initial_setup, :update]
+        # confirm_new_user leaves this unset, so its generated action is
+        # named :confirm (the DSL default) — this add-on must pick a
+        # different name or the two collide on one action.
+        confirm_action_name :confirm_change
+        sender ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail
+      end
     end
 
     tokens do
@@ -87,6 +135,76 @@ defmodule ReactiveProxy.Accounts.User do
     ]
   end
 
+  # :change_email is the only action on this resource that mails an address
+  # the caller supplies rather than the account's own stored address (every
+  # other outbound-mail flow — request_password_reset_token,
+  # confirm_new_user — only ever mails the account's OWN email). Without a
+  # throttle, one valid session plus the account password could trigger two
+  # emails (confirmation to the new address, warning to the old) to any
+  # recipient, as often as the caller likes, from the installation's sender
+  # identity. 60 seconds is long enough to make bulk-sending pointless, and
+  # short enough that correcting a typo right after submitting isn't
+  # painful.
+  @email_change_cooldown_seconds 60
+
+  # Three validations on :change_email (below) read the raw submitted
+  # address straight from changeset.params rather than get_attribute/2 —
+  # each has its own comment explaining why (the :ci_string case-drop).
+  # Reading changeset.params means Ash's argument casting has not run yet,
+  # so the value can be anything a caller managed to submit: not just a
+  # string, but a map or list from a crafted `email_form[email][x]=1`
+  # payload. Piping that straight into `to_string/1`, as all three used to,
+  # raises `Protocol.UndefinedError` for a map or list — not reachable
+  # through the Settings LiveView today, but this action's own moduledoc
+  # advertises JSON:API and MCP as callers too, and neither goes through
+  # that form. Centralising the read+normalise here, in the same
+  # is_binary/%Ash.CiString{} shape
+  # `Preparations.FreeModeAdminSignIn.normalized_identity/1` already uses
+  # for exactly this reason, means a non-string payload becomes an
+  # ordinary validation error in one place instead of an exception in
+  # three.
+  #
+  # Returns `:not_submitted` when no value was submitted at all (each
+  # caller treats that as nothing to check — email is accepted but not
+  # required to be present in every changeset that reaches these
+  # validations), `{:ok, trimmed}` for a usable string, or `{:error, ...}`
+  # for anything else.
+  defp submitted_email(changeset) do
+    case Map.get(changeset.params, "email", Map.get(changeset.params, :email)) do
+      nil ->
+        :not_submitted
+
+      %Ash.CiString{} = value ->
+        {:ok, value |> to_string() |> String.trim()}
+
+      value when is_binary(value) ->
+        {:ok, String.trim(value)}
+
+      _other ->
+        Logger.warning(
+          "Refused email change for user #{changeset.data.id}: submitted address was not a string"
+        )
+
+        {:error, field: :email, message: "is invalid"}
+    end
+  end
+
+  # No valid unquoted email address contains a control character or
+  # whitespace, so refusing both here stays well short of full RFC 5322
+  # format validation (see the comment on the validation that calls this)
+  # while closing a mail-header/recipient-injection vector: the submitted
+  # address is handed straight to Swoosh's `to/2` in
+  # SendEmailChangeConfirmationEmail (both the confirmation and the
+  # warning), and with the SMTP adapter production wires up, an address
+  # like "x@y\r\nBcc: someone@else.com" lets a caller inject extra headers
+  # or recipients into mail this application sends on their behalf. Do not
+  # relax this to "just strip CR/LF" — any control character or embedded
+  # whitespace is refused outright, not sanitised, since a sanitised
+  # address is not the one the caller asked to send to.
+  defp contains_control_char_or_whitespace?(string) do
+    String.match?(string, ~r/[\x00-\x1F\x7F]/) or String.match?(string, ~r/\s/u)
+  end
+
   actions do
     defaults [:read, :create, :destroy]
 
@@ -144,6 +262,317 @@ defmodule ReactiveProxy.Accounts.User do
       # (bootstrap/console-reset passwords) no longer applies.
       change set_attribute(:must_change_password, false)
       change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
+    end
+
+    update :change_email do
+      description """
+      Self-service email change: requires the current password, same as
+      :change_password. The `confirm_change` add-on (inhibit_updates? true)
+      holds the new address in the confirmation token and clears it from
+      this changeset before it is applied — the stored `email` is
+      unchanged until the user clicks the confirmation link mailed to the
+      NEW address. Contract for the Settings UI: `Ash.update(user, %{email:
+      ..., current_password: ...}, action: :change_email, actor: user)`.
+      """
+
+      require_atomic? false
+      accept [:email]
+      argument :current_password, :string, sensitive?: true, allow_nil?: false
+
+      # Consistent with :change_password: a disabled account cannot change
+      # its email either.
+      validate fn changeset, _context ->
+        if changeset.data.disabled == true do
+          Logger.warning("Refused email change for disabled user #{changeset.data.id}")
+          {:error, message: "this account is disabled"}
+        else
+          :ok
+        end
+      end
+
+      # `:email` is `allow_nil? false`, but that does not reject an empty
+      # string: "" can never equal the current stored value, so it sails
+      # through the "already your email address" check below, then through
+      # the password validation, and reaches
+      # Ash.Changeset.change_attribute(:email, "") — which SendEmailChange-
+      # ConfirmationEmail.send/3 then tries to mail. This action is also the
+      # one path that turns caller-supplied input into a login identity
+      # (JSON:API and MCP can reach it, not just the trimmed/required
+      # Settings form), so also refuse a value with no "@" — deliberately
+      # not real email-format validation, which rejects valid exotic
+      # addresses; just enough to keep an address that cannot receive mail
+      # from becoming a login. Also refuse any control character or
+      # embedded whitespace — see `contains_control_char_or_whitespace?/1`
+      # for why. Same raw-params reasoning as the check below: for a
+      # `:ci_string`, Ash drops a case-only-equal change before validations
+      # run, so `get_attribute/2` can't be trusted here either — see
+      # `submitted_email/1`.
+      validate fn changeset, _context ->
+        case submitted_email(changeset) do
+          :not_submitted ->
+            :ok
+
+          {:error, _} = error ->
+            error
+
+          {:ok, trimmed} ->
+            cond do
+              trimmed == "" ->
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: blank address"
+                )
+
+                {:error, field: :email, message: "can't be blank"}
+
+              contains_control_char_or_whitespace?(trimmed) ->
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: address contains a control character or whitespace"
+                )
+
+                {:error, field: :email, message: "must not contain spaces or control characters"}
+
+              not String.contains?(trimmed, "@") ->
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: address has no @"
+                )
+
+                {:error, field: :email, message: "must contain @"}
+
+              true ->
+                :ok
+            end
+        end
+      end
+
+      # `:email` is `:ci_string`, and Ash.Changeset.change_attribute/3 treats
+      # a case-only-different value as NO change at all (Ash.Type.equal?/3
+      # is case-insensitive for ci_string, so the attribute change is
+      # dropped from the changeset before any validation runs). Without this
+      # check, submitting the current address — including with different
+      # casing — makes :change_email a silent no-op: it returns `{:ok,
+      # user}` with the record untouched, the confirm_change add-on never
+      # fires (nothing is "changing" for it to monitor), and no mail goes
+      # out at all, while the Settings UI still reports a confirmation link
+      # was sent. Compare the RAW submitted value from changeset.params
+      # (before that dropping happens) against the current stored address,
+      # rather than relying on changing_attribute?/2 or get_attribute/2 —
+      # both already see the post-drop changeset and would miss this.
+      #
+      # Trim before comparing, same as the blank/@ check above: the
+      # normalisation change below trims the ATTRIBUTE that eventually gets
+      # stored, but this check still reads changeset.params (it has to, for
+      # the ci_string-drop reason above, via `submitted_email/1`), so a
+      # padded copy of the current address — e.g. "  current@test.com  " —
+      # would otherwise compare unequal here (raw, with padding) and sail
+      # through, only to be trimmed down to the current address afterwards.
+      # Trimming both sides of this comparison is what makes it catch that
+      # case instead of silently reintroducing the no-op this validation
+      # exists to prevent.
+      validate fn changeset, _context ->
+        case submitted_email(changeset) do
+          :not_submitted ->
+            :ok
+
+          {:error, _} = error ->
+            error
+
+          {:ok, trimmed} ->
+            current = changeset.data.email
+
+            if String.downcase(trimmed) ==
+                 current |> to_string() |> String.trim() |> String.downcase() do
+              Logger.warning(
+                "Refused email change for user #{changeset.data.id}: submitted address matches the current one"
+              )
+
+              {:error, field: :email, message: "This is already your email address"}
+            else
+              :ok
+            end
+        end
+      end
+
+      # A submitted address that already belongs to a DIFFERENT account would
+      # otherwise sail through every check above, get the same "Confirmation
+      # link sent…" response as a genuine change, and only surface the
+      # conflict days later when the confirmation link is clicked and
+      # `:confirm_change` trips the `unique_email` identity — a confusing
+      # failure on an action the requester is no longer present for.
+      # Refuse it up front instead.
+      #
+      # This is a BETTER ERROR, not a guarantee: two users can request the
+      # same free address concurrently, both pass this check before either
+      # one commits, and the second to confirm still fails on
+      # `unique_email` at that point. That residual race is acceptable —
+      # the identity remains the real enforcement; this only improves the
+      # common, non-concurrent case with a message the requester can act
+      # on immediately.
+      #
+      # Reads the RAW submitted value from changeset.params and trims it,
+      # same as the checks above and for the same reason: for a
+      # `:ci_string`, Ash drops a case-only-equal change before validations
+      # run, so `get_attribute/2` can't be trusted here (via
+      # `submitted_email/1`), and this must compare against the same
+      # trimmed value the `change` below will actually store. The match is
+      # case-insensitive (`email` is a `:ci_string`, matching
+      # `unique_email`), and excludes the actor's own row so resubmitting
+      # your own address — in any casing or with padding — is left to the
+      # "already your email address" check above to report, not
+      # double-reported here.
+      #
+      # `authorize?: false`: this is an existence check for validation, not
+      # a read of another user's data — the actor legitimately cannot read
+      # users outside their own tenants, but this needs a yes/no answer
+      # across the whole installation. That does mean this reveals whether
+      # an address is registered on this installation at all (a
+      # user-enumeration surface).
+      #
+      # This runs in a `before_action` hook, not an ordinary `validate`, so
+      # that the password gate is real: `Ash.Changeset.run_before_actions/1`
+      # bails out (`%{valid?: false} = changeset -> changeset`) without
+      # invoking any queued hook once the changeset is already invalid, and
+      # that check happens once, after every `validate` on this action —
+      # including the `PasswordValidation` below — has run, regardless of
+      # where in this DSL block each one is declared. So a caller who gets
+      # the current password wrong never reaches this query at all: a
+      # wrong-password request for an address that IS taken and one for an
+      # address that is free come back with the same error list. Registration
+      # is disabled (registration_enabled? false above), and the cooldown
+      # validation below still caps this to one accepted request a minute
+      # per caller, capping how fast a correct password could be used to
+      # probe addresses this way. The residual race is still there:
+      # two callers can request the same free address concurrently, both
+      # pass this check before either commits, and the second to confirm
+      # still fails on `unique_email` at that point — that is acceptable,
+      # the identity remains the real enforcement, this only improves the
+      # common, non-concurrent case with a message the requester can act on
+      # immediately.
+      change fn changeset, _context ->
+        Ash.Changeset.before_action(changeset, fn changeset ->
+          case submitted_email(changeset) do
+            :not_submitted ->
+              changeset
+
+            {:error, error} ->
+              Ash.Changeset.add_error(changeset, error)
+
+            {:ok, trimmed} ->
+              actor_id = changeset.data.id
+
+              require Ash.Query
+
+              taken? =
+                __MODULE__
+                |> Ash.Query.filter(email == ^trimmed and id != ^actor_id)
+                |> Ash.exists?(authorize?: false)
+
+              if taken? do
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: submitted address already belongs to another account"
+                )
+
+                Ash.Changeset.add_error(changeset,
+                  field: :email,
+                  message: "That address is already in use"
+                )
+              else
+                changeset
+              end
+          end
+        end)
+      end
+
+      # Store the address the way it will have to be typed back in to sign
+      # in with, not whatever whitespace the caller happened to send.
+      # `accept [:email]` has already put the raw submitted string on the
+      # changeset by the time this runs; the only caller that trims today is
+      # the Settings UI (security_tab.ex), client-side — this action's own
+      # moduledoc advertises JSON:API and MCP as callers too, and neither
+      # trims. Left alone, a padded address (`"  user@test.com  "`) passes
+      # every check above, gets mailed and stored verbatim, and locks the
+      # user out the moment they type their address back in without the
+      # padding — the same class of bug this action exists to prevent.
+      # `Ash.Changeset.change_attribute/3` is safe to call again here even
+      # though `accept` already called it: it only special-cases a
+      # case-only-equal value for `:ci_string` (see the comment above), and
+      # trimming whitespace is not that.
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :email) do
+          nil ->
+            changeset
+
+          value ->
+            Ash.Changeset.change_attribute(
+              changeset,
+              :email,
+              value |> to_string() |> String.trim()
+            )
+        end
+      end
+
+      validate {AshAuthentication.Strategy.Password.PasswordValidation,
+                strategy_name: :password, password_argument: :current_password}
+
+      # Throttle: see @email_change_cooldown_seconds above for why this
+      # action in particular needs one. changeset.data is the record as
+      # loaded, so this reads the timestamp from the PREVIOUS accepted
+      # request, never the one this changeset is about to make. This is the
+      # friendly layer: it produces the "Wait a minute…" message for the
+      # ordinary sequential case, but on its own it is check-then-set — two
+      # concurrent :change_email calls from the same actor both load the
+      # same stale timestamp, both pass this check, and both commit, each
+      # sending its own pair of emails. The `change` below closes that gap
+      # at the database level; this validation stays because the filter's
+      # failure (StaleRecord) has no per-field message of its own.
+      validate fn changeset, _context ->
+        case changeset.data.email_change_requested_at do
+          nil ->
+            :ok
+
+          last_requested_at ->
+            elapsed_seconds = DateTime.diff(DateTime.utc_now(), last_requested_at, :second)
+
+            if elapsed_seconds >= @email_change_cooldown_seconds do
+              :ok
+            else
+              Logger.warning(
+                "Refused email change for user #{changeset.data.id}: requested again #{elapsed_seconds}s after the previous request (cooldown #{@email_change_cooldown_seconds}s)"
+              )
+
+              {:error, message: "Wait a minute before requesting another email change"}
+            end
+        end
+      end
+
+      # The backstop for the validation above: make the throttle true under
+      # concurrency, not just in sequence. Same pattern as
+      # `:claim_initial_setup`'s `setup_pending == true` filter — the
+      # validation above only ever sees the loaded struct, so a second
+      # concurrent request racing the first one in also reads the stale
+      # `nil`/old timestamp and passes it; conditioning the UPDATE itself on
+      # the row still being outside the cooldown at commit time means only
+      # one of the two racing writes can match. The loser gets zero rows
+      # affected, which Ash surfaces as `Ash.Error.Changes.StaleRecord` (an
+      # ordinary `{:error, %Ash.Error.Invalid{}}`, not a crash) — the same
+      # error shape callers already handle for any other failed update.
+      change fn changeset, _context ->
+        require Ash.Expr
+        cutoff = DateTime.add(DateTime.utc_now(), -@email_change_cooldown_seconds, :second)
+
+        Ash.Changeset.filter(
+          changeset,
+          Ash.Expr.expr(is_nil(email_change_requested_at) or email_change_requested_at < ^cutoff)
+        )
+      end
+
+      # Stamped on every ACCEPTED request (i.e. only once every validation
+      # above has passed — an invalid changeset never commits, so a refused
+      # attempt never starts the cooldown). `email_change_requested_at` is
+      # not one of the confirm_change add-on's monitor_fields, so
+      # inhibit_updates? does not clear it the way it clears `:email` —
+      # this write reaches the database even though the email change itself
+      # is held for confirmation.
+      change set_attribute(:email_change_requested_at, &DateTime.utc_now/0)
     end
 
     update :claim_initial_setup do
@@ -615,6 +1044,13 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if expr(id == ^actor(:id))
     end
 
+    # Allow users to change their own email (current-password gated, and
+    # held unapplied until confirmed — see :change_email and the
+    # confirm_change add-on)
+    bypass action(:change_email) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
     # Allow recording sign-in for the user themselves (called during auth flow)
     bypass action(:record_sign_in) do
       authorize_if expr(id == ^actor(:id))
@@ -676,6 +1112,30 @@ defmodule ReactiveProxy.Accounts.User do
     end
 
     attribute :confirmed_at, :utc_datetime_usec
+
+    attribute :email_change_confirmed_at, :utc_datetime_usec do
+      description """
+      confirmed_at_field for the confirm_change add-on (self-service
+      :change_email) — deliberately separate from :confirmed_at so that
+      auto_confirm_actions on :claim_initial_setup/:update (which stamp
+      unconditionally, even for an update that never touches :email) cannot
+      flip a user's account-confirmed status. Nothing renders this field;
+      it exists only so confirm_change has somewhere to stamp.
+      """
+    end
+
+    attribute :email_change_requested_at, :utc_datetime_usec do
+      description """
+      Stamped by :change_email on every accepted request (not just
+      confirmed ones) and checked by that action's cooldown validation —
+      a second request within #{@email_change_cooldown_seconds} seconds of
+      the last one is refused. Deliberately not one of the confirm_change
+      add-on's monitor_fields: inhibit_updates? only clears monitor_fields
+      (`:email`) from the changeset, so this attribute is still written
+      even though `:email` itself is held back for confirmation. Nothing
+      renders this field either; it exists only for the throttle.
+      """
+    end
 
     attribute :is_super_admin, :boolean do
       description "System-wide administrator with access to all tenants"
