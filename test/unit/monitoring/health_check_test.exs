@@ -17,6 +17,10 @@ defmodule ReactiveProxy.Monitoring.HealthCheckTest do
   """
   use ReactiveProxy.DataCase, async: false
 
+  # `HealthCheck` pings all four repos; without this the search repo has no
+  # sandbox owner and honestly reports DOWN.
+  @moduletag :use_search_repo
+
   alias ReactiveProxy.Monitoring.HealthCheck
 
   @expected_keys [:database, :os, :beam, :oban, :proxy_listener, :recording_buffers]

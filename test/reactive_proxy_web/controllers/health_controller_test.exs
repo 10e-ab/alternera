@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.HealthControllerTest do
   # `:search_repo` override, which points at the sandboxed main Repo here.
   @moduletag :use_traffic_repo
   @moduletag :use_oban_repo
+  @moduletag :use_search_repo
 
   # Token configured in config/test.exs
   @token "test-health-token"

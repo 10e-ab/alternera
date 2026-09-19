@@ -48,7 +48,21 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
           set_current_tenant(conn, current_user, tenant_id)
         end
 
-      _ ->
+      {:ok, []} ->
+        conn
+        |> put_flash(:error, "You don't have access to this tenant")
+        |> redirect(to: get_return_path(conn))
+
+      {:error, error} ->
+        # The membership question was never answered, but the user is told "no
+        # access" — the same flash a genuine refusal gets, so the two are
+        # indistinguishable from the outside. Refusing is the right call (an
+        # unreadable membership is not an enabled one); this log is what
+        # separates the two on the inside.
+        Logger.error(
+          "Failed to check membership of #{user_id} in tenant #{tenant_id} for switch: #{inspect(error)}"
+        )
+
         conn
         |> put_flash(:error, "You don't have access to this tenant")
         |> redirect(to: get_return_path(conn))
