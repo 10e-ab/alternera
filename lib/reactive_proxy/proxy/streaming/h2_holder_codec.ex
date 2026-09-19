@@ -639,6 +639,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     receive do
       {tag, sock, data} when sock == state.inbound_socket and tag in [:tcp, :ssl] ->
         state = feed_inbound(state, data)
+
+        # Re-armed once per delivery, which on TLS is an `:ssl.setopts/2` call
+        # into the socket's gen_statem for every record received.
+        # `{:active, 16}`, re-arming only on `:ssl_passive`, was tried on
+        # 2026-09-19 here and in `H2ConnectionHolder` and measured on the
+        # HTTP/2 heavy load tier with three replicates per side, same server
+        # state: 18,214 ± 21 reductions per request with `:once` against
+        # 18,461 ± 379 with the count, and 7,856 ± 1,156 against 8,415 ± 773
+        # req/s, a difference inside the noise. It was correct (the H2 suites
+        # passed at N = 16, N = 1 and `:once`) and memory-neutral, and it
+        # bought nothing, so it was dropped rather than kept as a knob. The
+        # cost this saves is real but too small a share of a request to show.
         _ = set_active(state.inbound_socket, state.inbound_transport, :once)
         {:cont, state}
 

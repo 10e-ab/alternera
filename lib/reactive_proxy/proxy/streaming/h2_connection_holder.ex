@@ -1352,6 +1352,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         if Map.get(state, :closing?, false) do
           {:stop, :normal, state}
         else
+          # `{:active, 16}` instead of a re-arm per delivery was tried on
+          # 2026-09-19 and measured no gain; the numbers are beside the
+          # matching re-arm in `H2HolderCodec.step/1`.
           :ok = set_active(sock, state.upstream_transport, :once)
           {:noreply, state}
         end
