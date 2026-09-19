@@ -558,8 +558,24 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     case user.current_tenant do
       %Ash.NotLoaded{} ->
         case Ash.load(user, [:current_tenant], actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, loaded_user} -> loaded_user
-          _ -> user
+          {:ok, loaded_user} ->
+            loaded_user
+
+          {:error, error} ->
+            # The user is handed back with `current_tenant` still
+            # `%Ash.NotLoaded{}`, which `tenant_disabled?/1` reads as "not
+            # disabled": a failed load is indistinguishable from an enabled
+            # tenant. Deliberate, not an oversight — the alternative, treating
+            # unknown as disabled, sends the user through
+            # `claim_enabled_tenant/2`, and that PERSISTS the new choice via
+            # `set_user_tenant/3`. A transient read failure would then move
+            # users off their own default tenant for good. This log is the only
+            # signal that a mount ran on an unknown tenant.
+            Logger.error(
+              "Failed to load current_tenant #{inspect(user.current_tenant_id)} for user #{user.id}: #{inspect(error)}"
+            )
+
+            user
         end
 
       _ ->
@@ -684,7 +700,14 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         |> assign(:current_tenant, updated_user.current_tenant)
         |> assign(:current_tenant_id, updated_user.current_tenant_id)
 
-      _ ->
+      {:error, error} ->
+        # The socket is returned without tenant assigns and the mount completes
+        # anyway, rendering a tenant-less page — so this log is the only trace a
+        # persistently failing re-home leaves behind.
+        Logger.error(
+          "Failed to set current tenant #{tenant_id} for user #{user.id}: #{inspect(error)}"
+        )
+
         socket
     end
   end
