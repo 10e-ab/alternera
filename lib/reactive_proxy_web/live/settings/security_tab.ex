@@ -97,7 +97,19 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
 
   def handle_event("change_email", %{"email_form" => params}, socket) do
     current_user = socket.assigns.current_user
-    new_email = params |> Map.get("email", "") |> String.trim()
+
+    # A phx-submit payload is whatever the client put on the socket, not what
+    # a browser's <form> would have produced: an input named
+    # `email_form[email][x]` arrives as %{"email" => %{"x" => "1"}}, and
+    # String.trim/1 would raise on it. A LiveComponent runs in its parent's
+    # process, so that would take the whole Settings page down rather than
+    # this card. Same defence as Preparations.FreeModeAdminSignIn applies to
+    # the sign-in argument — never assume a raw param is a string.
+    new_email =
+      case Map.get(params, "email", "") do
+        value when is_binary(value) -> String.trim(value)
+        _other -> ""
+      end
 
     # Submit the trimmed address, not the raw one. `:email` is a ci_string,
     # which does not trim, and a phx-submit payload is whatever the client

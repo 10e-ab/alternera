@@ -413,6 +413,80 @@ defmodule ReactiveProxy.Accounts.ChangeEmailTest do
       assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
       assert reloaded.email == user.email
     end
+
+    # Mail-header/recipient-injection: the submitted address is handed
+    # straight to Swoosh's `to/2` in SendEmailChangeConfirmationEmail (both
+    # the confirmation and the warning), and with the SMTP adapter
+    # production wires up, an embedded CR/LF lets a caller inject extra
+    # headers or recipients into mail this application sends on the
+    # caller's behalf.
+    test "an address containing CR/LF is refused, and no mail is sent", %{user: user} do
+      assert {:error, error} =
+               change_email(user, %{
+                 email: "new@test.com\r\nBcc: someone@else.com",
+                 current_password: @password
+               })
+
+      assert inspect(error) =~ "spaces or control characters"
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+
+    test "an address containing a bare LF is refused, and no mail is sent", %{user: user} do
+      assert {:error, error} =
+               change_email(user, %{
+                 email: "new@test.com\nX-Injected: 1",
+                 current_password: @password
+               })
+
+      assert inspect(error) =~ "spaces or control characters"
+      assert drain_emails() == []
+    end
+
+    test "an address containing an embedded space is refused, and no mail is sent",
+         %{user: user} do
+      assert {:error, error} =
+               change_email(user, %{email: "new address@test.com", current_password: @password})
+
+      assert inspect(error) =~ "spaces or control characters"
+      assert drain_emails() == []
+    end
+  end
+
+  describe "a non-string submitted address" do
+    setup do
+      user = create_user(%{password: @password})
+      flush_emails()
+      %{user: user}
+    end
+
+    # Not reachable through the LiveView today (it crashes earlier), but
+    # this action's own moduledoc advertises JSON:API and MCP as callers
+    # too, and neither goes through the trimmed/required Settings form — a
+    # crafted `email_form[email][x]=1` style payload must produce an
+    # ordinary validation error, not raise `Protocol.UndefinedError` out of
+    # `to_string/1`.
+    test "a map payload produces a validation error, not a crash", %{user: user} do
+      assert {:error, %Ash.Error.Invalid{}} =
+               change_email(user, %{email: %{"x" => "1"}, current_password: @password})
+
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
+
+    test "a list payload produces a validation error, not a crash", %{user: user} do
+      assert {:error, %Ash.Error.Invalid{}} =
+               change_email(user, %{email: ["a", "b"], current_password: @password})
+
+      assert drain_emails() == []
+
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
+    end
   end
 
   describe "per-user cooldown" do

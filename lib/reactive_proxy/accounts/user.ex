@@ -147,6 +147,64 @@ defmodule ReactiveProxy.Accounts.User do
   # painful.
   @email_change_cooldown_seconds 60
 
+  # Three validations on :change_email (below) read the raw submitted
+  # address straight from changeset.params rather than get_attribute/2 —
+  # each has its own comment explaining why (the :ci_string case-drop).
+  # Reading changeset.params means Ash's argument casting has not run yet,
+  # so the value can be anything a caller managed to submit: not just a
+  # string, but a map or list from a crafted `email_form[email][x]=1`
+  # payload. Piping that straight into `to_string/1`, as all three used to,
+  # raises `Protocol.UndefinedError` for a map or list — not reachable
+  # through the Settings LiveView today, but this action's own moduledoc
+  # advertises JSON:API and MCP as callers too, and neither goes through
+  # that form. Centralising the read+normalise here, in the same
+  # is_binary/%Ash.CiString{} shape
+  # `Preparations.FreeModeAdminSignIn.normalized_identity/1` already uses
+  # for exactly this reason, means a non-string payload becomes an
+  # ordinary validation error in one place instead of an exception in
+  # three.
+  #
+  # Returns `:not_submitted` when no value was submitted at all (each
+  # caller treats that as nothing to check — email is accepted but not
+  # required to be present in every changeset that reaches these
+  # validations), `{:ok, trimmed}` for a usable string, or `{:error, ...}`
+  # for anything else.
+  defp submitted_email(changeset) do
+    case Map.get(changeset.params, "email", Map.get(changeset.params, :email)) do
+      nil ->
+        :not_submitted
+
+      %Ash.CiString{} = value ->
+        {:ok, value |> to_string() |> String.trim()}
+
+      value when is_binary(value) ->
+        {:ok, String.trim(value)}
+
+      _other ->
+        Logger.warning(
+          "Refused email change for user #{changeset.data.id}: submitted address was not a string"
+        )
+
+        {:error, field: :email, message: "is invalid"}
+    end
+  end
+
+  # No valid unquoted email address contains a control character or
+  # whitespace, so refusing both here stays well short of full RFC 5322
+  # format validation (see the comment on the validation that calls this)
+  # while closing a mail-header/recipient-injection vector: the submitted
+  # address is handed straight to Swoosh's `to/2` in
+  # SendEmailChangeConfirmationEmail (both the confirmation and the
+  # warning), and with the SMTP adapter production wires up, an address
+  # like "x@y\r\nBcc: someone@else.com" lets a caller inject extra headers
+  # or recipients into mail this application sends on their behalf. Do not
+  # relax this to "just strip CR/LF" — any control character or embedded
+  # whitespace is refused outright, not sanitised, since a sanitised
+  # address is not the one the caller asked to send to.
+  defp contains_control_char_or_whitespace?(string) do
+    String.match?(string, ~r/[\x00-\x1F\x7F]/) or String.match?(string, ~r/\s/u)
+  end
+
   actions do
     defaults [:read, :create, :destroy]
 
@@ -243,19 +301,21 @@ defmodule ReactiveProxy.Accounts.User do
       # Settings form), so also refuse a value with no "@" — deliberately
       # not real email-format validation, which rejects valid exotic
       # addresses; just enough to keep an address that cannot receive mail
-      # from becoming a login. Same raw-params reasoning as the check below:
-      # for a `:ci_string`, Ash drops a case-only-equal change before
-      # validations run, so `get_attribute/2` can't be trusted here either.
+      # from becoming a login. Also refuse any control character or
+      # embedded whitespace — see `contains_control_char_or_whitespace?/1`
+      # for why. Same raw-params reasoning as the check below: for a
+      # `:ci_string`, Ash drops a case-only-equal change before validations
+      # run, so `get_attribute/2` can't be trusted here either — see
+      # `submitted_email/1`.
       validate fn changeset, _context ->
-        submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
-
-        case submitted do
-          nil ->
+        case submitted_email(changeset) do
+          :not_submitted ->
             :ok
 
-          submitted ->
-            trimmed = submitted |> to_string() |> String.trim()
+          {:error, _} = error ->
+            error
 
+          {:ok, trimmed} ->
             cond do
               trimmed == "" ->
                 Logger.warning(
@@ -263,6 +323,13 @@ defmodule ReactiveProxy.Accounts.User do
                 )
 
                 {:error, field: :email, message: "can't be blank"}
+
+              contains_control_char_or_whitespace?(trimmed) ->
+                Logger.warning(
+                  "Refused email change for user #{changeset.data.id}: address contains a control character or whitespace"
+                )
+
+                {:error, field: :email, message: "must not contain spaces or control characters"}
 
               not String.contains?(trimmed, "@") ->
                 Logger.warning(
@@ -294,23 +361,25 @@ defmodule ReactiveProxy.Accounts.User do
       # Trim before comparing, same as the blank/@ check above: the
       # normalisation change below trims the ATTRIBUTE that eventually gets
       # stored, but this check still reads changeset.params (it has to, for
-      # the ci_string-drop reason above), so a padded copy of the current
-      # address — e.g. "  current@test.com  " — would otherwise compare
-      # unequal here (raw, with padding) and sail through, only to be
-      # trimmed down to the current address afterwards. Trimming both sides
-      # of this comparison is what makes it catch that case instead of
-      # silently reintroducing the no-op this validation exists to prevent.
+      # the ci_string-drop reason above, via `submitted_email/1`), so a
+      # padded copy of the current address — e.g. "  current@test.com  " —
+      # would otherwise compare unequal here (raw, with padding) and sail
+      # through, only to be trimmed down to the current address afterwards.
+      # Trimming both sides of this comparison is what makes it catch that
+      # case instead of silently reintroducing the no-op this validation
+      # exists to prevent.
       validate fn changeset, _context ->
-        submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
-
-        case submitted do
-          nil ->
+        case submitted_email(changeset) do
+          :not_submitted ->
             :ok
 
-          submitted ->
+          {:error, _} = error ->
+            error
+
+          {:ok, trimmed} ->
             current = changeset.data.email
 
-            if submitted |> to_string() |> String.trim() |> String.downcase() ==
+            if String.downcase(trimmed) ==
                  current |> to_string() |> String.trim() |> String.downcase() do
               Logger.warning(
                 "Refused email change for user #{changeset.data.id}: submitted address matches the current one"
@@ -342,13 +411,14 @@ defmodule ReactiveProxy.Accounts.User do
       # Reads the RAW submitted value from changeset.params and trims it,
       # same as the checks above and for the same reason: for a
       # `:ci_string`, Ash drops a case-only-equal change before validations
-      # run, so `get_attribute/2` can't be trusted here, and this must
-      # compare against the same trimmed value the `change` below will
-      # actually store. The match is case-insensitive (`email` is a
-      # `:ci_string`, matching `unique_email`), and excludes the actor's
-      # own row so resubmitting your own address — in any casing or with
-      # padding — is left to the "already your email address" check above
-      # to report, not double-reported here.
+      # run, so `get_attribute/2` can't be trusted here (via
+      # `submitted_email/1`), and this must compare against the same
+      # trimmed value the `change` below will actually store. The match is
+      # case-insensitive (`email` is a `:ci_string`, matching
+      # `unique_email`), and excludes the actor's own row so resubmitting
+      # your own address — in any casing or with padding — is left to the
+      # "already your email address" check above to report, not
+      # double-reported here.
       #
       # `authorize?: false`: this is an existence check for validation, not
       # a read of another user's data — the actor legitimately cannot read
@@ -361,14 +431,14 @@ defmodule ReactiveProxy.Accounts.User do
       # below already caps this action to one accepted request a minute
       # per caller, which caps how fast addresses could be probed this way.
       validate fn changeset, _context ->
-        submitted = Map.get(changeset.params, "email", Map.get(changeset.params, :email))
-
-        case submitted do
-          nil ->
+        case submitted_email(changeset) do
+          :not_submitted ->
             :ok
 
-          submitted ->
-            trimmed = submitted |> to_string() |> String.trim()
+          {:error, _} = error ->
+            error
+
+          {:ok, trimmed} ->
             actor_id = changeset.data.id
 
             require Ash.Query
