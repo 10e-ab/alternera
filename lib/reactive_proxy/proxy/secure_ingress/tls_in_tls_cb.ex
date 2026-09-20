@@ -33,9 +33,16 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsCb do
 
   @call_timeout 15_000
 
+  # A send is bounded by the outer socket's own `send_timeout`
+  # (`TlsInTls.@outer_send_timeout`, 30 s), after which the proxy answers
+  # `{:error, :timeout}` and closes the transport. Wait past that, so `:ssl`
+  # gets that answer instead of a call timeout that leaves it holding a
+  # transport it believes is still open.
+  @send_call_timeout 35_000
+
   @doc "Write plaintext-side bytes out through the outer TLS socket."
   @spec send(socket(), iodata()) :: :ok | {:error, term()}
-  def send(proxy, data), do: call(proxy, {:send, data})
+  def send(proxy, data), do: request(proxy, {:send, data}, @send_call_timeout)
 
   @doc """
   Passive read of `length` bytes (`0` = whatever is available).

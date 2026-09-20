@@ -141,6 +141,37 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
     end
   end
 
+  describe "a client that stops reading" do
+    # The proxy's write to the outer socket blocks once the client's buffers
+    # are full. Unbounded, the proxy stayed in `send` for good — `TlsInTlsCb`'s
+    # call timeout frees only the inner side — and leaked with the outer
+    # socket it owns.
+    test "the blocked send times out, closure is reported and the proxy exits", ctx do
+      {server_socket, _client} = outer_pair!(ctx)
+
+      {:ok, proxy} = TlsInTls.start(server_socket, <<>>, outer_send_timeout_ms: 500)
+      on_exit(fn -> if Process.alive?(proxy), do: Process.exit(proxy, :kill) end)
+      monitor = Process.monitor(proxy)
+
+      :ok = TlsInTlsCb.controlling_process(proxy, self())
+
+      # The client never reads: keep writing until the transport gives up.
+      chunk = :crypto.strong_rand_bytes(256 * 1024)
+
+      result =
+        Enum.reduce_while(1..400, :ok, fn _, _ ->
+          case TlsInTlsCb.send(proxy, chunk) do
+            :ok -> {:cont, :ok}
+            error -> {:halt, error}
+          end
+        end)
+
+      assert result == {:error, :timeout}
+      assert_receive {:tls_in_tls_closed, ^proxy}, 2_000
+      assert_receive {:DOWN, ^monitor, :process, ^proxy, :normal}, 2_000
+    end
+  end
+
   describe "teardown" do
     test "closing the client leg surfaces as closure on the inner socket", ctx do
       %{client: client, inner: inner} = intercepted_pair!(ctx)

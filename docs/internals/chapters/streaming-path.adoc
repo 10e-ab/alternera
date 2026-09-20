@@ -572,8 +572,9 @@ open but stops reading would block the codec in `send` for good: the codec
 traps exits, so the `ConnectionTracker` sweep's exit signal becomes a
 message the blocked process never reads. On expiry the socket is closed
 and the codec leaves through its ordinary closed-socket path. The
-TLS-in-TLS transport ignores the option; its callback module bounds each
-send at 15 seconds instead.
+TLS-in-TLS transport ignores the option on the inner socket, because the
+blocking write happens one level down: its proxy process sets the same
+pair on the outer socket it owns (<<inbound-lifecycle>>).
 
 The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
