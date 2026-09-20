@@ -68,6 +68,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.MetricLabelsTest do
       assert MetricLabels.direction("direct_duration", -1.0) == :improved
     end
 
+    test "lower is better for every per-stage overhead metric" do
+      for name <- ~w(overhead_auth overhead_routing overhead_connect overhead_broadcast
+                     overhead_response overhead_total) do
+        assert MetricLabels.direction(name, 1.0) == :regressed, name
+        assert MetricLabels.direction(name, -1.0) == :improved, name
+      end
+    end
+
     test "lower is better for the proxy-node cost metrics" do
       for name <- ~w(node_cpu_us_per_request node_cpu_us_per_request_settled
                      node_reductions_per_request node_reductions_per_request_settled

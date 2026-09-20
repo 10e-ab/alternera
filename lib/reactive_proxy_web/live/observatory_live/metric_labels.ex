@@ -62,11 +62,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive.MetricLabels do
   }
 
   # An increase in one of these is a regression. Names containing
-  # "response_time" or "error" are lower-is-better too; `lower_is_better?/1`
-  # matches those by substring so the `direct_` and percentile variants need
-  # no entry each.
+  # "response_time", "error" or "overhead" are lower-is-better too;
+  # `lower_is_better?/1` matches those by substring so the `direct_`,
+  # percentile and per-stage (`overhead_auth`, `overhead_total`, …) variants
+  # need no entry each.
   @lower_is_better MapSet.new(~w(
-    proxy_overhead_pct
     duration
     direct_duration
     node_cpu_us_per_request
@@ -178,7 +178,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.MetricLabels do
 
   defp lower_is_better?(name) do
     MapSet.member?(@lower_is_better, name) or String.contains?(name, "response_time") or
-      String.contains?(name, "error")
+      String.contains?(name, "error") or String.contains?(name, "overhead")
   end
 
   defp humanise(name), do: name |> String.replace("_", " ") |> String.capitalize()
