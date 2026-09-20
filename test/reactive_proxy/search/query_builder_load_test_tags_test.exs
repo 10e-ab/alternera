@@ -134,6 +134,26 @@ defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
                ["a-http-small-light", "b-http2-medium-heavy"]
     end
 
+    test "in accepts a comma-separated string, as the other list fields do", %{tenant: tenant} do
+      # The multi-select sends a real list; this is the saved-search and
+      # hand-built-URL shape, written the way one would for `method`.
+      assert matching(tenant, "load_test_protocol", "in", "http,http2") ==
+               ["a-http-small-light", "b-http2-medium-heavy"]
+
+      assert matching(tenant, "load_test_protocol", "in", " http , http2 ") ==
+               ["a-http-small-light", "b-http2-medium-heavy"]
+
+      assert matching(tenant, "load_test_size", "not_in", "small,medium") ==
+               ["a-https-large-peak", "legacy-payload-key", "untagged"]
+    end
+
+    test "eq does NOT split on commas", %{tenant: tenant} do
+      # Widening an equality into an OR would answer a different question.
+      # `parse_list_value/1` is reached from the list operators only, here as
+      # in `apply_enum_field/5`.
+      assert matching(tenant, "load_test_protocol", "eq", "http,http2") == []
+    end
+
     test "not_in excludes those protocols and keeps everything untagged", %{tenant: tenant} do
       assert matching(tenant, "load_test_protocol", "not_in", ["http", "http2"]) ==
                ["a-https-large-peak", "legacy-payload-key", "untagged"]

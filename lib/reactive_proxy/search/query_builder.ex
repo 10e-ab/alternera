@@ -797,25 +797,31 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # (RFC 9110 §5.1) against stored original-case keys, values exactly.
   defp apply_load_test_tag_field(query, keys, operator, value, negate) do
     case operator do
-      op when op in ["eq", "not_eq", "in", "not_in"] ->
-        case tag_values(value) do
-          [] -> query
-          values -> tag_value_filter(query, keys, values, op in ["not_eq", "not_in"] or negate)
-        end
+      op when op in ["eq", "not_eq"] ->
+        tag_equality(query, keys, tag_values(value), op == "not_eq" or negate)
+
+      op when op in ["in", "not_in"] ->
+        tag_equality(query, keys, tag_list_values(value), op == "not_in" or negate)
 
       op when op in ["contains", "not_contains"] ->
-        case tag_values(value) do
-          [] ->
-            query
-
-          [pattern | _] ->
-            tag_contains_filter(query, keys, pattern, op == "not_contains" or negate)
-        end
+        tag_contains(query, keys, tag_values(value), op == "not_contains" or negate)
 
       _ ->
         query
     end
   end
+
+  # A condition whose value reduces to nothing is a no-op, not an empty
+  # result: a blank box is not a request to match zero rows.
+  defp tag_equality(query, _keys, [], _negate), do: query
+
+  defp tag_equality(query, keys, values, negate),
+    do: tag_value_filter(query, keys, values, negate)
+
+  defp tag_contains(query, _keys, [], _negate), do: query
+
+  defp tag_contains(query, keys, [pattern | _], negate),
+    do: tag_contains_filter(query, keys, pattern, negate)
 
   # Accept every shape the advanced-search UI and saved queries produce: a
   # bare string, a multi-select list, and the {key, value} map the JSON field
@@ -834,6 +840,25 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp tag_values(value) when is_integer(value), do: [to_string(value)]
 
   defp tag_values(_value), do: []
+
+  # `in`/`not_in` additionally accept a comma-separated string, the way
+  # `parse_list_value/1` does for every other list-operator field. The
+  # multi-select always sends a real list, so this is for the hand-built and
+  # saved-search JSON that writes `"http,http2"` the way one would for
+  # `method` or `client_protocol`; without it the whole string is looked up
+  # as one literal header value and matches nothing.
+  #
+  # `eq` deliberately does NOT split. A value containing a comma is a value,
+  # and quietly widening an equality into an OR answers a different question
+  # than the one asked — which is also why `parse_list_value/1` is reached
+  # only from the list operators in `apply_enum_field/5`.
+  defp tag_list_values(value) when is_binary(value), do: parse_list_value(value)
+
+  defp tag_list_values(value) when is_list(value), do: Enum.flat_map(value, &tag_list_values/1)
+
+  defp tag_list_values(%{"value" => value}), do: tag_list_values(value)
+
+  defp tag_list_values(value), do: tag_values(value)
 
   defp tag_value_filter(query, keys, values, true) do
     filter(
