@@ -77,18 +77,15 @@ defmodule ReactiveProxyWeb.ListHelpers do
   @doc """
   Waits until the tab has finished re-querying after a filter change.
 
-  Text filters are *meant* to be debounced server-side
-  (`Process.send_after/3`, 300 ms), which would make a test that reads rows
-  straight after `render_change/1` read the previous result set. The tab sets
-  `:loading` for that window and the always-visible Refresh button shows it
-  as a spinning icon, which is what this waits on.
+  Text filters are debounced server-side (`Process.send_after/3`, 300 ms), so
+  a test that reads the rows straight after `render_change/1` reads the
+  *previous* result set. The tab carries `data-loading` on `#http-tab` while a
+  reload is pending or in flight, which is what this waits on — note that it
+  covers any reload, not only a debounced one, so it is a "the table has
+  settled" signal rather than a "the debounce fired" one.
 
-  On the HTTP tab today the wait is a no-op, because the debounce never
-  engages: `clearing_filter?/2` compares the tab's filter map against the
-  form payload, the map carries a `row_limit` key that the form has no input
-  for, so every change looks like a field being cleared and takes the
-  immediate branch. Call this anyway — it costs one render when the debounce
-  is off, and the tests will not start flaking on the day it is fixed.
+  Clearing a field skips the debounce and applies at once, so a test that
+  only empties a filter does not need this.
 
   Filters apply to live rows immediately in either branch (`put_filters/2`
   runs before the timer is set), so `push_live/3` never needs this; only
@@ -102,8 +99,8 @@ defmodule ReactiveProxyWeb.ListHelpers do
   defp assert_eventually_no_spinner(view, timeout) do
     ReactiveProxy.TestHelpers.assert_eventually(
       fn ->
-        refute has_element?(view, ~s(button[aria-label="Refresh"] .animate-spin)),
-               "filter debounce did not settle: the Refresh spinner is still showing"
+        refute has_element?(view, ~s(#http-tab[data-loading])),
+               "filter debounce did not settle: the tab is still loading"
       end,
       timeout: timeout
     )

@@ -451,7 +451,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def handle_event("update_filters", params, socket) do
-    filters = Map.get(params, "filters", socket.assigns.filters)
+    # Sanitised up front so both branches below agree. The debounced branch
+    # feeds `put_filters/2` directly, and without this a hidden `direction`
+    # arriving in a crafted payload would drive live matching for the length
+    # of the debounce window; `apply_filters_immediately/2` sanitises again,
+    # which is idempotent.
+    filters =
+      params
+      |> Map.get("filters", socket.assigns.filters)
+      |> sanitize_filters(socket)
 
     # Cancel previous timer if it exists
     if socket.assigns[:filter_timer] do
@@ -475,6 +483,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         # from before the debounce window.
         |> put_filters(filters)
         |> assign(:filter_form, to_form(filters))
+        # Derived purely from `filters`, so it has to move with them rather
+        # than wait for the query: it drives the active-filter badge and
+        # whether Clear is enabled, and an amber "active" label above a
+        # disabled Clear button is simply wrong.
+        |> assign(:active_filter_count, count_active_filters(filters))
         |> assign(:filter_timer, timer)
         |> assign(:filter_ref, ref)
         |> assign(:loading, true)
@@ -2087,10 +2100,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> Enum.into(%{})
   end
 
+  # Clearing a field applies at once rather than waiting out the debounce, so
+  # the rows come back the moment the text is deleted.
+  #
+  # Only fields the form actually submitted can count. A `phx-change` payload
+  # carries every input in the form — a field the user emptied arrives as ""
+  # — so a key that is absent was never on the form and cannot have been
+  # cleared. `filters` carries "row_limit", which has no input in
+  # `#filter-form`; reading its absence as an empty value reported a clear on
+  # every single change, which made `should_debounce` permanently false and
+  # ran a full query on every keystroke.
+  #
+  # The WebSocket sessions and messages tabs have their own copies of this
+  # function. Neither shares the defect: every key in their filter maps is a
+  # field on their forms.
   defp clearing_filter?(old_filters, new_filters) do
     Enum.any?(old_filters, fn {key, old_value} ->
-      new_value = Map.get(new_filters, key, "")
-      non_empty?(old_value) and empty?(new_value)
+      case Map.fetch(new_filters, key) do
+        {:ok, new_value} -> non_empty?(old_value) and empty?(new_value)
+        :error -> false
+      end
     end)
   end
 

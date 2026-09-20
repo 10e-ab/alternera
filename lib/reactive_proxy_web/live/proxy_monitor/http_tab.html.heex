@@ -1,4 +1,10 @@
-<div id="http-tab" class="space-y-6">
+<%!-- data-loading marks the window between a filter change and the reload
+     that answers it. The Refresh icon already shows it, but that control is
+     rendered twice (collapsed header, expanded panel) with only one present
+     at a time, and the page is full of `delayed-spinner` elements that carry
+     `animate-spin` permanently and are revealed by CSS — so the spinner is
+     not addressable on its own. --%>
+<div id="http-tab" data-loading={@loading && "true"} class="space-y-6">
   <%!-- Statistics Panel --%>
   <.statistics_panel
     id="http_stats"

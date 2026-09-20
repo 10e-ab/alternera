@@ -153,12 +153,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterOracleTest do
   defp coverage, do: Process.get(@coverage_key, {0, 0})
 
   describe "a filter typed into the form" do
-    # The oracle above drives filters through the URL. This covers the path a
-    # user actually takes, and is the worked example for `settle_filters/2`.
-    # Note that the assertion currently holds without the wait: the tab's
-    # 300 ms text debounce never engages, because the filter map carries a
-    # `row_limit` key the form has no input for, so `clearing_filter?/2`
-    # reports every change as a clear and reloads synchronously.
+    # The oracle above drives filters through the URL, which mounts with the
+    # filter already applied. This covers the path a user actually takes, and
+    # is the worked example for `settle_filters/2`: the wait is load-bearing,
+    # because a text change is held for 300 ms and the rows do not narrow
+    # until it fires. `HttpTabFilterDebounceTest` covers that timing directly.
     test "narrows the table to the matching rows", %{conn: conn, tenant: tenant} do
       keep = create_http_exchange(tenant, %{url: "https://api.example.com/metrics/ping"})
       drop = create_http_exchange(tenant, %{url: "https://cdn.example.net/export/v1"})
