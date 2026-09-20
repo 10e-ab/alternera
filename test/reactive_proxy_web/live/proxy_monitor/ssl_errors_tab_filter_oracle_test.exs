@@ -10,13 +10,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
   renders against the rows left after the same errors are pushed at a
   mounted view — the pair the bug class shows up in.
 
-  ## Known difference in the time bound
-
-  The query bounds the window on the UUIDv7 primary key, which encodes
-  *insert* time; the predicate compares `occurred_at`, which the caller
-  supplies. The recorder sets `occurred_at` immediately before inserting, so
-  the two agree in practice, and the fixtures keep them together rather than
-  manufacturing a skew that production does not produce.
+  Runs draw a time range as well as a filter, including custom ranges that sit
+  entirely in the past or entirely in the future, so the window is compared
+  along with everything else. Both sides bound on the UUIDv7 primary key.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -49,12 +45,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
     check all(
             rows <- list_of(certificate_error_gen(), min_length: 6, max_length: 12),
             filters <- certificate_error_filters_gen(),
+            window <- http_window_gen(),
             max_runs: 20
           ) do
       delete_certificate_errors(tenant)
 
       records = Enum.map(rows, &create_certificate_error(tenant, &1))
-      query_string = encode_certificate_error_filters(filters)
+      query_string = encode_certificate_error_filters(filters, window)
 
       {:ok, query_view, _html} = live(conn, @tab <> "&" <> query_string)
       listed = MapSet.new(visible_row_ids(query_view, @table))
@@ -74,7 +71,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
 
       live_set = MapSet.new(visible_row_ids(live_view, @table))
 
-      assert listed == live_set, difference_message(listed, live_set, filters, records)
+      assert listed == live_set,
+             difference_message(listed, live_set, filters, window, records)
 
       record_coverage(listed, rows)
     end
@@ -85,6 +83,73 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
 
     assert dropped > 0,
            "every generated filter matched every generated error; nothing is narrowing"
+  end
+
+  # The property above compares the two sides against each other, so it cannot
+  # see a mistake they share — and this was one: a custom range was collapsed
+  # to a DURATION and re-anchored at now, by both. These pin the range as an
+  # absolute window.
+  describe "a custom time range" do
+    defp custom_range(from_offset, to_offset) do
+      now = DateTime.utc_now()
+
+      [
+        {"time_range", "custom"},
+        {"date_from", local_minute(now, from_offset)},
+        {"date_to", local_minute(now, to_offset)}
+      ]
+      |> URI.encode_query()
+    end
+
+    defp local_minute(now, minutes) do
+      now
+      |> DateTime.add(minutes, :minute)
+      |> DateTime.to_naive()
+      |> NaiveDateTime.to_iso8601()
+      |> String.slice(0, 16)
+    end
+
+    test "excludes an error outside it, even when the range is an hour long", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_certificate_error(tenant, %{host: "api.example.test"})
+
+      # Yesterday, and exactly 60 minutes wide: under the old duration
+      # behaviour this was indistinguishable from "the last 60 minutes" and
+      # the error showed up.
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+
+      assert visible_row_ids(view, @table) == []
+    end
+
+    test "includes an error inside it", %{conn: conn, tenant: tenant} do
+      error = create_certificate_error(tenant, %{host: "api.example.test"})
+
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-60, 60))
+
+      assert visible_row_ids(view, @table) == [error.id]
+    end
+
+    test "excludes an error before it starts", %{conn: conn, tenant: tenant} do
+      create_certificate_error(tenant, %{host: "api.example.test"})
+
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(60, 120))
+
+      assert visible_row_ids(view, @table) == []
+    end
+
+    test "keeps a live error out of a range that has already ended", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+
+      error = create_certificate_error(tenant, %{host: "api.example.test"})
+      push_live(view, :certificate_errors, [{:certificate_error_created, error}])
+
+      assert visible_row_ids(view, @table) == []
+    end
   end
 
   @coverage_key :ssl_error_oracle_coverage
@@ -100,7 +165,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
 
   defp coverage, do: Process.get(@coverage_key, {0, 0})
 
-  defp difference_message(listed, live_set, filters, records) do
+  defp difference_message(listed, live_set, filters, window, records) do
     only_listed = MapSet.difference(listed, live_set)
     only_live = MapSet.difference(live_set, listed)
     by_id = Map.new(records, &{&1.id, &1})
@@ -110,6 +175,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
 
     filter:
     #{inspect(filters, pretty: true)}
+
+    time range: #{inspect(window)}
+    id bounds:  #{inspect(id_bounds(window))}
 
     only in the list (#{MapSet.size(only_listed)}):
     #{describe_rows(only_listed, by_id)}

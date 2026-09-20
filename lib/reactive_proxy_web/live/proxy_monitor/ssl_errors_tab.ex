@@ -473,23 +473,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp load_errors(socket) do
     socket = assign(socket, :loading, true)
-    time_range = get_effective_time_range(socket)
     filters = socket.assigns.error_filters
     page = socket.assigns.errors_page
     per_page = socket.assigns.errors_per_page
     tenant_id = socket.assigns.tenant_id
 
-    # Compute from_date for scan cap (single reference instant to avoid drift).
-    # While paused that instant is the pause anchor, so the window stops sliding.
+    # A single reference instant, so the two ends cannot drift apart. While
+    # paused that instant is the pause anchor and the window stops sliding.
     paused_at = socket.assigns[:paused_at]
-    now = FrozenWindow.now(paused_at)
-    from_date = DateTime.add(now, -time_range, :minute)
+    {from_date, to_date} = effective_date_range(socket)
 
     # When column filters are active, cap the scan window to prevent slow scans
     {capped_from_date, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(
         from_date,
-        nil,
+        to_date,
         [
           table: "certificate_errors",
           active_filter_count: count_active_filters(filters)
@@ -497,11 +495,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         tenant_id
       )
 
-    effective_time_range =
-      DateTime.diff(now, capped_from_date, :minute) |> max(1)
-
     {all_results, socket} =
-      case load_error_exchanges(effective_time_range, filters, socket.assigns.current_user,
+      case load_error_exchanges({capped_from_date, to_date}, filters, socket.assigns.current_user,
              page: page,
              per_page: per_page + 1,
              paused_at: paused_at
@@ -551,27 +546,81 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     assign(socket, :expanded_rows, expanded)
   end
 
-  defp get_effective_time_range(socket) do
+  # The window the list covers, as absolute instants.
+  #
+  # A custom range used to be collapsed to a DURATION and re-anchored at now,
+  # so picking yesterday 09:00-10:00 showed the last hour instead. Worse, the
+  # parse never succeeded: `DateTime.from_iso8601/1` demands a UTC offset and
+  # the controls are `type="datetime-local"`, which submit "2026-09-19T09:00"
+  # — so every custom range silently meant "the last 60 minutes".
+  defp effective_date_range(socket) do
+    paused_at = socket.assigns[:paused_at]
+
     case socket.assigns.errors_time_range do
       :custom ->
-        get_time_range_from_dates(
-          socket.assigns.date_from,
-          socket.assigns.date_to,
-          socket.assigns.timezone
-        )
+        socket.assigns.date_from
+        |> parse_custom_dates(socket.assigns.date_to, socket.assigns.timezone)
+        |> FrozenWindow.cap_range(paused_at)
 
       minutes when is_integer(minutes) ->
-        minutes
+        FrozenWindow.relative_range(minutes, paused_at)
+
+      _ ->
+        FrozenWindow.relative_range(60, paused_at)
     end
   end
 
-  defp get_time_range_from_dates(date_from, date_to, _timezone) do
-    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
-         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
-      DateTime.diff(to_dt, from_dt, :minute)
-    else
-      _ -> 60
+  # An unparseable end falls back to the last hour rather than to an
+  # unbounded scan, which is what the old duration fallback did too.
+  defp parse_custom_dates(date_from, date_to, timezone) do
+    case {parse_datetime(date_from, timezone), parse_datetime(date_to, timezone)} do
+      {%DateTime{} = from, %DateTime{} = to} -> {from, to}
+      _ -> FrozenWindow.relative_range(60, nil)
     end
+  end
+
+  # Mirrors `HttpTab.parse_datetime/2`: a `datetime-local` control submits
+  # "2026-09-19T09:00", with no seconds and no offset, and the value is in the
+  # viewer's zone rather than UTC.
+  defp parse_datetime(value, _timezone) when value in [nil, ""], do: nil
+
+  defp parse_datetime(datetime_str, timezone) do
+    naive_result =
+      case NaiveDateTime.from_iso8601(datetime_str) do
+        {:ok, _} = result -> result
+        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
+      end
+
+    case naive_result do
+      {:ok, naive_dt} ->
+        case DateTime.from_naive(naive_dt, timezone) do
+          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Both bounds ride the UUIDv7 primary key, which is what the
+  # (tenant_id, id) index supports — the other monitor tabs bound the same way.
+  defp apply_id_floor(query, nil), do: query
+
+  defp apply_id_floor(query, %DateTime{} = from_date) do
+    Ash.Query.filter(query, id >= ^UUIDv7.from_datetime(from_date))
+  end
+
+  defp apply_id_ceiling(query, nil), do: query
+
+  defp apply_id_ceiling(query, %DateTime{} = to_date) do
+    Ash.Query.filter(query, id <= ^UUIDv7.upper_bound(to_date))
+  end
+
+  defp id_window(socket) do
+    {from_date, to_date} = effective_date_range(socket)
+
+    {from_date && UUIDv7.from_datetime(from_date), to_date && UUIDv7.upper_bound(to_date)}
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
@@ -622,20 +671,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp passes_filters?(error, socket) do
     filters = socket.assigns.error_filters
-    time_range = get_effective_time_range(socket)
     host_terms = QueryBuilder.parse_or_terms(filters["host"])
     message_terms = QueryBuilder.parse_or_terms(filters["message"])
 
-    passes_time_range?(error, time_range) and
+    within_window?(error, id_window(socket)) and
       matches_host_filter?(error, host_terms) and
       matches_message_filter?(error, message_terms) and
       matches_direction_filter?(error, filters["direction"]) and
       matches_connection_filter?(error, filters["inbound_connection_id"])
   end
 
-  defp passes_time_range?(error, time_range) do
-    cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-    DateTime.compare(error.occurred_at, cutoff) != :lt
+  # Bounds on the id, not on `occurred_at`, because that is what the list
+  # query bounds on — a row's id encodes when it was inserted, while
+  # `occurred_at` is supplied by the caller, and a live row judged on one and
+  # reloaded under the other is exactly the drift this has to avoid. Both
+  # bounds are lowercase hex uuids, so comparing them as binaries orders them
+  # the way Postgres orders the column.
+  defp within_window?(_error, {nil, nil}), do: true
+
+  defp within_window?(error, {from_id, to_id}) do
+    id = error |> Map.get(:id) |> to_string() |> String.downcase()
+
+    (is_nil(from_id) or id >= from_id) and (is_nil(to_id) or id <= to_id)
   end
 
   defp matches_host_filter?(_error, []), do: true
@@ -669,6 +726,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     |> load_errors()
   end
 
+  # The time range is deliberately not counted, and Clear leaves it alone:
+  # it is a control of its own beside the filter panel, the other monitor
+  # tabs treat it the same way, and this count also decides whether
+  # `ScanCap.maybe_tighten_date_range/4` narrows the scan — so counting a
+  # custom range would quietly change how far back the query reaches.
   defp count_active_filters(filters) do
     Enum.count(filters, fn {_key, value} ->
       value != "" and value != nil
@@ -677,14 +739,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   # Database query functions
 
-  defp load_error_exchanges(time_range_minutes, filters, current_user, opts) do
+  defp load_error_exchanges(window, filters, current_user, opts) do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, @page_size)
     offset = (page - 1) * per_page
     paused_at = Keyword.get(opts, :paused_at)
 
     query =
-      build_error_query(time_range_minutes, filters, current_user, paused_at)
+      build_error_query(window, filters, current_user, paused_at)
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
@@ -714,12 +776,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     end
   end
 
-  defp build_error_query(time_range_minutes, filters, current_user, paused_at) do
-    cutoff_time = DateTime.add(FrozenWindow.now(paused_at), -time_range_minutes, :minute)
-    cutoff_id = UUIDv7.from_datetime(cutoff_time)
-
+  defp build_error_query({from_date, to_date}, filters, current_user, paused_at) do
     CertificateError
-    |> Ash.Query.filter(id >= ^cutoff_id)
+    |> apply_id_floor(from_date)
+    |> apply_id_ceiling(to_date)
+    # Redundant while `to_date` is capped at the anchor, and kept so the pause
+    # ceiling does not depend on that capping staying in place.
     |> FrozenWindow.apply_ceiling(paused_at)
     |> Ash.Query.select(certificate_error_display_fields())
     |> apply_error_host_filter(filters)

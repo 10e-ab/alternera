@@ -552,12 +552,13 @@ defmodule ReactiveProxy.FilterGenerators do
   `error_host`/`error_message`/`error_direction`; `inbound_connection_id` is
   shared with the other tabs and keeps its name.
   """
-  def encode_certificate_error_filters(filters) do
+  def encode_certificate_error_filters(filters, window \\ nil) do
     filters
     |> Enum.map(fn
       {"inbound_connection_id", value} -> {"inbound_connection_id", value}
       {key, value} -> {"error_" <> key, value}
     end)
+    |> Enum.concat(window_params(window))
     |> URI.encode_query()
   end
 
