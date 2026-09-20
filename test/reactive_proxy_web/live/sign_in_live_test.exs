@@ -179,6 +179,35 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
       assert get_session(conn, "user_token")
     end
 
+    # The sign-in form is a LiveView, so the credentials never reach the
+    # :sign_in phase: it hands the token exchange a :sign_in_with_token, and
+    # AuthController used to record the timestamp only for :sign_in. Every
+    # account therefore read "Last Sign In: Never" forever.
+    test "the token exchange records the sign-in timestamp", %{conn: conn, admin: admin} do
+      refute admin.last_signed_in_at
+
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      view
+      |> form("#user-password-sign-in-with-password",
+        user: %{email: to_string(admin.email), password: @password}
+      )
+      |> render_submit()
+
+      follow_trigger_action(
+        form(view, "#user-password-sign-in-with-password-sign-in-with-token"),
+        conn
+      )
+
+      reloaded =
+        Ash.get!(ReactiveProxy.Accounts.User, admin.id,
+          actor: ReactiveProxy.SystemActor.new(),
+          authorize?: false
+        )
+
+      assert reloaded.last_signed_in_at
+    end
+
     # ReactiveProxyWeb.AuthResetForm exists only to give this form an id (the
     # library's own component omits it, so LiveView can't recover the form
     # after a reconnect). Assert the id and drive both of its events, so the

@@ -9,10 +9,15 @@ defmodule ReactiveProxyWeb.AuthController do
   def success(conn, activity, user, _token) do
     return_to = get_session(conn, :return_to) || ~p"/monitor"
 
-    # Record sign-in timestamp for password-based sign-ins
+    # Record sign-in timestamp for password-based sign-ins.
+    #
+    # Both phases count: the sign-in form is a LiveView, so it validates the
+    # credentials itself and then POSTs a short-lived sign-in token to the
+    # token-exchange route. That arrives here as :sign_in_with_token, and
+    # matching only :sign_in left last_signed_in_at permanently nil.
     user =
       case activity do
-        {:password, :sign_in} ->
+        {:password, phase} when phase in [:sign_in, :sign_in_with_token] ->
           case Ash.update(user, %{},
                  action: :record_sign_in,
                  actor: ReactiveProxy.SystemActor.new()
