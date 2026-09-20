@@ -165,6 +165,21 @@ defmodule ReactiveProxyWeb.EmailDisabledSurfacesTest do
       assert_no_email_sent()
     end
 
+    test "email switched off after the tab mounted still refuses an unknown address",
+         %{conn: conn, path: path} do
+      email_on()
+      {:ok, view, _html} = live(conn, path)
+      email_off()
+      flush_emails()
+
+      invitee = "email-off-late-invitee-#{unique()}@test.com"
+      submit_add_member(view, invitee)
+
+      assert has_element?(view, "#add-member-error", "No account with that address was found")
+      assert User |> Ash.Query.filter(email == ^invitee) |> Ash.read!(authorize?: false) == []
+      assert_no_email_sent()
+    end
+
     test "an existing account is still added while email is off", %{conn: conn, path: path} do
       email_off()
       existing = create_user(%{email: "email-off-existing-#{unique()}@test.com"})

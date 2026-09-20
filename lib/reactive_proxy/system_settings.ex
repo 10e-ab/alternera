@@ -386,7 +386,10 @@ defmodule ReactiveProxy.SystemSettings do
 
       {:error, reason} ->
         Logger.error("[SystemSettings] failed to decrypt stored #{label}: #{inspect(reason)}")
-        {nil, true}
+
+        # Unset, not "stored": the System tab shows its "sending will fail"
+        # warning off this flag, and a secret nobody can decrypt sends nothing.
+        {nil, false}
     end
   end
 

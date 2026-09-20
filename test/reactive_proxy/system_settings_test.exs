@@ -604,6 +604,8 @@ defmodule ReactiveProxy.SystemSettingsTest do
 
       settings = SystemSettings.email()
       refute settings.password
+      # Reported as unset, so the System tab warns that sending will fail.
+      refute settings.password_set?
       # The row is otherwise intact: fail-closed only nils the password, not
       # the whole settings map.
       assert settings.enabled

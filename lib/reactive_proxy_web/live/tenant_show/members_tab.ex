@@ -99,7 +99,12 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       email = form_params["email"]
       role = String.to_existing_atom(form_params["role"])
 
-      case find_or_create_user(email, current_user, socket.assigns.email_enabled) do
+      # Read fresh, not from the mount-time assign: email switched off under
+      # Admin → System while this tab is open must not create an account
+      # whose invitation can never be sent.
+      email_enabled = ReactiveProxy.SystemSettings.email_enabled?()
+
+      case find_or_create_user(email, current_user, email_enabled) do
         {:ok, user} ->
           if member_exists?(tenant.id, user.id, current_user) do
             socket =
