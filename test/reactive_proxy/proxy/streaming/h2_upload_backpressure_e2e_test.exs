@@ -95,24 +95,58 @@ defmodule ReactiveProxy.Proxy.Streaming.H2UploadBackpressureE2ETest do
     end
   end
 
-  # Sum the WINDOW_UPDATE increments the client receives until the socket has
-  # been quiet for `quiet_ms`: `{connection, stream}`.
-  defp collect_credit(conn, sid, quiet_ms, acc \\ {0, 0}) do
-    case :gen_tcp.recv(conn.sock, 0, quiet_ms) do
+  # A compliant uploader: sends 16 KiB DATA frames on `sid` for as long as both
+  # of its send windows allow, applying the WINDOW_UPDATEs it is sent, and
+  # stops when it has been out of window for `quiet_ms` (stalled) or has sent
+  # `cap` bytes (never throttled). How much the socket buffers between the
+  # holder and the upstream absorb differs by platform (a few hundred KiB on
+  # macOS, megabytes on Linux), so the test asserts on the windows, not on a
+  # byte count.
+  defp upload_until_stalled(conn, sid, cap, quiet_ms) do
+    up = %{conn: conn, sid: sid, sent: 0, stream_credit: 0, conn_credit: 0}
+    do_upload(up, cap, quiet_ms)
+  end
+
+  defp stream_window(up), do: @stream_window - up.sent + up.stream_credit
+  defp conn_window(up), do: @stream_window - up.sent + up.conn_credit
+
+  defp do_upload(%{sent: sent} = up, cap, _quiet_ms) when sent >= cap, do: up
+
+  defp do_upload(up, cap, quiet_ms) do
+    if min(stream_window(up), conn_window(up)) >= @frame do
+      data = H2TestClient.encode_frame(0x0, 0, up.sid, :binary.copy(<<0>>, @frame))
+      :ok = :gen_tcp.send(up.conn.sock, data)
+      do_upload(apply_credit(%{up | sent: up.sent + @frame}, 0), cap, quiet_ms)
+    else
+      case apply_credit(up, quiet_ms) do
+        ^up -> up
+        credited -> do_upload(credited, cap, quiet_ms)
+      end
+    end
+  end
+
+  # Apply whatever WINDOW_UPDATEs arrive within `wait_ms`.
+  defp apply_credit(up, wait_ms) do
+    case :gen_tcp.recv(up.conn.sock, 0, wait_ms) do
       {:ok, bytes} ->
-        {:ok, frames, router} = H2FrameRouter.feed(conn.router, bytes)
+        {:ok, frames, router} = H2FrameRouter.feed(up.conn.router, bytes)
+        sid = up.sid
 
-        acc =
-          Enum.reduce(frames, acc, fn
-            {:window_update, 0, inc}, {c, s} -> {c + inc, s}
-            {:window_update, ^sid, inc}, {c, s} -> {c, s + inc}
-            _other, acc -> acc
-          end)
-
-        collect_credit(%{conn | router: router}, sid, quiet_ms, acc)
+        Enum.reduce(frames, %{up | conn: %{up.conn | router: router}}, fn
+          {:window_update, 0, inc}, acc -> %{acc | conn_credit: acc.conn_credit + inc}
+          {:window_update, ^sid, inc}, acc -> %{acc | stream_credit: acc.stream_credit + inc}
+          _other, acc -> acc
+        end)
 
       {:error, :timeout} ->
-        {conn, acc}
+        up
+    end
+  end
+
+  defp apply_credit_until_quiet(up) do
+    case apply_credit(up, 1_000) do
+      ^up -> up
+      credited -> apply_credit_until_quiet(credited)
     end
   end
 
@@ -132,25 +166,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2UploadBackpressureE2ETest do
 
     :ok = :gen_tcp.send(conn.sock, H2TestClient.encode_frame(0x1, 0x4, 1, hb))
 
-    # Exactly one stream window: all a compliant client may send uncredited.
-    data = H2TestClient.encode_frame(0x0, 0, 1, :binary.copy(<<0>>, @frame))
-    :ok = :gen_tcp.send(conn.sock, :binary.copy(data, div(@stream_window, @frame)))
+    # Credited on receipt, this upload never stalls and runs into the cap.
+    cap = 64 * 1024 * 1024
+    up = upload_until_stalled(conn, 1, cap, 1_000)
 
-    {conn, {conn_credit, stream_credit}} = collect_credit(conn, 1, 1_000)
+    assert up.sent < cap,
+           "the client was never throttled: #{up.sent} bytes sent while the upstream read nothing"
 
-    # Received in full, so the connection got (nearly) all of it back — the
-    # remainder is whatever is still under the WINDOW_UPDATE threshold.
-    assert conn_credit > @stream_window - 65_535
+    # Stalled on the STREAM window: what the client sent and was not credited
+    # for is (within a frame) the whole 4 MiB window — the bound on what one
+    # upload can have on its way to a holder that cannot write.
+    assert stream_window(up) < @frame
 
-    # The stream got back only what the holder could push into the socket
-    # buffers of an upstream that reads nothing.
-    assert stream_credit < div(@stream_window, 2),
-           "stream credited #{stream_credit} of #{@stream_window} bytes while the upstream read nothing"
+    # The connection was credited on receipt, up to what is still under the
+    # WINDOW_UPDATE threshold, so other streams on it can keep uploading.
+    assert conn_window(up) > @stream_window - 65_535
 
     send(upstream, :drain)
-    assert_receive {:upstream_read, @stream_window}, 10_000
+    sent = up.sent
+    assert_receive {:upstream_read, ^sent}, 15_000
 
-    {_conn, {_conn_credit, late_stream_credit}} = collect_credit(conn, 1, 1_000)
-    assert stream_credit + late_stream_credit > @stream_window - 65_535
+    # Everything written, so (up to the threshold again) everything credited.
+    up = apply_credit_until_quiet(up)
+    assert stream_window(up) > @stream_window - 65_535
   end
 end
