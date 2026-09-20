@@ -1069,6 +1069,14 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
       allow_nil? false
       description "The tenant this exchange belongs to"
+      # Public so the nested JSON:API `get` route
+      # `/tenants/:tenant_id/http-exchanges/:id` can scope the lookup on the
+      # `:tenant_id` path param — AshJsonApi builds that filter from the public
+      # field set, and a private `tenant_id` makes it raise
+      # `Ash.Error.Query.NoSuchField`, which surfaces as a bare 400. Not in
+      # `default_fields`, so it stays out of responses. Same reason as
+      # `TenantCertificate.tenant_id`; index routes never needed it.
+      public? true
     end
 
     belongs_to :proxy_user, ReactiveProxy.Accounts.ProxyUser do
