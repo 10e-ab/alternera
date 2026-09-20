@@ -1033,12 +1033,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     }
   end
 
+  # Must stay in step with `apply_session_filters/2`, which is the same set of
+  # filters expressed as an Ash query for the list. When the two disagree the
+  # Total Sessions stat contradicts the rows underneath it — which is what
+  # happened while this pipeline was missing the inbound-connection filter.
   defp apply_session_filters_to_ecto_query(query, filters) do
     query
     |> filter_by_upstream_host(filters["upstream_host"])
     |> filter_by_session_status(filters["status"])
     |> filter_by_url(filters["url"])
+    |> filter_by_inbound_connection_id(filters["inbound_connection_id"])
   end
+
+  # Mirrors `apply_inbound_connection_id_filter/2`, including its treatment of
+  # a value that is not a uuid: nothing can match it, so count nothing rather
+  # than counting everything.
+  defp filter_by_inbound_connection_id(query, conn_id)
+       when is_binary(conn_id) and conn_id != "" do
+    case Ecto.UUID.cast(conn_id) do
+      {:ok, uuid} ->
+        from ws in query, where: ws.inbound_connection_id == type(^uuid, :binary_id)
+
+      :error ->
+        from ws in query,
+          where: ws.id == type(^"00000000-0000-0000-0000-000000000000", :binary_id)
+    end
+  end
+
+  defp filter_by_inbound_connection_id(query, _), do: query
 
   defp filter_by_upstream_host(query, host) when is_binary(host) and host != "" do
     terms = QueryBuilder.parse_or_terms(host)

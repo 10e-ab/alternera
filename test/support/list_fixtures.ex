@@ -119,6 +119,13 @@ defmodule ReactiveProxy.ListFixtures do
   than one session.
   """
   def create_ws_session(tenant, attrs \\ %{}) do
+    attrs = Map.new(attrs)
+    # `:create` forces "connecting" with `change set_attribute/2` and does not
+    # accept the field, so a test that needs a closed session has to overwrite
+    # it after the action's changes have run.
+    {status, attrs} = Map.pop(attrs, :status)
+    {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+
     attrs =
       Map.merge(
         %{
@@ -132,13 +139,20 @@ defmodule ReactiveProxy.ListFixtures do
           protocol: "wss",
           connected_at: DateTime.utc_now()
         },
-        Map.new(attrs)
+        attrs
       )
 
     WebSocketSession
     |> Ash.Changeset.for_create(:create, attrs)
+    |> force_attribute(:status, status)
+    |> force_attribute(:disconnected_at, disconnected_at)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
+
+  defp force_attribute(changeset, _key, nil), do: changeset
+
+  defp force_attribute(changeset, key, value),
+    do: Ash.Changeset.force_change_attribute(changeset, key, value)
 
   @doc """
   Inserts one WebSocket message belonging to `session`.
@@ -199,6 +213,21 @@ defmodule ReactiveProxy.ListFixtures do
       opcode: message.opcode,
       session: %{upstream_url: session.upstream_url}
     }
+  end
+
+  @doc """
+  Removes every WebSocket session belonging to `tenant`.
+  """
+  def delete_ws_sessions(tenant) do
+    import Ecto.Query, only: [from: 2]
+
+    ReactiveProxy.Repo.delete_all(
+      from(s in "websocket_sessions",
+        where: s.tenant_id == type(^tenant_id(tenant), :binary_id)
+      )
+    )
+
+    :ok
   end
 
   @doc """

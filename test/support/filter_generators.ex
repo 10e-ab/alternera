@@ -391,6 +391,88 @@ defmodule ReactiveProxy.FilterGenerators do
     |> URI.encode_query()
   end
 
+  # ---------------------------------------------------------------------------
+  # WebSocket sessions tab
+  # ---------------------------------------------------------------------------
+
+  @ws_hosts ~w(chat.example.test api.example.test edge.example.net)
+  # "connecting" and "connected" are both the Active bucket; "closed" is
+  # Disconnected. The filter select offers all/active/disconnected.
+  @ws_statuses ~w(connecting connected closed)
+
+  @doc """
+  Generates the attributes for one WebSocket session.
+
+  `connection_index` picks one of `@connection_ids`, shared with the
+  inbound-connection filter so it can select a subset.
+  """
+  def ws_session_gen do
+    gen all(
+          host <- member_of(@ws_hosts),
+          path <- member_of(@ws_paths),
+          status <- member_of(@ws_statuses),
+          connection_id <- member_of(@connection_ids)
+        ) do
+      %{
+        upstream_url: "wss://#{host}/#{path}?token=secret",
+        upstream_host: host,
+        status: status,
+        inbound_connection_id: connection_id,
+        disconnected_at: if(status == "closed", do: DateTime.utc_now())
+      }
+    end
+  end
+
+  @doc """
+  Generates a WebSocket session filter map with 0-3 active fields.
+
+  `inbound_connection_id` is drawn from the same pool the rows use, plus one
+  uuid that is never assigned. Whole uuids only: the tab validates the field
+  and refuses to load on anything else.
+  """
+  def ws_session_filters_gen do
+    gen all(
+          fields <-
+            uniq_list_of(member_of(ws_session_filter_fields()), min_length: 0, max_length: 3),
+          values <-
+            fixed_map(Map.new(fields, fn field -> {field, ws_session_value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp ws_session_filter_fields, do: ~w(url status upstream_host inbound_connection_id)
+
+  defp ws_session_value_gen("url") do
+    one_of([
+      member_of(@ws_paths),
+      # The row renders the path only, so a term that occurs solely in the
+      # query string must not match — "token" is in every generated url's
+      # query string and nowhere else.
+      constant("token")
+    ])
+  end
+
+  defp ws_session_value_gen("status"), do: member_of(~w(all active disconnected))
+  defp ws_session_value_gen("upstream_host"), do: member_of(@ws_hosts)
+
+  defp ws_session_value_gen("inbound_connection_id") do
+    one_of([
+      member_of(Enum.reject(@connection_ids, &is_nil/1)),
+      constant(@unused_connection_id)
+    ])
+  end
+
+  @doc """
+  Encodes WebSocket session filters as the monitor's URL query string.
+  """
+  def encode_ws_session_filters(filters, window \\ nil) do
+    filters
+    |> Enum.to_list()
+    |> Enum.concat(window_params(window))
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 
