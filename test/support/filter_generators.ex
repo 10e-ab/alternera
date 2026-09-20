@@ -473,6 +473,94 @@ defmodule ReactiveProxy.FilterGenerators do
     |> URI.encode_query()
   end
 
+  # ---------------------------------------------------------------------------
+  # SSL errors tab
+  # ---------------------------------------------------------------------------
+
+  @ssl_hosts ~w(api.example.test cdn.example.net auth.example.org)
+  @ssl_directions [:upstream, :client_handshake]
+  @ssl_error_types [:unknown_ca, :hostname_mismatch, :expired, :handshake_timeout]
+  # Words shared with the message filter so a filter can select a subset.
+  @ssl_message_words ~w(issuer hostname expired timeout)
+
+  @doc """
+  Generates the attributes for one certificate error.
+  """
+  def certificate_error_gen do
+    gen all(
+          host <- member_of(@ssl_hosts),
+          direction <- member_of(@ssl_directions),
+          error_type <- member_of(@ssl_error_types),
+          word <- member_of(@ssl_message_words),
+          connection_id <- member_of(@connection_ids)
+        ) do
+      %{
+        host: host,
+        error_direction: direction,
+        error_type: error_type,
+        error_message: "certificate problem: #{word}",
+        inbound_connection_id: connection_id
+      }
+    end
+  end
+
+  @doc """
+  Generates an SSL error filter map with 0-3 active fields.
+
+  Keys are the tab's internal ones (`host`, `message`, `direction`,
+  `inbound_connection_id`); `encode_certificate_error_filters/1` renames them
+  to the `error_*` params the monitor's URL uses.
+  """
+  def certificate_error_filters_gen do
+    gen all(
+          fields <-
+            uniq_list_of(member_of(ssl_filter_fields()), min_length: 0, max_length: 3),
+          values <- fixed_map(Map.new(fields, fn field -> {field, ssl_value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp ssl_filter_fields, do: ~w(host message direction inbound_connection_id)
+
+  defp ssl_value_gen("host") do
+    one_of([
+      member_of(@ssl_hosts),
+      map({member_of(@ssl_hosts), member_of(@ssl_hosts)}, fn {a, b} ->
+        String.upcase(a) <> "|" <> b
+      end)
+    ])
+  end
+
+  defp ssl_value_gen("message"), do: member_of(@ssl_message_words)
+
+  # Only the two the select offers: the query ignores anything else while the
+  # predicate compares it exactly, which is a divergence no user can reach.
+  defp ssl_value_gen("direction"), do: member_of(~w(upstream client_handshake))
+
+  defp ssl_value_gen("inbound_connection_id") do
+    one_of([
+      member_of(Enum.reject(@connection_ids, &is_nil/1)),
+      constant(@unused_connection_id)
+    ])
+  end
+
+  @doc """
+  Encodes SSL error filters as the monitor's URL query string.
+
+  The tab holds `host`/`message`/`direction` but the URL spells them
+  `error_host`/`error_message`/`error_direction`; `inbound_connection_id` is
+  shared with the other tabs and keeps its name.
+  """
+  def encode_certificate_error_filters(filters) do
+    filters
+    |> Enum.map(fn
+      {"inbound_connection_id", value} -> {"inbound_connection_id", value}
+      {key, value} -> {"error_" <> key, value}
+    end)
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 

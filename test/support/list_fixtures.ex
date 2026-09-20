@@ -9,6 +9,7 @@ defmodule ReactiveProxy.ListFixtures do
   removed as each file is next edited rather than in one sweep.
   """
 
+  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
@@ -213,6 +214,48 @@ defmodule ReactiveProxy.ListFixtures do
       opcode: message.opcode,
       session: %{upstream_url: session.upstream_url}
     }
+  end
+
+  @doc """
+  Inserts one certificate (SSL) error for `tenant`.
+
+  The SSL errors tab bounds its list query on the UUIDv7 id (insert time)
+  while its live predicate compares `occurred_at`, so a test that wants the
+  two to agree should leave `occurred_at` near now, as the recorder does.
+  """
+  def create_certificate_error(tenant, attrs \\ %{}) do
+    attrs =
+      Map.merge(
+        %{
+          tenant_id: tenant_id(tenant),
+          host: "api.example.test",
+          port: 443,
+          error_direction: :upstream,
+          error_type: :unknown_ca,
+          error_message: "unable to get local issuer certificate",
+          occurred_at: DateTime.utc_now()
+        },
+        Map.new(attrs)
+      )
+
+    CertificateError
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
+  end
+
+  @doc """
+  Removes every certificate error belonging to `tenant`.
+  """
+  def delete_certificate_errors(tenant) do
+    import Ecto.Query, only: [from: 2]
+
+    ReactiveProxy.Repo.delete_all(
+      from(e in "certificate_errors",
+        where: e.tenant_id == type(^tenant_id(tenant), :binary_id)
+      )
+    )
+
+    :ok
   end
 
   @doc """
