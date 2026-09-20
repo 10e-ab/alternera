@@ -206,6 +206,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
   end
 
   @doc """
+  Record `bytes` received on `stream_id` of which `held` are credited to the
+  STREAM only later, by `credit_held/3`. The connection-level accounting
+  advances at once, exactly as in `record_recv/3`, and so does the stream's
+  for the `bytes - held` that are not held (frame padding).
+
+  Used by `H2HolderCodec` for a same-protocol (H2→H2) upload: the stream's
+  WINDOW_UPDATE waits until the upstream holder has written the bytes, which
+  bounds what one stream can have queued towards a slow upstream at the
+  stream window, while the connection window keeps flowing so the client's
+  other streams are not held up behind it. The caller keeps the count of held
+  bytes (it dies with the caller's stream entry, so a release needs no
+  clean-up here) and must not credit more than it recorded.
+  """
+  @spec record_recv_held(t(), pos_integer, pos_integer, non_neg_integer) :: t()
+  def record_recv_held(%__MODULE__{} = fc, stream_id, bytes, held)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 and
+             is_integer(held) and held >= 0 and held <= bytes do
+    stream_recv = Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size)
+    stream_drained = Map.get(fc.stream_drained, stream_id, 0)
+
+    %__MODULE__{
+      fc
+      | connection_recv: fc.connection_recv - bytes,
+        connection_drained: fc.connection_drained + bytes,
+        stream_recv: Map.put(fc.stream_recv, stream_id, stream_recv - bytes),
+        stream_drained: Map.put(fc.stream_drained, stream_id, stream_drained + bytes - held)
+    }
+  end
+
+  @doc """
+  Credit `bytes` that `record_recv_held/4` held back to `stream_id`, so that
+  `window_update_to_send/2` can hand them to the peer. Stream level only —
+  the connection was credited on receipt.
+  """
+  @spec credit_held(t(), pos_integer, pos_integer) :: t()
+  def credit_held(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    stream_drained = Map.get(fc.stream_drained, stream_id, 0)
+
+    %__MODULE__{
+      fc
+      | stream_drained: Map.put(fc.stream_drained, stream_id, stream_drained + bytes)
+    }
+  end
+
+  @doc """
   Connection-level-only variant of `record_recv/3` for DATA arriving on a
   stream we have already released (e.g. racing our own RST_STREAM). The bytes
   still count against — and must be credited back to — the shared connection

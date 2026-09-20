@@ -781,11 +781,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   stream's owner — it receives all upstream events tagged with the
   returned `ref`. If the caller dies before the stream completes, the
   holder sends `RST_STREAM(CANCEL)` to upstream and releases the slot.
+
+  Options:
+
+    * `:ack_sends` — when `true` the owner also receives
+      `{:h2_stream, ref, {:data_sent, nbytes}}` each time request DATA for
+      this stream has been WRITTEN to the upstream socket (at once, or later
+      when a WINDOW_UPDATE drains `pending`). An owner that credits its own
+      peer only on these events keeps what it has handed to the holder but
+      the holder has not written yet — queued casts in the mailbox included,
+      which no cap inside the holder can see — below its own receive window.
+      Defaults to `false`.
   """
-  @spec open_stream(pid(), [{binary(), binary()}], boolean()) ::
+  @spec open_stream(pid(), [{binary(), binary()}], boolean(), keyword()) ::
           {:ok, stream_handle()} | {:error, :no_capacity | :goaway | term()}
-  def open_stream(holder, decoded_headers, end_stream?) when is_list(decoded_headers) do
-    GenServer.call(holder, {:open_stream, self(), decoded_headers, end_stream?}, 30_000)
+  def open_stream(holder, decoded_headers, end_stream?, opts \\ [])
+      when is_list(decoded_headers) do
+    ack_sends? = Keyword.get(opts, :ack_sends, false)
+
+    GenServer.call(
+      holder,
+      {:open_stream, self(), decoded_headers, end_stream?, ack_sends?},
+      30_000
+    )
   catch
     :exit, reason ->
       # The holder can die between selection and this call (idle close /
@@ -1064,7 +1082,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   @impl true
-  def handle_call({:open_stream, caller, headers, end_stream?}, _from, state) do
+  def handle_call({:open_stream, caller, headers, end_stream?, ack_sends?}, _from, state) do
     cond do
       state.draining? ->
         {:reply, {:error, :goaway}, state}
@@ -1075,7 +1093,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       true ->
         # do_open_stream cannot fail: oversized header blocks are split into
         # HEADERS + CONTINUATION instead of erroring (RFC 7540 §6.10).
-        {:ok, handle, new_state} = do_open_stream(state, caller, headers, end_stream?)
+        {:ok, handle, new_state} =
+          do_open_stream(state, caller, headers, end_stream?, ack_sends?)
+
         {:reply, {:ok, handle}, cancel_idle_timer(new_state)}
     end
   end
@@ -1877,7 +1897,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   ## ── stream open/send helpers ───────────────────────────────────────────
 
-  defp do_open_stream(state, caller, headers, end_stream?) do
+  defp do_open_stream(state, caller, headers, end_stream?, ack_sends?) do
     sid = state.next_upstream_id
 
     case H2HpackCodecPair.encode(state.codec, headers) do
@@ -1905,7 +1925,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           # must match wire order) and emitted by drain_pending/2 after the
           # DATA fully drains, so no DATA-after-END_STREAM corruption.
           pending_trailers: nil,
-          paused?: false
+          paused?: false,
+          # `open_stream/4`'s `:ack_sends` — report every write of this
+          # stream's request DATA to the owner (see notify_data_sent/3).
+          ack_sends?: ack_sends?
         }
 
         # Allocate a stream send window so consume_send/3 can decrement it.
@@ -2131,7 +2154,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # rides the final frame only when the backlog fully empties AND
   # `end_stream?` is set — a partial drain never carries the flag.
   defp send_pending_frames(state, sid, pending, psize, budget, end_stream?) do
-    do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, 0)
+    {_state, _rest, sent} =
+      result = do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, 0)
+
+    notify_data_sent(state, sid, sent)
+    result
+  end
+
+  # One event per batch of frames, AFTER the blocking socket writes returned:
+  # an upstream that stops reading its TCP socket while its H2 windows stay
+  # open makes `send_frame/2` block, and the owner must not credit its own
+  # peer for bytes that are still waiting behind that write.
+  defp notify_data_sent(_state, _sid, 0), do: :ok
+
+  defp notify_data_sent(state, sid, sent) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{ack_sends?: true, caller: caller, ref: ref}} ->
+        send(caller, {:h2_stream, ref, {:data_sent, sent}})
+        :ok
+
+      _ ->
+        :ok
+    end
   end
 
   defp do_send_pending_frames(state, _sid, pending, _psize, budget, _end_stream?, sent)

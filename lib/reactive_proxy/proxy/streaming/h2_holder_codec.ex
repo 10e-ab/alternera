@@ -125,6 +125,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @bridge_pause_high_water 1 * 1024 * 1024
   @bridge_pause_low_water 256 * 1024
 
+  # Bound on a single blocking write to the client. A client that leaves its H2
+  # windows open but stops reading its TCP socket makes `:gen_tcp.send` /
+  # `:ssl.send` block, and the listeners set no `send_timeout`, so the codec
+  # would sit there for ever: it traps exits, so the ConnectionTracker's stale
+  # sweep (`Process.exit(pid, :timeout)`) only queues a message it never reads,
+  # and the connection's StreamBudget claims and upstream stream slots stay
+  # pinned. `send_timeout_close: true` closes the socket on timeout, the loop
+  # then receives `:tcp_closed` / `:ssl_closed` and takes the normal close
+  # path. Same value as `H2Connector`'s bound on the upstream leg.
+  @inbound_send_timeout 30_000
+
   @doc """
   Run the codec for one inbound H2 connection. Blocks until the
   connection closes (inbound socket close, GOAWAY drain, or
@@ -170,6 +181,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   def handle_connection(inbound_socket, opts) do
     state = init_state(inbound_socket, opts)
     prefix_bytes = Keyword.get(opts, :prefix_bytes, <<>>)
+
+    bound_inbound_sends(
+      state.inbound_socket,
+      state.inbound_transport,
+      Keyword.get(opts, :inbound_send_timeout_ms, @inbound_send_timeout)
+    )
 
     # Join the per-tenant budget registry so the StreamBudget governor can push
     # us `{:stream_budget_update, per_connection}` and we re-advertise
@@ -261,7 +278,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   ## ── test hooks ─────────────────────────────────────────────────────────
   # Thin `@doc false` shims so unit tests can build a codec state and drive the
   # request-frame / holder-event handlers directly, without a live upstream —
-  # used by the W2.3 same-protocol request-upload backpressure test. They only
+  # used by the same-protocol request-upload backpressure test. They only
   # delegate to the private hot-path functions; no production caller uses them.
 
   @doc false
@@ -413,16 +430,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # backpressure, W2). Guarantees strictly-alternating pause/resume signals
       # so the translator never sees a stale resume.
       bridge_flow_paused: MapSet.new(),
-      # W2.3: MapSet of same-protocol (H2→H2) holder sids whose upstream send
-      # window is exhausted (the holder emitted `:flow_paused`). While a sid is
-      # in this set we WITHHOLD its inbound stream-level WINDOW_UPDATE so the
-      # client's send window drains and it throttles its upload, instead of
-      # crediting on receipt and letting a fast uploader flood the holder's
-      # `pending_send` to the abort ceiling. `:flow_resumed` clears it and
-      # flushes the withheld credit. Connection-level WINDOW_UPDATE keeps
-      # flowing throughout (only the paused stream throttles, not the whole
-      # multiplexed connection).
-      holder_flow_paused: MapSet.new(),
       # %{sid => decoded_headers} — an end-of-stream HEADERS block (trailers,
       # or a final HEADERS on a stream whose earlier response DATA is still
       # window-queued in `pending_send`) deferred until the queue drains.
@@ -2573,7 +2580,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # `flow_size` (Pad Length + Data + Padding) is what the peer debited from
     # its send window; credit WINDOW_UPDATE against it, not the unpadded
     # `byte_size(payload)`, or a padded peer under-credits and stalls.
-    state = credit_inbound_data_flow(state, sid, flow_size)
+    state = credit_inbound_data_flow(state, sid, flow_size, byte_size(payload))
 
     # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
     # request half is finished and DATA on it is a STREAM error of type
@@ -2990,7 +2997,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # {:send_error, _} event (see the send-path note above).
         :ok = H2ConnectionHolder.send_data_async(handle, payload, end_stream?)
         new_rec = Recording.capture_request_data(entry.rec, payload)
-        entry = progress_body_floor(%{entry | rec: new_rec}, byte_size(payload), end_stream?)
+
+        entry =
+          %{entry | rec: new_rec}
+          |> progress_body_floor(byte_size(payload), end_stream?)
+          |> hold_stream_credit(byte_size(payload))
+
         %{state | streams: Map.put(state.streams, sid, entry)}
 
       _ ->
@@ -3344,10 +3356,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # Credit inbound DATA against flow control, routing by stream kind (bridge
-  # backpressure, tracked H2→H2 stream with holder-pause awareness, or orphan).
-  defp credit_inbound_data_flow(state, _sid, 0), do: state
+  # backpressure, same-protocol H2→H2 upload held until the holder has written
+  # it, any other tracked stream, or orphan).
+  defp credit_inbound_data_flow(state, _sid, 0, _payload_size), do: state
 
-  defp credit_inbound_data_flow(state, sid, flow_size) do
+  defp credit_inbound_data_flow(state, sid, flow_size, payload_size) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} -> credit_tracked_data_flow(state, sid, entry, flow_size, payload_size)
+      :error -> credit_orphan_data_flow(state, flow_size)
+    end
+  end
+
+  defp credit_tracked_data_flow(state, sid, entry, flow_size, payload_size) do
     cond do
       bridge_stream?(state, sid) ->
         # H2->H1 request backpressure (W2): shrink the recv window but DO NOT
@@ -3358,35 +3378,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # grows the translator's mailbox without bound (OOM).
         %{state | flow: H2FlowControl.record_recv_unacked(state.flow, sid, flow_size)}
 
-      Map.has_key?(state.streams, sid) ->
-        flow = H2FlowControl.record_recv(state.flow, sid, flow_size)
-        state = maybe_send_window_update(%{state | flow: flow}, 0)
+      forwards_to_holder?(entry) ->
+        # Same-protocol (H2→H2) upload: `dispatch_inbound_data/4` casts the
+        # payload to the upstream holder, and the STREAM's credit waits for the
+        # holder's `{:data_sent, n}` (see that event). Crediting on receipt let
+        # a fast uploader outrun the holder in two ways no cap inside the
+        # holder could see: window-blocked bytes in its `pending` (it aborts
+        # the stream at 16 MiB), and — when the upstream leaves its H2 windows
+        # open but stops reading its TCP socket — casts piling up in the
+        # mailbox of a holder blocked in `send`, without any bound. Held, one
+        # stream has at most its receive window (`@initial_window_size`) on
+        # the way to the holder. The CONNECTION is credited at once, so the
+        # client's other streams are not stalled behind this one. Padding
+        # never reaches the holder, so it is credited here.
+        flow = H2FlowControl.record_recv_held(state.flow, sid, flow_size, payload_size)
 
-        if MapSet.member?(state.holder_flow_paused, sid) do
-          # W2.3: the upstream holder is flow-paused for this same-protocol
-          # (H2→H2) stream — withhold the stream-level WINDOW_UPDATE so the
-          # client's send window drains and it stops uploading. `stream_drained`
-          # keeps accumulating (record_recv above); the `:flow_resumed` handler
-          # flushes it. The connection-level credit above still fires, so other
-          # multiplexed streams are unaffected. When the client is genuinely
-          # stalled it has consumed a full stream window (`@initial_window_size`,
-          # 4 MiB) since our last credit, so the accumulated drained count is far
-          # over `window_update_to_send/2`'s threshold and resume always credits.
-          state
-        else
-          maybe_send_window_update(state, sid)
-        end
+        %{state | flow: flow}
+        |> maybe_send_window_update(0)
+        |> maybe_send_window_update(sid)
 
       true ->
-        # DATA for a stream we no longer (or never) track — typically the
-        # client racing our own RST_STREAM. Credit at the CONNECTION level
-        # only: `record_recv/3` would resurrect per-sid stream_recv /
-        # stream_drained entries that nothing ever cleans up, and the
-        # stream-level WINDOW_UPDATE would target a closed stream.
-        flow = H2FlowControl.record_recv_orphan(state.flow, flow_size)
-        maybe_send_window_update(%{state | flow: flow}, 0)
+        # The codec consumes these bytes itself (body inspection, a mock that
+        # was already served): credit on receipt. The inspection buffer's cap
+        # bounds what that can hold.
+        flow = H2FlowControl.record_recv(state.flow, sid, flow_size)
+
+        %{state | flow: flow}
+        |> maybe_send_window_update(0)
+        |> maybe_send_window_update(sid)
     end
   end
+
+  # DATA for a stream we no longer (or never) track — typically the client
+  # racing our own RST_STREAM. Credit at the CONNECTION level only:
+  # `record_recv/3` would resurrect per-sid stream_recv / stream_drained
+  # entries that nothing ever cleans up, and the stream-level WINDOW_UPDATE
+  # would target a closed stream.
+  defp credit_orphan_data_flow(state, flow_size) do
+    flow = H2FlowControl.record_recv_orphan(state.flow, flow_size)
+    maybe_send_window_update(%{state | flow: flow}, 0)
+  end
+
+  # The arm of `dispatch_inbound_data/4` that hands DATA to the upstream
+  # holder — keep the two in step.
+  defp forwards_to_holder?(%{mock_served?: true}), do: false
+  defp forwards_to_holder?(%{deferred?: true}), do: false
+  defp forwards_to_holder?(%{handle: handle}) when not is_nil(handle), do: true
+  defp forwards_to_holder?(_entry), do: false
 
   # Phase B (T011): accumulate raw bytes + feed the inspection buffer, then
   # decide whether to keep buffering, flush early (terminal inspection state),
@@ -3481,6 +3519,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         if byte_size(buffered) > 0 or end_stream? do
           :ok = H2ConnectionHolder.send_data_async(handle, buffered, send_es?)
         end
+
+        # The prefix was credited on receipt, while it sat in the inspection
+        # buffer; the holder's `{:data_sent, _}` for it must release nothing.
+        state =
+          update_stream_entry(state, sid, &Map.put(&1, :precredited_bytes, byte_size(buffered)))
 
         # Default (call-time) upload stamp is fine here: the body usually
         # continues past the cap, and each live DATA capture overwrites the
@@ -4138,7 +4181,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              scheme,
              acquire_opts
            ),
-         {:ok, handle} <- H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?) do
+         {:ok, handle} <-
+           H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?, ack_sends: true) do
       state = monitor_holder(state, holder)
 
       stream_send_window =
@@ -5228,23 +5272,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     release_stream(state, sid, termination: {:send_error, reason})
   end
 
-  # W2.3: same-protocol (H2→H2) request-upload backpressure. The holder raises
-  # `:flow_paused` when it can't push this stream's request DATA upstream (the
-  # upstream send window is exhausted). Withhold the client's stream-level
-  # WINDOW_UPDATE (see the DATA arm) so H2 flow control throttles the uploader
-  # instead of letting it flood `pending_send` to the RST abort ceiling.
-  # `:flow_resumed` (holder drained the stream's pending queue) clears the pause
-  # and flushes the credit that accumulated in `stream_drained` while paused.
-  defp dispatch_to_inbound(state, sid, :flow_paused) do
-    state = %{state | holder_flow_paused: MapSet.put(state.holder_flow_paused, sid)}
-    update_stream_entry(state, sid, &pause_body_floor/1)
+  # Same-protocol (H2→H2) request-upload backpressure: the holder has WRITTEN
+  # `nbytes` of this stream's request DATA to the upstream socket — at once, or
+  # from its `pending` after a WINDOW_UPDATE. Only now does the client get the
+  # stream credit for them (see `credit_tracked_data_flow/5`), which chains its
+  # upload rate to what the upstream takes, whether the upstream throttles
+  # with H2 windows or by not reading its socket.
+  defp dispatch_to_inbound(state, sid, {:data_sent, nbytes}) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        {entry, credit} = release_stream_credit(entry, nbytes)
+        state = %{state | streams: Map.put(state.streams, sid, entry)}
+
+        if credit > 0 do
+          state = %{state | flow: H2FlowControl.credit_held(state.flow, sid, credit)}
+          maybe_send_window_update(state, sid)
+        else
+          state
+        end
+
+      :error ->
+        state
+    end
   end
 
-  defp dispatch_to_inbound(state, sid, :flow_resumed) do
-    state = %{state | holder_flow_paused: MapSet.delete(state.holder_flow_paused, sid)}
-    state = update_stream_entry(state, sid, &resume_body_floor/1)
-    maybe_send_window_update(state, sid)
-  end
+  # The holder's window-exhaustion signals. The credit held until
+  # `{:data_sent, _}` already covers the bytes in its `pending`, so there is
+  # nothing to withhold or flush here.
+  defp dispatch_to_inbound(state, _sid, :flow_paused), do: state
+  defp dispatch_to_inbound(state, _sid, :flow_resumed), do: state
 
   # W8.6: one monitor per distinct holder pid for this connection's
   # lifetime. A holder that already closed orderly leaves its (now-stale)
@@ -5509,9 +5565,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp progress_body_floor(entry, _bytes, false), do: entry
 
-  # While the upstream holder is flow-paused the client is being throttled by
-  # US (its stream window is withheld), so its silence is not charged; the
-  # paused span is handed back with `exclude/2` on resume.
+  # While the holder still has bytes of this stream to write, the client's
+  # stream credit is held back (`hold_stream_credit/2`): it may be throttled by
+  # US, so its silence is not charged; the paused span is handed back with
+  # `exclude/2` once the holder has written everything it was given.
   defp pause_body_floor(%{body_floor: %BodyRateFloor{}} = entry),
     do: Map.put_new(entry, :body_floor_paused_at, BodyRateFloor.now())
 
@@ -5528,6 +5585,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp resume_body_floor(entry), do: entry
+
+  # `held_bytes` — payload handed to the holder whose stream credit waits for
+  # `{:data_sent, _}`. `precredited_bytes` — the over-cap inspection prefix,
+  # credited on receipt while it was buffered and then sent to the holder
+  # ahead of the live DATA: the holder reports it written like any other byte,
+  # and that report must not release credit a second time.
+  defp hold_stream_credit(entry, 0), do: entry
+
+  defp hold_stream_credit(entry, bytes) do
+    entry
+    |> Map.update(:held_bytes, bytes, &(&1 + bytes))
+    |> pause_body_floor()
+  end
+
+  defp release_stream_credit(entry, nbytes) do
+    skipped = min(Map.get(entry, :precredited_bytes, 0), nbytes)
+    held = Map.get(entry, :held_bytes, 0)
+    credit = min(held, nbytes - skipped)
+
+    entry =
+      entry
+      |> Map.put(:precredited_bytes, Map.get(entry, :precredited_bytes, 0) - skipped)
+      |> Map.put(:held_bytes, held - credit)
+
+    entry = if held - credit == 0, do: resume_body_floor(entry), else: entry
+    {entry, credit}
+  end
 
   defp check_body_floor(state, sid, token) do
     case Map.fetch(state.streams, sid) do
@@ -6146,8 +6230,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid),
             pending_trailers: Map.delete(state.pending_trailers, sid),
-            bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid),
-            holder_flow_paused: MapSet.delete(state.holder_flow_paused, sid)
+            bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid)
         }
 
         # The release credit may have pushed the connection drained count past
@@ -6539,6 +6622,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       :ok ->
         %{state | bytes_out: state.bytes_out + IO.iodata_length(frame)}
 
+      {:error, :timeout} ->
+        # `send_timeout_close` has closed the socket; the loop's
+        # `:tcp_closed` / `:ssl_closed` arm finishes the connection.
+        Logger.warning(
+          "[H2HolderCodec] inbound send timed out (the client stopped reading) — socket closed"
+        )
+
+        state
+
       err ->
         Logger.warning("[H2HolderCodec] inbound send failed: #{inspect(err)}")
         state
@@ -6599,6 +6691,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp do_send(socket, :tls, data), do: :ssl.send(socket, data)
   defp do_send(socket, :tcp, data), do: :gen_tcp.send(socket, data)
+
+  # See `@inbound_send_timeout`. The TLS-in-TLS transport ignores every option
+  # but `:active` (its callback module bounds a send at 15 s on its own), and a
+  # socket the client already closed answers `{:error, :einval}` — the
+  # activation right after reports that one.
+  defp bound_inbound_sends(socket, transport, timeout_ms) do
+    opts = [send_timeout: timeout_ms, send_timeout_close: true]
+
+    result =
+      case transport do
+        :tls -> :ssl.setopts(socket, opts)
+        :tcp -> :inet.setopts(socket, opts)
+      end
+
+    if result != :ok do
+      Logger.warning("[H2HolderCodec] could not bound inbound sends: #{inspect(result)}")
+    end
+
+    :ok
+  end
 
   defp summary(state) do
     %{

@@ -544,6 +544,37 @@ once the consumer has written or bounded-queued them toward the inbound
 side. A stream that dies mid-flight folds its unacknowledged bytes back
 into the connection accounting so the shared window cannot leak.
 
+The request direction is throttled the same way. A holder stream is opened
+with `ack_sends: true`, and the holder then sends its owner
+`{:data_sent, n}` each time request `DATA` has been written to the upstream
+socket, whether at once or later from its window-blocked `pending` queue.
+The codec credits the client's *stream* window only on those events, so
+one upload has at most its 4 MiB receive window on the way to the holder.
+That covers both ways an upstream can be slow: with its HTTP/2 windows
+(the bytes wait in `pending`, which the holder caps at 16 MiB per stream
+and 64 MiB in total), and by leaving its windows open while not reading its
+TCP socket, where the holder blocks in `send` and the owner's casts wait in
+its mailbox, out of reach of any cap inside the holder. The client's
+*connection* window is credited on receipt, so one stalled upload does not
+hold up the other streams on that connection; the bytes a padded `DATA`
+frame spends on padding never reach the holder and are credited on receipt
+as well. While a stream has bytes the holder has not written yet, the
+request-body floor does not charge the client for its silence. Streams the
+codec consumes itself (body inspection, a mock already served) are credited
+on receipt; the HTTP/2 to HTTP/1.1 bridge withholds stream and connection
+credit alike until its translator has written the chunk.
+
+Every write has a bound. The holder's upstream socket is dialled with a
+30-second `send_timeout` and `send_timeout_close`, and the codec sets the
+same pair on the inbound socket when it takes the connection over, since
+the listeners set none. Without it a client that keeps its HTTP/2 windows
+open but stops reading would block the codec in `send` for good: the codec
+traps exits, so the `ConnectionTracker` sweep's exit signal becomes a
+message the blocked process never reads. On expiry the socket is closed
+and the codec leaves through its ordinary closed-socket path. The
+TLS-in-TLS transport ignores the option; its callback module bounds each
+send at 15 seconds instead.
+
 The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
 long-poll or sparse-SSE upstreams must not have its connection reaped at
