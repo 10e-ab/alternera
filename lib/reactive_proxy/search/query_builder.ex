@@ -1182,7 +1182,16 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # `contains` on a load-test tag is the same unindexed jsonb+ILIKE walk the
   # generic `headers` field does, so it belongs on the chunked-scan path too.
   # The tag fields' `eq` is not listed, matching `headers eq`.
-  @text_scan_fields ~w(url headers query_params request_body response_body load_test_run_id load_test_scenario)
+  #
+  # Derived from @load_test_tag_headers rather than spelled out, because
+  # `apply_load_test_tag_field/5` handles `contains` for EVERY tag field,
+  # including the two whose picker only offers `eq`/`in` — and an advanced
+  # query is plain URL/saved-search JSON whose operator `validate_condition/1`
+  # does not check against the field's declared list. A hand-built
+  # `load_test_protocol contains …` therefore runs, and a list naming only
+  # some of the fields would have run it as a single unindexed query.
+  @text_scan_fields ~w(url headers query_params request_body response_body) ++
+                      Map.keys(@load_test_tag_headers)
   @text_scan_operators ~w(contains not_contains)
 
   @doc """
