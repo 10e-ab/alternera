@@ -92,6 +92,14 @@ nowhere to go until you replace it here. The username keeps working
 until you do, and stops once the address is confirmed — see
 [licensing an installation](admin-users-and-tenants.md#licensing-an-installation).
 
+The confirmation link is only as reliable as the mail server the
+installation was given. Where none was configured the link is never
+delivered, and this card cannot finish the change. A super admin on a
+licensed installation has a second route that needs no mail: **Edit**
+under **User Details** on
+[their own page in the Admin Panel](admin-users-and-tenants.md#a-users-page),
+which writes the new address straight away without confirming it.
+
 Certificates are not on this tab: the current tenant's CA is downloaded
 from the [SSL Certificates](#ssl-certificates) tab.
 

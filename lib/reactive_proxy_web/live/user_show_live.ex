@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
   alias AshAuthentication.Info, as: AuthInfo
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
+  alias ReactiveProxy.Admin
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
   alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
 
@@ -58,6 +59,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
           |> assign(:current_uri, current_uri)
           |> assign(:query_string, query_string)
           |> assign(:user, user)
+          |> assign(:admin_alias_at_risk?, admin_alias_at_risk?(user))
           |> assign(:tenant_memberships, user.tenant_memberships || [])
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
@@ -140,17 +142,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
     case build_section_update_params(section, form_params) do
       {:multi_update, updates} ->
-        # Run multiple updates in sequence
-        result =
-          Enum.reduce_while(updates, {:ok, user}, fn {action, params},
-                                                     {:ok, current_user_to_update} ->
-            case Ash.update(current_user_to_update, params, action: action, actor: current_user) do
-              {:ok, updated} -> {:cont, {:ok, updated}}
-              {:error, error} -> {:halt, {:error, error}}
-            end
-          end)
-
-        handle_update_result(socket, result)
+        handle_update_result(socket, apply_updates(user, updates, current_user))
 
       {action, update_params} ->
         result = Ash.update(user, update_params, action: action, actor: current_user)
@@ -362,10 +354,49 @@ defmodule ReactiveProxyWeb.UserShowLive do
     end
   end
 
+  # The User Details form spans two actions — `:update` for the profile and
+  # `:update_preferences` for the display settings — and they have to land or
+  # fail together.
+  #
+  # Run in sequence and unwrapped, as they were, a failure in the second one
+  # left the first already committed: the operator was told the save failed
+  # while the name and email had in fact changed, and because the error path
+  # leaves `@user` on the record as it was loaded, the page went on showing
+  # the old values until a reload. A lost edit is tolerable; silently moving
+  # the signed-in super admin's own login address while reporting an error is
+  # not, and this form can now do exactly that.
+  #
+  # `Ash.transact/3`, not `Ash.transaction/3`: it passes
+  # `rollback_on_error?: true` to the data layer, so an `{:error, _}` returned
+  # from the callback rolls the whole thing back without an explicit
+  # `Ash.Changeset`/rollback dance. The callback hands back the BARE record on
+  # success, because `Ash.transact/3` wraps whatever it returns in `{:ok, _}`
+  # — returning `{:ok, user}` there would produce `{:ok, {:ok, user}}`. The
+  # result shape is therefore still `{:ok, user} | {:error, error}`, which is
+  # what `handle_update_result/2` already matches on.
+  defp apply_updates(user, updates, actor) do
+    Ash.transact(User, fn ->
+      result =
+        Enum.reduce_while(updates, {:ok, user}, fn {action, params}, {:ok, record} ->
+          case Ash.update(record, params, action: action, actor: actor) do
+            {:ok, updated} -> {:cont, {:ok, updated}}
+            {:error, error} -> {:halt, {:error, error}}
+          end
+        end)
+
+      case result do
+        {:ok, updated} -> updated
+        {:error, _error} = error -> error
+      end
+    end)
+  end
+
   defp handle_update_result(socket, {:ok, updated_user}) do
     socket =
       socket
       |> assign(:user, updated_user)
+      |> assign(:admin_alias_at_risk?, admin_alias_at_risk?(updated_user))
+      |> maybe_refresh_current_user(updated_user)
       |> assign(:editing_section, nil)
       |> assign(:form_data, %{})
       |> assign(:error, nil)
@@ -378,6 +409,34 @@ defmodule ReactiveProxyWeb.UserShowLive do
   defp handle_update_result(socket, {:error, error}) do
     Logger.error("Failed to update user: #{inspect(error)}")
     {:noreply, assign(socket, :error, format_update_error(error))}
+  end
+
+  # Editing your own account changes the record the layout, the navbar and
+  # every other page read from `@current_user`. That assign is seeded once at
+  # mount from the session, so without this the old address (and the old
+  # timezone, which decides how timestamps are formatted) stays on screen
+  # until the next full page load.
+  defp maybe_refresh_current_user(socket, %User{id: id} = updated_user) do
+    if socket.assigns.current_user.id == id do
+      assign(socket, :current_user, updated_user)
+    else
+      socket
+    end
+  end
+
+  # True when this is the account the `admin` username resolves to AND it is
+  # still on the address the seeds gave it — the exact pair of conditions
+  # `Preparations.FreeModeAdminSignIn` accepts `admin` under. Editing the
+  # address away from the seeded one is what ends that, so say so before the
+  # operator saves rather than after they cannot sign in.
+  defp admin_alias_at_risk?(%User{} = user) do
+    seeded? = String.downcase(to_string(user.email)) == String.downcase(Admin.seeded_email())
+
+    seeded? and
+      case Admin.super_admin() do
+        {:ok, %User{id: id}} -> id == user.id
+        {:error, _reason} -> false
+      end
   end
 
   defp build_section_form_data("user_details", user) do

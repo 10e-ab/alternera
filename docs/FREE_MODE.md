@@ -39,8 +39,14 @@ accepted there while the super admin is still on the address
 installation set up without a key was never asked for an address, so
 licensing it would otherwise move the login to one nobody had been told.
 Every other identity goes to the normal email lookup, untouched. Once
-the address is changed — Settings → Security, confirmed from a link sent
-to the new address — `admin` stops being accepted.
+the address is changed, `admin` stops being accepted. Two routes change
+it: Settings → Security, confirmed from a link sent to the new address
+(`:change_email`), and — on a licensed installation only, since the page
+is gated on `super_admin_bypass` — **Edit** under **User Details** on
+the admin user page, which writes it straight away with nothing to
+confirm (the primary `:update` action). The second exists because the
+first cannot complete where no mail server is configured, which is the
+common case on an installation that has never been asked for one.
 
 The page itself is `ReactiveProxyWeb.SignInLive`, wired via
 `sign_in_route live_view: ...` in the router. It renders the stock
