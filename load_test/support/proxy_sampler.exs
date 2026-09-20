@@ -321,7 +321,14 @@ defmodule LoadTest.ProxySampler do
         nil
 
       present ->
-        keys = present |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
+        # The two name keys are excluded here rather than given a `worst_of/2`
+        # clause of their own: `Map.put/3` below settles both unconditionally,
+        # so anything computed for them was discarded.
+        keys =
+          present
+          |> Enum.flat_map(&Map.keys/1)
+          |> Enum.uniq()
+          |> Enum.reject(&(&1 in [:max_mailbox_process, :max_process_memory_process]))
 
         keys
         |> Map.new(fn key -> {key, worst_of(key, Enum.map(present, &Map.get(&1, key)))} end)
@@ -345,10 +352,6 @@ defmodule LoadTest.ProxySampler do
   end
 
   defp worst_of(key, _values) when key in [:baseline_cpu, :baseline_at_ms], do: nil
-
-  defp worst_of(key, values) when key in [:max_mailbox_process, :max_process_memory_process] do
-    Enum.find(values, &(&1 != nil))
-  end
 
   defp worst_of(_key, values) do
     case Enum.reject(values, &is_nil/1) do
@@ -441,15 +444,14 @@ defmodule LoadTest.ProxySampler do
 
   defp with_spread(value, _spread), do: fmt(value)
 
-  defp fmt(value) when is_float(value), do: :erlang.float_to_binary(value, decimals: 1)
-  defp fmt(value), do: to_string(value)
+  # See LoadTest.Format (support/format.exs) — shared with replicates.exs.
+  defp fmt(value), do: LoadTest.Format.num(value)
 
   defp named(nil, _value), do: ""
   defp named(_name, 0), do: ""
   defp named(name, _value), do: "  (#{name})"
 
-  defp signed(value) when value >= 0, do: "+#{value}"
-  defp signed(value), do: "#{value}"
+  defp signed(value), do: LoadTest.Format.signed(value)
 
   @doc """
   Check a summary against ceilings. Returns a list of violation strings, empty

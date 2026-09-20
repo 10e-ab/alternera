@@ -344,7 +344,28 @@ defmodule ReactiveProxy.StreamBuffer do
   defp watched?(pid, stream_type) do
     :ets.member(@watch_table, {pid, stream_type})
   rescue
-    ArgumentError -> true
+    ArgumentError ->
+      warn_missing_watch_table("add_message/3 gate")
+      true
+  end
+
+  # The fail-open above and in `publish_watched/1` is deliberate, but silent it
+  # would hide an init-order regression: the gate degrades to the old
+  # cast-and-drop path with no signal at all. Logged ONCE per process, because
+  # `watched?/2` is on the per-exchange recording path and a missing table
+  # would otherwise emit a line per message.
+  defp warn_missing_watch_table(context) do
+    unless Process.get(:stream_buffer_watch_table_warned) do
+      Process.put(:stream_buffer_watch_table_warned, true)
+
+      Logger.warning(
+        "[StreamBuffer] #{@watch_table} is missing (#{context}) — falling back to the " <>
+          "unfiltered path. Expected only outside a started application; in a running " <>
+          "node it means init_watch_table/0 did not run."
+      )
+    end
+
+    :ok
   end
 
   # The live tail should only carry live traffic. Rows that land long after
@@ -431,8 +452,22 @@ defmodule ReactiveProxy.StreamBuffer do
       StreamBuffer.update_active_streams(self(), [websocket_stream])
 
   """
+  # A CALL, not a cast, and the same reason applies to `update_pause_state/3`:
+  # `add_message/3` skips the server entirely for a stream no `@watch_table` row
+  # covers, and only the server writes that table. While a cast sat unprocessed
+  # the caller had already switched tabs, so producers read the OLD watch set
+  # and dropped messages for the newly-active stream — silently, without even
+  # the `handle_no_subscribers/3` telemetry the server-side drop emits.
+  # Returning only after `publish_watched/1` has run makes the subscriber
+  # visible before the caller proceeds, the same guarantee `subscribe/3` gives.
+  #
+  # Blocking is bounded: `add_message/3` refuses to cast past
+  # @max_mailbox_size, so this queues behind at most that many buffer appends.
+  # `unsubscribe/1` stays a cast — its stale row reads `true`, which costs a
+  # message the server then drops, never a lost one, and it runs in
+  # `terminate/2` where blocking a dying process would be worse.
   def update_active_streams(pid, stream_types) do
-    GenServer.cast(server_name(), {:update_active_streams, pid, stream_types})
+    GenServer.call(server_name(), {:update_active_streams, pid, stream_types})
   end
 
   @doc """
@@ -452,8 +487,11 @@ defmodule ReactiveProxy.StreamBuffer do
       StreamBuffer.update_pause_state(self(), stream, false)
 
   """
+  # A call for the reason given on `update_active_streams/2`: resuming widens
+  # the watch set, and a producer reading the pre-resume table drops the
+  # message outright.
   def update_pause_state(pid, stream_type, paused) do
-    GenServer.cast(server_name(), {:update_pause_state, pid, stream_type, paused})
+    GenServer.call(server_name(), {:update_pause_state, pid, stream_type, paused})
   end
 
   @doc """
@@ -569,63 +607,6 @@ defmodule ReactiveProxy.StreamBuffer do
       process_add_message(state, stream_type, message, buffer)
     else
       {:noreply, state}
-    end
-  end
-
-  @impl true
-  def handle_cast({:update_active_streams, pid, stream_types}, state) do
-    case Map.get(state.subscribers, pid) do
-      nil ->
-        # Unknown subscriber - ignore gracefully
-        {:noreply, state}
-
-      subscriber_config ->
-        # Active streams say what the subscriber is interested in; they never
-        # clear a pause. Doing so used to resume delivery behind the user's back
-        # on every tab switch.
-        new_config = %{subscriber_config | active_streams: MapSet.new(stream_types)}
-        new_subscribers = Map.put(state.subscribers, pid, new_config)
-
-        {:noreply, publish_watched(%{state | subscribers: new_subscribers})}
-    end
-  end
-
-  @impl true
-  def handle_cast({:update_pause_state, pid, stream_type, paused}, state) do
-    case Map.get(state.subscribers, pid) do
-      nil ->
-        # Unknown subscriber - ignore gracefully
-        {:noreply, state}
-
-      subscriber_config ->
-        new_paused =
-          if paused do
-            MapSet.put(subscriber_config.paused_streams, stream_type)
-          else
-            MapSet.delete(subscriber_config.paused_streams, stream_type)
-          end
-
-        new_config = %{subscriber_config | paused_streams: new_paused}
-        new_subscribers = Map.put(state.subscribers, pid, new_config)
-        new_state = publish_watched(%{state | subscribers: new_subscribers})
-
-        # When unpausing, restart the batch timer if it was stopped
-        new_state =
-          if paused do
-            new_state
-          else
-            case Map.get(new_state.buffers, stream_type) do
-              %{enabled: true, timer_scheduled: false} = buffer ->
-                Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
-                new_buffer = %{buffer | timer_scheduled: true}
-                %{new_state | buffers: Map.put(new_state.buffers, stream_type, new_buffer)}
-
-              _ ->
-                new_state
-            end
-          end
-
-        {:noreply, new_state}
     end
   end
 
@@ -809,6 +790,63 @@ defmodule ReactiveProxy.StreamBuffer do
 
       "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}]"
     end)
+  end
+
+  @impl true
+  def handle_call({:update_active_streams, pid, stream_types}, _from, state) do
+    case Map.get(state.subscribers, pid) do
+      nil ->
+        # Unknown subscriber - ignore gracefully
+        {:reply, :ok, state}
+
+      subscriber_config ->
+        # Active streams say what the subscriber is interested in; they never
+        # clear a pause. Doing so used to resume delivery behind the user's back
+        # on every tab switch.
+        new_config = %{subscriber_config | active_streams: MapSet.new(stream_types)}
+        new_subscribers = Map.put(state.subscribers, pid, new_config)
+
+        {:reply, :ok, publish_watched(%{state | subscribers: new_subscribers})}
+    end
+  end
+
+  @impl true
+  def handle_call({:update_pause_state, pid, stream_type, paused}, _from, state) do
+    case Map.get(state.subscribers, pid) do
+      nil ->
+        # Unknown subscriber - ignore gracefully
+        {:reply, :ok, state}
+
+      subscriber_config ->
+        new_paused =
+          if paused do
+            MapSet.put(subscriber_config.paused_streams, stream_type)
+          else
+            MapSet.delete(subscriber_config.paused_streams, stream_type)
+          end
+
+        new_config = %{subscriber_config | paused_streams: new_paused}
+        new_subscribers = Map.put(state.subscribers, pid, new_config)
+        new_state = publish_watched(%{state | subscribers: new_subscribers})
+
+        # When unpausing, restart the batch timer if it was stopped
+        new_state =
+          if paused do
+            new_state
+          else
+            case Map.get(new_state.buffers, stream_type) do
+              %{enabled: true, timer_scheduled: false} = buffer ->
+                Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+                new_buffer = %{buffer | timer_scheduled: true}
+                %{new_state | buffers: Map.put(new_state.buffers, stream_type, new_buffer)}
+
+              _ ->
+                new_state
+            end
+          end
+
+        {:reply, :ok, new_state}
+    end
   end
 
   @impl true
@@ -1243,7 +1281,9 @@ defmodule ReactiveProxy.StreamBuffer do
   rescue
     # No table (a bare GenServer start outside the application): producers
     # fail open, so there is nothing to publish to and nothing is lost.
-    ArgumentError -> state
+    ArgumentError ->
+      warn_missing_watch_table("publish_watched/1")
+      state
   end
 
   # A restarted singleton, or a test instance that is gone, leaves its rows
@@ -1256,7 +1296,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
     :ok
   rescue
-    ArgumentError -> :ok
+    ArgumentError -> warn_missing_watch_table("purge_dead_servers_watch_rows/0")
   end
 
   defp has_active_subscribers?(state, stream_type) do

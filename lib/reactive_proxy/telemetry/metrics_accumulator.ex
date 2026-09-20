@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
 
   @table :performance_metrics_accumulator
   @sample_cap 10_000
+  @shard_cap_key {__MODULE__, :shard_cap}
 
   @type scope :: String.t() | :system
 
@@ -62,6 +63,8 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
       ])
     end
 
+    cache_shard_cap()
+
     :ok
   end
 
@@ -71,30 +74,67 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
 
   # The cap is split evenly: load spreads evenly enough over schedulers that a
   # per-shard reservoir of cap/N is as good a sample as one shared reservoir.
-  defp shard_cap, do: max(div(@sample_cap, :erlang.system_info(:schedulers)), 1)
+  #
+  # Read from `:persistent_term` rather than divided again per `sample/3`
+  # call: the scheduler count is fixed for the life of the VM, and `sample/3`
+  # runs several times per request. The lazy branch only fires when `init/0`
+  # has not run (a unit test touching the module directly); it caches so the
+  # `:persistent_term.put/2` global scan cannot happen twice.
+  defp shard_cap do
+    case :persistent_term.get(@shard_cap_key, nil) do
+      nil -> cache_shard_cap()
+      cap -> cap
+    end
+  end
 
-  defp shard, do: :erlang.system_info(:scheduler_id)
+  defp cache_shard_cap do
+    cap = max(div(@sample_cap, :erlang.system_info(:schedulers)), 1)
+    :persistent_term.put(@shard_cap_key, cap)
+    cap
+  end
+
+  @doc """
+  The current scheduler's shard id.
+
+  Public so a caller emitting several metrics in one non-yielding stretch can
+  resolve it once and hand it to `count/4`, `sample/4` and `rps/3` instead of
+  paying the BIF in each of them — `PerformanceMetrics`'s `:total_request`
+  clause does exactly that, five times per request.
+  """
+  @spec shard() :: pos_integer()
+  def shard, do: :erlang.system_info(:scheduler_id)
 
   @doc "Add `n` to a counter."
   @spec count(scope(), atom(), integer()) :: :ok
-  def count(scope, key, n \\ 1) do
-    row = {:count, scope, key, shard()}
+  def count(scope, key, n \\ 1), do: count(scope, key, n, shard())
+
+  @doc "`count/3` on an already-resolved shard."
+  @spec count(scope(), atom(), integer(), pos_integer()) :: :ok
+  def count(scope, key, n, shard) do
+    row = {:count, scope, key, shard}
     :ets.update_counter(@table, row, n, {row, 0})
     :ok
   end
 
   @doc "Count one request in `second`'s bucket (peak requests per second)."
   @spec rps(scope(), integer()) :: :ok
-  def rps(scope, second) do
-    row = {:rps, scope, second, shard()}
+  def rps(scope, second), do: rps(scope, second, shard())
+
+  @doc "`rps/2` on an already-resolved shard."
+  @spec rps(scope(), integer(), pos_integer()) :: :ok
+  def rps(scope, second, shard) do
+    row = {:rps, scope, second, shard}
     :ets.update_counter(@table, row, 1, {row, 0})
     :ok
   end
 
   @doc "Offer one duration sample to a series' reservoir."
   @spec sample(scope(), atom(), number()) :: :ok
-  def sample(scope, key, value) do
-    shard = shard()
+  def sample(scope, key, value), do: sample(scope, key, value, shard())
+
+  @doc "`sample/3` on an already-resolved shard."
+  @spec sample(scope(), atom(), number(), pos_integer()) :: :ok
+  def sample(scope, key, value, shard) do
     cap = shard_cap()
     row = {:seen, scope, key, shard}
     seen = :ets.update_counter(@table, row, 1, {row, 0})

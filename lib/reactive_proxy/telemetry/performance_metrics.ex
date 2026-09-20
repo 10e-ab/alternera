@@ -2981,18 +2981,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp accumulate([:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta) do
     with_tenant(meta, fn tenant_id ->
       protocol_key = if meta[:protocol] == :http2, do: :http2_requests, else: :http1_requests
-      MetricsAccumulator.count(tenant_id, :total_requests)
-      MetricsAccumulator.count(tenant_id, protocol_key)
+
+      # Resolved once and threaded in: this clause writes up to five rows, and
+      # nothing here yields, so every one of them would otherwise re-run the
+      # same `:erlang.system_info(:scheduler_id)` BIF for the same answer.
+      shard = MetricsAccumulator.shard()
+
+      MetricsAccumulator.count(tenant_id, :total_requests, 1, shard)
+      MetricsAccumulator.count(tenant_id, protocol_key, 1, shard)
 
       if status_key = status_class_key(meta[:status_class]),
-        do: MetricsAccumulator.count(tenant_id, status_key)
+        do: MetricsAccumulator.count(tenant_id, status_key, 1, shard)
 
       # Feature 038 (FR-009): an aborted exchange is a request, not a latency
       # sample — its duration is time nobody waited for (the `:h2_acquire`
       # rule, for the same reason). Emitters that predate the key are delivered.
-      if Map.get(meta, :completed?, true), do: MetricsAccumulator.sample(tenant_id, :latency, d)
+      if Map.get(meta, :completed?, true),
+        do: MetricsAccumulator.sample(tenant_id, :latency, d, shard)
 
-      MetricsAccumulator.rps(tenant_id, System.system_time(:second))
+      MetricsAccumulator.rps(tenant_id, System.system_time(:second), shard)
     end)
   end
 
@@ -3116,9 +3123,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   # A window is absorbed into several times a minute (every read, every 5 s
-  # pool tick), so the reservoir's cap per drain is not a cap per window.
-  # Thinning at random keeps the list bounded at the price of weighting later
-  # drains a little more than earlier ones.
+  # pool tick), and `MetricsAccumulator.drain/0` resets the reservoir's
+  # population counter each time, so the cap per drain is not a cap per window.
+  #
+  # The bias this leaves is NOT "later drains weigh more than earlier ones", as
+  # this said until 2026-09-20: `Enum.take_random/2` over the merged list gives
+  # every sample the same survival chance whichever batch it came from. It is
+  # that a batch contributes samples in proportion to how many it KEPT, not to
+  # how many requests it saw. A drain whose population exceeded the cap was
+  # thinned before it got here; one below the cap was not. So a busy 5 s
+  # stretch and a quiet one contribute comparable numbers of samples while
+  # representing wildly different request counts, and the quiet stretch is
+  # over-represented in the minute's percentiles — which biases p95 optimistic
+  # exactly when traffic is bursty.
+  #
+  # Fixing it properly means carrying each batch's population through the merge
+  # and drawing from the two sides in proportion (the accumulator already has
+  # the number as its `:seen` rows, but `fold/3` drops them, and the window has
+  # nowhere to keep a running total — `empty_window?/1` would read a new map
+  # key as permanently non-empty). Left as a deliberate, now accurately
+  # described, tradeoff rather than changed silently.
   defp cap_samples(values) do
     cap = MetricsAccumulator.sample_cap()
     if length(values) > cap, do: Enum.take_random(values, cap), else: values

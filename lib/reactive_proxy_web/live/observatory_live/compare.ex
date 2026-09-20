@@ -549,10 +549,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   # delta, and a difference of that size is what this page is opened for.
   defp format_value(value, "us"), do: "#{round(value)} µs"
 
-  defp format_value(value, _unit) do
-    if value == Float.round(value),
-      do: "#{round(value)}",
-      else: "#{Float.round(value, 2)}"
+  defp format_value(value, unit) do
+    number =
+      if value == Float.round(value),
+        do: "#{round(value)}",
+        else: "#{Float.round(value, 2)}"
+
+    with_unit(number, unit)
   end
 
   defp format_delta(nil, _unit), do: "—"
@@ -562,10 +565,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     "#{sign}#{round(delta)} µs"
   end
 
-  defp format_delta(delta, _unit) do
+  defp format_delta(delta, unit) do
     sign = if delta > 0, do: "+", else: ""
-    "#{sign}#{Float.round(delta, 2)}"
+    with_unit("#{sign}#{Float.round(delta, 2)}", unit)
   end
+
+  # `load_metrics_map/2` loads every metric a run has, with no `node_metric?`
+  # split of its own, so the node metrics read "MB" and "messages" alongside
+  # the scenario ones. Without a suffix a delta of 12.5 gave no clue whether
+  # it was megabytes of growth or mailbox depth, while `show.ex` labelled the
+  # very same metric in its unit column. Every unit the parser emits reads as
+  # a suffix; only a percentage closes up against its number.
+  defp with_unit(number, unit) when unit in [nil, ""], do: number
+  defp with_unit(number, "%"), do: number <> "%"
+  defp with_unit(number, unit), do: number <> " " <> unit
 
   defp format_pct(nil), do: "—"
 

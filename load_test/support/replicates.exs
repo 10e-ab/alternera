@@ -171,10 +171,8 @@ defmodule LoadTest.Replicates do
 
   defp cell(_result, _key, _unit), do: String.pad_trailing("-", 34)
 
-  # Interpolating a float prints 1000.0 as "1.0e3".
-  defp num(value) when is_float(value), do: :erlang.float_to_binary(value, decimals: 1)
-  defp num(value), do: to_string(value)
-
-  defp signed(value) when value >= 0, do: "+#{value}"
-  defp signed(value), do: "#{value}"
+  # Both live in LoadTest.Format (support/format.exs) so the decimal
+  # precision is defined once for every load-test table.
+  defp num(value), do: LoadTest.Format.num(value)
+  defp signed(value), do: LoadTest.Format.signed(value)
 end
