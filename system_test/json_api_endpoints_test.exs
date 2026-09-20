@@ -57,6 +57,38 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
     )
   end
 
+  # These index tests used to assert only `is_list(data)`, which is how a 500
+  # on one resource and a dead 400 on five others both survived unnoticed.
+  # Assert three things instead: the index answers, the page limit is honoured
+  # (`page[size]` is not Ash's spelling — it was silently ignored, so nothing
+  # here ever paginated), and the first row can be fetched through the nested
+  # `get` route. That last one is the part that was broken: AshJsonApi scopes
+  # it on the `:tenant_id` path param, which needs a public `tenant_id`.
+  defp assert_collection(tenant, api_key, route) do
+    resp = json_api_get("/tenants/#{tenant.id}/#{route}?page[limit]=10", api_key)
+
+    assert resp.status == 200,
+           "#{route} index: expected 200, got #{resp.status} — #{inspect(resp.body)}"
+
+    assert is_list(resp.body["data"])
+    assert length(resp.body["data"]) <= 10
+
+    # An empty collection cannot exercise get-by-id; the tenant has rows for
+    # these routes in a normal run, so this only goes quiet on a fresh install.
+    case resp.body["data"] do
+      [%{"id" => id} | _] ->
+        one = json_api_get("/tenants/#{tenant.id}/#{route}/#{id}", api_key)
+
+        assert one.status == 200,
+               "#{route} get-by-id: expected 200, got #{one.status} — #{inspect(one.body)}"
+
+        assert one.body["data"]["id"] == id
+
+      [] ->
+        :ok
+    end
+  end
+
   defp json_api_post(path, body, api_key) do
     Req.post!("#{@base_url}/api/json#{path}",
       json: body,
@@ -243,9 +275,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "HTTP Exchanges JSON:API" do
     test "search http exchanges", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/http-exchanges?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "http-exchanges")
     end
   end
 
@@ -416,9 +446,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "WebSocket Sessions JSON:API" do
     test "list websocket sessions", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/websocket-sessions?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "websocket-sessions")
     end
   end
 
@@ -428,9 +456,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "WebSocket Messages JSON:API" do
     test "list websocket messages", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/websocket-messages?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "websocket-messages")
     end
   end
 
@@ -440,9 +466,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Passthrough Stats JSON:API" do
     test "list passthrough stats", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/passthrough-stats?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "passthrough-stats")
     end
   end
 
@@ -452,9 +476,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Certificate Errors JSON:API" do
     test "list certificate errors", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/certificate-errors?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "certificate-errors")
     end
   end
 
@@ -464,9 +486,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Inbound Connections JSON:API" do
     test "list inbound connections", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/inbound-connections?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "inbound-connections")
     end
   end
 
@@ -476,9 +496,17 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Outbound Connections JSON:API" do
     test "list outbound connections", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/outbound-connections?page[size]=10", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+      assert_collection(tenant, api_key, "outbound-connections")
+    end
+  end
+
+  # ============================================================================
+  # Test Executions
+  # ============================================================================
+
+  describe "Test Executions JSON:API" do
+    test "list test executions", %{tenant: tenant, api_key: api_key} do
+      assert_collection(tenant, api_key, "test-executions")
     end
   end
 
