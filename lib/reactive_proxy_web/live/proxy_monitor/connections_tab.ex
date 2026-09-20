@@ -446,6 +446,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, %{})
+      |> load_connections()
 
     notify_parent(
       {:url_params_changed,
@@ -768,12 +769,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {connections, has_next_page}
   end
 
+  # Either a lookback in minutes or an absolute `{from, to}` window. A custom
+  # range is absolute: collapsing it to its LENGTH would silently re-anchor it
+  # at "now", so picking 01:00-06:30 this afternoon would show the last five
+  # and a half hours instead of that morning.
   defp get_effective_time_range(socket) do
     case socket.assigns.conn_time_range do
       :custom ->
-        get_time_range_from_dates(
+        parse_custom_dates(
           socket.assigns.date_from,
-          socket.assigns.date_to
+          socket.assigns.date_to,
+          socket.assigns.timezone
         )
 
       minutes when is_integer(minutes) ->
@@ -781,12 +787,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     end
   end
 
-  defp get_time_range_from_dates(date_from, date_to) do
-    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
-         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
-      DateTime.diff(to_dt, from_dt, :minute)
+  # The datetime-local inputs carry no offset ("2026-09-20T06:29"), so the
+  # naive value is read in the viewer's timezone and converted to UTC, which is
+  # what the timestamps and the UUIDv7 ids are in.
+  defp parse_custom_dates(date_from, date_to, timezone) do
+    {parse_datetime(date_from, timezone), parse_datetime(date_to, timezone)}
+  end
+
+  defp parse_datetime("", _timezone), do: nil
+  defp parse_datetime(nil, _timezone), do: nil
+
+  defp parse_datetime(datetime_str, timezone) do
+    naive_result =
+      case NaiveDateTime.from_iso8601(datetime_str) do
+        {:ok, _} = result -> result
+        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
+      end
+
+    with {:ok, naive_dt} <- naive_result,
+         {:ok, dt} <- DateTime.from_naive(naive_dt, timezone || "Etc/UTC") do
+      DateTime.shift_zone!(dt, "Etc/UTC")
     else
-      _ -> 60
+      _ ->
+        Logger.warning("Ignoring unparseable connections date filter: #{inspect(datetime_str)}")
+        nil
     end
   end
 
@@ -1212,26 +1236,47 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp base_connection_query(table, tenant_id, time_range, paused_at) do
     query = from(c in table, where: c.tenant_id == type(^tenant_id, :binary_id))
 
-    query =
-      if is_integer(time_range) and time_range > 0 do
-        cutoff = DateTime.add(FrozenWindow.now(paused_at), -time_range, :minute)
-        cutoff_id = UUIDv7.from_datetime(cutoff)
-        cutoff_naive = DateTime.to_naive(cutoff)
+    {from_dt, to_dt} = window_bounds(time_range, paused_at)
 
-        where(
-          query,
-          [c],
-          c.id >= type(^cutoff_id, :binary_id) or is_nil(c.disconnected_at) or
-            c.disconnected_at >= type(^cutoff_naive, :naive_datetime_usec)
-        )
-      else
-        query
-      end
+    query
+    |> apply_window_floor(from_dt)
+    |> apply_window_ceiling(to_dt)
+  end
 
-    case FrozenWindow.id_ceiling(paused_at) do
-      nil -> query
-      ceiling_id -> where(query, [c], c.id <= type(^ceiling_id, :binary_id))
-    end
+  # A relative range slides with the reference instant; a custom range brings
+  # its own absolute bounds and is only capped at the pause anchor, so a frozen
+  # view cannot grow. A custom range that failed to parse leaves the end it
+  # could not read unbounded rather than inventing one.
+  defp window_bounds(minutes, paused_at) when is_integer(minutes) and minutes > 0 do
+    {DateTime.add(FrozenWindow.now(paused_at), -minutes, :minute),
+     FrozenWindow.cap(nil, paused_at)}
+  end
+
+  defp window_bounds({from_dt, to_dt}, paused_at) do
+    {from_dt, FrozenWindow.cap(to_dt, paused_at)}
+  end
+
+  defp window_bounds(_time_range, paused_at), do: {nil, FrozenWindow.cap(nil, paused_at)}
+
+  defp apply_window_floor(query, nil), do: query
+
+  defp apply_window_floor(query, %DateTime{} = from_dt) do
+    floor_id = UUIDv7.from_datetime(from_dt)
+    floor_naive = DateTime.to_naive(from_dt)
+
+    where(
+      query,
+      [c],
+      c.id >= type(^floor_id, :binary_id) or is_nil(c.disconnected_at) or
+        c.disconnected_at >= type(^floor_naive, :naive_datetime_usec)
+    )
+  end
+
+  defp apply_window_ceiling(query, nil), do: query
+
+  defp apply_window_ceiling(query, %DateTime{} = to_dt) do
+    ceiling_id = UUIDv7.upper_bound(to_dt)
+    where(query, [c], c.id <= type(^ceiling_id, :binary_id))
   end
 
   defp apply_inbound_filters(query, filters) do
