@@ -536,7 +536,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("filter_protocol", new_filters["protocol"] || "")
       |> Map.put("filter_suite", new_filters["suite"] || "")
       |> Map.put("filter_target", new_filters["target"] || "")
-      |> Map.put("filter_run_id", new_filters["run_id"] || "")
+      # Normalised here as well as in `parse_filter_params/1`: this handler
+      # writes the URL the patch navigates to, so leaving the form's raw text
+      # in would put the untrimmed value in the address bar for the round
+      # trip, and anything built from `url_params` before the patch lands.
+      |> Map.put("filter_run_id", run_id_filter_param(new_filters["run_id"]))
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -6797,7 +6801,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_target show_direct)
+  # Every key `build_url_params/2` writes below. A filter missing here is
+  # NOT simply absent from the URL: it survives on `passthrough` as the raw
+  # `params` value the browser sent, so the parsed-and-validated value is
+  # discarded and every later patch re-sends the raw one. `filter_suite` and
+  # `filter_run_id` were both passed to `build_url_params/2` and dropped —
+  # the run id visibly so, keeping the untrimmed text of a pasted header
+  # value in the URL while the query and the input used the trimmed one.
+  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -6813,7 +6824,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "filter_status" => values.filter_status,
       "filter_payload" => values.filter_payload,
       "filter_protocol" => values.filter_protocol,
+      "filter_suite" => values.filter_suite,
       "filter_target" => values.filter_target,
+      "filter_run_id" => values.filter_run_id,
       "show_direct" => to_string(values.show_direct)
     }
 

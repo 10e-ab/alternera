@@ -105,6 +105,28 @@ defmodule ReactiveProxyWeb.ObservatoryRunIdFilterTest do
     refute filtered =~ other.id
   end
 
+  test "the URL carries the trimmed id, not the raw one the field was given", %{
+    conn: conn,
+    wanted: wanted
+  } do
+    {:ok, view, _html} = live(conn, "/observatory?tab=load")
+
+    render_change(view, "update_filters", %{"filters" => %{"run_id" => "  #{wanted.id}  "}})
+
+    # `build_url_params/2` has to own the key. When it does not, the raw
+    # params value rides through on passthrough instead, so the URL keeps
+    # the untrimmed string even though the query and the input use the
+    # trimmed one — and every later patch re-sends it.
+    assert run_id_param(assert_patch(view)) == wanted.id
+
+    view |> element("#observatory-tabs button[phx-value-tab=system]") |> render_click()
+    assert run_id_param(assert_patch(view)) == wanted.id
+  end
+
+  defp run_id_param(uri) do
+    uri |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.get("filter_run_id")
+  end
+
   test "a partial id matches as a prefix", %{conn: conn, wanted: wanted, other: other} do
     {:ok, view, _html} = live(conn, "/observatory?tab=load")
 
