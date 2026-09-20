@@ -8,10 +8,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive.MetricLabelsTest do
       assert MetricLabels.format_metric_label("p95_response_time") == "P95 Response Time"
 
       assert MetricLabels.format_metric_label("node_cpu_us_per_request_settled") ==
-               "CPU per request (incl. deferred)"
+               "CPU per request incl. clean-up"
 
       assert MetricLabels.format_metric_label("node_memory_settled_growth") ==
-               "Memory growth after cleanup"
+               "Memory left over after the run"
 
       assert MetricLabels.format_metric_label("node_max_mailbox") == "Deepest mailbox"
 

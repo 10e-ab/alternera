@@ -51,17 +51,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @scenario_labels %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
 
-  # Trend charts of the proxy-node metrics: `{metric_name, series label, short
-  # label}`, headline metric first. The short label is the suffix a series
-  # gets when several combos share the chart (see `build_node_chart_data/4`).
+  # Trend charts of the proxy-node metrics: `{metric_name, series label}`,
+  # headline metric first. When several combos share the chart only
+  # the headline metric is drawn, one line per combo, and the line is named
+  # after the combo alone (see `build_node_chart_data/4`) — the card's text
+  # says which figure that is, so the legend does not have to repeat it ten
+  # times.
   @node_cpu_chart_metrics [
-    {"node_cpu_us_per_request_settled", "CPU per request (incl. deferred)", "incl. deferred"},
-    {"node_cpu_us_per_request", "CPU per request", "CPU"}
+    {"node_cpu_us_per_request_settled", "Including clean-up"},
+    {"node_cpu_us_per_request", "Until the last response"}
   ]
   @node_memory_chart_metrics [
-    {"node_memory_peak_growth", "Peak growth", "Peak"},
-    {"node_memory_settled_growth", "Growth after cleanup", "After cleanup"},
-    {"node_binary_peak_growth", "Peak binary growth", "Peak binary"}
+    {"node_memory_peak_growth", "Highest during the run"},
+    {"node_memory_settled_growth", "Left over after the run"},
+    {"node_binary_peak_growth", "Highest, binaries only"}
   ]
   @valid_scenarios ~w(1 2 3 4 5)
   @all_scenario_ints Enum.map(@valid_scenarios, &String.to_integer/1)
@@ -217,6 +220,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          trends_loading?: false,
          trends_initialized?: false,
          load_trend_empty?: true,
+         load_trend_multi?: false,
          show_direct: true,
          date_from: "",
          date_to: "",
@@ -2370,8 +2374,28 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <%!-- CPU per Request Chart --%>
                   <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                     <h2 class="text-lg font-medium mb-1">CPU per Request</h2>
-                    <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
-                      Scheduler time the proxy node spent per request, with and without the work it deferred past the end of the run
+                    <%!-- The two views have different legends, so each gets a text
+                         that names only what is on screen. --%>
+                    <p
+                      :if={@load_trend_multi?}
+                      id="node-cpu-chart-help"
+                      class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+                    >
+                      One line per protocol and scenario: the CPU time the proxy used for each request, all
+                      cores added together. It includes the work the proxy finishes after the last response
+                      has gone out (writing recordings to the database, closing connections). Lower is
+                      better. Select a single protocol, scenario and payload to see it with and without
+                      that clean-up work.
+                    </p>
+                    <p
+                      :if={not @load_trend_multi?}
+                      id="node-cpu-chart-help"
+                      class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+                    >
+                      CPU time the proxy used for each request, all cores added together. Lower is better.
+                      "Until the last response" stops counting when the last response has gone out.
+                      "Including clean-up" also counts what the proxy finishes after that (writing
+                      recordings to the database, closing connections), so it is the full cost of a request.
                     </p>
                     <div
                       id="node-cpu-chart"
@@ -2385,8 +2409,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <%!-- Proxy Memory Chart --%>
                   <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Memory</h2>
-                    <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
-                      Proxy node memory relative to its pre-run baseline (negative = below the baseline after cleanup)
+                    <p
+                      :if={@load_trend_multi?}
+                      id="node-memory-chart-help"
+                      class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+                    >
+                      One line per protocol and scenario: the most the proxy's memory grew during the run,
+                      compared with just before it. Lower is better. Select a single protocol, scenario and
+                      payload to also see what was left over after the run.
+                    </p>
+                    <p
+                      :if={not @load_trend_multi?}
+                      id="node-memory-chart-help"
+                      class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+                    >
+                      How much the proxy's memory grew, compared with just before the run. "Highest during
+                      the run" is the peak; "Left over after the run" is what it still held once the run had
+                      finished, and below zero means it ended smaller than it started. "Highest, binaries
+                      only" is the share of the peak held in large binaries (request and response bodies).
                     </p>
                     <div
                       id="node-memory-chart"
@@ -5940,7 +5980,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     chart_height = if length(combos) > 4, do: 350, else: 250
 
     socket
-    |> assign(load_trend_empty?: not has_data)
+    |> assign(load_trend_empty?: not has_data, load_trend_multi?: multi?)
     |> push_event("observatory:init", %{
       chart_id: "response-time-chart",
       series_names: Enum.map(response_series, & &1.name),
@@ -6258,19 +6298,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp build_node_chart_data([{proto, scenario, payload}], false = _multi?, all_data, metrics) do
     series =
-      Enum.map(metrics, fn {metric_name, label, _short} ->
+      Enum.map(metrics, fn {metric_name, label} ->
         %{name: label, data: Map.get(all_data, {metric_name, scenario, proto, payload}, [])}
       end)
 
     {series, Enum.take(["#3B82F6", "#10B981", "#8B5CF6"], length(series))}
   end
 
-  defp build_node_chart_data(combos, true = _multi?, all_data, [{metric_name, _label, short} | _]) do
+  defp build_node_chart_data(combos, true = _multi?, all_data, [{metric_name, _label} | _]) do
     series =
       combos
       |> Enum.map(fn {proto, scenario, payload} ->
         %{
-          name: "#{combo_label(proto, scenario, payload)} #{short}",
+          name: combo_label(proto, scenario, payload),
           data: Map.get(all_data, {metric_name, scenario, proto, payload}, [])
         }
       end)

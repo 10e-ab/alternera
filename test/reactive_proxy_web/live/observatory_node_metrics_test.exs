@@ -73,8 +73,8 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
       assert has_element?(view, "#{block} th", "Memory")
       assert has_element?(view, "#{block} th", "Queues and load")
 
-      assert has_element?(view, "#{block} td", "CPU per request (incl. deferred)")
-      assert has_element?(view, "#{block} td", "Memory growth after cleanup")
+      assert has_element?(view, "#{block} td", "CPU per request incl. clean-up")
+      assert has_element?(view, "#{block} td", "Memory left over after the run")
       assert has_element?(view, "#{block} td", "Deepest mailbox")
       assert has_element?(view, "#{block} td", "Peak recording queue")
 
@@ -148,7 +148,7 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
       assert has_element?(
                view,
                "#metric-delta-1-node_cpu_us_per_request_settled td",
-               "CPU per request (incl. deferred)"
+               "CPU per request incl. clean-up"
              )
     end
   end
@@ -171,20 +171,57 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
 
       assert_push_event(view, "observatory:init", %{
         chart_id: "node-cpu-chart",
-        series_names: ["CPU per request (incl. deferred)", "CPU per request"],
+        series_names: ["Including clean-up", "Until the last response"],
         y_fit_data: true
       })
 
       assert_push_event(view, "observatory:init", %{
         chart_id: "node-memory-chart",
-        series_names: ["Peak growth", "Growth after cleanup", "Peak binary growth"],
+        series_names: [
+          "Highest during the run",
+          "Left over after the run",
+          "Highest, binaries only"
+        ],
         y_allow_negative: true
       })
 
       assert_push_event(view, "observatory:data", %{
         chart_id: "node-memory-chart",
-        series: [_peak, %{name: "Growth after cleanup", data: [%{y: -32.5}]}, _binary]
+        series: [_peak, %{name: "Left over after the run", data: [%{y: -32.5}]}, _binary]
       })
+
+      # One combination selected: the text explains the two legend entries.
+      assert has_element?(view, "#node-cpu-chart-help", "Until the last response")
+      assert has_element?(view, "#node-cpu-chart-help", "Including clean-up")
+      assert has_element?(view, "#node-memory-chart-help", "Left over after the run")
+    end
+
+    # With several protocol/scenario combinations selected the chart draws ONE
+    # figure per combination (CPU including clean-up, highest memory growth)
+    # and names the line after the combination alone. The card's text says
+    # which figure it is; repeating it in every legend entry made ten entries
+    # read "http/Light incl. deferred".
+    test "several combinations give one line each, named after the combination", %{conn: conn} do
+      load_run(@latency_metrics ++ @node_metrics)
+
+      {:ok, view, _html} = live(conn, "/observatory?tab=load&trends_collapsed=false&scenario=1,2")
+      render(view)
+
+      assert_push_event(view, "observatory:init", %{
+        chart_id: "node-cpu-chart",
+        series_names: ["http/Light"]
+      })
+
+      assert_push_event(view, "observatory:init", %{
+        chart_id: "node-memory-chart",
+        series_names: ["http/Light"]
+      })
+
+      # The text describes THIS view: it must not explain legend entries that
+      # only exist when a single combination is selected.
+      assert has_element?(view, "#node-cpu-chart-help", "One line per protocol and scenario")
+      refute has_element?(view, "#node-cpu-chart-help", "Until the last response")
+      assert has_element?(view, "#node-memory-chart-help", "One line per protocol and scenario")
     end
 
     test "the Show Direct toggle does not change the node charts' series", %{conn: conn} do
@@ -202,7 +239,7 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
 
       assert_push_event(view, "observatory:init", %{
         chart_id: "node-cpu-chart",
-        series_names: ["CPU per request (incl. deferred)", "CPU per request"]
+        series_names: ["Including clean-up", "Until the last response"]
       })
     end
   end

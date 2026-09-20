@@ -112,7 +112,12 @@ defmodule LoadTest.ProxySampler do
         |> Map.merge(%{
           settled_total_mb: mb(settled.memory.total),
           settled_growth_mb: mb(settled.memory.total - summary.baseline_total_bytes),
-          settled_max_mailbox: settled.max_mailbox
+          settled_max_mailbox: settled.max_mailbox,
+          # The post-cleanup reading is taken after a FIXED wait, not when the
+          # proxy is idle. Rows still queued here are recording work the
+          # `_settled` CPU figures have not been charged for yet, so the
+          # "including clean-up" cost is a lower bound whenever this is not 0.
+          settled_buffer_queued: Map.new(settled.buffers, fn {label, b} -> {label, b.queued} end)
         })
         |> Map.merge(
           cpu_between(
@@ -334,7 +339,8 @@ defmodule LoadTest.ProxySampler do
     summaries |> Enum.max_by(&Map.get(&1, value_key)) |> Map.get(name_key)
   end
 
-  defp worst_of(key, values) when key in [:peak_buffer_queued, :peak_buffer_mailbox] do
+  defp worst_of(key, values)
+       when key in [:peak_buffer_queued, :peak_buffer_mailbox, :settled_buffer_queued] do
     Enum.reduce(values, %{}, fn map, acc -> Map.merge(acc, map || %{}, fn _k, a, b -> max(a, b) end) end)
   end
 
@@ -368,6 +374,19 @@ defmodule LoadTest.ProxySampler do
         "     after cleanup    #{s.settled_total_mb} MB total (#{signed(s.settled_growth_mb)} vs baseline), " <>
           "deepest mailbox #{s.settled_max_mailbox}"
       )
+
+      case s[:settled_buffer_queued] |> Kernel.||(%{}) |> Enum.filter(fn {_l, n} -> n > 0 end) do
+        [] ->
+          :ok
+
+        still_queued ->
+          IO.puts(
+            "     ⚠ still queued    " <>
+              Enum.map_join(still_queued, ", ", fn {label, n} -> "#{label} #{n} rows" end) <>
+              " — the proxy had not finished recording when this was read, so the" <>
+              " figures incl. deferred work are a lower bound"
+          )
+      end
     end
 
     IO.puts(
