@@ -117,6 +117,31 @@ defmodule ReactiveProxyWeb.ObservatoryRunIdFilterTest do
     if not String.starts_with?(other.id, prefix), do: refute(filtered =~ other.id)
   end
 
+  test "casing does not matter, for a full id or a prefix", %{
+    conn: conn,
+    wanted: wanted,
+    other: other
+  } do
+    {:ok, view, _html} = live(conn, "/observatory?tab=load")
+
+    # A stored id is always lowercase, and `CAST(uuid AS TEXT)` yields
+    # lowercase, so an uppercase needle only matches if both branches of the
+    # filter are case-insensitive. The full-id branch gets that from
+    # `Ecto.UUID.cast/1`; the prefix branch needs ILIKE.
+    upper_full = String.upcase(wanted.id)
+
+    assert render_change(view, "update_filters", %{"filters" => %{"run_id" => upper_full}}) =~
+             wanted.id
+
+    upper_prefix = wanted.id |> String.slice(0, 8) |> String.upcase()
+    filtered = render_change(view, "update_filters", %{"filters" => %{"run_id" => upper_prefix}})
+
+    assert filtered =~ wanted.id
+
+    if not String.starts_with?(other.id, String.downcase(upper_prefix)),
+      do: refute(filtered =~ other.id)
+  end
+
   test "an id that matches nothing empties the list rather than erroring", %{
     conn: conn,
     wanted: wanted,

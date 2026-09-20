@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   }
 
   alias ReactiveProxy.Observatory.RunAbort
+  alias ReactiveProxy.Search.QueryBuilder
 
   alias __MODULE__.ConformanceComponents
   alias __MODULE__.DownloadComponents
@@ -6514,6 +6515,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # A full uuid matches exactly; anything shorter matches as a prefix, which
   # is what makes the first block of an id enough to type. Applies on every
   # tab — an id identifies a run whatever its type.
+  #
+  # Both branches are case-insensitive, and have to be: `Ecto.UUID.cast/1`
+  # normalises an uppercase uuid to the lowercase canonical form before the
+  # `==`, so a full id pasted in either casing matches. A stored id is always
+  # lowercase and `CAST(uuid AS TEXT)` yields lowercase, so a case-SENSITIVE
+  # prefix would silently miss the shorter form of the very string the full
+  # path accepts. `ILIKE` is also what `QueryBuilder.apply_uuid_field/5` uses
+  # for uuid prefix matching.
   defp maybe_filter_run_id(query, nil), do: query
   defp maybe_filter_run_id(query, ""), do: query
 
@@ -6523,8 +6532,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         Ash.Query.filter(query, id == ^uuid)
 
       :error ->
-        prefix = value |> String.replace(["\\", "%", "_"], &("\\" <> &1)) |> Kernel.<>("%")
-        Ash.Query.filter(query, fragment("CAST(? AS TEXT) LIKE ?", id, ^prefix))
+        prefix = QueryBuilder.escape_like_pattern(value) <> "%"
+        Ash.Query.filter(query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^prefix))
     end
   end
 
