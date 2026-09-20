@@ -147,6 +147,27 @@ of 32 MB by default. A proxy build without the probe, or a run without
 distribution, turns the sampler off with one line and leaves the rest of
 the run as it was, except that a ceiling set on an unsampled run fails.
 
+The Observatory keeps the sampler's numbers. `MetricsParser` reads the
+`proxy_node` block of each scenario into ordinary `PerformanceMetric` rows
+named `node_*` (scheduler microseconds and reductions per request, each
+with and without the deferred work; cores busy; peak, binary and
+after-cleanup memory growth; the deepest mailbox and the largest process;
+run queue, connections, process count; the deepest each recording queue
+got), so they need no column of their own. A key the sampler did not write
+produces no row: an unsampled run must not read as a run with no CPU and
+no memory growth. The process names are text and are not stored. The run
+page shows them as a *Proxy node* block under each scenario's
+proxy-versus-direct table, since they have no direct-run counterpart. The
+compare page classifies every metric as lower-is-better,
+higher-is-better or context in `ObservatoryLive.MetricLabels`, which
+replaced a rule that read any increase outside latency and errors as an
+improvement, proxy overhead included. The trends tab draws CPU per
+request on an axis fitted to the data, because that figure is read for
+changes of a percent or two that an axis from zero flattens, and proxy
+memory on an axis that may go below zero, because a node can end a run
+smaller than it started. Microseconds are shown as microseconds
+throughout for the same reason.
+
 A load run is not one row. The run `PullWorker` creates is a wrapper
 parent with a `nil` protocol that the run list hides once it starts;
 while it is still `:pending` it is shown, because it has no children yet

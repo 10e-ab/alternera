@@ -103,6 +103,7 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
         compute_overhead_metric(proxy, direct) ++
         extract_data_throughput(proxy, "") ++
         extract_data_throughput(direct, "direct_") ++
+        extract_proxy_node(proxy) ++
         build_context_metrics(scenario)
 
     Enum.map(all, fn m ->
@@ -185,6 +186,69 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
       []
     end
   end
+
+  # What the load test's proxy-node sampler saw DURING the proxy phase
+  # (`load_test/support/proxy_sampler.exs`, written under `proxy.proxy_node`).
+  # These describe the proxy, not the client's view of it, so there is no
+  # `direct_` twin. A key the sampler did not write is skipped rather than
+  # stored as 0 — a run made with `--no-sampler`, or against a server build
+  # without the probe, must not read as "no memory growth" or "no CPU".
+  #
+  # `{json key, metric name, unit}`. The `_settled` CPU figures include the
+  # work the proxy deferred past the end of the run (recording flush, socket
+  # cleanup), which is the honest figure when a change moves work between
+  # processes; both are stored because only the unsettled one is comparable
+  # with runs recorded before the settled figure existed.
+  @proxy_node_metrics [
+    {"cpu_us_per_request", "node_cpu_us_per_request", "us"},
+    {"cpu_us_per_request_settled", "node_cpu_us_per_request_settled", "us"},
+    {"cpu_reductions_per_request", "node_reductions_per_request", "reductions"},
+    {"cpu_reductions_per_request_settled", "node_reductions_per_request_settled", "reductions"},
+    {"cpu_cores_busy", "node_cores_busy", "cores"},
+    {"peak_growth_mb", "node_memory_peak_growth", "MB"},
+    {"peak_binary_growth_mb", "node_binary_peak_growth", "MB"},
+    {"settled_growth_mb", "node_memory_settled_growth", "MB"},
+    {"peak_total_mb", "node_memory_peak_total", "MB"},
+    {"max_mailbox", "node_max_mailbox", "messages"},
+    {"max_process_memory_mb", "node_max_process_memory", "MB"},
+    {"peak_run_queue", "node_peak_run_queue", "processes"},
+    {"peak_connections", "node_peak_connections", "connections"},
+    {"peak_process_count", "node_peak_process_count", "processes"}
+  ]
+
+  defp extract_proxy_node(%{"proxy_node" => node}) when is_map(node) do
+    sampled =
+      for {json_key, name, unit} <- @proxy_node_metrics,
+          value = Map.get(node, json_key),
+          is_number(value) do
+        metric(name, value * 1.0, unit)
+      end
+
+    sampled ++ extract_peak_recording_queue(node)
+  end
+
+  defp extract_proxy_node(_proxy), do: []
+
+  # The deepest each recording queue got. The exchange queue is always
+  # stored (0 is an answer: recording kept up); the other three only when
+  # the run reached them, so an HTTP run does not carry three WebSocket zeros.
+  @recording_queues [
+    {"exchange_buffer", "node_peak_exchange_queue", :always},
+    {"websocket_message_buffer", "node_peak_ws_message_queue", :when_used},
+    {"websocket_session_buffer", "node_peak_ws_session_queue", :when_used},
+    {"test_execution_buffer", "node_peak_test_execution_queue", :when_used}
+  ]
+
+  defp extract_peak_recording_queue(%{"peak_buffer_queued" => queued}) when is_map(queued) do
+    for {json_key, name, policy} <- @recording_queues,
+        rows = Map.get(queued, json_key),
+        is_number(rows),
+        policy == :always or rows > 0 do
+      metric(name, rows * 1.0, "rows")
+    end
+  end
+
+  defp extract_peak_recording_queue(_node), do: []
 
   defp build_context_metrics(scenario) do
     concurrency = scenario["concurrency"] || 0

@@ -50,6 +50,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @load_test_protocols ReactiveProxy.Observatory.protocols()
 
   @scenario_labels %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
+
+  # Trend charts of the proxy-node metrics: `{metric_name, series label, short
+  # label}`, headline metric first. The short label is the suffix a series
+  # gets when several combos share the chart (see `build_node_chart_data/4`).
+  @node_cpu_chart_metrics [
+    {"node_cpu_us_per_request_settled", "CPU per request (incl. deferred)", "incl. deferred"},
+    {"node_cpu_us_per_request", "CPU per request", "CPU"}
+  ]
+  @node_memory_chart_metrics [
+    {"node_memory_peak_growth", "Peak growth", "Peak"},
+    {"node_memory_settled_growth", "Growth after cleanup", "After cleanup"},
+    {"node_binary_peak_growth", "Peak binary growth", "Peak binary"}
+  ]
   @valid_scenarios ~w(1 2 3 4 5)
   @all_scenario_ints Enum.map(@valid_scenarios, &String.to_integer/1)
   # Scenarios below this number are nominal load; at or above is overload.
@@ -2347,6 +2360,36 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     </p>
                     <div
                       id="server-protocol-overhead-chart"
+                      phx-hook="ObservatoryChart"
+                      phx-update="ignore"
+                      style="min-height: 250px;"
+                    >
+                    </div>
+                  </div>
+
+                  <%!-- CPU per Request Chart --%>
+                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                    <h2 class="text-lg font-medium mb-1">CPU per Request</h2>
+                    <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
+                      Scheduler time the proxy node spent per request, with and without the work it deferred past the end of the run
+                    </p>
+                    <div
+                      id="node-cpu-chart"
+                      phx-hook="ObservatoryChart"
+                      phx-update="ignore"
+                      style="min-height: 250px;"
+                    >
+                    </div>
+                  </div>
+
+                  <%!-- Proxy Memory Chart --%>
+                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                    <h2 class="text-lg font-medium mb-1">Proxy Memory</h2>
+                    <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
+                      Proxy node memory relative to its pre-run baseline (negative = below the baseline after cleanup)
+                    </p>
+                    <div
+                      id="node-memory-chart"
                       phx-hook="ObservatoryChart"
                       phx-update="ignore"
                       style="min-height: 250px;"
@@ -5819,7 +5862,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     # Batch fetch all needed metrics in a single query
     metric_names =
-      ~w(p50_response_time p95_response_time avg_response_time throughput direct_throughput direct_avg_response_time error_rate direct_error_rate proxy_overhead_pct data_throughput_mbps direct_data_throughput_mbps)
+      ~w(p50_response_time p95_response_time avg_response_time throughput direct_throughput direct_avg_response_time error_rate direct_error_rate proxy_overhead_pct data_throughput_mbps direct_data_throughput_mbps) ++
+        Enum.map(@node_cpu_chart_metrics ++ @node_memory_chart_metrics, &elem(&1, 0))
 
     all_data = load_all_metric_trends(metric_names, scenarios, protocols, payloads, bounds, actor)
 
@@ -5865,6 +5909,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # Overhead chart: proxy overhead in ms per combo
     {overhead_series, overhead_colors} = build_overhead_chart_data(combos, multi?, all_data)
 
+    # Proxy-node charts: measured on the proxy itself, so there is no direct
+    # series and the Show Direct toggle does not apply
+    {node_cpu_series, node_cpu_colors} =
+      build_node_chart_data(combos, multi?, all_data, @node_cpu_chart_metrics)
+
+    {node_memory_series, node_memory_colors} =
+      build_node_chart_data(combos, multi?, all_data, @node_memory_chart_metrics)
+
     # Server-side per-protocol overhead chart
     server_overhead_data =
       load_server_protocol_overhead_trends(protocols, bounds, actor)
@@ -5879,7 +5931,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           error_series ++
           data_throughput_series ++
           overhead_series ++
-          server_oh_series,
+          server_oh_series ++
+          node_cpu_series ++
+          node_memory_series,
         fn s -> s.data != [] end
       )
 
@@ -5949,6 +6003,36 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> push_event("observatory:data", %{
       chart_id: "server-protocol-overhead-chart",
       series: server_oh_series
+    })
+    |> push_event("observatory:init", %{
+      chart_id: "node-cpu-chart",
+      series_names: Enum.map(node_cpu_series, & &1.name),
+      y_label: "CPU per Request (μs)",
+      # Plain microseconds: the hook's "us" format switches to ms from 1000
+      # up, which is where these values sit, and would split the axis
+      # between two units.
+      y_format: "us_plain",
+      # No 0 baseline: this figure is compared across builds at the level of
+      # a percent or two, which an axis from 0 flattens into a straight line.
+      y_fit_data: true,
+      colors: node_cpu_colors,
+      height: chart_height
+    })
+    |> push_event("observatory:data", %{chart_id: "node-cpu-chart", series: node_cpu_series})
+    |> push_event("observatory:init", %{
+      chart_id: "node-memory-chart",
+      series_names: Enum.map(node_memory_series, & &1.name),
+      y_label: "Memory vs Baseline (MB)",
+      y_format: "mb",
+      # Growth after cleanup can be negative; every other chart pins the
+      # axis at 0.
+      y_allow_negative: true,
+      colors: node_memory_colors,
+      height: chart_height
+    })
+    |> push_event("observatory:data", %{
+      chart_id: "node-memory-chart",
+      series: node_memory_series
     })
   end
 
@@ -6164,6 +6248,35 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # Blue tones for H1, green tones for H2
     colors = ["#3B82F6", "#93C5FD", "#10B981", "#6EE7B7"]
     {series, Enum.take(colors, length(series))}
+  end
+
+  # Proxy-node charts. `metrics` is one of the `@node_*_chart_metrics` lists.
+  # With one combo every metric is a series; with several only
+  # the headline is drawn per combo, as the response-time chart does with Avg,
+  # so the line count stays one per combo.
+  defp build_node_chart_data([], _multi?, _all_data, _metrics), do: {[], []}
+
+  defp build_node_chart_data([{proto, scenario, payload}], false = _multi?, all_data, metrics) do
+    series =
+      Enum.map(metrics, fn {metric_name, label, _short} ->
+        %{name: label, data: Map.get(all_data, {metric_name, scenario, proto, payload}, [])}
+      end)
+
+    {series, Enum.take(["#3B82F6", "#10B981", "#8B5CF6"], length(series))}
+  end
+
+  defp build_node_chart_data(combos, true = _multi?, all_data, [{metric_name, _label, short} | _]) do
+    series =
+      combos
+      |> Enum.map(fn {proto, scenario, payload} ->
+        %{
+          name: "#{combo_label(proto, scenario, payload)} #{short}",
+          data: Map.get(all_data, {metric_name, scenario, proto, payload}, [])
+        }
+      end)
+      |> Enum.reject(fn s -> s.data == [] end)
+
+    {series, series_colors(length(series))}
   end
 
   defp build_paired_chart_data([], _multi?, _all_data, _primary, _secondary, _show_direct),
