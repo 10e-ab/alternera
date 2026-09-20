@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
@@ -134,6 +135,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # pinned. `send_timeout_close: true` closes the socket on timeout, the loop
   # then receives `:tcp_closed` / `:ssl_closed` and takes the normal close
   # path. Same value as `H2Connector`'s bound on the upstream leg.
+  #
+  # The compiled-in value is only the fallback: the live default comes from
+  # `inbound_send_timeout_ms`, the one knob every inbound door reads, so an
+  # operator who shortens it shortens it for H1 and CONNECT too. The `opts`
+  # override still wins, which is how the tests pin a tiny value.
   @inbound_send_timeout 30_000
 
   @doc """
@@ -185,7 +191,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     bound_inbound_sends(
       state.inbound_socket,
       state.inbound_transport,
-      Keyword.get(opts, :inbound_send_timeout_ms, @inbound_send_timeout)
+      Keyword.get(
+        opts,
+        :inbound_send_timeout_ms,
+        ProxyHelpers.get_inbound_timeout(:send_timeout_ms, @inbound_send_timeout)
+      )
     )
 
     # Join the per-tenant budget registry so the StreamBudget governor can push

@@ -136,6 +136,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :tls -> :ssl.setopts(inbound_socket, packet: :raw)
       end
 
+    # A separate call from the `packet: :raw` above on purpose: that one is
+    # load-bearing for the recv path, and a transport that refuses these
+    # options must not take it down with them.
+    bound_inbound_sends(inbound_socket, state.inbound_transport)
+
     try do
       # Feature 026 (defense in depth): a reverse connection whose fixed
       # upstream is malformed must fail CLOSED, never fall back to the client's
@@ -4741,6 +4746,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # default stands); the unit test that exercises the budget-expiry outcome
   # sets a tiny value so it doesn't have to wall-clock the full 1.5s.
   defp drain_budget_ms(state), do: Map.get(state, :drain_budget_ms) || @drain_budget_ms
+
+  # Bound on ONE blocking write to the client, the response side of the
+  # `@drain_budget_ms` above.
+  #
+  # That budget stops a client that stops SENDING from pinning a pool worker.
+  # A client that stops READING was unbounded: neither listener sets a
+  # `send_timeout`, and an accepted socket inherits the listener's options, so
+  # `:gen_tcp.send` / `:ssl.send` blocked for ever. `do_proxy_exchange/3` runs
+  # INSIDE the NimblePool checkout function, so that writer holds an upstream
+  # worker the whole time — 16 such clients (the default pool size) exhaust a
+  # pool key. The handler does not trap exits, so the ConnectionTracker sweep
+  # did eventually kill it, but only after `connection_idle_timeout_s` (300 s).
+  #
+  # `send_timeout_close: true` because after a send timeout the number of bytes
+  # actually written is unknown: the socket cannot be reused, only closed. The
+  # recv path then sees `{:error, :closed}` and takes the normal client-gone
+  # route, exactly as `H2HolderCodec.bound_inbound_sends/3` arranges.
+  defp bound_inbound_sends(socket, transport) do
+    timeout_ms = ProxyHelpers.get_inbound_timeout(:send_timeout_ms, 30_000)
+    opts = [send_timeout: timeout_ms, send_timeout_close: true]
+
+    result =
+      case transport do
+        :tls -> :ssl.setopts(socket, opts)
+        :tcp -> :inet.setopts(socket, opts)
+      end
+
+    # Not silently discarded, but not fatal either: the TLS-in-TLS transport
+    # ignores every option but `:active` (its own callback bounds a send), and
+    # a socket the client has already closed answers `{:error, :einval}`.
+    if result != :ok do
+      Logger.debug("[H1PoolForwarder] could not bound inbound sends: #{inspect(result)}")
+    end
+
+    :ok
+  end
 
   # Public (`@doc false`) so the unit tests can pin the outcome semantics
   # (budget expiry ⇒ :incomplete, pipelined leftover ⇒ :complete) without

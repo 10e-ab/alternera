@@ -1888,9 +1888,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Logger.debug("New HTTP/1.1 connection from #{real_client_ip}")
 
-    # Set socket timeouts
-    connection_timeout = ProxyHelpers.get_inbound_timeout(:idle_timeout_ms, 600_000)
-    :ok = :inet.setopts(socket, [{:send_timeout, connection_timeout}])
+    # Bound on one blocking write to the client. This used to borrow
+    # `:idle_timeout_ms` — a key used nowhere else, so "inbound idle timeout"
+    # named nothing but this send deadline while idle connections were really
+    # reaped by `monitoring.connection_idle_timeout_s`. At its 600 s default it
+    # could never fire, because that 300 s sweep always won; lowering it to
+    # bound idle connections silently shortened writes instead.
+    #
+    # `send_timeout_close` was missing too, and this was the only such site in
+    # the tree: after a send timeout the number of bytes actually written is
+    # unknown, so the socket cannot be reused, only closed.
+    send_timeout = ProxyHelpers.get_inbound_timeout(:send_timeout_ms, 30_000)
+    :ok = :inet.setopts(socket, send_timeout: send_timeout, send_timeout_close: true)
 
     # Parse request line and headers ONLY (body reading deferred until after authentication)
     # This allows us to authenticate using Proxy-Authorization header while still having
