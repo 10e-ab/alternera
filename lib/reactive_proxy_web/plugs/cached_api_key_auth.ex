@@ -6,6 +6,24 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
   hitting the database on every MCP tool call. The MCP protocol makes many
   rapid requests (tool calls, SSE polling) and each one triggers a full
   api_keys + tenants query pair without caching.
+
+  ## Only cache what the api key plug itself authenticated
+
+  The api key strategy's `header_prefix` defaults to `"Bearer "` — the same
+  prefix ordinary JWT bearer auth uses — so in the router's `:api` pipeline,
+  where `:load_from_bearer` runs first, a JWT reaches this plug as an api key
+  candidate. `ApiKeyPlug` never matches it (a JWT is not a key), but the
+  `:current_user` assign is already populated from the verified JWT, so
+  caching on the assign's presence alone stored *the JWT string* as if it were
+  an API key. Every replay of that token within the TTL then hit the cache and
+  set the actor directly, never re-running `AshAuthentication.Jwt.verify/2` —
+  which kept revoked (password change, account disable) and plainly expired
+  tokens authenticating for up to `api_key_cache_ttl_ms` (60s by default).
+
+  Hence the caching condition is a transition: the assign must be *absent*
+  before `ApiKeyPlug.call/2` and *present* after. `retrieve_from_bearer`
+  assigns only on success, so a request carrying a real API key still has no
+  assign when it arrives here and is cached as before.
   """
 
   @behaviour Plug
@@ -43,9 +61,14 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
             |> Plug.Conn.assign(inner_opts.assign, subject)
 
           :miss ->
+            # Absent -> present is the only signal that ApiKeyPlug authenticated
+            # this request itself; see the moduledoc. Caching on presence alone
+            # cached JWTs as API keys and outlived their revocation.
+            authenticated_before? = Map.has_key?(conn.assigns, inner_opts.assign)
             conn = ApiKeyPlug.call(conn, inner_opts)
 
-            if not conn.halted and Map.has_key?(conn.assigns, inner_opts.assign) do
+            if not authenticated_before? and not conn.halted and
+                 Map.has_key?(conn.assigns, inner_opts.assign) do
               cache_put(api_key, conn.assigns[inner_opts.assign])
             end
 
