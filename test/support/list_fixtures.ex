@@ -10,6 +10,8 @@ defmodule ReactiveProxy.ListFixtures do
   """
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
 
   @doc """
   Inserts one HTTP exchange for `tenant` and returns the created record.
@@ -104,6 +106,111 @@ defmodule ReactiveProxy.ListFixtures do
 
     ReactiveProxy.Repo.delete_all(
       from(e in "http_exchanges", where: e.tenant_id == type(^tenant_id(tenant), :binary_id))
+    )
+
+    :ok
+  end
+
+  @doc """
+  Inserts one WebSocket session for `tenant` and returns the created record.
+
+  The messages tab filters on the *session's* `upstream_url`, not on anything
+  stored on the message, so a test that exercises the URL filter needs more
+  than one session.
+  """
+  def create_ws_session(tenant, attrs \\ %{}) do
+    attrs =
+      Map.merge(
+        %{
+          tenant_id: tenant_id(tenant),
+          session_id: "session-#{System.unique_integer([:positive])}",
+          client_ip: "127.0.0.1",
+          client_port: 12_345,
+          upstream_url: "wss://app.example.test/socket",
+          upstream_host: "app.example.test",
+          upstream_port: 443,
+          protocol: "wss",
+          connected_at: DateTime.utc_now()
+        },
+        Map.new(attrs)
+      )
+
+    WebSocketSession
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
+  end
+
+  @doc """
+  Inserts one WebSocket message belonging to `session`.
+
+  `payload_preview` defaults to the head of `payload_text`, which is what the
+  recorder stores. Keeping the two consistent matters for filter tests: the
+  query searches the full text while a live row carries only the preview, so
+  a term that appears in one and not the other is a divergence by design
+  rather than a defect.
+  """
+  def create_ws_message(tenant, session, attrs \\ %{}) do
+    attrs = Map.new(attrs)
+    text = Map.get(attrs, :payload_text, "hello world")
+
+    attrs =
+      Map.merge(
+        %{
+          session_id: session.id,
+          direction: "client_to_server",
+          message_type: "text",
+          opcode: 1,
+          payload_size: byte_size(text),
+          payload_text: text,
+          payload_preview: String.slice(text, 0, 1_024),
+          sequence_number: System.unique_integer([:positive, :monotonic]),
+          timestamp: DateTime.utc_now()
+        },
+        attrs
+      )
+
+    WebSocketMessage
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(authorize?: false, tenant: tenant_id(tenant))
+  end
+
+  @doc """
+  Rebuilds `message` in the shape `WebSocketMessageBuffer` broadcasts.
+
+  The live row carries the session's url inline (the tab has no session to
+  join against yet) and a payload *preview* rather than the stored text, so
+  pushing the database struct back would test a branch the real path never
+  takes.
+  """
+  def ws_message_broadcast_shape(message, session) do
+    %{
+      id: message.id,
+      session_id: message.session_id,
+      direction: message.direction,
+      message_type: message.message_type,
+      payload_size: message.payload_size,
+      payload_preview: message.payload_preview,
+      sequence_number: message.sequence_number,
+      timestamp: message.timestamp,
+      is_truncated: message.is_truncated,
+      is_masked: message.is_masked,
+      is_compressed: message.is_compressed,
+      is_fragmented: message.is_fragmented,
+      opcode: message.opcode,
+      session: %{upstream_url: session.upstream_url}
+    }
+  end
+
+  @doc """
+  Removes every WebSocket message belonging to `tenant`'s sessions.
+  """
+  def delete_ws_messages(tenant) do
+    import Ecto.Query, only: [from: 2]
+
+    ReactiveProxy.Repo.delete_all(
+      from(m in "websocket_messages",
+        where: m.tenant_id == type(^tenant_id(tenant), :binary_id)
+      )
     )
 
     :ok

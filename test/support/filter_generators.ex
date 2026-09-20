@@ -275,6 +275,122 @@ defmodule ReactiveProxy.FilterGenerators do
     dt |> DateTime.to_naive() |> NaiveDateTime.to_iso8601() |> String.slice(0, 16)
   end
 
+  # ---------------------------------------------------------------------------
+  # WebSocket messages tab
+  # ---------------------------------------------------------------------------
+
+  @ws_paths ~w(socket stream events notify)
+  @ws_directions ~w(client_to_server server_to_client)
+  @ws_message_types ~w(text binary)
+  # Words shared with the payload filter so a filter can select a subset.
+  @ws_payload_words ~w(heartbeat subscribe publish ack error)
+  @ws_payload_sizes [0, 99, 100, 101, 4_096]
+
+  @doc """
+  Generates the attributes for one WebSocket message.
+
+  `session_index` picks which of the test's sessions the message belongs to;
+  the URL filter matches the *session's* url, so a test needs several.
+  """
+  def ws_message_gen(session_count) do
+    gen all(
+          session_index <- integer(0..(session_count - 1)),
+          direction <- member_of(@ws_directions),
+          message_type <- member_of(@ws_message_types),
+          payload_size <- member_of(@ws_payload_sizes),
+          word <- member_of(@ws_payload_words),
+          opcode <- member_of([1, 2])
+        ) do
+      %{
+        session_index: session_index,
+        attrs: %{
+          direction: direction,
+          message_type: message_type,
+          opcode: opcode,
+          payload_size: payload_size,
+          payload_text: "payload mentioning #{word}",
+          payload_preview: "payload mentioning #{word}"
+        }
+      }
+    end
+  end
+
+  @doc """
+  The session urls the message generator draws from, one per path word.
+  """
+  def ws_session_urls, do: Enum.map(@ws_paths, &"wss://app.example.test/#{&1}")
+
+  @doc """
+  Generates a WebSocket message filter map with 0-3 active fields.
+
+  `"session_id"` may come back as a `{:ws_session, index}` placeholder, since
+  session ids are only known once the sessions are inserted; run the result
+  through `resolve_ws_message_filters/2`. Whole uuids only — the tab
+  validates the field and refuses to load at all on anything else.
+  """
+  def ws_message_filters_gen do
+    gen all(
+          fields <-
+            uniq_list_of(member_of(ws_message_filter_fields()), min_length: 0, max_length: 3),
+          values <- fixed_map(Map.new(fields, fn field -> {field, ws_value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp ws_message_filter_fields,
+    do: ~w(url direction message_type payload size_min size_max session_id)
+
+  defp ws_value_gen("url"), do: member_of(@ws_paths)
+  defp ws_value_gen("direction"), do: member_of(["all" | @ws_directions])
+  defp ws_value_gen("message_type"), do: member_of(["all" | @ws_message_types])
+
+  defp ws_value_gen("payload") do
+    one_of([
+      member_of(@ws_payload_words),
+      map({member_of(@ws_payload_words), member_of(@ws_payload_words)}, fn {a, b} ->
+        String.upcase(a) <> "|" <> b
+      end)
+    ])
+  end
+
+  defp ws_value_gen("size_min"), do: map(member_of([0, 100, 4_096]), &to_string/1)
+  defp ws_value_gen("size_max"), do: map(member_of([99, 100, 4_096]), &to_string/1)
+
+  defp ws_value_gen("session_id") do
+    one_of([
+      constant(@unused_connection_id),
+      map(integer(0..20), fn index -> {:ws_session, index} end)
+    ])
+  end
+
+  @doc """
+  Replaces a `{:ws_session, index}` placeholder with a real session id.
+  """
+  def resolve_ws_message_filters(filters, sessions) do
+    Map.new(filters, fn
+      {"session_id", {:ws_session, index}} ->
+        {"session_id",
+         sessions |> Enum.at(rem(index, length(sessions))) |> Map.fetch!(:id) |> to_string()}
+
+      other ->
+        other
+    end)
+  end
+
+  @doc """
+  Encodes WebSocket message filters as the monitor's URL query string.
+
+  Mirrors `FilterHelpers.load_ws_message_filters_from_params/2`: flat params,
+  and a non-nil `window` becomes the `time_range=custom` triplet.
+  """
+  def encode_ws_message_filters(filters, window \\ nil) do
+    filters
+    |> Enum.to_list()
+    |> Enum.concat(window_params(window))
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 

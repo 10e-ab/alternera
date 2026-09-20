@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   @impl true
   def update(%{websocket_message: message}, socket) do
     # Handle real-time WebSocket message updates from parent
-    socket = handle_message_update(socket, message)
+    socket = handle_message_update(socket, message, id_window(socket))
     {:ok, socket}
   end
 
@@ -572,11 +572,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   defp process_message_batch(socket, batch) do
+    # One window for the whole batch: `id_window/1` reads the clock, and every
+    # message in a batch is judged against the same reload query anyway.
+    window = id_window(socket)
+
     # Process each message in the batch
     Enum.reduce(batch.messages, socket, fn message, acc_socket ->
       case message do
         {:websocket_message_created, ws_message} ->
-          handle_message_update(acc_socket, ws_message)
+          handle_message_update(acc_socket, ws_message, window)
 
         _ ->
           acc_socket
@@ -584,14 +588,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end)
   end
 
-  defp handle_message_update(socket, message) do
+  defp handle_message_update(socket, message, window) do
     if socket.assigns.paused do
       assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
     else
       # Only stream updates when on page 1 - otherwise just count new messages
       if socket.assigns.ws_messages_page == 1 do
         # Check if message passes current filters
-        if message_passes_filters?(message, socket.assigns.ws_message_filters) do
+        if message_passes_filters?(message, socket.assigns.ws_message_filters, window) do
           message = cache_session_url(message)
 
           per_page = socket.assigns[:ws_messages_per_page] || @page_size
@@ -612,14 +616,71 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Must cover every filter the tab offers, or live messages bypass filters
   # the loaded table applies (see load_ws_messages/filter_by_*). New filter =
   # new clause here.
-  defp message_passes_filters?(message, filters) do
-    message_direction_matches?(message, filters["direction"]) and
+  defp message_passes_filters?(message, filters, window) do
+    message_within_window?(message, window) and
+      message_direction_matches?(message, filters["direction"]) and
       message_type_matches?(message, filters["message_type"]) and
       message_session_matches?(message, filters["session_id"]) and
       message_url_matches?(message, filters["url"]) and
       message_payload_matches?(message, filters["payload"]) and
       message_size_matches?(message, filters["size_min"], :>=) and
       message_size_matches?(message, filters["size_max"], :<=)
+  end
+
+  # The reload always bounds the scan by the tab's time range, on the UUIDv7
+  # primary key rather than on `timestamp` (`filter_by_time_range/3` and
+  # `filter_by_custom_date_range/4`). Without the same bound here a custom
+  # range whose upper bound is in the past returned nothing from the database
+  # while live messages kept filling the table.
+  #
+  # Both bounds are lowercase hex uuids, so comparing them as binaries orders
+  # them the way Postgres orders the uuid column.
+  defp message_within_window?(_message, nil), do: true
+
+  defp message_within_window?(message, {from_id, to_id}) do
+    id = message |> Map.get(:id) |> to_string() |> String.downcase()
+
+    (is_nil(from_id) or id >= from_id) and (is_nil(to_id) or id <= to_id)
+  end
+
+  # The tab's time range as the UUIDv7 id bounds the reload query uses.
+  # Derived on each use rather than cached: for a relative range the window
+  # slides with the clock, so a stored copy would go stale and start hiding
+  # messages. Computed once per batch, not once per message.
+  defp id_window(socket) do
+    filters = socket.assigns.ws_message_filters
+    paused_at = socket.assigns[:paused_at]
+
+    case filters["time_range"] do
+      "custom" ->
+        case calculate_date_range(
+               :custom,
+               filters["date_from"],
+               filters["date_to"],
+               socket.assigns.timezone
+             ) do
+          {%DateTime{} = from, %DateTime{} = to} ->
+            {UUIDv7.from_datetime(from), UUIDv7.upper_bound(to)}
+
+          # `filter_by_custom_date_range/4` leaves the query alone unless both
+          # ends parse.
+          _ ->
+            nil
+        end
+
+      minutes when is_binary(minutes) and minutes != "" ->
+        case Integer.parse(minutes) do
+          {n, ""} ->
+            cutoff = paused_at |> FrozenWindow.now() |> DateTime.add(-n * 60, :second)
+            {UUIDv7.from_datetime(cutoff), nil}
+
+          _ ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
   end
 
   defp message_url_matches?(_message, nil), do: true
