@@ -1,0 +1,289 @@
+defmodule ReactiveProxy.FilterGenerators do
+  @moduledoc """
+  `StreamData` generators for the monitor's filterable rows and filter sets.
+
+  The vocabularies are deliberately tiny and deliberately overlapping. Rows
+  drawn from a wide random space almost never match a randomly drawn filter,
+  so the property degenerates into "empty == empty == empty" and proves
+  nothing. Here four methods, five hosts and six path words are shared
+  between the row generator and the filter generator, and the query strings
+  reuse the path words, so a `url` filter and a `query_params` filter can
+  disagree about the same row — which is exactly the kind of drift the oracle
+  is looking for.
+  """
+
+  use ExUnitProperties
+
+  alias ReactiveProxy.Partition.UUIDv7
+
+  @methods ~w(GET POST PUT DELETE)
+  @hosts ~w(api.example.com erp.local eu1.ingest.example.com cdn.example.net auth.example.org)
+  # Path words that also appear in the generated query strings, so that `url`
+  # (path-only, by design) and `query_params` can disagree about a row.
+  @path_words ~w(metrics ping v1 v2 export session)
+  @statuses [200, 201, 302, 404, 500]
+  @terminations [nil, :client_aborted, :upstream_aborted, :proxy_refused, :proxy_error]
+  # As stored on the row. The proxy writes the wire version.
+  @protocols ["HTTP/1.0", "HTTP/1.1", "HTTP/2"]
+  # As offered by the two protocol selects, which is a different vocabulary
+  # from the stored value: the select sends "http2", the row says "HTTP/2".
+  @protocol_filters ~w(http1 http2 none)
+  # Either side of the size thresholds the filter generator uses.
+  @body_sizes [0, 99, 100, 101, 1_024, 10_000]
+  # Mixed case on purpose: header matching lowercases both sides, and header
+  # case is stored as sent.
+  @header_keys ["Content-Type", "x-request-id", "X-Load-Test-Run", "authorization"]
+  # Shared between the row generator and the connection_id filter, so the
+  # filter can actually select a subset. `nil` models an exchange recorded
+  # without a connection on that leg.
+  @connection_ids [
+    "019ff1b3-d09b-791e-86d1-4f9145fd58b5",
+    "019ff1b3-d09b-791e-86d1-4f9145fd58b6",
+    "019ff1b3-d09b-791e-86d1-4f9145fd58b7",
+    nil
+  ]
+  # A well-formed uuid that is never put on a row.
+  @unused_connection_id "019ff1b3-d09b-791e-86d1-4f9145fd58ff"
+
+  @doc """
+  Generates the attribute map for one HTTP exchange row.
+
+  Returned as a plain map for `ReactiveProxy.ListFixtures.create_http_exchange/2`.
+  """
+  def exchange_gen do
+    gen all(
+          method <- member_of(@methods),
+          host <- member_of(@hosts),
+          path_a <- member_of(@path_words),
+          path_b <- member_of(@path_words),
+          query_word <- member_of(@path_words),
+          status <- member_of(@statuses),
+          termination <- member_of(@terminations),
+          client_protocol <- member_of(@protocols),
+          upstream_protocol <- member_of(@protocols),
+          request_body_size <- member_of(@body_sizes),
+          response_body_size <- member_of(@body_sizes),
+          header_key <- member_of(@header_keys),
+          body_word <- member_of(@path_words),
+          inbound_connection_id <- member_of(@connection_ids),
+          outbound_connection_id <- member_of(@connection_ids),
+          response_time_ms <- member_of([1, 50, 250, 1_000])
+        ) do
+      %{
+        method: method,
+        url: "https://#{host}/#{path_a}/#{path_b}?scope=#{query_word}",
+        status_code: status,
+        termination: termination,
+        termination_phase: if(termination, do: :response_body),
+        client_protocol: client_protocol,
+        upstream_protocol: upstream_protocol,
+        request_body_size: request_body_size,
+        response_body_size: response_body_size,
+        request_headers: %{header_key => "test-#{body_word}"},
+        response_headers: %{"content-type" => "application/json"},
+        query_params: %{"scope" => query_word},
+        inbound_connection_id: inbound_connection_id,
+        outbound_connection_id: outbound_connection_id,
+        request_text_body: "request body mentioning #{body_word}",
+        response_text_body: "response body mentioning #{body_word}",
+        response_time_us: response_time_ms * 1_000
+      }
+    end
+  end
+
+  @doc """
+  Generates a filter map with 0-3 active fields, drawn from the row vocabularies.
+
+  Excluded on purpose:
+
+  `direction` is excluded: the tab blanks it unless the reverse-proxy
+  installation flag is on, and that flag is global application config, which
+  would force the oracle to `async: false`.
+
+  An `"id"` value may come back as a `{:row_id, index}` placeholder — row ids
+  are only known once the rows are inserted. Run the result through
+  `resolve_filters/2` before using it.
+  """
+  def http_filters_gen do
+    gen all(
+          fields <-
+            uniq_list_of(member_of(filter_fields()), min_length: 0, max_length: 3),
+          values <- fixed_map(Map.new(fields, fn field -> {field, value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp filter_fields do
+    ~w(methods url status protocol client_protocol termination query_params headers body
+       response_time_min response_time_max request_body_size response_body_size
+       id connection_id)
+  end
+
+  # Only whole uuids: `FilterHelpers.validate_uuid_field/4` rejects anything
+  # else for both id fields, and an invalid value stops the tab loading at all
+  # rather than narrowing — a different behaviour from filtering, and not what
+  # this property is about. (`QueryBuilder.apply_id_filter/2` does support
+  # partial and `|` terms; the panel just will not submit them.)
+  #
+  # Row ids are assigned by the database, so a literal cannot select one. The
+  # placeholder is resolved against the inserted rows by `resolve_filters/2`.
+  defp value_gen("id") do
+    one_of([
+      constant(@unused_connection_id),
+      map(integer(0..20), fn index -> {:row_id, index} end)
+    ])
+  end
+
+  defp value_gen("connection_id") do
+    one_of([
+      member_of(Enum.reject(@connection_ids, &is_nil/1)),
+      constant(@unused_connection_id)
+    ])
+  end
+
+  defp value_gen("methods"), do: uniq_list_of(member_of(@methods), min_length: 1, max_length: 3)
+
+  defp value_gen("url") do
+    one_of([
+      member_of(@path_words),
+      # OR terms, and mixed case: matching is case-insensitive.
+      map({member_of(@path_words), member_of(@path_words)}, fn {a, b} ->
+        String.upcase(a) <> "|" <> b
+      end)
+    ])
+  end
+
+  defp value_gen("status") do
+    one_of([
+      member_of(~w(2xx 3xx 4xx 5xx)),
+      map(member_of(@statuses), &to_string/1),
+      constant("200|404")
+    ])
+  end
+
+  defp value_gen("protocol"), do: member_of(@protocol_filters)
+  defp value_gen("client_protocol"), do: member_of(@protocol_filters)
+
+  defp value_gen("termination"),
+    do:
+      member_of(
+        ~w(completed terminated client_aborted upstream_aborted proxy_refused proxy_error)
+      )
+
+  defp value_gen("query_params"), do: member_of(@path_words)
+  defp value_gen("headers"), do: member_of(["content-type", "X-Request-Id", "x-load-test-run"])
+  defp value_gen("body"), do: member_of(@path_words)
+  defp value_gen("response_time_min"), do: map(member_of([1, 50, 250]), &to_string/1)
+  defp value_gen("response_time_max"), do: map(member_of([50, 250, 1_000]), &to_string/1)
+
+  defp value_gen(size) when size in ["request_body_size", "response_body_size"] do
+    map({member_of([">", "<", "="]), member_of([0, 100, 1_024])}, fn {op, n} -> "#{op}#{n}" end)
+  end
+
+  @doc """
+  Generates the tab's time range as `{from, to}` DateTimes, or `nil`.
+
+  `nil` means "leave the time range alone", which is the default relative
+  lookback of the last 60 minutes — always wide enough for rows a test has
+  just inserted. A non-nil range is absolute and goes into the URL as
+  `time_range=custom`, so both a cold mount and a live push resolve it to the
+  same bounds.
+
+  Both ends are truncated to the minute, because that is all a
+  `datetime-local` control carries and all that survives the round trip
+  through `parse_custom_dates/3`.
+
+  Both ends are always set, and `from` is always before `to`:
+  `FilterHelpers.validate_date_range_fields/3` rejects anything else, and a
+  rejected range stops the tab loading rather than narrowing it — a different
+  behaviour from filtering, and not what the oracle is measuring.
+  """
+  def http_window_gen do
+    one_of([
+      constant(nil),
+      map(
+        member_of([
+          # Entirely in the past: the query returns nothing, so neither may
+          # the live table. This is the case the predicate used to get wrong.
+          {-120, -1},
+          {-120, 120},
+          {-5, 120},
+          # Entirely in the future: nothing matches either.
+          {5, 120}
+        ]),
+        fn {from_minutes, to_minutes} ->
+          now = DateTime.utc_now()
+          {shift_to_minute(now, from_minutes), shift_to_minute(now, to_minutes)}
+        end
+      )
+    ])
+  end
+
+  defp shift_to_minute(now, minutes) do
+    now
+    |> DateTime.add(minutes, :minute)
+    |> Map.merge(%{second: 0, microsecond: {0, 0}})
+  end
+
+  @doc """
+  Replaces a `{:row_id, index}` placeholder with a real row's id.
+
+  The index wraps, so it selects one of the rows whatever length the list
+  came out at.
+  """
+  def resolve_filters(filters, records) do
+    Map.new(filters, fn
+      {"id", {:row_id, index}} ->
+        {"id", records |> Enum.at(rem(index, length(records))) |> Map.fetch!(:id) |> to_string()}
+
+      other ->
+        other
+    end)
+  end
+
+  @doc """
+  Encodes a filter map and time range as the monitor's URL query string.
+
+  Mirrors `FilterHelpers.load_http_filters_from_params/2`: every field is a
+  flat param, and `methods` is comma-separated. A non-nil `window` adds the
+  `time_range=custom` triplet the tab reads at mount.
+  """
+  def encode_filters(filters, window \\ nil) do
+    filters
+    |> Enum.map(fn
+      {"methods", methods} -> {"methods", Enum.join(methods, ",")}
+      {key, value} -> {key, value}
+    end)
+    |> Enum.concat(window_params(window))
+    |> URI.encode_query()
+  end
+
+  defp window_params(nil), do: []
+
+  defp window_params({from, to}) do
+    [
+      {"time_range", "custom"},
+      {"date_from", encode_datetime_local(from)},
+      {"date_to", encode_datetime_local(to)}
+    ]
+  end
+
+  defp encode_datetime_local(nil), do: ""
+
+  defp encode_datetime_local(%DateTime{} = dt) do
+    dt |> DateTime.to_naive() |> NaiveDateTime.to_iso8601() |> String.slice(0, 16)
+  end
+
+  @doc """
+  The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
+
+  `nil` for an unbounded window: the default relative lookback always
+  contains rows a test just inserted, so it admits everything either way.
+  """
+  def id_bounds(nil), do: nil
+
+  def id_bounds({from, to}) do
+    {from && UUIDv7.from_datetime(from), to && UUIDv7.upper_bound(to)}
+  end
+end
