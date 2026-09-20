@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -773,45 +774,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # range is absolute: collapsing it to its LENGTH would silently re-anchor it
   # at "now", so picking 01:00-06:30 this afternoon would show the last five
   # and a half hours instead of that morning.
+  #
+  # The parse itself lives in `DatetimeHelpers.window/6`, which every monitor
+  # tab now shares — four of them used to work it out separately and three got
+  # it wrong the same way.
   defp get_effective_time_range(socket) do
-    case socket.assigns.conn_time_range do
-      :custom ->
-        parse_custom_dates(
-          socket.assigns.date_from,
-          socket.assigns.date_to,
-          socket.assigns.timezone
-        )
-
-      minutes when is_integer(minutes) ->
-        minutes
-    end
-  end
-
-  # The datetime-local inputs carry no offset ("2026-09-20T06:29"), so the
-  # naive value is read in the viewer's timezone and converted to UTC, which is
-  # what the timestamps and the UUIDv7 ids are in.
-  defp parse_custom_dates(date_from, date_to, timezone) do
-    {parse_datetime(date_from, timezone), parse_datetime(date_to, timezone)}
-  end
-
-  defp parse_datetime("", _timezone), do: nil
-  defp parse_datetime(nil, _timezone), do: nil
-
-  defp parse_datetime(datetime_str, timezone) do
-    naive_result =
-      case NaiveDateTime.from_iso8601(datetime_str) do
-        {:ok, _} = result -> result
-        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
-      end
-
-    with {:ok, naive_dt} <- naive_result,
-         {:ok, dt} <- DateTime.from_naive(naive_dt, timezone || "Etc/UTC") do
-      DateTime.shift_zone!(dt, "Etc/UTC")
-    else
-      _ ->
-        Logger.warning("Ignoring unparseable connections date filter: #{inspect(datetime_str)}")
-        nil
-    end
+    DatetimeHelpers.window(
+      socket.assigns.conn_time_range,
+      socket.assigns.date_from,
+      socket.assigns.date_to,
+      socket.assigns[:timezone],
+      socket.assigns[:paused_at],
+      60
+    )
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
@@ -863,7 +838,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     if socket.assigns.conn_paused do
       assign(socket, :conn_pending_updates, socket.assigns.conn_pending_updates + 1)
     else
-      if connection_passes_filters?(conn_data, socket.assigns.subtab, socket.assigns.conn_filters) do
+      if connection_passes_filters?(
+           conn_data,
+           socket.assigns.subtab,
+           socket.assigns.conn_filters,
+           get_effective_time_range(socket)
+         ) do
         if socket.assigns.conn_page == 1 do
           socket
           |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
@@ -890,7 +870,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         if connection_passes_immutable_filters?(
              conn,
              socket.assigns.subtab,
-             socket.assigns.conn_filters
+             socket.assigns.conn_filters,
+             get_effective_time_range(socket)
            ) do
           stream_insert(socket, :connections, conn)
         else
@@ -903,14 +884,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       socket
   end
 
-  defp connection_passes_filters?(conn, subtab, filters) do
-    connection_passes_immutable_filters?(conn, subtab, filters) and
+  defp connection_passes_filters?(conn, subtab, filters, window) do
+    connection_passes_immutable_filters?(conn, subtab, filters, window) and
       status_match?(conn, filters["status"])
   end
 
   # The filters whose answer can never change over a connection's lifetime
   # (unlike status). Used both for live-open inserts and close updates.
-  defp connection_passes_immutable_filters?(conn, subtab, filters) do
+  defp connection_passes_immutable_filters?(conn, subtab, filters, window) do
     # connection_type / proxy_user apply to inbound only, pool_type to outbound
     subtab_ok =
       case subtab do
@@ -923,10 +904,51 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       end
 
     subtab_ok and
+      within_window?(conn, window) and
       host_match?(conn, subtab, filters["host"]) and
       close_reason_match?(conn, filters["close_reason"]) and
       connection_id_match?(conn, filters["connection_id"])
   end
+
+  # Mirrors `base_connection_query/4`, including its lower bound being an OR:
+  # the window selects connections that were ALIVE during it, not ones opened
+  # in it, because a pooled or tunnelled connection routinely outlives the
+  # range and its id records only when it was accepted. The upper bound is a
+  # plain id ceiling, and it is the half that matters for a live row — a
+  # custom range that has already ended must not keep filling with rows the
+  # next reload drops.
+  defp within_window?(conn, {from_date, to_date}) do
+    id = conn |> Map.get(:id) |> to_string() |> String.downcase()
+    disconnected_at = Map.get(conn, :disconnected_at)
+
+    above_floor? =
+      case from_date do
+        %DateTime{} = from ->
+          id >= UUIDv7.from_datetime(from) or is_nil(disconnected_at) or
+            not before?(disconnected_at, from)
+
+        _ ->
+          true
+      end
+
+    below_ceiling? =
+      case to_date do
+        %DateTime{} = to -> id <= UUIDv7.upper_bound(to)
+        _ -> true
+      end
+
+    above_floor? and below_ceiling?
+  end
+
+  # `disconnected_at` is a naive datetime on the row and a DateTime on a
+  # broadcast, and the query compares it against a naive bound.
+  defp before?(%DateTime{} = value, %DateTime{} = bound), do: DateTime.before?(value, bound)
+
+  defp before?(%NaiveDateTime{} = value, %DateTime{} = bound) do
+    NaiveDateTime.before?(value, DateTime.to_naive(bound))
+  end
+
+  defp before?(_value, _bound), do: false
 
   defp close_reason_match?(_conn, nil), do: true
   defp close_reason_match?(_conn, ""), do: true

@@ -641,7 +641,7 @@ defmodule ReactiveProxy.FilterGenerators do
   `build_initial_filters/2` reads `conn_type` into `"connection_type"` and
   `proxy_user` into `"proxy_user_id"`. The rest keep their names.
   """
-  def encode_inbound_connection_filters(filters) do
+  def encode_inbound_connection_filters(filters, window \\ nil) do
     filters
     |> Enum.map(fn
       {"connection_type", value} -> {"conn_type", value}
@@ -649,6 +649,7 @@ defmodule ReactiveProxy.FilterGenerators do
       {key, value} -> {key, value}
     end)
     |> Enum.concat([{"connection_subtab", "inbound"}])
+    |> Enum.concat(window_params(window))
     |> URI.encode_query()
   end
 

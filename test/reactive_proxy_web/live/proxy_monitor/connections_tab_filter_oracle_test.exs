@@ -57,12 +57,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
     check all(
             rows <- list_of(inbound_connection_gen(), min_length: 6, max_length: 12),
             filters <- inbound_connection_filters_gen(),
+            window <- http_window_gen(),
             max_runs: 20
           ) do
       delete_inbound_connections(tenant)
 
       records = Enum.map(rows, &create_inbound_connection(tenant, &1))
-      query_string = encode_inbound_connection_filters(filters)
+      query_string = encode_inbound_connection_filters(filters, window)
 
       {:ok, query_view, _html} = live(conn, @tab <> "&" <> query_string)
       listed = MapSet.new(visible_row_ids(query_view, @table))
@@ -84,7 +85,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
 
       live_set = MapSet.new(visible_row_ids(live_view, @table))
 
-      assert listed == live_set, difference_message(listed, live_set, filters, records)
+      assert listed == live_set,
+             difference_message(listed, live_set, filters, window, records)
 
       record_coverage(listed, rows)
     end
@@ -95,6 +97,81 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
 
     assert dropped > 0,
            "every generated filter matched every generated connection; nothing is narrowing"
+  end
+
+  # The property compares the two sides against each other, so it cannot see a
+  # mistake they share — and a custom range was one: it was collapsed to a
+  # duration and re-anchored at now, by the query and by nothing at all on the
+  # live side. These pin it as an absolute window.
+  describe "a custom time range" do
+    defp custom_range(from_offset, to_offset) do
+      now = DateTime.utc_now()
+
+      [
+        {"connection_subtab", "inbound"},
+        {"time_range", "custom"},
+        {"date_from", local_minute(now, from_offset)},
+        {"date_to", local_minute(now, to_offset)}
+      ]
+      |> URI.encode_query()
+    end
+
+    defp local_minute(now, minutes) do
+      now
+      |> DateTime.add(minutes, :minute)
+      |> DateTime.to_naive()
+      |> NaiveDateTime.to_iso8601()
+      |> String.slice(0, 16)
+    end
+
+    test "excludes a connection outside it, even when the range is an hour long", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_inbound_connection(tenant, %{target_host: "api.example.test"})
+
+      # Yesterday, and exactly 60 minutes wide: under the old duration
+      # behaviour this was indistinguishable from "the last 60 minutes".
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+
+      assert visible_row_ids(view, @table) == []
+    end
+
+    test "includes a connection inside it", %{conn: conn, tenant: tenant} do
+      record = create_inbound_connection(tenant, %{target_host: "api.example.test"})
+
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-60, 60))
+
+      assert visible_row_ids(view, @table) == [to_string(record.id)]
+    end
+
+    test "keeps a live connection out of a range that has already ended", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+
+      record = create_inbound_connection(tenant, %{target_host: "api.example.test"})
+
+      push_live(view, :inbound_connections, [
+        {:inbound_open, inbound_connection_broadcast_shape(record)}
+      ])
+
+      assert visible_row_ids(view, @table) == []
+    end
+
+    # The lower bound is an OR on purpose: a connection that opened before the
+    # window and is still open belongs to it.
+    test "includes a still-open connection that predates the range", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      record = create_inbound_connection(tenant, %{target_host: "api.example.test"})
+
+      {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-5, 60))
+
+      assert visible_row_ids(view, @table) == [to_string(record.id)]
+    end
   end
 
   @coverage_key :connections_oracle_coverage
@@ -110,7 +187,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
 
   defp coverage, do: Process.get(@coverage_key, {0, 0})
 
-  defp difference_message(listed, live_set, filters, records) do
+  defp difference_message(listed, live_set, filters, window, records) do
     only_listed = MapSet.difference(listed, live_set)
     only_live = MapSet.difference(live_set, listed)
     by_id = Map.new(records, &{to_string(&1.id), &1})
@@ -120,6 +197,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
 
     filter:
     #{inspect(filters, pretty: true)}
+
+    time range: #{inspect(window)}
 
     only in the list (#{MapSet.size(only_listed)}):
     #{describe_rows(only_listed, by_id)}

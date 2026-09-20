@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_executions_table: 1]
@@ -471,7 +472,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       # Only stream updates when on page 1 - otherwise just count new rules
       if socket.assigns.rules_page == 1 do
         # Check if execution passes current filters before inserting
-        if execution_passes_filters?(execution, socket.assigns.rules_filters) do
+        if execution_passes_filters?(
+             execution,
+             socket.assigns.rules_filters,
+             DatetimeHelpers.id_bounds(effective_date_range(socket))
+           ) do
           stream_insert(socket, :rule_executions, execution, at: 0, limit: @page_size)
         else
           socket
@@ -484,12 +489,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   end
 
   # Check if a rule execution passes all current filters (for real-time updates)
-  defp execution_passes_filters?(execution, filters) do
+  defp execution_passes_filters?(execution, filters, bounds) do
     rule_name_terms = QueryBuilder.parse_or_terms(filters["rule_name"])
     host_terms = QueryBuilder.parse_or_terms(filters["host"])
     path_terms = QueryBuilder.parse_or_terms(filters["path"])
 
-    rule_name_match?(execution, rule_name_terms) and
+    # The list bounds its window on the UUIDv7 primary key; a live execution
+    # has to clear the same bounds or a custom range that has already ended
+    # keeps filling with rows the next reload drops.
+    DatetimeHelpers.within_id_bounds?(Map.get(execution, :id), bounds) and
+      rule_name_match?(execution, rule_name_terms) and
       host_match?(execution, host_terms) and
       exchange_id_match?(execution, filters["exchange_id"]) and
       method_match?(execution, filters["method"]) and
@@ -589,25 +598,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     filters = socket.assigns.rules_filters
     tenant_id = socket.assigns.tenant_id
 
-    # Compute from_date for scan cap
-    time_range_minutes =
-      get_time_range_minutes(
-        socket.assigns.rules_time_range,
-        socket.assigns.date_from,
-        socket.assigns.date_to,
-        socket.assigns.timezone
-      )
-
-    # Single reference instant to avoid drift between from_date and
-    # effective_time_range; the pause anchor while frozen.
-    now = FrozenWindow.now(socket.assigns[:paused_at])
-    from_date = DateTime.add(now, -time_range_minutes, :minute)
+    {from_date, to_date} = effective_date_range(socket)
 
     # When column filters are active, cap the scan window to prevent slow scans
     {capped_from_date, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(
         from_date,
-        nil,
+        to_date,
         [
           table: "rule_executions",
           active_filter_count: count_active_filters(filters)
@@ -615,14 +612,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
         tenant_id
       )
 
-    effective_time_range =
-      DateTime.diff(now, capped_from_date, :minute) |> max(1)
-
     {all_results, socket} =
       case load_rule_list(socket,
              page: page,
              per_page: per_page + 1,
-             time_range: effective_time_range
+             window: {capped_from_date, to_date}
            ) do
         {:ok, results} ->
           {results, socket}
@@ -663,15 +657,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     page = Keyword.get(opts, :page, socket.assigns.rules_page)
     per_page = Keyword.get(opts, :per_page, socket.assigns.rules_per_page)
     filters = Keyword.get(opts, :filters, socket.assigns.rules_filters)
-    time_range = Keyword.get(opts, :time_range, socket.assigns.rules_time_range)
-
-    time_range_minutes =
-      get_time_range_minutes(
-        time_range,
-        socket.assigns.date_from,
-        socket.assigns.date_to,
-        socket.assigns.timezone
-      )
+    window = Keyword.get(opts, :window, effective_date_range(socket))
+    {from_id, to_id} = DatetimeHelpers.id_bounds(window)
 
     if tenant_id && current_user do
       offset = (page - 1) * per_page
@@ -680,9 +667,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
       query =
         RuleExecution
-        |> Ash.Query.for_read(:recent_executions_minutes, %{
+        |> Ash.Query.for_read(:executions_in_window, %{
           tenant_id: tenant_id,
-          minutes: FrozenWindow.extend_minutes(time_range_minutes, paused_at)
+          from_id: from_id,
+          to_id: to_id
         })
         |> FrozenWindow.apply_ceiling(paused_at)
         |> Ash.Query.select(rule_execution_display_fields())
@@ -787,23 +775,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
   # Time range helpers
 
-  defp get_time_range_minutes(time_range, date_from, date_to, timezone) do
-    case time_range do
-      :custom ->
-        get_time_range_from_dates(date_from, date_to, timezone)
-
-      minutes when is_integer(minutes) ->
-        minutes
-    end
-  end
-
-  defp get_time_range_from_dates(date_from, date_to, _timezone) do
-    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
-         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
-      DateTime.diff(to_dt, from_dt, :minute)
-    else
-      _ -> 5
-    end
+  # The window the list covers, as absolute instants. See
+  # `DatetimeHelpers.window/6` for what used to go wrong here.
+  defp effective_date_range(socket) do
+    DatetimeHelpers.window(
+      socket.assigns.rules_time_range,
+      socket.assigns.date_from,
+      socket.assigns.date_to,
+      socket.assigns.timezone,
+      socket.assigns[:paused_at],
+      5
+    )
   end
 
   # Field selection helpers - only load fields needed for display

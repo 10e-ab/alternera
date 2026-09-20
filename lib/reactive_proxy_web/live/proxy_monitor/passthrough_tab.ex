@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
-  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
@@ -565,9 +565,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     protocol_filter = socket.assigns.protocol_filter
     reason_filter = socket.assigns.reason_filter
 
-    host_matches?(host, host_filter) and
+    window_contains_now?(socket) and
+      host_matches?(host, host_filter) and
       protocol_matches?(host, protocol_filter) and
       reason_matches?(host, reason_filter)
+  end
+
+  # A host entry is an aggregate rather than a recorded row, so there is no
+  # timestamp on it to bound the way the other tabs bound an id. What can be
+  # said is that a LIVE entry is traffic happening now, so it belongs only
+  # while the selected window contains now — a range that has already ended
+  # must not keep collecting rows the next reload will not show, and one that
+  # has not started yet holds nothing at all.
+  defp window_contains_now?(socket) do
+    case effective_date_range(socket) do
+      {%DateTime{} = from, %DateTime{} = to} ->
+        now = DateTime.utc_now()
+
+        DateTime.compare(now, from) != :lt and DateTime.compare(now, to) != :gt
+
+      _ ->
+        true
+    end
   end
 
   defp host_matches?(_host, ""), do: true
@@ -619,15 +638,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     tenant_id = socket.assigns.tenant_id
 
     if tenant_id do
-      time_range_minutes = get_effective_time_range(socket)
+      {from_date, to_date} = effective_date_range(socket)
 
-      # Load stats. The summary cards have to freeze with the host list below
-      # them, or a paused tab shows totals that include traffic recorded after
-      # the pause while the table underneath stays frozen.
+      # The summary cards have to cover the SAME window as the host list below
+      # them, expressed here as a length ending at the window's upper bound,
+      # which is what the collector takes. Otherwise a paused tab shows totals
+      # including traffic recorded after the pause while the table underneath
+      # stays frozen, and a custom range leaves the cards reading "the last
+      # hour" over an unrelated list.
+      minutes = max(DateTime.diff(to_date, from_date, :minute), 1)
+
       stats =
-        PassthroughStatsCollector.get_stats_for_time_range(tenant_id, time_range_minutes,
-          until: socket.assigns[:paused_at]
-        )
+        PassthroughStatsCollector.get_stats_for_time_range(tenant_id, minutes, until: to_date)
 
       socket
       |> assign(:passthrough_stats, stats)
@@ -686,14 +708,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
     case socket.assigns.time_range do
       :custom ->
-        {from_date, to_date} =
-          socket |> calculate_date_range() |> FrozenWindow.cap_range(paused_at)
-
-        if from_date && to_date do
-          Keyword.merge(base_opts, from_date: from_date, to_date: to_date)
-        else
-          put_time_range(base_opts, 60, paused_at)
-        end
+        {from_date, to_date} = effective_date_range(socket)
+        Keyword.merge(base_opts, from_date: from_date, to_date: to_date)
 
       minutes when is_integer(minutes) ->
         put_time_range(base_opts, minutes, paused_at)
@@ -711,79 +727,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
   defp put_time_range(opts, minutes, _paused_at), do: Keyword.put(opts, :time_range, minutes)
 
-  defp get_effective_time_range(socket) do
-    case socket.assigns.time_range do
-      :custom ->
-        get_time_range_from_dates(
-          socket.assigns.date_from,
-          socket.assigns.date_to
-        )
-
-      minutes when is_integer(minutes) ->
-        minutes
-    end
+  # The window the tab covers, as absolute instants. Both the summary cards
+  # and the host list read it, so they cannot describe different ranges. See
+  # `DatetimeHelpers.window/6` for what the two local parsers used to get
+  # wrong — one of them also shifted a UTC-parsed value INTO the viewer's
+  # zone, which moves the instant rather than interpreting it.
+  defp effective_date_range(socket) do
+    DatetimeHelpers.window(
+      socket.assigns.time_range,
+      socket.assigns.date_from,
+      socket.assigns.date_to,
+      socket.assigns[:timezone],
+      socket.assigns[:paused_at],
+      60
+    )
   end
 
-  defp get_time_range_from_dates(date_from, date_to) do
-    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
-         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
-      DateTime.diff(to_dt, from_dt, :minute)
-    else
-      _ -> 60
-    end
-  end
-
-  defp calculate_date_range(socket) do
-    case socket.assigns.time_range do
-      :custom ->
-        parse_custom_dates(
-          socket.assigns.date_from,
-          socket.assigns.date_to,
-          socket.assigns.timezone
-        )
-
-      _minutes ->
-        {nil, nil}
-    end
-  end
-
-  defp parse_custom_dates(date_from, date_to, timezone) do
-    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
-         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
-      # Shift to user's timezone if provided
-      from_dt =
-        if timezone && timezone != "UTC" do
-          case DateTime.shift_zone(from_dt, timezone) do
-            {:ok, shifted} -> shifted
-            _ -> from_dt
-          end
-        else
-          from_dt
-        end
-
-      to_dt =
-        if timezone && timezone != "UTC" do
-          case DateTime.shift_zone(to_dt, timezone) do
-            {:ok, shifted} -> shifted
-            _ -> to_dt
-          end
-        else
-          to_dt
-        end
-
-      {from_dt, to_dt}
-    else
-      _ -> {nil, nil}
-    end
-  end
-
-  # Recorded hosts helper functions
-  # Normalises a failed `with` step from the four passthrough record/stop-ignoring
-  # handlers into a flash event, so each handler keeps a single `{:error, reason}`
-  # else clause instead of enumerating step-specific error atoms. `ctx` carries the
-  # only wording that varies between handlers: `:entity` ("Host"/"Domain"), `:scope`
-  # (:recorded/:ignored, used by the generic fallback) and, for the host
-  # stop-ignoring case, `:subject` (the host named in the message).
   defp notify_passthrough_error(socket, :invalid_host, _ctx),
     do: notify_with_event(socket, :error, "Invalid host")
 

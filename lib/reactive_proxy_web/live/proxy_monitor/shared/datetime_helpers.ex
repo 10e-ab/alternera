@@ -1,7 +1,18 @@
 defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
   @moduledoc """
   Shared datetime parsing and calculation helpers for ProxyMonitor tabs.
+
+  `window/6` is the one place a time-range control becomes an actual window.
+  Four tabs used to work this out for themselves, and three of the four got
+  it wrong the same way: they parsed with `DateTime.from_iso8601/1`, which
+  demands a UTC offset that a `datetime-local` control never sends, so the
+  parse always failed and a custom range silently became a fixed recent
+  lookback. They also reduced the range to a DURATION and re-anchored it at
+  now, which loses where the user put it even when the parse works.
   """
+
+  alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
 
   # Parse time_range from URL params, with default fallback
   def parse_time_range("custom", _default), do: :custom
@@ -56,6 +67,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
       _ ->
         nil
     end
+  end
+
+  @doc """
+  The absolute `{from, to}` window a time-range control selects.
+
+  `time_range` is either a positive number of minutes or `:custom`, in which
+  case `date_from`/`date_to` are the raw `datetime-local` strings and are read
+  in `timezone`. A custom range that does not parse, or is missing an end,
+  falls back to `default_minutes` rather than to an unbounded scan.
+
+  Both ends are pinned to `paused_at` while frozen, so the window stops
+  sliding and rows recorded after the pause stay out of a reloaded view.
+  """
+  def window(time_range, date_from, date_to, timezone, paused_at \\ nil, default_minutes \\ 60)
+
+  def window(:custom, date_from, date_to, timezone, paused_at, default_minutes) do
+    zone = timezone || "UTC"
+
+    case {parse_datetime(date_from, zone), parse_datetime(date_to, zone)} do
+      {%DateTime{} = from, %DateTime{} = to} ->
+        FrozenWindow.cap_range({from, to}, paused_at)
+
+      _ ->
+        FrozenWindow.relative_range(default_minutes, paused_at)
+    end
+  end
+
+  def window(minutes, _date_from, _date_to, _timezone, paused_at, _default_minutes)
+      when is_integer(minutes) and minutes > 0 do
+    FrozenWindow.relative_range(minutes, paused_at)
+  end
+
+  def window(_time_range, _date_from, _date_to, _timezone, paused_at, default_minutes) do
+    FrozenWindow.relative_range(default_minutes, paused_at)
+  end
+
+  @doc """
+  A window as UUIDv7 id bounds.
+
+  Recorded rows carry a UUIDv7 primary key, so a window expressed as ids
+  rides the `(tenant_id, id)` index instead of a timestamp column. A live row
+  has to be judged against the same bounds the reload applies, or the two
+  disagree.
+  """
+  def id_bounds({from, to}) do
+    {from && UUIDv7.from_datetime(from), to && UUIDv7.upper_bound(to)}
+  end
+
+  def id_bounds(nil), do: {nil, nil}
+
+  @doc """
+  Whether `id` sits inside `bounds` from `id_bounds/1`.
+
+  Compares the canonical lowercase hex forms as binaries, which orders them
+  the way Postgres orders the uuid column.
+  """
+  def within_id_bounds?(_id, {nil, nil}), do: true
+
+  def within_id_bounds?(id, {from_id, to_id}) do
+    id = id |> to_string() |> String.downcase()
+
+    (is_nil(from_id) or id >= from_id) and (is_nil(to_id) or id <= to_id)
   end
 
   # Helper to calculate time range in minutes from socket assigns

@@ -100,6 +100,88 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTabFilterOracleTest do
            "every generated filter matched every generated execution; nothing is narrowing"
   end
 
+  # The property compares the two sides against each other, so it cannot see a
+  # mistake they share — and a custom range was one: it was collapsed to a
+  # duration and re-anchored at now. These pin it as an absolute window.
+  # The fallback here was 5 minutes, not 60.
+  describe "a custom time range" do
+    defp custom_range(from_offset, to_offset) do
+      now = DateTime.utc_now()
+
+      [
+        {"rules_tab", "executions"},
+        {"time_range", "custom"},
+        {"rules_date_from", local_minute(now, from_offset)},
+        {"rules_date_to", local_minute(now, to_offset)}
+      ]
+      |> URI.encode_query()
+    end
+
+    defp local_minute(now, minutes) do
+      now
+      |> DateTime.add(minutes, :minute)
+      |> DateTime.to_naive()
+      |> NaiveDateTime.to_iso8601()
+      |> String.slice(0, 16)
+    end
+
+    defp an_execution(tenant, rules) do
+      RoutingRuleFactory.insert_rule_execution(%{
+        tenant_id: tenant.id,
+        routing_rule_id: hd(rules).id,
+        original_url: "https://orders.example.test/v1/resource"
+      })
+    end
+
+    test "excludes an execution outside it, even when the range is five minutes long", %{
+      conn: conn,
+      tenant: tenant,
+      rules: rules
+    } do
+      an_execution(tenant, rules)
+
+      # Yesterday, and exactly as long as the old fallback: under the duration
+      # behaviour this was indistinguishable from "the last five minutes".
+      {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(-24 * 60 - 5, -24 * 60))
+
+      assert visible_row_ids(view, @table) == []
+    end
+
+    test "includes an execution inside it", %{conn: conn, tenant: tenant, rules: rules} do
+      execution = an_execution(tenant, rules)
+
+      {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(-60, 60))
+
+      assert visible_row_ids(view, @table) == [execution.id]
+    end
+
+    test "excludes an execution before the range starts", %{
+      conn: conn,
+      tenant: tenant,
+      rules: rules
+    } do
+      an_execution(tenant, rules)
+
+      {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(60, 120))
+
+      assert visible_row_ids(view, @table) == []
+    end
+
+    test "keeps a live execution out of a range that has already ended", %{
+      conn: conn,
+      tenant: tenant,
+      rules: rules
+    } do
+      stream = StreamTypes.rule_executions(tenant.id)
+      {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(-24 * 60 - 5, -24 * 60))
+
+      execution = an_execution(tenant, rules)
+      push_live(view, stream, [{:rule_execution, execution}])
+
+      assert visible_row_ids(view, @table) == []
+    end
+  end
+
   defp delete_rule_executions(tenant) do
     import Ecto.Query, only: [from: 2]
 
