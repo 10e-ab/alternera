@@ -191,7 +191,9 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
           })
         )
 
-      assert %{value: 0.0} = find_metric(results, "node_peak_exchange_queue")
+      # `==`, not a pattern: matching on the literal 0.0 is a compiler warning
+      # (+0.0 vs -0.0), and CI runs the suite with --warnings-as-errors.
+      assert find_metric(results, "node_peak_exchange_queue").value == 0.0
       assert %{value: 412.0} = find_metric(results, "node_peak_ws_message_queue")
     end
 
