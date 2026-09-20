@@ -1726,11 +1726,17 @@ defmodule LoadTest.Runner do
     )
   end
 
+  # The key names become `x-load-test-<key>` request headers, and the Search
+  # page matches four of them as first-class fields (`load_test_run_id`,
+  # `load_test_protocol`, `load_test_size`, `load_test_scenario` in
+  # `ReactiveProxy.Search.QueryBuilder`). `size` is spelled the way the
+  # Observatory labels the column; it was `payload` until 2026-09-20, and the
+  # search field still matches the old key so older runs stay findable.
   defp set_scenario_context(name, concurrency, ctx) do
     Common.set_scenario_context(%{
       protocol: ctx.protocol,
       scenario: name,
-      payload: ctx.payload_mode,
+      size: ctx.payload_mode,
       concurrency: concurrency,
       methods: Enum.map_join(ctx.http_methods, ",", &to_string/1)
     })

@@ -13,6 +13,37 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   alias ReactiveProxy.Partition.UUIDv7
 
+  # Load-test correlation tags, as search field -> the request-header keys
+  # that carry them.
+  #
+  # The load-test runner stamps every request it makes with the Observatory
+  # run it belongs to and the shape of the scenario that made it
+  # (`load_test/support/common.exs`). Those are ordinary request headers, so
+  # they were always reachable through the generic `headers` field — but only
+  # by typing the key by hand. Giving them their own fields puts "Load Test
+  # Run ID" in the field picker (paste a run uuid, done) and gives protocol
+  # and size a value dropdown instead of a free-text box.
+  #
+  # `x-load-test-payload` is the historical spelling of what the Observatory
+  # has always called "Size". The runner now sends `x-load-test-size`;
+  # exchanges recorded before that still carry the old key, so both are
+  # matched and old runs stay findable.
+  @load_test_tag_headers %{
+    "load_test_run_id" => ["x-load-test-run-id"],
+    "load_test_protocol" => ["x-load-test-protocol"],
+    "load_test_size" => ["x-load-test-size", "x-load-test-payload"],
+    "load_test_scenario" => ["x-load-test-scenario"]
+  }
+
+  @doc """
+  The load-test correlation tag fields, as field name -> request-header keys.
+
+  Exposed so the runner-side header names and the search-side field names
+  have one place to disagree loudly (see `load_test/support/common.exs`).
+  """
+  @spec load_test_tag_headers() :: %{String.t() => [String.t()]}
+  def load_test_tag_headers, do: @load_test_tag_headers
+
   @doc """
   Builds an Ash query from a query structure.
 
@@ -303,6 +334,17 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   defp apply_field_condition(query, "headers", operator, value, negate),
     do: apply_headers_field(query, operator, value, negate)
+
+  defp apply_field_condition(query, field, operator, value, negate)
+       when is_map_key(@load_test_tag_headers, field),
+       do:
+         apply_load_test_tag_field(
+           query,
+           Map.fetch!(@load_test_tag_headers, field),
+           operator,
+           value,
+           negate
+         )
 
   defp apply_field_condition(query, "query_params", operator, value, negate),
     do: apply_query_params_field(query, operator, value, negate)
@@ -686,32 +728,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_headers_field(query, operator, value, negate) do
     case operator do
       op when op in ["contains", "not_contains"] ->
-        string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
-        pattern = "%#{String.downcase(string_value)}%"
-        should_negate = op == "not_contains" or negate
+        case scan_text(value) do
+          :none ->
+            query
 
-        if should_negate do
-          filter(
-            query,
-            not fragment(
-              "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-              request_headers,
-              ^pattern,
-              response_headers,
-              ^pattern
-            )
-          )
-        else
-          filter(
-            query,
-            fragment(
-              "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-              request_headers,
-              ^pattern,
-              response_headers,
-              ^pattern
-            )
-          )
+          {:ok, needle} ->
+            apply_headers_contains(query, needle, op == "not_contains" or negate)
         end
 
       op when op in ["eq", "not_eq"] ->
@@ -720,6 +742,34 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
       _ ->
         query
+    end
+  end
+
+  defp apply_headers_contains(query, needle, should_negate) do
+    pattern = "%#{String.downcase(needle)}%"
+
+    if should_negate do
+      filter(
+        query,
+        not fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    else
+      filter(
+        query,
+        fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
     end
   end
 
@@ -744,6 +794,129 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   defp apply_headers_eq(query, _value, _negate), do: query
+
+  # Load-test correlation tags. These live in the REQUEST headers only — a
+  # response never carries them — so unlike the generic `headers` field they
+  # do not also scan `response_headers`.
+  #
+  # `keys` is a list because one tag may have been spelled more than one way
+  # over time (see @load_test_tag_headers); a row matches when any key holds
+  # any of the wanted values. Header names are compared case-insensitively
+  # (RFC 9110 §5.1) against stored original-case keys, values exactly.
+  defp apply_load_test_tag_field(query, keys, operator, value, negate) do
+    case operator do
+      op when op in ["eq", "not_eq"] ->
+        tag_equality(query, keys, tag_values(value), op == "not_eq" or negate)
+
+      op when op in ["in", "not_in"] ->
+        tag_equality(query, keys, tag_list_values(value), op == "not_in" or negate)
+
+      op when op in ["contains", "not_contains"] ->
+        tag_contains(query, keys, tag_values(value), op == "not_contains" or negate)
+
+      _ ->
+        query
+    end
+  end
+
+  # A condition whose value reduces to nothing is a no-op, not an empty
+  # result: a blank box is not a request to match zero rows.
+  defp tag_equality(query, _keys, [], _negate), do: query
+
+  defp tag_equality(query, keys, values, negate),
+    do: tag_value_filter(query, keys, values, negate)
+
+  defp tag_contains(query, _keys, [], _negate), do: query
+
+  defp tag_contains(query, keys, [pattern | _], negate),
+    do: tag_contains_filter(query, keys, pattern, negate)
+
+  # Accept every shape the advanced-search UI and saved queries produce: a
+  # bare string, a multi-select list, and the {key, value} map the JSON field
+  # editor emits when a saved query is edited into one of these fields.
+  defp tag_values(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> []
+      trimmed -> [trimmed]
+    end
+  end
+
+  defp tag_values(value) when is_list(value), do: Enum.flat_map(value, &tag_values/1)
+
+  defp tag_values(%{"value" => value}), do: tag_values(value)
+
+  defp tag_values(value) when is_integer(value), do: [to_string(value)]
+
+  defp tag_values(_value), do: []
+
+  # `in`/`not_in` additionally accept a comma-separated string, the way
+  # `parse_list_value/1` does for every other list-operator field. The
+  # multi-select always sends a real list, so this is for the hand-built and
+  # saved-search JSON that writes `"http,http2"` the way one would for
+  # `method` or `client_protocol`; without it the whole string is looked up
+  # as one literal header value and matches nothing.
+  #
+  # `eq` deliberately does NOT split. A value containing a comma is a value,
+  # and quietly widening an equality into an OR answers a different question
+  # than the one asked — which is also why `parse_list_value/1` is reached
+  # only from the list operators in `apply_enum_field/5`.
+  defp tag_list_values(value) when is_binary(value), do: parse_list_value(value)
+
+  defp tag_list_values(value) when is_list(value), do: Enum.flat_map(value, &tag_list_values/1)
+
+  defp tag_list_values(%{"value" => value}), do: tag_list_values(value)
+
+  defp tag_list_values(value), do: tag_values(value)
+
+  defp tag_value_filter(query, keys, values, true) do
+    filter(
+      query,
+      not fragment(
+        "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v = ANY(?))",
+        request_headers,
+        ^keys,
+        ^values
+      )
+    )
+  end
+
+  defp tag_value_filter(query, keys, values, false) do
+    filter(
+      query,
+      fragment(
+        "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v = ANY(?))",
+        request_headers,
+        ^keys,
+        ^values
+      )
+    )
+  end
+
+  defp tag_contains_filter(query, keys, pattern, negate) do
+    like = "%#{escape_like_pattern(pattern)}%"
+
+    if negate do
+      filter(
+        query,
+        not fragment(
+          "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v ILIKE ?)",
+          request_headers,
+          ^keys,
+          ^like
+        )
+      )
+    else
+      filter(
+        query,
+        fragment(
+          "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v ILIKE ?)",
+          request_headers,
+          ^keys,
+          ^like
+        )
+      )
+    end
+  end
 
   # Header NAMES are case-insensitive (RFC 9110 §5.1). Stored header keys keep
   # their original casing, so key lookups match case-insensitively via
@@ -850,14 +1023,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_query_params_field(query, operator, value, negate) do
     case operator do
       op when op in ["contains", "not_contains"] ->
-        string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
-        pattern = "%#{String.downcase(string_value)}%"
-        should_negate = op == "not_contains" or negate
+        case scan_text(value) do
+          :none ->
+            query
 
-        if should_negate do
-          filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-        else
-          filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+          {:ok, needle} ->
+            apply_query_params_contains(query, needle, op == "not_contains" or negate)
         end
 
       op when op in ["eq", "not_eq"] ->
@@ -868,6 +1039,45 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query
     end
   end
+
+  defp apply_query_params_contains(query, needle, should_negate) do
+    pattern = "%#{String.downcase(needle)}%"
+
+    if should_negate do
+      filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    else
+      filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    end
+  end
+
+  # The needle for a `contains` scan over headers or query params, or `:none`
+  # when the value carries nothing to search for.
+  #
+  # `validate_condition/1` checks that a condition names a field and an
+  # operator, never that the value suits them, and an advanced query is plain
+  # URL or saved-search JSON — so a multi-select saved under `in` and later
+  # switched to `contains` hands a LIST to a branch that expected a string.
+  # `String.downcase/1` raised on it and `build_query/2`'s blanket rescue
+  # turned that into a failed SEARCH, when every neighbouring handler ignores
+  # a value it cannot use and leaves the rest of the query standing.
+  #
+  # A list takes its first element, as `tag_contains/4` does. Whitespace is
+  # NOT trimmed: for a substring scan the spaces are part of the needle, and
+  # `tag_values/1` trims only because an exact tag match cannot want them.
+  # A map without a usable `"value"` is `:none` rather than the old `""`,
+  # which built `%%` — harmless for `contains`, but `not_contains` then
+  # excluded every row on the strength of a value nobody supplied.
+  defp scan_text(value) when is_binary(value) do
+    if value == "", do: :none, else: {:ok, value}
+  end
+
+  defp scan_text(%{"value" => value}), do: scan_text(value)
+
+  defp scan_text([value | _]), do: scan_text(value)
+
+  defp scan_text(value) when is_integer(value), do: {:ok, to_string(value)}
+
+  defp scan_text(_value), do: :none
 
   # Query params equality - handles key/value combinations
   defp apply_query_params_eq(query, %{"key" => key, "value" => val}, negate)
@@ -1036,10 +1246,22 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "test_executed",
       "test_result",
       "rules_applied"
-    ]
+    ] or is_map_key(@load_test_tag_headers, field)
   end
 
-  @text_scan_fields ~w(url headers query_params request_body response_body)
+  # `contains` on a load-test tag is the same unindexed jsonb+ILIKE walk the
+  # generic `headers` field does, so it belongs on the chunked-scan path too.
+  # The tag fields' `eq` is not listed, matching `headers eq`.
+  #
+  # Derived from @load_test_tag_headers rather than spelled out, because
+  # `apply_load_test_tag_field/5` handles `contains` for EVERY tag field,
+  # including the two whose picker only offers `eq`/`in` — and an advanced
+  # query is plain URL/saved-search JSON whose operator `validate_condition/1`
+  # does not check against the field's declared list. A hand-built
+  # `load_test_protocol contains …` therefore runs, and a list naming only
+  # some of the fields would have run it as a single unindexed query.
+  @text_scan_fields ~w(url headers query_params request_body response_body) ++
+                      Map.keys(@load_test_tag_headers)
   @text_scan_operators ~w(contains not_contains)
 
   @doc """
@@ -1181,6 +1403,28 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq],
         values: ["true", "false"],
         label: "Rules Applied"
+      },
+      "load_test_run_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Load Test Run ID"
+      },
+      "load_test_protocol" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.protocols(),
+        label: "Load Test Protocol"
+      },
+      "load_test_size" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.payload_sizes(),
+        label: "Load Test Size"
+      },
+      "load_test_scenario" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Load Test Scenario"
       }
     }
   end

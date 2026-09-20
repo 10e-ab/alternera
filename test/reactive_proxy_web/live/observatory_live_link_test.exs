@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
 
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Search.QueryEncoder
   alias ReactiveProxyWeb.ObservatoryLive.ExchangeLink
 
@@ -39,7 +40,7 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
       assert query["advanced_query"] != nil
     end
 
-    test "advanced_query decodes to a headers eq {key, value} condition" do
+    test "a load-test run links through the dedicated Load Test Run ID field" do
       url =
         ExchangeLink.build(
           @run,
@@ -48,20 +49,32 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
           "x-load-test-run-id"
         )
 
-      encoded =
-        url
-        |> URI.parse()
-        |> Map.fetch!(:query)
-        |> URI.decode_query()
-        |> Map.fetch!("advanced_query")
+      assert [condition] = decoded_conditions(url)
+      assert condition["field"] == "load_test_run_id"
+      assert condition["operator"] == "eq"
+      assert condition["value"] == @run.id
+    end
 
-      {:ok, query} = QueryEncoder.decode(encoded)
+    test "a header with no dedicated field keeps the generic headers eq {key, value} form" do
+      url = ExchangeLink.build(@run, "tenant-uuid", "UTC", "x-test-run-id")
 
-      assert [condition] = query["conditions"]
+      assert [condition] = decoded_conditions(url)
       assert condition["field"] == "headers"
       assert condition["operator"] == "eq"
-      assert condition["value"]["key"] == "x-load-test-run-id"
+      assert condition["value"]["key"] == "x-test-run-id"
       assert condition["value"]["value"] == @run.id
+    end
+
+    test "both forms are conditions the search page actually accepts" do
+      for header <- ["x-load-test-run-id", "x-test-run-id"] do
+        [condition] = decoded_conditions(ExchangeLink.build(@run, "t", "UTC", header))
+
+        assert {:ok, :valid} =
+                 QueryBuilder.validate_query(%{
+                   "combinator" => "and",
+                   "conditions" => [condition]
+                 })
+      end
     end
 
     test "omits tenant_id when caller passes nil (link is rendered disabled instead)" do
@@ -82,26 +95,18 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
       query = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
       refute Map.has_key?(query, "tenant_id")
     end
+  end
 
-    test "uses the provided header_name (system-test runs use a different header than load-test runs)" do
-      url =
-        ExchangeLink.build(
-          @run,
-          "tenant-uuid",
-          "UTC",
-          "x-test-run-id"
-        )
+  defp decoded_conditions(url) do
+    encoded =
+      url
+      |> URI.parse()
+      |> Map.fetch!(:query)
+      |> URI.decode_query()
+      |> Map.fetch!("advanced_query")
 
-      encoded =
-        url
-        |> URI.parse()
-        |> Map.fetch!(:query)
-        |> URI.decode_query()
-        |> Map.fetch!("advanced_query")
-
-      {:ok, query} = QueryEncoder.decode(encoded)
-      assert hd(query["conditions"])["value"]["key"] == "x-test-run-id"
-    end
+    {:ok, query} = QueryEncoder.decode(encoded)
+    query["conditions"]
   end
 
   describe "time_range_params/2" do

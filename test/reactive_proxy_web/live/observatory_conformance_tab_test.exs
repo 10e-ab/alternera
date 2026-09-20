@@ -195,6 +195,16 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
 
     assert has_element?(bogus_view, "#run-#{testssl.id}")
     assert has_element?(bogus_view, "#run-#{h2spec.id}")
+
+    # ...and dropped from the URL too, not kept on passthrough. A rejected
+    # value that stays in the address bar rides along on every later patch
+    # and reappears in any link built from `url_params`, still claiming a
+    # filter that is not applied.
+    bogus_view
+    |> element("#observatory-tabs button[phx-value-tab=load]")
+    |> render_click()
+
+    refute assert_patch(bogus_view) =~ "filter_suite"
   end
 
   test "the Suite filter is not offered on the load or system tabs", %{conn: conn} do

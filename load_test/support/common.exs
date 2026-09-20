@@ -137,6 +137,13 @@ defmodule LoadTest.Common do
     - `x-load-test-run-id` and any `x-load-test-*` keys from the active
       scenario context, so individual requests can be identified in the
       proxy/server logs.
+
+  Four of these are searchable by name on the proxy's Search page —
+  `x-load-test-run-id`, `-protocol`, `-size` and `-scenario` map to the
+  `load_test_run_id`, `load_test_protocol`, `load_test_size` and
+  `load_test_scenario` fields in `ReactiveProxy.Search.QueryBuilder`.
+  Renaming a context key here silently drops its field's matches for
+  every run that follows, so change both ends together.
   """
   def get_test_headers do
     tenant_headers =

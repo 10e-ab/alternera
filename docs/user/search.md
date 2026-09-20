@@ -123,12 +123,31 @@ is ignored.
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
 | **Test Executed**, **Rules Applied**    | equals true or false                                 |
+| **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
+| **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
 
 The **Time Range** sits above the tree and applies to the whole query.
 **Clear** empties the tree; **Search** runs it. A tree with a contains or
-does-not-contain condition on URL, Headers, Query Parameters or a body
-runs as the same chunked scan as simple search, with the same **Search
-deeper**; any other tree is a single query.
+does-not-contain condition on URL, Headers, Query Parameters, a body or a
+load-test field runs as the same chunked scan as simple search, with the
+same **Search deeper**; any other tree is a single query.
+
+### Finding one load test's traffic
+
+The load-test runner stamps every request it makes with the run it
+belongs to and the shape of the scenario that made it, as
+`x-load-test-run-id`, `x-load-test-protocol`, `x-load-test-size` and
+`x-load-test-scenario` request headers. The four **Load Test** fields
+match those headers, so a run id copied out of an exchange's headers —
+or out of a runner log — finds the rest of that run's traffic without
+typing a header name.
+
+Scenarios 1–5 send their name (`Light load` through `Overload`), which
+is why **Load Test Scenario** offers contains as well as equals — the
+Observatory's own **Scenarios** column numbers them instead. Size was
+sent as `x-load-test-payload` until it was renamed to match the
+Observatory's own label; **Load Test Size** matches both spellings, so
+runs recorded before the rename stay findable.
 
 ### Building conditions from a row
 
