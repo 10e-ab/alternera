@@ -137,14 +137,23 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorTest do
       assert length(queue_samples) == 50
     end
 
-    # The reservoir caps what ONE drain returns; a window is drained into many
-    # times a minute (every read, every 5 s pool tick), so the window has to
-    # hold the cap itself. One writer fills one scheduler's share per drain,
-    # so it takes more than `schedulers` reads to get past the cap.
-    test "request counts stay exact while the latency list stops at the cap",
+    # A window is read many times a minute (every read, every 5 s pool tick),
+    # and `drain/0` no longer empties the reservoirs — so the window's latency
+    # list IS the reservoir, not an accumulation across reads.
+    #
+    # That makes the ceiling per-SHARD for a single writer: rows are keyed by
+    # scheduler, one process writes on one scheduler, so it fills one shard's
+    # share of the cap and no more. It used to reach the full cap by piling up
+    # a fresh sample from every read, which is exactly the behaviour that
+    # weighted the window toward its most recent seconds. Fewer samples that
+    # are uniform over the whole window beat more samples that are not; real
+    # traffic spreads over schedulers and approaches the full cap anyway (see
+    # "writers on every scheduler together stay under sample_cap/0").
+    test "request counts stay exact while the latency list stops at the shard cap",
          %{tenant_id: tenant_id} do
       cap = MetricsAccumulator.sample_cap()
-      per_read = div(cap, :erlang.system_info(:schedulers)) + 50
+      shard_cap = div(cap, :erlang.system_info(:schedulers))
+      per_read = shard_cap + 50
       reads = :erlang.system_info(:schedulers) + 3
 
       windows =
@@ -166,7 +175,7 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorTest do
       assert last.http1_requests == reads * per_read
       assert last.responses_5xx == reads * per_read
       assert Enum.all?(windows, &(length(&1.latency) <= cap))
-      assert length(last.latency) == cap
+      assert length(last.latency) == shard_cap
     end
 
     test "an event without a tenant is dropped, not attributed" do

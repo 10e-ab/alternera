@@ -32,12 +32,18 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
       atomic, and `drain/0` removes each row with `:ets.take/2`, so an
       increment lands either in the drained value or in the next window.
     * **Duration samples** (`sample/3`) are a uniform reservoir per scheduler
-      (Algorithm R), sized so that a series keeps at most `sample_cap/0`
-      values between two drains.
+      (Algorithm R), holding at most `sample_cap/0` values for the whole
+      REPORTING WINDOW — not per drain. `drain/0` copies them and
+      `clear_samples/0` drops them when the window rotates, so one reservoir
+      spans the minute the percentiles describe and is uniform over everything
+      that minute saw.
       Percentiles and averages are computed from the reservoir, so they are
       estimates once a series passes the cap, and a summary's sample count
       stops at the cap. A drain racing a writer can drop or carry over a
       handful of samples; nothing depends on them being exact.
+      The cap is per scheduler, so a series written from ONE process keeps
+      `sample_cap/0` divided by the scheduler count. Real traffic spreads and
+      approaches the whole cap.
 
   The table is created once from `Application.start/2` (the
   `H1Connection.init_tls_gate/0` pattern) so it is owned by the application
@@ -154,20 +160,69 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   end
 
   @doc """
-  Remove everything accumulated so far and return it per scope:
+  Everything accumulated so far, per scope:
 
       %{scope => %{counts: %{key => n}, samples: %{key => [value]}, rps: %{second => n}}}
+
+  Counters and rps buckets are REMOVED as they are read — that is what makes
+  them exact across reads. Reservoir rows are only COPIED, and are cleared by
+  `clear_samples/0` when the reporting window rotates.
+
+  The asymmetry is the whole point. This runs several times a minute (every
+  read, every 5 s pool tick), and removing the reservoir each time restarted
+  Algorithm R from empty, so each read produced an independent sample of its
+  own few seconds rather than one sample of the window. `PerformanceMetrics`
+  then merged those into a list it re-capped on every absorb, so a sample had
+  to survive every subsequent absorb to reach the report: with twelve equal
+  drains in a minute the last contributed 28.6% of the window and the first
+  1.6%, a 17x spread, and a p95 over a minute of drifting latency came out
+  25-35% wrong. Reading without removing leaves ONE reservoir spanning the
+  window, which is uniform over the window's real population by construction.
   """
   @spec drain() :: %{optional(scope()) => map()}
   def drain do
     @table
     |> :ets.select([{{:"$1", :_}, [], [:"$1"]}])
     |> Enum.reduce(%{}, fn key, acc ->
-      case :ets.take(@table, key) do
-        [{^key, value}] -> fold(acc, key, value)
-        [] -> acc
+      case key do
+        {:sample, _scope, _key, _shard, _slot} ->
+          case :ets.lookup(@table, key) do
+            [{^key, value}] -> fold(acc, key, value)
+            [] -> acc
+          end
+
+        # The reservoir's population count. Never read into a window and never
+        # removed here: `sample/4`'s replacement probability is derived from
+        # it, so taking it is exactly what reset the reservoir.
+        {:seen, _scope, _key, _shard} ->
+          acc
+
+        _counter_or_rps ->
+          case :ets.take(@table, key) do
+            [{^key, value}] -> fold(acc, key, value)
+            [] -> acc
+          end
       end
     end)
+  end
+
+  @doc """
+  Drop the reservoirs, so the next reporting window samples only its own
+  traffic. Call this wherever the window it fed is rotated.
+
+  Deletes the `:seen` counts WITH the samples. Dropping the values while
+  leaving the counts would leave `sample/4` believing the reservoir was still
+  full, so it would replace at `cap/seen` — a rate tuned for a population it
+  no longer holds — and the new window would fill at a trickle.
+  """
+  @spec clear_samples() :: :ok
+  def clear_samples do
+    :ets.select_delete(@table, [
+      {{{:sample, :_, :_, :_, :_}, :_}, [], [true]},
+      {{{:seen, :_, :_, :_}, :_}, [], [true]}
+    ])
+
+    :ok
   end
 
   @doc "Discard everything accumulated so far."
@@ -179,7 +234,6 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
 
   defp fold(acc, {:count, scope, key, _shard}, n), do: add_in_scope(acc, scope, :counts, key, n)
   defp fold(acc, {:rps, scope, second, _shard}, n), do: add_in_scope(acc, scope, :rps, second, n)
-  defp fold(acc, {:seen, _scope, _key, _shard}, _n), do: acc
 
   defp fold(acc, {:sample, scope, key, _shard, _slot}, value) do
     scoped = Map.get(acc, scope, empty_scope())

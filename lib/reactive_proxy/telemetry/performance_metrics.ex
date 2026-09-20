@@ -713,7 +713,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     state = %__MODULE__{
       enabled: enabled,
       flush_timer: flush_timer,
-      metrics: reset_metrics(),
+      metrics: rotate_window_metrics(),
       periodic_timer: nil,
       start_time: System.monotonic_time(:millisecond),
       queue_history: :queue.new(),
@@ -807,7 +807,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     new_state = %{
       state
-      | metrics: reset_metrics(),
+      | metrics: rotate_window_metrics(),
         start_time: System.monotonic_time(:millisecond),
         active_tenants: updated_active_tenants,
         last_reclaimed: reclaimed_now,
@@ -851,7 +851,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       else
         %{
           state
-          | metrics: reset_metrics(),
+          | metrics: rotate_window_metrics(),
             start_time: System.monotonic_time(:millisecond),
             active_tenants: updated_active_tenants,
             last_reclaimed: reclaimed_now,
@@ -1002,7 +1002,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         else
           %{
             state
-            | metrics: reset_metrics(),
+            | metrics: rotate_window_metrics(),
               start_time: System.monotonic_time(:millisecond),
               active_tenants: updated_active_tenants,
               last_reclaimed: reclaimed_now
@@ -1015,7 +1015,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           # Lost metrics are acceptable; an OOM crash is not.
           %{
             state
-            | metrics: reset_metrics(),
+            | metrics: rotate_window_metrics(),
               start_time: System.monotonic_time(:millisecond)
           }
       end
@@ -1219,6 +1219,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # created lazily on that tenant's first event, so an installation with 500
   # configured tenants and 3 active ones holds 3 windows, not 500.
   # ------------------------------------------------------------------
+
+  # The window and the reservoir feeding it rotate TOGETHER. `reset_metrics/0`
+  # on its own would start a new window while `MetricsAccumulator` still held
+  # the previous one's samples, and since `absorb/1` copies rather than drains
+  # them, the old minute's latencies would reappear in the new minute's
+  # percentiles for as long as they survived Algorithm R.
+  defp rotate_window_metrics do
+    MetricsAccumulator.clear_samples()
+    reset_metrics()
+  end
 
   defp reset_metrics do
     %{tenants: %{}, system: new_system_window()}
@@ -3110,9 +3120,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp absorb_scope(window, %{counts: counts, samples: samples, rps: rps}) do
     window = Enum.reduce(counts, window, fn {key, n}, w -> Map.update!(w, key, &(&1 + n)) end)
 
+    # REPLACE, not append. `MetricsAccumulator.drain/0` no longer empties the
+    # reservoirs, so what it hands back is already a uniform sample of
+    # everything this window has seen — appending it to what a previous absorb
+    # copied out of the same reservoir would count those samples twice, and
+    # re-capping the result is what skewed the window toward its last few
+    # seconds. `Map.replace!/3` so an unknown key raises here rather than
+    # quietly growing the window map.
     window =
       Enum.reduce(samples, window, fn {key, values}, w ->
-        Map.update!(w, key, &cap_samples(values ++ &1))
+        Map.replace!(w, key, values)
       end)
 
     if rps == %{} do
@@ -3120,32 +3137,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     else
       Map.update!(window, :rps_buckets, &Map.merge(&1, rps, fn _second, a, b -> a + b end))
     end
-  end
-
-  # A window is absorbed into several times a minute (every read, every 5 s
-  # pool tick), and `MetricsAccumulator.drain/0` resets the reservoir's
-  # population counter each time, so the cap per drain is not a cap per window.
-  #
-  # The bias this leaves is NOT "later drains weigh more than earlier ones", as
-  # this said until 2026-09-20: `Enum.take_random/2` over the merged list gives
-  # every sample the same survival chance whichever batch it came from. It is
-  # that a batch contributes samples in proportion to how many it KEPT, not to
-  # how many requests it saw. A drain whose population exceeded the cap was
-  # thinned before it got here; one below the cap was not. So a busy 5 s
-  # stretch and a quiet one contribute comparable numbers of samples while
-  # representing wildly different request counts, and the quiet stretch is
-  # over-represented in the minute's percentiles — which biases p95 optimistic
-  # exactly when traffic is bursty.
-  #
-  # Fixing it properly means carrying each batch's population through the merge
-  # and drawing from the two sides in proportion (the accumulator already has
-  # the number as its `:seen` rows, but `fold/3` drops them, and the window has
-  # nowhere to keep a running total — `empty_window?/1` would read a new map
-  # key as permanently non-empty). Left as a deliberate, now accurately
-  # described, tradeoff rather than changed silently.
-  defp cap_samples(values) do
-    cap = MetricsAccumulator.sample_cap()
-    if length(values) > cap, do: Enum.take_random(values, cap), else: values
   end
 
   defp ensure_handlers_attached do
