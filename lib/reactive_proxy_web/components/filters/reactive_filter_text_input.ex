@@ -47,24 +47,35 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
     doc:
       "Default value — when @value differs, the label is highlighted to indicate an active filter"
 
+  attr :id, :string,
+    default: nil,
+    doc: "DOM id for the input — derived from the name when omitted, so the label can point at it"
+
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_text_input(assigns) do
-    assigns = assign(assigns, :active?, assigns.value not in [nil, "", assigns.default])
+    assigns =
+      assigns
+      |> assign(:active?, assigns.value not in [nil, "", assigns.default])
+      |> assign(:input_id, assigns.id || id_from_name(assigns.name))
 
     ~H"""
     <div class={@class}>
-      <label class={[
-        "block text-sm font-medium mb-2",
-        if(@active?,
-          do: "text-amber-700 dark:text-amber-400",
-          else: "text-gray-700 dark:text-gray-300"
-        )
-      ]}>
+      <label
+        for={@input_id}
+        class={[
+          "block text-sm font-medium mb-2",
+          if(@active?,
+            do: "text-amber-700 dark:text-amber-400",
+            else: "text-gray-700 dark:text-gray-300"
+          )
+        ]}
+      >
         {@label}
       </label>
       <div class="relative">
         <input
+          id={@input_id}
           type={@type}
           name={@name}
           value={@value}
@@ -90,5 +101,15 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
       </div>
     </div>
     """
+  end
+
+  # The label sits above the input rather than wrapping it, so without an id to
+  # tie the two together the input has no accessible name — a screen reader
+  # announces "edit text" and nothing else, and a test cannot address the field
+  # by its label. Callers that render the same filter twice on one page pass
+  # their own id. Mirrors `ReactiveFilterSelect.id_from_name/1`.
+  defp id_from_name(name) do
+    suffix = name |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
+    "filter-" <> suffix
   end
 end

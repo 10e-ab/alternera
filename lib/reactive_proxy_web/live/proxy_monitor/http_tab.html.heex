@@ -369,13 +369,19 @@
         />
         <%!-- Body Filter --%>
         <div>
-          <label class={[
-            "flex items-center gap-1 text-sm font-medium mb-2",
-            if((@filters["body"] || "") != "",
-              do: "text-amber-500 dark:text-amber-400",
-              else: "text-gray-700 dark:text-gray-300"
-            )
-          ]}>
+          <%!-- Hand-rolled rather than <.reactive_filter_text_input> because of
+               the tooltip beside the label text, so the for/id wiring that the
+               component does has to be repeated here. --%>
+          <label
+            for="body-filter"
+            class={[
+              "flex items-center gap-1 text-sm font-medium mb-2",
+              if((@filters["body"] || "") != "",
+                do: "text-amber-500 dark:text-amber-400",
+                else: "text-gray-700 dark:text-gray-300"
+              )
+            ]}
+          >
             <span>Body</span>
             <span
               class="text-gray-600 dark:text-gray-300 cursor-help"
