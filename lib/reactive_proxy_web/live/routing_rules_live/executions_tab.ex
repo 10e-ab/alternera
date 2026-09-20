@@ -491,9 +491,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
     rule_name_match?(execution, rule_name_terms) and
       host_match?(execution, host_terms) and
+      exchange_id_match?(execution, filters["exchange_id"]) and
       method_match?(execution, filters["method"]) and
       status_match?(execution, filters["status"]) and
       path_match?(execution, path_terms)
+  end
+
+  # Mirrors `apply_exchange_id_filter/2`, which matches exactly. An execution
+  # recorded without an exchange carries nil and so matches no filter value,
+  # the same way `nil == ^id` excludes it in the query — without this a live
+  # execution was inserted into a view the next reload emptied.
+  defp exchange_id_match?(_execution, exchange_id) when exchange_id in [nil, ""], do: true
+
+  defp exchange_id_match?(execution, exchange_id) do
+    to_string(Map.get(execution, :exchange_id) || "") == exchange_id
   end
 
   defp rule_name_match?(_execution, []), do: true
@@ -516,6 +527,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
+  # Unreachable today: `default_filters/0` has no "method" key and the form
+  # offers no such field, so this always sees nil. Kept deliberately — but
+  # note `apply_filters/2` has NO method clause, so wiring a method field into
+  # the form without adding one there would drift the moment it shipped.
   defp method_match?(_execution, nil), do: true
   defp method_match?(_execution, ""), do: true
 

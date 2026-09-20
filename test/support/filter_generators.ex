@@ -652,6 +652,96 @@ defmodule ReactiveProxy.FilterGenerators do
     |> URI.encode_query()
   end
 
+  # ---------------------------------------------------------------------------
+  # Rule executions tab
+  # ---------------------------------------------------------------------------
+
+  @rule_hosts ~w(orders.example.test billing.example.net)
+  @rule_paths ~w(v1 v2 invoices orders)
+  # Shared with the exchange_id filter so it can select a subset; nil models an
+  # execution recorded without an exchange.
+  @rule_exchange_ids [
+    "019ff1b3-d09b-791e-86d1-4f9145fd58b5",
+    "019ff1b3-d09b-791e-86d1-4f9145fd58b6",
+    nil
+  ]
+
+  @doc """
+  Generates the attributes for one rule execution.
+
+  `rule_index` picks one of the test's routing rules; the rule-name filter
+  matches the rule's name, so a test needs more than one.
+  """
+  def rule_execution_gen(rule_count) do
+    gen all(
+          rule_index <- integer(0..(rule_count - 1)),
+          host <- member_of(@rule_hosts),
+          path <- member_of(@rule_paths),
+          success <- boolean(),
+          exchange_id <- member_of(@rule_exchange_ids),
+          method <- member_of(~w(GET POST))
+        ) do
+      %{
+        rule_index: rule_index,
+        attrs: %{
+          original_url: "https://#{host}/#{path}/resource",
+          transformed_url: "https://backend.example.test/#{path}/resource",
+          method: method,
+          success: success,
+          exchange_id: exchange_id,
+          error_message: if(not success, do: "upstream refused")
+        }
+      }
+    end
+  end
+
+  @doc """
+  The rule names the rule-name filter draws from.
+  """
+  def rule_execution_rule_names, do: ~w(order-router billing-router)
+
+  @doc """
+  Generates a rule-execution filter map with 0-3 active fields.
+
+  `host` and `path` both match `original_url`, in the query and in the
+  predicate alike, so they are interchangeable rather than complementary.
+  """
+  def rule_execution_filters_gen do
+    gen all(
+          fields <-
+            uniq_list_of(member_of(rule_filter_fields()), min_length: 0, max_length: 3),
+          values <- fixed_map(Map.new(fields, fn field -> {field, rule_value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp rule_filter_fields, do: ~w(rule_name host path status exchange_id)
+
+  defp rule_value_gen("rule_name"), do: member_of(rule_execution_rule_names())
+  defp rule_value_gen("host"), do: member_of(@rule_hosts)
+  defp rule_value_gen("path"), do: member_of(@rule_paths)
+  defp rule_value_gen("status"), do: member_of(~w(all success failure))
+
+  defp rule_value_gen("exchange_id") do
+    one_of([
+      member_of(Enum.reject(@rule_exchange_ids, &is_nil/1)),
+      constant(@unused_connection_id)
+    ])
+  end
+
+  @doc """
+  Encodes rule-execution filters as the routing rules page's query string.
+  """
+  def encode_rule_execution_filters(filters) do
+    # `exec_filters_from_params/1` reads them under a `rules_` prefix, so the
+    # executions tab's params cannot collide with the rules list's own.
+    filters
+    |> Enum.map(fn {key, value} -> {"rules_" <> key, value} end)
+    |> Enum.concat([{"rules_tab", "executions"}])
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 

@@ -1,0 +1,163 @@
+defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTabFilterOracleTest do
+  @moduledoc """
+  The rule executions tab writes every filter twice: as an Ash query
+  (`apply_filters/2`) for the rows it lists, and as a predicate
+  (`execution_passes_filters?/2`) for executions arriving live. When the two
+  drift the table shows one set of rows until the next reload and a different
+  set afterwards.
+
+  The predicate is private, so this compares the rows a cold `live/2` renders
+  against the rows left after the same executions are pushed at a mounted
+  view.
+
+  ## Ordering
+
+  Unlike the monitor's oracles, the rows are NOT deleted before the live view
+  is pushed at: `load_execution_with_rule/3` re-reads the execution from the
+  database to load its rule, so a live row only renders while its row exists.
+  The live view is mounted *before* the executions are created instead, which
+  leaves its table empty until the push.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  use ExUnitProperties
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.FilterGenerators
+  import ReactiveProxy.TestHelpers
+  import ReactiveProxyWeb.ListHelpers
+
+  alias ReactiveProxy.RoutingRuleFactory
+  alias ReactiveProxy.StreamTypes
+
+  @table "#rule-executions-stream"
+  @page "/routing-rules"
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        name: "Rule Executions Oracle User",
+        current_tenant_id: tenant.id,
+        timezone: "UTC"
+      })
+
+    rules =
+      Enum.map(rule_execution_rule_names(), fn name ->
+        RoutingRuleFactory.insert_routing_rule(%{tenant_id: tenant.id, name: name})
+      end)
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, rules: rules}
+  end
+
+  property "listed and live executions agree for any filter", %{
+    conn: conn,
+    tenant: tenant,
+    rules: rules
+  } do
+    stream = StreamTypes.rule_executions(tenant.id)
+
+    check all(
+            rows <- list_of(rule_execution_gen(length(rules)), min_length: 6, max_length: 12),
+            filters <- rule_execution_filters_gen(),
+            max_runs: 20
+          ) do
+      delete_rule_executions(tenant)
+
+      query_string = encode_rule_execution_filters(filters)
+
+      # Mounted while the tenant has no executions, so its table starts empty
+      # and everything it ends up showing arrived over the stream.
+      {:ok, live_view, _html} = live(conn, @page <> "?" <> query_string)
+      assert visible_row_ids(live_view, @table) == []
+
+      records =
+        Enum.map(rows, fn %{rule_index: index, attrs: attrs} ->
+          rule = Enum.at(rules, index)
+
+          RoutingRuleFactory.insert_rule_execution(
+            Map.merge(attrs, %{tenant_id: tenant.id, routing_rule_id: rule.id})
+          )
+        end)
+
+      push_live(live_view, stream, Enum.map(records, &{:rule_execution, &1}))
+      live_set = MapSet.new(visible_row_ids(live_view, @table))
+
+      {:ok, query_view, _html} = live(conn, @page <> "?" <> query_string)
+      listed = MapSet.new(visible_row_ids(query_view, @table))
+
+      assert listed == live_set, difference_message(listed, live_set, filters, records)
+
+      record_coverage(listed, rows)
+    end
+
+    {matched, dropped} = coverage()
+
+    assert matched > 0, "no generated filter matched any generated execution"
+
+    assert dropped > 0,
+           "every generated filter matched every generated execution; nothing is narrowing"
+  end
+
+  defp delete_rule_executions(tenant) do
+    import Ecto.Query, only: [from: 2]
+
+    ReactiveProxy.Repo.delete_all(
+      from(e in "rule_executions",
+        where: e.tenant_id == type(^tenant.id, :binary_id)
+      )
+    )
+
+    :ok
+  end
+
+  @coverage_key :rule_execution_oracle_coverage
+
+  defp record_coverage(listed, rows) do
+    {matched, dropped} = coverage()
+
+    Process.put(
+      @coverage_key,
+      {matched + MapSet.size(listed), dropped + length(rows) - MapSet.size(listed)}
+    )
+  end
+
+  defp coverage, do: Process.get(@coverage_key, {0, 0})
+
+  defp difference_message(listed, live_set, filters, records) do
+    only_listed = MapSet.difference(listed, live_set)
+    only_live = MapSet.difference(live_set, listed)
+    by_id = Map.new(records, &{&1.id, &1})
+
+    """
+    listed and live row sets disagree.
+
+    filter:
+    #{inspect(filters, pretty: true)}
+
+    only in the list (#{MapSet.size(only_listed)}):
+    #{describe_rows(only_listed, by_id)}
+    only in the live table (#{MapSet.size(only_live)}):
+    #{describe_rows(only_live, by_id)}
+    """
+  end
+
+  defp describe_rows(ids, by_id) do
+    ids
+    |> Enum.map(fn id ->
+      case Map.fetch(by_id, id) do
+        {:ok, execution} ->
+          "  #{id} #{execution.method} #{execution.original_url}" <>
+            " success=#{execution.success} exchange=#{inspect(execution.exchange_id)}"
+
+        :error ->
+          "  #{id} (not one of this run's executions)"
+      end
+    end)
+    |> case do
+      [] -> "  (none)"
+      lines -> Enum.join(lines, "\n")
+    end
+  end
+end
