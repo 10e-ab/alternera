@@ -413,6 +413,17 @@ off the `User` destroy and `update_admin_status`, the action that carries
 `disabled`, and deliberately not off `record_sign_in` or preference
 writes, which fire during ordinary UI use.
 
+The cache only ever holds credentials the API-key plug itself
+authenticated. The API-key strategy reads the `Bearer ` prefix, the same
+one JWT bearer auth uses, so on the JSON:API pipeline — where
+`:load_from_bearer` runs first — a session token also arrives at the
+caching plug as a key candidate. The plug therefore caches only when the
+`:current_user` assign was absent before the inner plug ran and present
+after. Caching on the assign's presence alone stored the JWT itself as if
+it were an API key, and a replay within the TTL then set the actor
+straight from the cache without re-verifying the token, so a revoked or
+expired session token kept working for the rest of that window.
+
 === Licensing
 
 `ReactiveProxy.Licensing` is the one place that knows whether a feature
