@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
@@ -103,6 +104,11 @@ defmodule ReactiveProxy.Application do
     # Per-request metrics table that every emitting process writes to and
     # PerformanceMetrics drains — owned here so it outlives that process.
     MetricsAccumulator.init()
+
+    # In-flight counter for the unlinked processes recording writes run on, so
+    # RecordingDrainBarrier can wait for them at shutdown. Owned here for the
+    # same reason as the two above: it outlives the recording island.
+    RecordingTasks.init()
 
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()

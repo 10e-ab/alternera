@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
   require Logger
 
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
 
   @doc """
   Creates a certificate error record using direct database insert.
@@ -64,12 +65,12 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
   they move to an unlinked `Task` rather than being given up.
 
   Fire-and-forget by design: failures are already logged loudly by `create/2`.
-  Returns `Task.start/1`'s `{:ok, pid}`, which tests monitor instead of
+  Returns `RecordingTasks.start/1`'s `{:ok, pid}`, which tests monitor instead of
   sleeping a guess at how long the write needs.
   """
   @spec create_async(map(), keyword()) :: {:ok, pid()} | {:error, term()}
   def create_async(attrs, opts \\ []) when is_map(attrs) do
-    Task.start(fn -> create(attrs, opts) end)
+    RecordingTasks.start(fn -> create(attrs, opts) end)
   end
 
   @doc """

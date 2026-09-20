@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -206,7 +207,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       record_fn.()
     else
       # Normal request - record async to not block proxy response
-      Task.start(record_fn)
+      RecordingTasks.start(record_fn)
     end
   end
 
@@ -292,7 +293,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     if scenario_execution_id do
       commit_fn.()
     else
-      Task.start(commit_fn)
+      RecordingTasks.start(commit_fn)
     end
 
     {:ok, exchange}
@@ -468,7 +469,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         content_type \\ "text/plain",
         opts \\ []
       ) do
-    Task.start(fn ->
+    RecordingTasks.start(fn ->
       with_exch_id(prepared_request[:record_id], fn ->
         try do
           record_failed_exchange(

@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   import Ecto.Query
 
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.TrafficRepo
 
@@ -557,6 +558,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   defp spawn_open_writer(id, label, fun) when is_binary(id) do
     callers = [self() | Process.get(:"$callers", [])]
     table = open_writer_table()
+    slot = RecordingTasks.enter()
 
     pid =
       spawn(fn ->
@@ -568,6 +570,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
               run_writer_with_retry(label, fun)
             after
               if table, do: :ets.delete(table, id)
+              RecordingTasks.leave(slot)
             end
         end
       end)
@@ -590,11 +593,17 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   # row that is not coming.
   defp spawn_followup_writer(id, label, fun) when is_binary(id) do
     callers = [self() | Process.get(:"$callers", [])]
+    slot = RecordingTasks.enter()
 
     spawn(fn ->
       Process.put(:"$callers", callers)
-      await_open_writer(id, label)
-      run_writer_with_retry(label, fun)
+
+      try do
+        await_open_writer(id, label)
+        run_writer_with_retry(label, fun)
+      after
+        RecordingTasks.leave(slot)
+      end
     end)
 
     :ok
