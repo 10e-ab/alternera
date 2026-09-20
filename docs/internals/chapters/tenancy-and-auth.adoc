@@ -268,18 +268,64 @@ when `:multi_user` is off. A disabled target is allowed, unlike
 `:change_password`: an admin may want to set a password before
 re-enabling someone, and sign-in is already blocked by the `disabled` flag
 regardless. The action sets `must_change_password` and clears
-`setup_pending`, same as `:console_reset_password`, and calls
-`AshAuthentication.Strategy.action(strategy, :log_out_everywhere, …)`
-directly (`Changes.RevokeTokensNow`) rather than trusting the
-`log_out_everywhere` add-on's own `apply_on_password_change?` automatic
-attachment — that attachment (`on: [:update], where: [Changing(hashed_password_field,
-touching?: true)]`, added globally by its transformer) does not actually
-fire for this resource's `require_atomic? false` password actions, verified
-directly by minting a token, calling `:change_password`, and finding the
-token still verified afterward where a direct `log_out_everywhere` call
-correctly revoked it. `:console_reset_password` and `:change_password` have
-the same gap; `:admin_set_password` works around it rather than fixing it
-resource-wide.
+`setup_pending`, same as `:console_reset_password`.
+
+Every action that changes `hashed_password` on this resource — currently
+`:change_password`, `:console_reset_password`, `:reset_password_with_token`,
+`:claim_initial_setup` and `:admin_set_password` — is covered by ONE
+resource-level global change, `Changes.RevokeTokensOnPasswordChange`
+(`changes do change ..., on: [:update] end`, outside the `actions` block),
+rather than by the `log_out_everywhere` add-on's own
+`apply_on_password_change?` option (declared `false`). That option installs
+a change guarded by `where: [{Changing, field: :hashed_password,
+touching?: true}]`, evaluated SYNCHRONOUSLY while the changeset is built —
+but `AshAuthentication.Strategy.Password.HashPasswordChange`'s non-atomic
+path only stages `hashed_password` inside a deferred `before_action` hook,
+so that `where:` clause always sees "not changing" and is skipped. Confirmed
+directly, not assumed: a token minted before a real `:change_password` call
+still verified with `AshAuthentication.Jwt.verify/2` afterward under
+`apply_on_password_change? true`, while calling `log_out_everywhere`'s
+action directly on the same user correctly made that verification fail.
+
+`RevokeTokensOnPasswordChange` instead registers its OWN `before_action`
+hook and checks `Ash.Changeset.changing_attribute?(changeset, :hashed_password)`
+from inside it — a resource-level (global) change's hooks run AFTER an
+action's own declared changes of the same kind (confirmed with a throwaway
+in-memory resource: an action-level `after_action` always fired before a
+global one, and a global `before_action` correctly saw an attribute an
+action-level `before_action` had staged moments earlier), so this sees the
+password hash `HashPasswordChange` just staged. Placement matters beyond
+that: `:reset_password_with_token` mints and STORES the user's fresh
+sign-in token from `AshAuthentication.GenerateTokenChange`'s `after_action`
+hook, and every `before_action` hook (for every change) runs before ANY
+`after_action` hook — an `after_action`-based revocation would run after
+that fresh token was stored and immediately kill the session the reset is
+supposed to grant. `before_action` guarantees revocation happens first.
+Revocation runs inside the same transaction, using `changeset.data` (the
+pre-image) rather than waiting for the post-commit record, since it is
+keyed by subject/user id.
+
+A revocation failure fails the whole change closed (adds an error, rolling
+the transaction back) for every action except `:console_reset_password`,
+which fails OPEN and logs at `:error` — it is the one last-resort recovery
+path for a locked-out installation, and a narrow revocation-subsystem fault
+must not be able to brick the escape hatch shell access is supposed to
+guarantee.
+
+Because `hashed_password` never changes on any OTHER `:update` action on
+this resource, `RevokeTokensOnPasswordChange` implements `atomic/3` as a
+no-op (`{:ok, changeset}`) whenever that attribute isn't changing, so
+`:record_sign_in`, `:update_preferences`, `:set_current_tenant` and the
+primary `:update` action run exactly as before. Every update action on the
+resource sets `require_atomic? false` today, so the callback matters only
+for an action added later: one that stays atomic keeps doing so, and one
+that changes `hashed_password` without setting `require_atomic? false` is
+forced non-atomic by it.
+
+This closes the revocation gap for password-authenticated sessions and
+bearer tokens specifically — `:api_key` credentials are a wholly separate
+mechanism (`ApiKey`/`api_key_hash`) and are never touched by a password
+change, by design.
 
 === Disabling a tenant
 

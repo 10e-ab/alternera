@@ -16,7 +16,24 @@ defmodule ReactiveProxy.Accounts.User do
   authentication do
     add_ons do
       log_out_everywhere do
-        apply_on_password_change? true
+        # NOT true: this option can never actually fire on this resource.
+        # It installs a change guarded by `where: [{Changing,
+        # field: :hashed_password, touching?: true}]`, evaluated
+        # SYNCHRONOUSLY while the changeset is built — but
+        # `AshAuthentication.Strategy.Password.HashPasswordChange`'s
+        # non-atomic path only stages `hashed_password` inside a deferred
+        # `before_action` hook, so that `where:` clause always sees "not
+        # changing" and the add-on's change is skipped (confirmed directly:
+        # a token survived a real `:change_password` call under
+        # `apply_on_password_change? true`). Revocation is handled instead
+        # by `Changes.RevokeTokensOnPasswordChange` below, a resource-level
+        # global change with its own `before_action` hook placed correctly
+        # relative to `HashPasswordChange` and to
+        # `AshAuthentication.GenerateTokenChange` — see its moduledoc.
+        # Left `false` rather than `true`-but-inert so a future
+        # ash_authentication release that fixes the timing gap cannot make
+        # this fire a SECOND, redundant revocation alongside ours.
+        apply_on_password_change? false
       end
 
       confirmation :confirm_new_user do
@@ -806,13 +823,10 @@ defmodule ReactiveProxy.Accounts.User do
       # setup window, same as :console_reset_password.
       change set_attribute(:setup_pending, false)
 
-      # Revokes the target's stored tokens explicitly — see
-      # `Changes.RevokeTokensNow`'s moduledoc for why this does not rely on
-      # the `log_out_everywhere` add-on's own `apply_on_password_change?`
-      # automatic attachment (verified NOT to fire in practice, here or on
-      # the existing `:change_password`).
-      change ReactiveProxy.Accounts.Changes.RevokeTokensNow
-
+      # Token revocation is NOT declared here: the resource-level global
+      # `Changes.RevokeTokensOnPasswordChange` (see the `changes do end`
+      # block below) covers every :update action that changes
+      # `hashed_password`, this one included.
       change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
 
       # Audit line: who set whose password, never the password itself.
@@ -1366,6 +1380,15 @@ defmodule ReactiveProxy.Accounts.User do
     # writes fire during ordinary UI use and would flush the cache needlessly.
     change {ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache, field: :id},
       on: [:destroy]
+
+    # Revokes stored tokens whenever `hashed_password` changes, on EVERY
+    # :update action — replaces the (inert, see the `log_out_everywhere`
+    # add-on's `apply_on_password_change?` comment above) library mechanism.
+    # See the change module's moduledoc for why this must be a global,
+    # before_action-based change rather than an action-scoped after_action
+    # one. A cheap in-memory check (`changing_attribute?/2`, no DB call) on
+    # every :update, including hot paths like :record_sign_in — negligible.
+    change ReactiveProxy.Accounts.Changes.RevokeTokensOnPasswordChange, on: [:update]
   end
 
   attributes do
