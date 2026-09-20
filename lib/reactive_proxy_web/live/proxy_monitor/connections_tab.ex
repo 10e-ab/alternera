@@ -924,7 +924,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     subtab_ok and
       host_match?(conn, subtab, filters["host"]) and
+      close_reason_match?(conn, filters["close_reason"]) and
       connection_id_match?(conn, filters["connection_id"])
+  end
+
+  defp close_reason_match?(_conn, nil), do: true
+  defp close_reason_match?(_conn, ""), do: true
+
+  # Mirrors `maybe_filter_close_reason/2`. An OPEN connection has no reason
+  # yet, so it cannot match one — `ilike(NULL, ...)` is NULL in the query, and
+  # "" contains no term here. That is why this belongs with the filters that
+  # gate the close update too: by then the reason is known and decides.
+  defp close_reason_match?(conn, pattern) do
+    value = String.downcase(Map.get(conn, :close_reason) || "")
+
+    QueryBuilder.parse_or_terms(pattern)
+    |> Enum.any?(fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
   defp type_match?(_conn, nil), do: true

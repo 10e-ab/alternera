@@ -561,6 +561,96 @@ defmodule ReactiveProxy.FilterGenerators do
     |> URI.encode_query()
   end
 
+  # ---------------------------------------------------------------------------
+  # Connections tab (inbound subtab)
+  # ---------------------------------------------------------------------------
+
+  @conn_hosts ~w(api.example.test cdn.example.net auth.example.org)
+  @conn_types ~w(http https http2 websocket passthrough)
+  # Words shared with the close-reason filter.
+  @conn_close_reasons ["client closed", "idle timeout", "upstream reset"]
+
+  @doc """
+  Generates the attributes for one inbound connection.
+
+  Roughly half are closed, since the status and close-reason filters only
+  mean anything when both kinds are present.
+  """
+  def inbound_connection_gen do
+    gen all(
+          host <- member_of(@conn_hosts),
+          type <- member_of(@conn_types),
+          closed? <- boolean(),
+          close_reason <- member_of(@conn_close_reasons)
+        ) do
+      if closed? do
+        %{
+          target_host: host,
+          connection_type: type,
+          close_reason: close_reason,
+          disconnected_at: DateTime.utc_now()
+        }
+      else
+        %{target_host: host, connection_type: type}
+      end
+    end
+  end
+
+  @doc """
+  Generates a connections filter map with 0-3 active fields.
+
+  `proxy_user_id` is excluded: it needs a real proxy user per value, which
+  would make every run insert accounts to filter on. `connection_id` is
+  excluded because the filter matches either the row uuid or the numeric
+  per-connection id, and resolving that against generated rows would
+  reimplement the very branch under test.
+  """
+  def inbound_connection_filters_gen do
+    gen all(
+          fields <-
+            uniq_list_of(member_of(conn_filter_fields()), min_length: 0, max_length: 3),
+          values <- fixed_map(Map.new(fields, fn field -> {field, conn_value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp conn_filter_fields, do: ~w(host connection_type status close_reason)
+
+  defp conn_value_gen("host") do
+    one_of([
+      member_of(@conn_hosts),
+      map({member_of(@conn_hosts), member_of(@conn_hosts)}, fn {a, b} ->
+        String.upcase(a) <> "|" <> b
+      end)
+    ])
+  end
+
+  # "all_http" is its own bucket in both the query and the predicate.
+  defp conn_value_gen("connection_type"), do: member_of(["all_http" | @conn_types])
+  defp conn_value_gen("status"), do: member_of(~w(active closed))
+
+  defp conn_value_gen("close_reason"),
+    do: member_of(["client", "timeout", "reset", "upstream reset"])
+
+  @doc """
+  Encodes connections filters as the monitor's URL query string.
+
+  The params are flat and two of them are renamed on the way in:
+  `build_initial_filters/2` reads `conn_type` into `"connection_type"` and
+  `proxy_user` into `"proxy_user_id"`. The rest keep their names.
+  """
+  def encode_inbound_connection_filters(filters) do
+    filters
+    |> Enum.map(fn
+      {"connection_type", value} -> {"conn_type", value}
+      {"proxy_user_id", value} -> {"proxy_user", value}
+      {key, value} -> {key, value}
+    end)
+    |> Enum.concat([{"connection_subtab", "inbound"}])
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 

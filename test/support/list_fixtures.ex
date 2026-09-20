@@ -11,6 +11,7 @@ defmodule ReactiveProxy.ListFixtures do
 
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.InboundConnection
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
 
@@ -241,6 +242,101 @@ defmodule ReactiveProxy.ListFixtures do
     CertificateError
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
+  end
+
+  @doc """
+  Inserts one inbound connection for `tenant`.
+
+  `close_reason` and `disconnected_at` are not on the create action — they
+  belong to the close — so a test that wants a closed connection has them
+  forced on afterwards.
+  """
+  def create_inbound_connection(tenant, attrs \\ %{}) do
+    attrs = Map.new(attrs)
+    {close_reason, attrs} = Map.pop(attrs, :close_reason)
+    {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+
+    attrs =
+      Map.merge(
+        %{
+          tenant_id: tenant_id(tenant),
+          connection_id: to_string(System.unique_integer([:positive])),
+          connection_type: "https",
+          client_ip: "127.0.0.1",
+          client_port: 54_321,
+          target_host: "api.example.test",
+          target_port: 443,
+          connected_at: DateTime.utc_now()
+        },
+        attrs
+      )
+
+    InboundConnection
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> force_attribute(:close_reason, close_reason)
+    |> force_attribute(:disconnected_at, disconnected_at)
+    |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
+  end
+
+  @doc """
+  Rebuilds `connection` in the shape `ConnectionRecorder` broadcasts on open.
+
+  A live row arrives as a plain map rather than the database row, and the
+  recorder notes that both sides must carry every recorded field. An open
+  connection has not closed yet, so `disconnected_at` and `close_reason` are
+  nil — which is exactly what a close-reason filter has to reckon with.
+  """
+  def inbound_connection_broadcast_shape(connection) do
+    %{
+      id: to_string(connection.id),
+      connection_id: connection.connection_id,
+      # As the recorder sends it: the attribute is an Ash atom, the stored
+      # column is text, and the recorder stringifies on the way out so a live
+      # row can match the tab's Type filter.
+      connection_type: to_string(connection.connection_type),
+      client_ip: connection.client_ip,
+      client_port: connection.client_port,
+      target_host: connection.target_host,
+      target_port: connection.target_port,
+      tls_version: connection.tls_version,
+      cipher_suite: connection.cipher_suite,
+      alpn_protocol: connection.alpn_protocol,
+      sni_hostname: connection.sni_hostname,
+      tls_session_resumed: connection.tls_session_resumed,
+      proxy_cert_fingerprint: connection.proxy_cert_fingerprint,
+      proxy_cert_subject: connection.proxy_cert_subject,
+      proxy_cert_valid_until: connection.proxy_cert_valid_until,
+      server_cert_fingerprint: connection.server_cert_fingerprint,
+      server_cert_subject: connection.server_cert_subject,
+      server_cert_issuer: connection.server_cert_issuer,
+      handshake_duration_us: connection.handshake_duration_us,
+      auth_method: connection.auth_method,
+      tls_to_proxy: connection.tls_to_proxy,
+      client_cert_fingerprint: connection.client_cert_fingerprint,
+      proxy_user_id: connection.proxy_user_id && to_string(connection.proxy_user_id),
+      proxy_user_display_name: nil,
+      local_ip: connection.local_ip,
+      local_port: connection.local_port,
+      instance_id: connection.instance_id,
+      connected_at: connection.connected_at,
+      disconnected_at: connection.disconnected_at,
+      close_reason: connection.close_reason
+    }
+  end
+
+  @doc """
+  Removes every inbound connection belonging to `tenant`.
+  """
+  def delete_inbound_connections(tenant) do
+    import Ecto.Query, only: [from: 2]
+
+    ReactiveProxy.Repo.delete_all(
+      from(c in "inbound_connections",
+        where: c.tenant_id == type(^tenant_id(tenant), :binary_id)
+      )
+    )
+
+    :ok
   end
 
   @doc """

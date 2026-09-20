@@ -76,7 +76,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
        %{
          id: id,
          connection_id: attrs[:connection_id],
-         connection_type: attrs[:connection_type],
+         # Callers pass an atom (:https, :http2). The row above stores it as
+         # text, so the list query returns a string; a live row carrying the
+         # atom could never match the tab's Type filter, which compares
+         # against the select's string value.
+         connection_type: to_string(attrs[:connection_type]),
          client_ip: attrs[:client_ip],
          client_port: attrs[:client_port],
          target_host: attrs[:target_host],
@@ -400,10 +404,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       {:outbound_open,
        %{
          id: id,
-         pool_type: attrs[:pool_type],
+         # Stringified for the same reason as the inbound broadcast above:
+         # the stored row is text, and the tab's Pool Type and Type filters
+         # compare against the select's string value.
+         pool_type: to_string(attrs[:pool_type]),
          host: attrs[:host],
          port: attrs[:port],
-         connection_type: attrs[:connection_type],
+         connection_type: to_string(attrs[:connection_type]),
          tls_version: attrs[:tls_version],
          cipher_suite: attrs[:cipher_suite],
          alpn_protocol: attrs[:alpn_protocol],
