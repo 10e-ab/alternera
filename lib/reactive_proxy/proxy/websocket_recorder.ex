@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   """
   require Logger
 
+  alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
@@ -1135,7 +1136,12 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp generate_preview(payload) when is_binary(payload) do
     if String.printable?(payload) do
-      String.slice(payload, 0, 500)
+      # `String.slice/3` counts graphemes, not bytes, so it stays — but its
+      # result is a sub-binary of `payload`, and this preview is parked in the
+      # `:websocket_message_buffer` ETS row and broadcast into the messages
+      # tab. Detaching keeps the captured payload (up to the inline threshold)
+      # from being held alive by 500 bytes of preview.
+      payload |> String.slice(0, 500) |> BinarySlice.detach()
     else
       "[Binary data: #{byte_size(payload)} bytes]"
     end

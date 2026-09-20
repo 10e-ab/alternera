@@ -49,6 +49,39 @@ defmodule ReactiveProxy.BodyStorageTruncationTest do
     assert result.is_truncated == false
   end
 
+  describe "the stored prefix does not keep the whole body alive" do
+    # The row this result becomes parks in the `:exchange_buffer` ETS table
+    # until a flush, and its content feeds the monitor's previews. Cutting the
+    # prefix with a bare `binary_part/3` made those 64 KiB keep every byte of
+    # the original body allocated for that whole window — `byte_size/1` looked
+    # right while the node held megabytes per row.
+    test "a body truncated by store_body owns its bytes", %{tenant: tenant} do
+      threshold = BodyStorage.inline_threshold()
+      big = String.duplicate("x", threshold * 8)
+
+      assert {:ok, result} = store(tenant, big, byte_size(big), false)
+
+      assert result.is_truncated == true
+      assert byte_size(result.content) == threshold
+      assert :binary.referenced_byte_size(result.content) == threshold
+    end
+
+    test "a caller's already-cut prefix is detached too", %{tenant: tenant} do
+      threshold = BodyStorage.inline_threshold()
+      # Exactly the shape the streaming `Recording` path hands us: a prefix
+      # sliced out of a much larger captured binary, small enough to take the
+      # "small payload" branch and never be re-cut here.
+      big = String.duplicate("y", threshold * 8)
+      prefix = binary_part(big, 0, threshold)
+      assert :binary.referenced_byte_size(prefix) == byte_size(big)
+
+      assert {:ok, result} = store(tenant, prefix, byte_size(big), true)
+
+      assert result.content == prefix
+      assert :binary.referenced_byte_size(result.content) == threshold
+    end
+  end
+
   test "the flag defaults to false for existing callers", %{tenant: tenant} do
     assert {:ok, result} =
              BodyStorage.store_body(

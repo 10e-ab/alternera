@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   """
 
   require Logger
+  alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
@@ -1673,12 +1674,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         Defaults.body_preview_size()
       )
 
-    if byte_size(body) <= preview_size do
-      body
-    else
-      # Use binary_part instead of String.slice to safely handle non-UTF-8 binaries
-      binary_part(body, 0, preview_size)
-    end
+    # `BinarySlice.truncate/2` rather than `binary_part/3` (which, like
+    # `String.slice/2`, is safe for non-UTF-8 binaries but returns a sub-binary
+    # that keeps `body` alive). This preview is the value that OUTLIVES the
+    # body: it parks in the `:exchange_buffer` ETS row and is then broadcast
+    # into the monitor's stream, where it stays while the row is on screen.
+    # Dropping the full body fields two functions up (`build_exchange_for_
+    # broadcast/2`) bought nothing while a 1 KiB preview still pointed into the
+    # 64 KiB — or, for a truncated body, the multi-megabyte — binary it was cut
+    # from.
+    BinarySlice.truncate(body, preview_size)
   end
 
   # Catch-all for unexpected body types
