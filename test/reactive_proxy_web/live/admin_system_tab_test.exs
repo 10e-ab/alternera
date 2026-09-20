@@ -233,6 +233,36 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
       assert has_element?(view, "#system-email-state[data-state='disabled']")
     end
 
+    test "unticking Email enabled also unticks a ticked Remove stored secret box",
+         %{conn: conn} do
+      {:ok, _} =
+        SystemSettings.put_email(%{
+          enabled: true,
+          relay: "smtp.example.com",
+          sender_address: "proxy@example.com",
+          username: "mailer",
+          password: "stored-smtp-pw",
+          oauth_client_secret: "stored-client-s3cret"
+        })
+
+      view = open_system_tab(conn)
+
+      # Tick "Remove stored password", then pause mail without saving in
+      # between: the whole SMTP fieldset (the checkbox with it) leaves the
+      # DOM, so the submit cannot untick it — the component must.
+      view |> form(@form, email: %{clear_password: "true"}) |> render_change()
+      view |> form(@form, email: %{enabled: "false"}) |> render_change()
+      view |> form(@form) |> render_submit()
+
+      assert %{
+               enabled: false,
+               password: "stored-smtp-pw",
+               password_set?: true,
+               oauth_client_secret: "stored-client-s3cret",
+               oauth_client_secret_set?: true
+             } = SystemSettings.email()
+    end
+
     test "a validation error is shown on its field and nothing is stored", %{conn: conn} do
       view = open_system_tab(conn)
 

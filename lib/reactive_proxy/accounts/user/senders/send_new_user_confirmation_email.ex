@@ -46,17 +46,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail do
       |> subject("Confirm your email address")
       |> html_body(body(token: token))
 
-    case Email.deliver(email) do
-      {:ok, result} ->
-        result
-
-      {:error, reason} ->
-        Logger.error(
-          "Failed to send new-user confirmation email for #{user.id}: #{inspect(reason)}"
-        )
-
-        raise "Failed to send confirmation email: #{inspect(reason)}"
-    end
+    Email.deliver!(email, "the new-user confirmation email for #{user.id}")
   end
 
   defp body(params) do

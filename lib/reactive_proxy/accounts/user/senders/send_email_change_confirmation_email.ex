@@ -82,18 +82,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
           |> subject("Confirm your new email address")
           |> html_body(body(token: token))
 
-        result =
-          case Email.deliver(email) do
-            {:ok, res} ->
-              res
-
-            {:error, reason} ->
-              Logger.error(
-                "Failed to send email-change confirmation for user #{user.id}: #{inspect(reason)}"
-              )
-
-              raise "Failed to send email-change confirmation: #{inspect(reason)}"
-          end
+        result = Email.deliver!(email, "the email-change confirmation for user #{user.id}")
 
         warn_previous_address(user, new_email)
 

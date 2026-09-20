@@ -78,6 +78,37 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
     end
   end
 
+  # The email columns `:set_email_settings` writes: its `accept` list, its
+  # static `upsert_fields` and — through `email_columns/0` —
+  # `ReactiveProxy.SystemSettings`'s own `upsert_fields:` override, which
+  # used to keep a third hand-maintained copy of exactly this list. Neither
+  # secret column and never `license_key`: what may be wiped by an upsert is
+  # decided here, in one place, so a new field cannot land in two of the
+  # three lists.
+  @email_columns [
+    :email_enabled,
+    :smtp_relay,
+    :smtp_port,
+    :smtp_username,
+    :smtp_tls,
+    :smtp_ssl,
+    :email_sender_name,
+    :email_sender_address,
+    :smtp_auth,
+    :oauth_token_url,
+    :oauth_client_id,
+    :oauth_scope
+  ]
+
+  @doc """
+  The email columns `:set_email_settings` accepts and may upsert — the one
+  source for that list. `ReactiveProxy.SystemSettings` builds its
+  `upsert_fields:` override from this plus whichever secret columns the call
+  actually means to touch.
+  """
+  @spec email_columns() :: [atom()]
+  def email_columns, do: @email_columns
+
   actions do
     defaults [:read]
 
@@ -118,20 +149,7 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       upsert? true
       upsert_identity :primary_key
 
-      accept [
-        :email_enabled,
-        :smtp_relay,
-        :smtp_port,
-        :smtp_username,
-        :smtp_tls,
-        :smtp_ssl,
-        :email_sender_name,
-        :email_sender_address,
-        :smtp_auth,
-        :oauth_token_url,
-        :oauth_client_id,
-        :oauth_scope
-      ]
+      accept @email_columns
 
       argument :smtp_password, :string do
         allow_nil? true
@@ -170,20 +188,7 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
         """
       end
 
-      upsert_fields [
-        :email_enabled,
-        :smtp_relay,
-        :smtp_port,
-        :smtp_username,
-        :smtp_tls,
-        :smtp_ssl,
-        :email_sender_name,
-        :email_sender_address,
-        :smtp_auth,
-        :oauth_token_url,
-        :oauth_client_id,
-        :oauth_scope
-      ]
+      upsert_fields @email_columns
 
       change set_attribute(:id, "installation")
 

@@ -206,6 +206,11 @@ or a rotated secret; a second auth failure is returned as-is. A stored
 closed with `{:error, :oauth_client_secret_missing}` at send time, not at
 save time — the changeset's keep-on-blank semantics for the secret argument
 mean it cannot tell "never configured" from "this save did not touch it".
+The `:password` method fails closed the same way and for the same reason: a
+blank `smtp_username` means an unauthenticated relay and no AUTH is
+attempted, but a username with no stored password gives
+`{:error, :smtp_password_missing}` rather than an `AUTH` offering an empty
+password.
 
 Certificate verification on the SMTP connection itself is not automatic:
 `gen_smtp` performs none by default, and `ReactiveProxy.Email` sets

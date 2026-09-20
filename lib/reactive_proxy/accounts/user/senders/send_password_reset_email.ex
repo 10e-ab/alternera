@@ -50,14 +50,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendPasswordResetEmail do
       )
       |> html_body(body(token: token, is_invite: is_invite))
 
-    case Email.deliver(email) do
-      {:ok, result} ->
-        result
-
-      {:error, reason} ->
-        Logger.error("Failed to send password reset email for #{user.id}: #{inspect(reason)}")
-        raise "Failed to send password reset email: #{inspect(reason)}"
-    end
+    Email.deliver!(email, "the password reset email for #{user.id}")
   end
 
   defp body(params) do

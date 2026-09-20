@@ -169,7 +169,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
             "email is disabled for this installation"
         )
 
-        {:noreply, notify_error(socket, email_off_message())}
+        {:noreply, notify_error(socket, email_off_message_for_admin())}
 
       user.confirmed_at ->
         {:noreply,
@@ -211,7 +211,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
             "(requested by #{socket.assigns.current_user.id}): email is disabled for this installation"
         )
 
-        {:noreply, notify_error(socket, email_off_message())}
+        {:noreply, notify_error(socket, email_off_message_for_admin())}
 
       true ->
         send_password_reset(socket)
@@ -456,7 +456,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
     by_field =
       fielded
-      |> Enum.group_by(& &1.field, &set_password_field_message/1)
+      |> Enum.group_by(& &1.field, &ReactiveProxy.ErrorMessage.field_message/1)
       |> Map.new(fn {field, messages} -> {field, Enum.join(messages, ", ")} end)
 
     case other do
@@ -464,20 +464,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
       _ -> Map.put(by_field, :base, ReactiveProxy.ErrorMessage.human(%{error | errors: other}))
     end
   end
-
-  defp set_password_field_message(%{message: message} = error) when is_binary(message) do
-    error
-    |> Map.get(:vars, [])
-    |> Enum.reduce(message, fn
-      {key, value}, acc when is_binary(value) or is_number(value) or is_atom(value) ->
-        String.replace(acc, "%{#{key}}", to_string(value))
-
-      _other, acc ->
-        acc
-    end)
-  end
-
-  defp set_password_field_message(_error), do: "is invalid"
 
   # The action set must_change_password and ended the target's sessions; show
   # the page as the database now has it.
@@ -495,11 +481,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
         socket
     end
-  end
-
-  defp email_off_message do
-    "Email is off on this installation, so nothing was sent. " <>
-      "Turn it on under Admin → System to send mail."
   end
 
   defp resend_confirmation(socket, user, current_user) do

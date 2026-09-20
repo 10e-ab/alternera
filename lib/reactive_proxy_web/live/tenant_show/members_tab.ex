@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Live.Shared.Pagination
+  alias ReactiveProxyWeb.NotificationHelpers
 
   @impl true
   def mount(socket) do
@@ -247,7 +248,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
           "(requested by #{current_user.id}): email is disabled for this installation"
       )
 
-      notify_parent({:error, "Email is off on this installation, so no invitation was sent"})
+      notify_parent({:error, NotificationHelpers.email_off_message("no invitation")})
       {:noreply, socket}
     end
   end

@@ -17,6 +17,14 @@ defmodule ReactiveProxy.EmailTest do
     :ok
   end
 
+  defp sample_email(subject) do
+    new()
+    |> Swoosh.Email.from({"Reactive Proxy", "noreply@example.com"})
+    |> to("someone@example.com")
+    |> subject(subject)
+    |> html_body("<p>hi</p>")
+  end
+
   describe "deliver/1 while email is disabled" do
     test "returns {:error, :email_disabled} and sends nothing" do
       SystemSettings.put_test_override(:email, %{enabled: false})
@@ -50,6 +58,61 @@ defmodule ReactiveProxy.EmailTest do
 
       assert {:ok, _} = Email.deliver(email)
       assert_email_sent(subject: "hello enabled")
+    end
+  end
+
+  describe "deliver/1 with password auth and no stored password" do
+    test "refuses before touching the relay when a username is set" do
+      SystemSettings.put_test_override(:email, %{
+        enabled: true,
+        relay: "smtp.example.com",
+        auth: :password,
+        username: "mailer",
+        password: nil,
+        sender_name: "Reactive Proxy",
+        sender_address: "noreply@example.com"
+      })
+
+      assert {:error, :smtp_password_missing} = Email.deliver(sample_email("no password"))
+      assert_no_email_sent()
+    end
+
+    test "sends anyway with no username: an unauthenticated relay wants no password" do
+      SystemSettings.put_test_override(:email, %{
+        enabled: true,
+        relay: "smtp.example.com",
+        auth: :password,
+        username: nil,
+        password: nil,
+        sender_name: "Reactive Proxy",
+        sender_address: "noreply@example.com"
+      })
+
+      assert {:ok, _} = Email.deliver(sample_email("unauthenticated relay"))
+      assert_email_sent(subject: "unauthenticated relay")
+    end
+  end
+
+  describe "deliver!/2" do
+    test "returns the delivery result when the mail goes out" do
+      SystemSettings.put_test_override(:email, %{
+        enabled: true,
+        sender_name: "Reactive Proxy",
+        sender_address: "noreply@example.com"
+      })
+
+      assert Email.deliver!(sample_email("raising sender"), "the test mail")
+      assert_email_sent(subject: "raising sender")
+    end
+
+    test "raises, naming the mail, when it could not be sent" do
+      SystemSettings.put_test_override(:email, %{enabled: false})
+
+      assert_raise RuntimeError, ~r/Failed to send the test mail: :email_disabled/, fn ->
+        Email.deliver!(sample_email("never sent"), "the test mail")
+      end
+
+      assert_no_email_sent()
     end
   end
 

@@ -107,21 +107,6 @@ defmodule ReactiveProxy.SystemSettings do
     oauth_client_secret_set?: false
   }
 
-  @writable_columns [
-    :email_enabled,
-    :smtp_relay,
-    :smtp_port,
-    :smtp_username,
-    :smtp_tls,
-    :smtp_ssl,
-    :email_sender_name,
-    :email_sender_address,
-    :smtp_auth,
-    :oauth_token_url,
-    :oauth_client_id,
-    :oauth_scope
-  ]
-
   @valid_auth_values [:password, :oauth2_client_credentials]
 
   @doc """
@@ -143,8 +128,17 @@ defmodule ReactiveProxy.SystemSettings do
   lapsed licence.
   """
   @spec email_enabled?() :: boolean()
-  def email_enabled? do
-    email().enabled and ReactiveProxy.Licensing.feature_enabled?(:multi_user)
+  def email_enabled?, do: email_enabled?(email())
+
+  @doc """
+  The same question asked of settings already in hand. `email/0` does not
+  cache — it is one indexed row read plus a Vault decrypt of both secrets
+  every time — so one logical send reads once and asks this, rather than
+  calling `email_enabled?/0` and `email/0` back to back.
+  """
+  @spec email_enabled?(email_settings()) :: boolean()
+  def email_enabled?(settings) when is_map(settings) do
+    settings.enabled and ReactiveProxy.Licensing.feature_enabled?(:multi_user)
   end
 
   @doc """
@@ -285,7 +279,10 @@ defmodule ReactiveProxy.SystemSettings do
   defp cast_auth(_other), do: :error
 
   defp write(action_params) do
-    upsert_fields = @writable_columns ++ secret_upsert_fields(action_params)
+    # `InstallationSettings.email_columns/0` is the one list of email columns
+    # an upsert may write (never `license_key`, never a secret column); the
+    # secret columns are added only for the ones this call actually touches.
+    upsert_fields = InstallationSettings.email_columns() ++ secret_upsert_fields(action_params)
 
     case InstallationSettings.set_email_settings(action_params,
            actor: actor(),

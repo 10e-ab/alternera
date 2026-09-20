@@ -491,6 +491,12 @@ sharing that database, with no restart. There are no environment
 variables for SMTP any more; values left over in an environment file are
 ignored.
 
+Nothing carries over from those variables, so an installation upgrading
+from a release that used them sends no mail at all until the settings
+are entered here and saved — every attempted send says so in the server
+log. Re-enter the relay, port, TLS mode, credentials and sender address,
+tick **Email enabled**, save, and confirm with **Send test email**.
+
 **Email enabled** switches the whole feature. Ticking it reveals the
 relay settings:
 
@@ -509,12 +515,18 @@ relay settings:
 **Save** validates and stores the card; a rejected field is marked in
 place ("is required when email is enabled", "must contain @", "must not
 contain spaces or control characters"). Unticking **Email enabled** and
-saving keeps the relay settings for later.
+saving keeps the relay settings for later — including both stored
+secrets, even if a **Remove stored …** box was ticked before unticking
+it: pausing mail never deletes a secret, and the box unticks itself.
 
 ### Authentication methods
 
 **Username and password** is plain SMTP AUTH, for a relay that still
-takes it.
+takes it. An empty **Username** means the relay takes mail without
+signing in and no password is sent. A username with no stored password
+is refused before anything is sent — "Test email not sent: a username is
+set but no SMTP password is stored" — rather than offering the relay an
+empty password.
 
 **OAuth2 (client credentials)** is for a relay that only takes tokens.
 To send, the proxy gets an access token from the provider's token

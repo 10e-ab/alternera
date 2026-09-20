@@ -15,7 +15,14 @@ defmodule ReactiveProxy.Email do
 
   `SystemSettings.email/0`'s `:auth` field picks between:
 
-    * `:password` — plain SMTP AUTH with `:username`/`:password`.
+    * `:password` — plain SMTP AUTH with `:username`/`:password`. A blank
+      `:username` means an unauthenticated relay and no AUTH is attempted;
+      a username with no stored password fails closed with
+      `{:error, :smtp_password_missing}` rather than offering `AUTH` with
+      an empty password. That check lives here for the same reason the
+      OAuth2 one below does: "is a password currently stored" is a question
+      the settings changeset cannot answer (blank KEEPS the stored value),
+      but a delivery attempt can just ask `SystemSettings.email/0`.
     * `:oauth2_client_credentials` — `ReactiveProxy.Email.OAuthToken` fetches
       an access token from `:oauth_token_url` (client-credentials grant) and
       it is sent as the SMTP password via AUTH XOAUTH2. `gen_smtp`
@@ -98,6 +105,8 @@ defmodule ReactiveProxy.Email do
   Other possible error shapes (all logged, in every case with secrets
   redacted from the log line):
 
+    * `{:error, :smtp_password_missing}` — `:auth` is `:password` and a
+      `:username` is set, but no password is stored.
     * `{:error, :oauth_client_secret_missing}` — `:auth` is
       `:oauth2_client_credentials` but no client secret is stored.
     * `{:error, {:oauth_token, reason}}` — could not obtain an access token;
@@ -112,8 +121,12 @@ defmodule ReactiveProxy.Email do
   """
   @spec deliver(Swoosh.Email.t()) :: {:ok, term()} | {:error, term()}
   def deliver(%Swoosh.Email{} = email) do
-    if SystemSettings.email_enabled?() do
-      settings = SystemSettings.email()
+    # One settings read for the whole send: `SystemSettings.email/0` does not
+    # cache and decrypts both secrets on every call, so the gate is asked of
+    # settings already in hand rather than read again.
+    settings = SystemSettings.email()
+
+    if SystemSettings.email_enabled?(settings) do
       {result, extra_secrets} = attempt_deliver(email, settings)
 
       log_if_failed(email, result, [
@@ -131,12 +144,44 @@ defmodule ReactiveProxy.Email do
     end
   end
 
+  @doc """
+  Deliver `email`, or raise if it could not be sent.
+
+  What each `AshAuthentication.Sender` on a critical path (a confirmation
+  link, a password reset) wants: the failure has to reach the caller, since
+  an action that reports success for a mail nobody received leaves the user
+  waiting for a link that will never arrive. `description` names the mail in
+  both the log line and the exception — it is the ONE thing that differed
+  between the three senders' hand-rolled copies of this block, so it is the
+  only parameter.
+
+  Returns whatever `deliver/1` returned on success. A best-effort send (one
+  that must not take its caller down — see
+  `ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail.warn_previous_address/2`)
+  calls `deliver/1` and handles the error itself instead.
+  """
+  @spec deliver!(Swoosh.Email.t(), String.t()) :: term()
+  def deliver!(%Swoosh.Email{} = email, description) when is_binary(description) do
+    case deliver(email) do
+      {:ok, result} ->
+        result
+
+      {:error, reason} ->
+        # `deliver/1` has already logged the failure with the secrets
+        # redacted; this line adds WHICH mail it was.
+        Logger.error("[Email] failed to send #{description}: #{inspect(reason)}")
+        raise "Failed to send #{description}: #{inspect(reason)}"
+    end
+  end
+
   @doc "The `{name, address}` outbound mail is sent from, per the stored settings."
   @spec sender() :: {String.t(), String.t() | nil}
-  def sender do
-    settings = SystemSettings.email()
-    {settings.sender_name, settings.sender_address}
-  end
+  def sender, do: sender(SystemSettings.email())
+
+  @doc "The same, read off settings already in hand — see `deliver/1`."
+  @spec sender(SystemSettings.email_settings()) :: {String.t(), String.t() | nil}
+  def sender(settings) when is_map(settings),
+    do: {settings.sender_name, settings.sender_address}
 
   @doc """
   Send a short test email to `to_address`, using the stored settings as-is
@@ -148,8 +193,10 @@ defmodule ReactiveProxy.Email do
   """
   @spec send_test(String.t()) :: {:ok, term()} | {:error, term()}
   def send_test(to_address) when is_binary(to_address) do
-    if SystemSettings.email_enabled?() do
-      {name, address} = sender()
+    settings = SystemSettings.email()
+
+    if SystemSettings.email_enabled?(settings) do
+      {name, address} = sender(settings)
 
       email =
         Swoosh.Email.new()
@@ -170,7 +217,11 @@ defmodule ReactiveProxy.Email do
   ## ── delivery, by auth mode ─────────────────────────────────────────────
 
   defp attempt_deliver(email, %{auth: :password} = settings) do
-    {send_via_mailer(email, password_delivery_config(settings)), []}
+    if authenticating?(settings) and blank?(settings.password) do
+      {{:error, :smtp_password_missing}, []}
+    else
+      {send_via_mailer(email, password_delivery_config(settings)), []}
+    end
   end
 
   defp attempt_deliver(email, %{auth: :oauth2_client_credentials} = settings) do
@@ -245,11 +296,16 @@ defmodule ReactiveProxy.Email do
 
   ## ── SMTP delivery config ───────────────────────────────────────────────
 
+  # A blank username means an unauthenticated relay: `auth: :never`, and no
+  # password is wanted. A username means SMTP AUTH will be attempted, which
+  # is what makes a missing password a failure rather than a no-op.
+  defp authenticating?(settings), do: not blank?(settings.username)
+
   defp password_delivery_config(settings) do
     base_delivery_config(
       settings,
       settings.password,
-      if(blank?(settings.username), do: :never, else: :always)
+      if(authenticating?(settings), do: :always, else: :never)
     )
   end
 

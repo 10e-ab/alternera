@@ -351,8 +351,17 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
   end
 
   # A "Remove stored …" box that is no longer on screen must not act: ticking
-  # it and then switching method would otherwise delete the OTHER method's
-  # secret on save, invisibly.
+  # it and then switching method — or unticking **Email enabled**, which
+  # hides the whole SMTP fieldset — would otherwise delete a secret on save,
+  # invisibly. Unticking enabled is meant to PAUSE mail, keeping the relay
+  # and both secrets for later, so it unticks both boxes; a method switch
+  # only unticks the box the switch took off screen.
+  defp untick_hidden_remove_box(%{"enabled" => enabled} = params) when enabled != "true" do
+    params
+    |> Map.put("clear_password", "false")
+    |> Map.put("clear_oauth_client_secret", "false")
+  end
+
   defp untick_hidden_remove_box(%{"auth" => "oauth2_client_credentials"} = params),
     do: Map.put(params, "clear_password", "false")
 
@@ -458,27 +467,19 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
       end)
 
     by_field =
-      Enum.group_by(fields, &Map.fetch!(@error_fields, &1.field), &field_message/1)
+      Enum.group_by(fields, &Map.fetch!(@error_fields, &1.field), &ErrorMessage.field_message/1)
 
     {Enum.map(by_field, fn {field, messages} -> {field, Enum.join(messages, ", ")} end), other}
   end
 
   defp split_errors(error), do: {[], [error]}
 
-  defp field_message(%{message: message} = error) when is_binary(message) do
-    error
-    |> Map.get(:vars, [])
-    |> Enum.reduce(message, fn {key, value}, acc ->
-      String.replace(acc, "%{#{key}}", to_string(value))
-    end)
-  rescue
-    # a var that does not implement String.Chars
-    Protocol.UndefinedError -> message
-  end
-
-  defp field_message(_error), do: "is invalid"
-
   ## Test email failures: token, secret, or SMTP
+
+  defp test_failure_message(:smtp_password_missing, _auth) do
+    "Test email not sent: a username is set but no SMTP password is stored. " <>
+      "Enter the password and save."
+  end
 
   defp test_failure_message(:oauth_client_secret_missing, _auth) do
     "Test email not sent: no OAuth2 client secret is stored. Enter the client secret and save."
