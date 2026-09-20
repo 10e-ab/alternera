@@ -21,7 +21,7 @@ about the patterns the pages share, not a tour of each page.
 | Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
 | Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
-| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications.
+| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key and, with the `multi_user` feature, the System tab (`Admin.SystemTab`: outbound email over `ReactiveProxy.SystemSettings`).
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===

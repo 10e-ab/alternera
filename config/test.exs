@@ -181,6 +181,25 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # In test we don't send emails
 config :reactive_proxy, ReactiveProxy.Mailer, adapter: Swoosh.Adapters.Test
 
+# ReactiveProxy.Email normally builds a per-call SMTP config from
+# ReactiveProxy.SystemSettings.email/0 and calls Mailer.deliver(email, config) —
+# in test that would bypass the Swoosh.Adapters.Test adapter configured just
+# above. This tells it to call Mailer.deliver(email) with no override instead,
+# so mail keeps landing in the Test adapter's mailbox.
+config :reactive_proxy, :email_delivery, :configured_mailer
+
+# ReactiveProxy.SystemSettings.email/0's test-environment fallback (see its
+# moduledoc): when no installation_settings row exists and no test has called
+# SystemSettings.put_test_override(:email, ...), email reads as enabled with
+# this sender identity — so the wider suite's confirmation/reset/change-email
+# mail tests (Swoosh.Adapters.Test) keep passing without every one of them
+# configuring email explicitly.
+config :reactive_proxy, :system_settings_test_email_default, %{
+  enabled: true,
+  sender_name: "Reactive Proxy",
+  sender_address: "noreply@example.com"
+}
+
 # Disable swoosh api client as it is only required for production adapters
 config :swoosh, :api_client, false
 

@@ -45,6 +45,9 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     else
       socket
       |> assign(:initialized, true)
+      # Read once per tab mount, never per row: with email off nothing is
+      # ever confirmed, so the "Email Confirmed" column would only mislead.
+      |> assign(:email_enabled, ReactiveProxy.SystemSettings.email_enabled?())
       |> stream(:users, [])
       |> assign(:user_search, assigns[:user_search] || "")
       |> assign(:user_sort_field, assigns[:user_sort_field] || :inserted_at)

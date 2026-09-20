@@ -35,6 +35,7 @@
       <:tab id="tenants" label="Tenants" />
       <:tab id="notifications" label="Notifications" />
       <:tab id="license" label="License" />
+      <:tab :if={@system_tab?} id="system" label="System" />
     </.reactive_tabs>
   </div>
 
@@ -92,5 +93,14 @@
         check={@license_check}
       />
     </div>
+  <% end %>
+
+  <%!-- System Tab: installation-wide settings (outbound email); :multi_user gate --%>
+  <%= if @active_tab == "system" and @system_tab? do %>
+    <.live_component
+      module={ReactiveProxyWeb.Admin.SystemTab}
+      id="system-tab-component"
+      current_user={@current_user}
+    />
   <% end %>
 </Layouts.app>

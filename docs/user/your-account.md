@@ -61,6 +61,13 @@ API keys are separate credentials. Saving signs you out of every
 session, this one included, and lands you on the sign-in page with
 "Password changed — sign in with your new password".
 
+If you have forgotten the password, use **Forgot your password?** on the
+sign-in page where the installation sends email. Where it does not, the
+link is absent: ask a super admin to set a new password for you
+([setting a user's password](admin-users-and-tenants.md#setting-a-users-password)).
+You sign in with the one they give you and are asked to replace it at
+once.
+
 ### Changing your email
 
 Your email address is your login, so
@@ -68,13 +75,25 @@ Your email address is your login, so
 the **New Email Address** and your **Current Password**; a wrong one
 answers "Current password is incorrect".
 
-Nothing changes when you submit. A confirmation link is sent to the new
+What happens next depends on whether the installation sends email
+(the **Email** card of the Admin Panel's
+[**System**](app:/admin?admin_tab=system) tab, see
+[what turning email off changes](admin-users-and-tenants.md#what-turning-email-off-changes)).
+
+With email off there is no link to click, so the change applies
+immediately: once the password is accepted the new address is your
+login, the card toasts "Email address changed to …" and shows the new
+address, and you stay signed in. The button reads **Change Email
+Address**. Check the address before you submit; a typo becomes your
+login, and only a super admin can correct it from your user page.
+
+With email enabled nothing changes when you submit. A confirmation link is sent to the new
 address, and only clicking it moves your login — until then you keep
 signing in with the old address, so a typo costs you nothing and an
 address you cannot read never becomes your login. The card says which
 address the link went to.
 
-Your current address is told as well, while the change can still be
+With email enabled your current address is told as well, while the change can still be
 stopped. Changing the address needs the account password, so a message
 you did not ask for means someone else knows it: change your password
 and tell an administrator.
@@ -89,7 +108,8 @@ This matters most on an installation that was set up without a licence
 key. It signs in with the username `admin` and keeps the seeded address
 `admin@example.com`, which is nobody's mailbox: password reset has
 nowhere to go until you replace it here. The username keeps working
-until you do, and stops once the address is confirmed — see
+until you do, and stops once the address has changed (confirmed, when
+email is enabled) — see
 [licensing an installation](admin-users-and-tenants.md#licensing-an-installation).
 
 The confirmation link is only as reliable as the mail server the

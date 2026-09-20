@@ -119,7 +119,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       description """
       Create a new user account. Requires super_admin role.
 
-      The user will receive an email confirmation link.
+      The user receives an email confirmation link when email is enabled
+      under Admin → System; with email off no mail is sent.
       Returns the created user's ID, email, and admin status.
       """
 

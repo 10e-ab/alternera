@@ -127,6 +127,36 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
       refute has_element?(view, "#free-mode-sign-in-form")
     end
 
+    # Overrides are compile-time, but the override LIST is a runtime assign:
+    # SignInLive puts AuthOverrides.EmailDisabled in front of it, which turns
+    # off the library's own reset switch (toggle AND request form).
+    test "offers no password reset while email is off", %{conn: conn} do
+      ReactiveProxy.SystemSettings.put_test_override(:email, %{enabled: false})
+
+      {:ok, view, html} = live(conn, "/sign-in")
+
+      assert has_element?(view, "input[name='user[email]'][type='email']")
+      assert has_element?(view, "#user-password-sign-in-with-password")
+      refute html =~ "Forgot your password?"
+      refute has_element?(view, "form#user-password-request-password-reset-token")
+      # Still the stock page, not the free-mode one.
+      refute has_element?(view, "#free-mode-sign-in-form")
+      refute html =~ "reactive_proxy.reset_admin_password"
+    end
+
+    test "/reset goes back to sign-in, saying nothing, while email is off", %{conn: conn} do
+      ReactiveProxy.SystemSettings.put_test_override(:email, %{enabled: false})
+
+      assert {:error, {:live_redirect, %{to: "/sign-in"} = redirect}} = live(conn, "/reset")
+      assert Map.get(redirect, :flash, %{}) in [%{}, nil]
+    end
+
+    test "/reset still opens the request form while email is on", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/reset")
+
+      assert has_element?(view, "form#user-password-request-password-reset-token")
+    end
+
     test "the stock form posts the sign-in token instead of redirecting with it", %{
       conn: conn,
       admin: admin

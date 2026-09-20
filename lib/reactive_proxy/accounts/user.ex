@@ -688,14 +688,151 @@ defmodule ReactiveProxy.Accounts.User do
       change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
     end
 
+    update :admin_set_password do
+      description """
+      Sets another user's password — a super admin uses this from the user
+      detail page when the target has no other way to recover access, most
+      importantly when email is disabled
+      (`ReactiveProxy.SystemSettings.email_enabled?/0` false, which silently
+      drops both the self-service reset request and its confirmation mail,
+      leaving `:console_reset_password` — server-console only — as the only
+      other path). NOT gated on email being off: it is available whenever
+      the `:multi_user` licensing feature is on, since a super admin may
+      prefer it over emailing a reset link either way.
+
+      Contract: `Ash.update(target_user, %{password: ..., password_confirmation:
+      ...}, action: :admin_set_password, actor: current_user)`.
+
+      Belt-and-braces authorization, split across two layers because of an
+      Ash ordering constraint (`Ash.Actions.Update.do_run/4`'s `with` chain
+      finalizes and VALIDATES the changeset before it ever calls
+      `authorize/2` — a validation that unconditionally rejects every
+      non-super-admin actor would therefore always win with
+      `Ash.Error.Invalid` and the policy below would never even run,
+      masking `Ash.Error.Forbidden`; confirmed empirically, not by reading
+      the source alone):
+
+        * The `policies` block below adds `policy action(:admin_set_password)
+          do authorize_if {ReactiveProxy.Policies.SuperAdminCheck, []} end`
+          — this is what makes a genuine non-super-admin actor (a real
+          `%User{}`, just not a super admin) get `Ash.Error.Forbidden`.
+        * The validation below only refuses an actor that ISN'T a `%User{}`
+          at all (`nil`, `ReactiveProxy.SystemActor`, …) — closing the gap
+          the resource's `SystemActor` and `AshAuthenticationInteraction`
+          policy BYPASSES would otherwise leave: a bypass that matches
+          short-circuits every policy, the one above included, so the
+          validation is the only thing that stops those. For an actor that
+          IS a super admin, the validation also checks `:multi_user` (a
+          deliberately different gate than `SuperAdminCheck`'s own
+          `:super_admin_bypass`) and refuses the actor's own id as the
+          target: self-service already exists (`:change_password`) and
+          requires the current password, and this action must not become a
+          way around that on a hijacked session. Not exposed via JSON:API,
+          GraphQL or MCP — same stance as `:console_reset_password`.
+
+      A disabled target is NOT refused (unlike `:change_password`, which is
+      self-service and would be reachable from a still-mounted page on a
+      disabled account): an admin may want to set a password before
+      re-enabling someone, and sign-in itself is already blocked by the
+      `disabled` flag regardless of the password.
+      """
+
+      require_atomic? false
+      accept []
+
+      argument :password, :string,
+        sensitive?: true,
+        allow_nil?: false,
+        constraints: [min_length: 8]
+
+      argument :password_confirmation, :string, sensitive?: true, allow_nil?: false
+
+      validate confirm(:password, :password_confirmation)
+
+      validate fn changeset, context ->
+        case context.actor do
+          # A real user record: whether they're allowed to call this action
+          # AT ALL is the policy's job (SuperAdminCheck) — deliberately not
+          # re-checked here, so a plain non-super-admin `%User{}` falls
+          # through to `:ok` and lets Ash reach the policy, which then
+          # returns Ash.Error.Forbidden. Only the checks a policy condition
+          # can't express live here.
+          %ReactiveProxy.Accounts.User{} = actor ->
+            cond do
+              actor.is_super_admin and not ReactiveProxy.Licensing.feature_enabled?(:multi_user) ->
+                Logger.warning(
+                  "Refused admin_set_password for target #{changeset.data.id}: " <>
+                    "installation is not licensed for :multi_user"
+                )
+
+                {:error, message: "this action is not available on this installation"}
+
+              actor.is_super_admin and actor.id == changeset.data.id ->
+                Logger.warning(
+                  "Refused admin_set_password: actor #{actor.id} attempted to set their " <>
+                    "own password through this action"
+                )
+
+                {:error, message: "use Change Password to change your own password"}
+
+              true ->
+                :ok
+            end
+
+          other ->
+            # Not a real user at all — the SystemActor and
+            # AshAuthenticationInteraction policy BYPASSES would otherwise
+            # let this straight through (a matching bypass short-circuits
+            # every policy, including the one added for this action below).
+            Logger.warning(
+              "Refused admin_set_password for target #{changeset.data.id}: " <>
+                "actor is not a real user (#{inspect(other)})"
+            )
+
+            {:error, message: "only a super admin can set another user's password"}
+        end
+      end
+
+      change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+
+      # The admin knows the new password, so the target must replace it at
+      # their next sign-in — same reasoning as :console_reset_password, and
+      # enforced identically for every user, not only admins (see
+      # `ReactiveProxyWeb.LiveUserAuth`'s must_change_password gate and the
+      # router's `require_password_changed` plug — neither is admin-specific).
+      change set_attribute(:must_change_password, true)
+
+      # A real, admin-chosen password supersedes any unclaimed first-run
+      # setup window, same as :console_reset_password.
+      change set_attribute(:setup_pending, false)
+
+      # Revokes the target's stored tokens explicitly — see
+      # `Changes.RevokeTokensNow`'s moduledoc for why this does not rely on
+      # the `log_out_everywhere` add-on's own `apply_on_password_change?`
+      # automatic attachment (verified NOT to fire in practice, here or on
+      # the existing `:change_password`).
+      change ReactiveProxy.Accounts.Changes.RevokeTokensNow
+
+      change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
+
+      # Audit line: who set whose password, never the password itself.
+      change fn changeset, context ->
+        Ash.Changeset.after_action(changeset, fn _changeset, user ->
+          Logger.info("Password set for user #{user.id} by super admin #{context.actor.id}")
+          {:ok, user}
+        end)
+      end
+    end
+
     update :update do
       description """
       The admin user-detail page's inline edit: a super admin setting another
       account's — or their own — name and login email. Listed in the
       confirmation add-on's `auto_confirm_actions`, so an `email` written here
       applies AT ONCE, unconfirmed: this is the out-of-band path for an
-      installation with no `SMTP_RELAY`, where `:change_email`'s confirmation
-      link can never be delivered. `:change_email` remains the self-service
+      installation whose mail does not arrive, where `:change_email`'s
+      confirmation link is never delivered (with email switched off under
+      Admin → System, `:change_email` itself applies at once). `:change_email` remains the self-service
       flow (current password + a link to the new address); this one is gated
       on super admin + `super_admin_bypass` instead.
       """
@@ -1188,11 +1325,30 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if {ReactiveProxy.Policies.SuperAdminCheck, []}
     end
 
-    # NOTE: no blanket default-deny policy here on purpose. Ash already denies
-    # when no policy condition matches (the authorization expression is
-    # "at least one non-bypass condition matched AND all matching policies
-    # authorized", seeded false), so anything not covered above — create,
-    # destroy, generic update — is still forbidden.
+    # :admin_set_password (`require_atomic? false`) needs its OWN policy,
+    # unlike most other uncovered update actions — see the NOTE below for why
+    # the "no policy condition matches ⇒ denied" default that protects THOSE
+    # turned out NOT to protect a non-atomic action the same way (verified
+    # empirically: without this policy, a non-super-admin actor reached the
+    # in-action validation — an Ash.Error.Invalid — instead of being denied
+    # at the policy layer with Ash.Error.Forbidden). The in-action validation
+    # stays regardless: it is what stops the `SystemActor` and
+    # `AshAuthenticationInteraction` bypasses below, which this policy
+    # cannot reach (a matching bypass short-circuits every other policy,
+    # this one included) and which also checks `:multi_user`, deliberately
+    # a different gate than `SuperAdminCheck`'s own `:super_admin_bypass`.
+    policy action(:admin_set_password) do
+      authorize_if {ReactiveProxy.Policies.SuperAdminCheck, []}
+    end
+
+    # NOTE: no blanket default-deny policy here on purpose for the REST of
+    # this resource's actions. Ash denies when no policy condition matches
+    # for an ATOMIC-eligible action (the authorization expression is "at
+    # least one non-bypass condition matched AND all matching policies
+    # authorized", seeded false) — confirmed empirically for the primary
+    # :update action — so anything atomic-eligible and not covered above is
+    # still forbidden. A `require_atomic? false` action is the exception:
+    # give it an explicit policy, as above, rather than relying on this.
     #
     # A `policy always() do forbid_if always() end` block looks like belt-and-
     # braces but is actively harmful: its condition matches every request while

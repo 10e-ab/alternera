@@ -1,21 +1,37 @@
 defmodule ReactiveProxy.Accounts.InstallationSettings do
   @moduledoc """
-  Singleton row holding per-installation settings — currently just the
-  licence key.
+  Singleton row holding per-installation settings — the licence key and the
+  installation's outbound email (SMTP) configuration.
 
   There is exactly one row, `id: "installation"`. It exists so a single
   ReactiveProxy install (which may run several tenants) has one place to
-  store the licence key entered through the UI, rather than something
-  tenant-scoped or environment-configured. The `license_key` column holds
-  the opaque, signed licence key string as issued (format `"RPL1-…"`);
-  verifying and decoding it is `ReactiveProxy.Licensing.License`'s job, not
-  this resource's — this table only persists the raw value.
+  store settings entered through the UI, rather than something tenant-scoped
+  or environment-configured. The `license_key` column holds the opaque,
+  signed licence key string as issued (format `"RPL1-…"`); verifying and
+  decoding it is `ReactiveProxy.Licensing.License`'s job, not this
+  resource's — this table only persists the raw value. The `email_*` and
+  `smtp_*` columns hold the Admin → System page's mail configuration; there
+  is no environment-variable fallback for any of them — a fresh install with
+  no saved row has email DISABLED (`email_enabled` defaults to `false`).
+
+  `smtp_password_encrypted` and `oauth_client_secret_encrypted` are
+  Vault(Cloak AES-GCM)-encrypted, the same pattern as
+  `SSL.ServerCertificate.key_pem_encrypted` — neither plaintext secret is
+  ever persisted or echoed back; see
+  `ReactiveProxy.Accounts.Changes.SetEncryptedSecret`. `smtp_auth` picks
+  between the two SMTP authentication methods this table can configure:
+  `:password` (SMTP AUTH with `smtp_username`/`smtp_password_encrypted`) or
+  `:oauth2_client_credentials` (`ReactiveProxy.Email.OAuthToken` fetches an
+  access token from `oauth_token_url` with `oauth_client_id` /
+  `oauth_client_secret_encrypted` / `oauth_scope`, then `ReactiveProxy.Email`
+  sends it as the SMTP password via AUTH XOAUTH2 — `smtp_username` still
+  names the mailbox).
 
   This is a GLOBAL infrastructure table, like
   `ReactiveProxy.Monitoring.InstanceRegistry` — it is not scoped to a
   tenant and has no `multitenancy` block. Callers should go through
-  `ReactiveProxy.Licensing.Store` rather than calling this resource
-  directly.
+  `ReactiveProxy.Licensing.Store` (licence key) or `ReactiveProxy.SystemSettings`
+  (email) rather than calling this resource directly.
   """
 
   use Ash.Resource,
@@ -34,6 +50,32 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
     define :read
     define :set_license_key, args: [:license_key]
     define :clear_license_key
+    define :set_email_settings
+  end
+
+  # `:email_sender_address` and `:smtp_relay` are handed straight to an SMTP
+  # client and (for the sender address) to Swoosh's `to`/`from` — the same
+  # header/recipient-injection concern as `User.contains_control_char_or_whitespace?/1`
+  # on `:change_email`. No valid relay hostname or unquoted address contains a
+  # control character or whitespace, so refusing both here stays well short of
+  # full format validation while closing that vector.
+  defp contains_control_char_or_whitespace?(string) do
+    String.match?(string, ~r/[\x00-\x1F\x7F]/) or String.match?(string, ~r/\s/u)
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(value) when is_binary(value), do: String.trim(value) == ""
+
+  # `URI.new/1` alone is not enough: it happily parses a string containing
+  # whitespace into a URI whose `path` just carries the space along, so the
+  # https+host check below is paired with the same control-char/whitespace
+  # refusal as the relay and sender address — the token URL is handed
+  # straight to `Req.post/2` (`ReactiveProxy.Email.OAuthToken`).
+  defp valid_https_url?(url) do
+    case URI.new(url) do
+      {:ok, %URI{scheme: "https", host: host}} when is_binary(host) and host != "" -> true
+      _ -> false
+    end
   end
 
   actions do
@@ -58,12 +100,216 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       change set_attribute(:id, "installation")
       change set_attribute(:license_key, nil)
     end
+
+    create :set_email_settings do
+      description """
+      Upsert the installation's email configuration. Called only from
+      `ReactiveProxy.SystemSettings.put_email/1`, never directly — that
+      facade is what computes the `upsert_fields:` option this action needs
+      to avoid clobbering the licence key (never in this action's `accept`)
+      or either stored secret the caller did not mean to touch (see
+      `ReactiveProxy.Accounts.Changes.SetEncryptedSecret`). The static
+      `upsert_fields` below is a safe default for any OTHER caller: it never
+      includes `smtp_password_encrypted` or `oauth_client_secret_encrypted`,
+      so a call that does not pass an explicit `upsert_fields:` override can
+      never wipe a stored secret.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+
+      accept [
+        :email_enabled,
+        :smtp_relay,
+        :smtp_port,
+        :smtp_username,
+        :smtp_tls,
+        :smtp_ssl,
+        :email_sender_name,
+        :email_sender_address,
+        :smtp_auth,
+        :oauth_token_url,
+        :oauth_client_id,
+        :oauth_scope
+      ]
+
+      argument :smtp_password, :string do
+        allow_nil? true
+        sensitive? true
+
+        description """
+        New SMTP password. Blank or omitted KEEPS the currently stored
+        password — see `clear_smtp_password` to remove it instead.
+        """
+      end
+
+      argument :clear_smtp_password, :boolean do
+        allow_nil? false
+        default false
+        description "When true, removes the stored SMTP password regardless of `smtp_password`."
+      end
+
+      argument :oauth_client_secret, :string do
+        allow_nil? true
+        sensitive? true
+
+        description """
+        New OAuth2 client secret. Blank or omitted KEEPS the currently
+        stored secret — see `clear_oauth_client_secret` to remove it
+        instead.
+        """
+      end
+
+      argument :clear_oauth_client_secret, :boolean do
+        allow_nil? false
+        default false
+
+        description """
+        When true, removes the stored OAuth2 client secret regardless of
+        `oauth_client_secret`.
+        """
+      end
+
+      upsert_fields [
+        :email_enabled,
+        :smtp_relay,
+        :smtp_port,
+        :smtp_username,
+        :smtp_tls,
+        :smtp_ssl,
+        :email_sender_name,
+        :email_sender_address,
+        :smtp_auth,
+        :oauth_token_url,
+        :oauth_client_id,
+        :oauth_scope
+      ]
+
+      change set_attribute(:id, "installation")
+
+      change {ReactiveProxy.Accounts.Changes.SetEncryptedSecret,
+              value_argument: :smtp_password,
+              clear_argument: :clear_smtp_password,
+              target_attribute: :smtp_password_encrypted}
+
+      change {ReactiveProxy.Accounts.Changes.SetEncryptedSecret,
+              value_argument: :oauth_client_secret,
+              clear_argument: :clear_oauth_client_secret,
+              target_attribute: :oauth_client_secret_encrypted}
+
+      validate fn changeset, _context ->
+        if Ash.Changeset.get_attribute(changeset, :email_enabled) do
+          relay = Ash.Changeset.get_attribute(changeset, :smtp_relay)
+          sender_address = Ash.Changeset.get_attribute(changeset, :email_sender_address)
+
+          cond do
+            blank?(relay) ->
+              {:error, field: :smtp_relay, message: "is required when email is enabled"}
+
+            blank?(sender_address) ->
+              {:error, field: :email_sender_address, message: "is required when email is enabled"}
+
+            true ->
+              :ok
+          end
+        else
+          :ok
+        end
+      end
+
+      validate fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :email_sender_address) do
+          nil ->
+            :ok
+
+          address ->
+            cond do
+              contains_control_char_or_whitespace?(address) ->
+                {:error,
+                 field: :email_sender_address,
+                 message: "must not contain spaces or control characters"}
+
+              not String.contains?(address, "@") ->
+                {:error, field: :email_sender_address, message: "must contain @"}
+
+              true ->
+                :ok
+            end
+        end
+      end
+
+      validate fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :smtp_relay) do
+          nil ->
+            :ok
+
+          relay ->
+            if contains_control_char_or_whitespace?(relay) do
+              {:error,
+               field: :smtp_relay, message: "must not contain spaces or control characters"}
+            else
+              :ok
+            end
+        end
+      end
+
+      # OAuth2 SMTP auth requirements — only enforced when email is enabled
+      # AND smtp_auth is oauth2_client_credentials (a stored oauth2 config on
+      # a disabled row, or one kept around while smtp_auth is :password, is
+      # left alone). The client secret is deliberately NOT checked here —
+      # see ReactiveProxy.Accounts.Changes.SetEncryptedSecret's "keep on
+      # blank" semantics, which make "is a secret currently stored" a
+      # question this changeset cannot answer for an upsert against an
+      # unloaded row. ReactiveProxy.Email.deliver/1 checks it instead, right
+      # before it would be used, and fails closed with
+      # {:error, :oauth_client_secret_missing}.
+      validate fn changeset, _context ->
+        if Ash.Changeset.get_attribute(changeset, :email_enabled) and
+             Ash.Changeset.get_attribute(changeset, :smtp_auth) == :oauth2_client_credentials do
+          token_url = Ash.Changeset.get_attribute(changeset, :oauth_token_url)
+          client_id = Ash.Changeset.get_attribute(changeset, :oauth_client_id)
+          scope = Ash.Changeset.get_attribute(changeset, :oauth_scope)
+          username = Ash.Changeset.get_attribute(changeset, :smtp_username)
+
+          cond do
+            blank?(token_url) ->
+              {:error,
+               field: :oauth_token_url, message: "is required for OAuth2 SMTP authentication"}
+
+            contains_control_char_or_whitespace?(token_url) ->
+              {:error,
+               field: :oauth_token_url, message: "must not contain spaces or control characters"}
+
+            not valid_https_url?(token_url) ->
+              {:error, field: :oauth_token_url, message: "must be an https:// URL with a host"}
+
+            blank?(client_id) ->
+              {:error,
+               field: :oauth_client_id, message: "is required for OAuth2 SMTP authentication"}
+
+            blank?(scope) ->
+              {:error, field: :oauth_scope, message: "is required for OAuth2 SMTP authentication"}
+
+            blank?(username) ->
+              {:error,
+               field: :smtp_username,
+               message: "is required for OAuth2 SMTP authentication (the mailbox address)"}
+
+            true ->
+              :ok
+          end
+        else
+          :ok
+        end
+      end
+    end
   end
 
   policies do
-    # Allow system operations (the ReactiveProxy.Licensing.Store facade).
-    # The web layer authorizes the operator UI action and then writes
-    # through the facade with the system actor.
+    # Allow system operations (the ReactiveProxy.Licensing.Store /
+    # ReactiveProxy.SystemSettings facades). The web layer authorizes the
+    # operator UI action and then writes through the facade with the system
+    # actor.
     bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
@@ -89,6 +335,106 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       sensitive? true
       public? true
       description "Opaque, signed licence key string (format \"RPL1-…\"), or nil when unset."
+    end
+
+    attribute :email_enabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Whether the installation sends email at all. No row ⇒ disabled."
+    end
+
+    attribute :smtp_relay, :string do
+      allow_nil? true
+      public? true
+      description "SMTP relay hostname. Required when email_enabled is true."
+    end
+
+    attribute :smtp_port, :integer do
+      allow_nil? false
+      default 587
+      public? true
+      constraints min: 1, max: 65_535
+      description "SMTP relay port."
+    end
+
+    attribute :smtp_username, :string do
+      allow_nil? true
+      public? true
+      description "SMTP auth username, or nil for an unauthenticated relay."
+    end
+
+    attribute :smtp_password_encrypted, :binary do
+      allow_nil? true
+      sensitive? true
+      public? false
+      description "Vault(Cloak AES-GCM)-encrypted SMTP password. NEVER exposed via the API."
+    end
+
+    attribute :smtp_tls, :atom do
+      allow_nil? false
+      default :always
+      public? true
+      constraints one_of: [:always, :if_available, :never]
+      description "STARTTLS policy for the SMTP relay connection."
+    end
+
+    attribute :smtp_ssl, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Connect to the SMTP relay over implicit TLS (SMTPS) instead of STARTTLS."
+    end
+
+    attribute :email_sender_name, :string do
+      allow_nil? false
+      default "Reactive Proxy"
+      public? true
+      description "Display name outbound mail is sent from."
+    end
+
+    attribute :email_sender_address, :string do
+      allow_nil? true
+      public? true
+      description "From address outbound mail is sent from. Required when email_enabled is true."
+    end
+
+    attribute :smtp_auth, :atom do
+      allow_nil? false
+      default :password
+      public? true
+      constraints one_of: [:password, :oauth2_client_credentials]
+      description "SMTP authentication method."
+    end
+
+    attribute :oauth_token_url, :string do
+      allow_nil? true
+      public? true
+
+      description """
+      OAuth2 client-credentials token endpoint (https://…). Required when
+      smtp_auth is oauth2_client_credentials.
+      """
+    end
+
+    attribute :oauth_client_id, :string do
+      allow_nil? true
+      public? true
+      description "OAuth2 client id. Required when smtp_auth is oauth2_client_credentials."
+    end
+
+    attribute :oauth_scope, :string do
+      allow_nil? true
+      public? true
+      description "OAuth2 scope. Required when smtp_auth is oauth2_client_credentials."
+    end
+
+    attribute :oauth_client_secret_encrypted, :binary do
+      allow_nil? true
+      sensitive? true
+      public? false
+
+      description "Vault(Cloak AES-GCM)-encrypted OAuth2 client secret. NEVER exposed via the API."
     end
 
     create_timestamp :inserted_at

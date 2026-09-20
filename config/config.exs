@@ -704,20 +704,17 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   # NOTE: In production, this is overridden by LIVE_VIEW_SIGNING_SALT env var in runtime.exs
   live_view: [signing_salt: "CRkBk+h4"]
 
-# Configures the mailer
+# Configures the mailer.
 #
-# By default it uses the "Local" adapter which stores the emails
-# locally. You can see the emails in your browser, at "/dev/mailbox".
-#
-# For production it's recommended to configure a different adapter
-# at the `config/runtime.exs`.
+# This "Local" adapter is the compile-time fallback only — ReactiveProxy.Email
+# (the only place outbound mail is actually sent from) overrides the adapter
+# per call with an SMTP config built from the installation's stored email
+# settings (Admin → System, ReactiveProxy.SystemSettings; there is no
+# environment-variable configuration). This line is effectively unused
+# outside of `config :reactive_proxy, :email_delivery, :configured_mailer`
+# (config/test.exs), which is what lets the test suite's
+# Swoosh.Adapters.Test adapter receive mail.
 config :reactive_proxy, ReactiveProxy.Mailer, adapter: Swoosh.Adapters.Local
-
-# Email sender configuration
-# Override in runtime.exs or environment-specific config
-config :reactive_proxy, :email_sender,
-  name: "Reactive Proxy",
-  address: "noreply@example.com"
 
 # Configure esbuild (the version is required)
 config :esbuild,

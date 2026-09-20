@@ -85,7 +85,12 @@
           <% end %>
         </div>
       </:col>
-      <:col :let={user} label="Email Confirmed" class="hidden md:block w-40">
+      <:col
+        :let={user}
+        :if={@email_enabled}
+        label="Email Confirmed"
+        class="hidden md:block w-40"
+      >
         <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
           {if user.confirmed_at, do: "Confirmed", else: "Pending"}
         </.reactive_badge>

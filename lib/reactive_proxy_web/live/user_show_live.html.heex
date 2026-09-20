@@ -104,10 +104,10 @@
             </h3>
           </div>
           <%!-- Offered on your OWN account too. A single-super-admin
-                installation has nobody else to do it for you, and with no
-                SMTP_RELAY configured the confirmed self-service flow in
-                Settings → Security can never complete — its link is never
-                delivered. See the :update action on the User resource. --%>
+                installation has nobody else to do it for you, and when email is
+                enabled but not delivering, the confirmed self-service flow in
+                Settings → Security cannot complete — its link never
+                arrives. See the :update action on the User resource. --%>
           <%= if @editing_section != "user_details" do %>
             <.reactive_action_link
               variant="edit"
@@ -278,7 +278,7 @@
         </div>
 
         <.reactive_detail_list class="mb-6">
-          <:item label="Email Confirmed">
+          <:item :if={@email_enabled} label="Email Confirmed">
             <.reactive_badge
               color={if @user.confirmed_at, do: "green", else: "yellow"}
               variant="pill"
@@ -300,6 +300,11 @@
               variant="pill"
             >
               {if @user.disabled, do: "Disabled", else: "Active"}
+            </.reactive_badge>
+          </:item>
+          <:item :if={@user.must_change_password} label="Password">
+            <.reactive_badge id="must-change-password-badge" color="yellow" variant="pill">
+              Must change at next sign-in
             </.reactive_badge>
           </:item>
           <:item label="Last Sign In">
@@ -341,8 +346,9 @@
                 {if @user.is_super_admin, do: "Remove Admin", else: "Make Admin"}
               </button>
 
-              <%= if !@user.confirmed_at do %>
+              <%= if @email_enabled and !@user.confirmed_at do %>
                 <button
+                  id="resend-confirmation-button"
                   phx-click="resend_confirmation"
                   class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 flex items-center gap-2"
                 >
@@ -350,7 +356,21 @@
                 </button>
               <% end %>
 
+              <%!-- Shown whatever the email setting: with email off it is the only
+              recovery for a forgotten password. The event re-checks all of this. --%>
               <button
+                :if={set_password_allowed?(@current_user, @user)}
+                id="set-password-button"
+                phx-click="show_set_password_modal"
+                class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-50 border border-gray-300 rounded-md hover:bg-gray-100 dark:bg-gray-900/20 dark:text-gray-300 dark:border-gray-600 flex items-center gap-2"
+              >
+                <.icon name="hero-lock-closed" class="w-4 h-4" /> Set Password
+              </button>
+
+              <%!-- With the multi_user gate but email off nothing could be sent;
+              without the gate the button stays and explains the console reset. --%>
+              <button
+                :if={@email_enabled or not ReactiveProxy.Licensing.feature_enabled?(:multi_user)}
                 phx-click="send_password_reset"
                 class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-50 border border-gray-300 rounded-md hover:bg-gray-100 dark:bg-gray-900/20 dark:text-gray-300 dark:border-gray-600 flex items-center gap-2"
               >
@@ -448,4 +468,68 @@
       </div>
     </div>
   </div>
+
+  <%!-- Set Password modal. No phx-change: nothing typed reaches the server before
+  submit, and the inputs always render value="" — a failed submit never echoes
+  what was typed. --%>
+  <.reactive_modal
+    :if={@show_set_password_modal}
+    id="set-password-modal"
+    title="Set Password"
+    on_cancel="hide_set_password_modal"
+    size="sm"
+  >
+    <:body>
+      <form id="set-password-form" phx-submit="set_password" class="space-y-4">
+        <p id="set-password-note" class="text-sm text-gray-600 dark:text-gray-300">
+          Sets a new password for <span class="font-medium">{@user.email}</span>. They are
+          signed out everywhere now and must choose a new password at their next sign-in.
+        </p>
+
+        <.reactive_input
+          id="set-password-password"
+          label="New password"
+          type="password"
+          name="set_password[password]"
+          value=""
+          placeholder="Minimum 8 characters"
+          minlength={8}
+          autocomplete="new-password"
+          error={@set_password_errors[:password]}
+          required
+        />
+
+        <.reactive_input
+          id="set-password-password-confirmation"
+          label="Confirm password"
+          type="password"
+          name="set_password[password_confirmation]"
+          value=""
+          minlength={8}
+          autocomplete="new-password"
+          error={@set_password_errors[:password_confirmation]}
+          required
+        />
+
+        <.reactive_alert_box
+          :if={@set_password_errors[:base]}
+          variant="error"
+          message={@set_password_errors[:base]}
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button
+        id="set-password-submit"
+        type="submit"
+        variant="primary"
+        form="set-password-form"
+      >
+        Set Password
+      </.reactive_button>
+      <.reactive_button type="button" variant="secondary" phx-click="hide_set_password_modal">
+        Cancel
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
 </Layouts.app>

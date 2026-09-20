@@ -6,8 +6,10 @@ defmodule ReactiveProxyWeb.UserShowSelfEditTest do
   account, which left a single-super-admin installation — every Free one, and
   most licensed ones — with no way to change the administrator's login email
   at all: the confirmed self-service flow in Settings → Security needs a
-  confirmation link, and with no `SMTP_RELAY` configured that link is never
-  delivered.
+  confirmation link, and when that was written a link was never delivered
+  without a configured relay. (Today, with email off under Admin → System, the
+  self-service change applies at once; this edit stays the path that needs no
+  current password and no working mail.)
 
   The edit runs the primary `:update` action, which the confirmation add-on
   auto-confirms, so the new address is the sign-in address the moment it is

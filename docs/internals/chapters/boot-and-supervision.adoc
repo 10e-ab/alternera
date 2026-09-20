@@ -67,7 +67,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · PubSub<br/>Licensing.Loader<br/>Oban · DNSCluster"]
+        A2["Vault · Email.OAuthToken<br/>PubSub · Licensing.Loader<br/>Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>TaskSupervisor<br/>ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4

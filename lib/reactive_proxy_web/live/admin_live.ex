@@ -14,6 +14,10 @@ defmodule ReactiveProxyWeb.AdminLive do
     the form that verifies, saves and removes one. Plain function components
     whose `license_*` events this LiveView delegates back to the card; the
     tab id `license` is what `Workers.LicenseExpiryChecker` links to
+  - SystemTab: installation-wide settings, today the outbound email (SMTP)
+    card over `ReactiveProxy.SystemSettings`. Offered only with the
+    `:multi_user` licensing gate, which is also what the settings facade
+    checks; `?admin_tab=system` without it falls back to the default tab
 
   `mount/3` is the authorization boundary for every tab: only a super admin on
   an installation with the `:super_admin_bypass` feature gets past it.
@@ -32,6 +36,8 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   # Memory check interval
   @memory_check_interval 30_000
+
+  @default_tab "users"
 
   @impl true
   def mount(_params, _session, socket) do
@@ -61,7 +67,8 @@ defmodule ReactiveProxyWeb.AdminLive do
         socket
         |> assign(:memory_usage, format_memory(get_memory()))
         |> assign(:page_title, "Admin")
-        |> assign(:active_tab, "users")
+        |> assign(:active_tab, @default_tab)
+        |> assign(:system_tab?, system_tab?())
         |> assign(:current_scope, :admin)
         |> assign(:current_uri, "/admin")
         |> assign(:query_string, "")
@@ -98,7 +105,15 @@ defmodule ReactiveProxyWeb.AdminLive do
       query_string = get_query_string(current_uri)
 
       # Read tab and filter params from URL
-      tab = Map.get(params, "admin_tab", socket.assigns.active_tab)
+      # Re-read per navigation, like the licence status: a key saved or
+      # removed on this page changes it without a remount.
+      system_tab? = system_tab?()
+
+      tab =
+        params
+        |> Map.get("admin_tab", socket.assigns.active_tab)
+        |> permitted_tab(system_tab?)
+
       user_search = Map.get(params, "user", "")
       tenant_search = Map.get(params, "tenant", "")
 
@@ -115,6 +130,7 @@ defmodule ReactiveProxyWeb.AdminLive do
       socket =
         socket
         |> assign(:active_tab, tab)
+        |> assign(:system_tab?, system_tab?)
         |> assign(:current_uri, current_uri)
         |> assign(:query_string, query_string)
         |> assign(:user_search, user_search)
@@ -351,6 +367,14 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   # Private functions
+
+  # The System tab (outbound email) exists only with the :multi_user gate.
+  defp system_tab?, do: ReactiveProxy.Licensing.feature_enabled?(:multi_user)
+
+  # A direct ?admin_tab=system without the gate lands on the default tab
+  # rather than on an empty page.
+  defp permitted_tab("system", false), do: @default_tab
+  defp permitted_tab(tab, _system_tab?), do: tab
 
   defp build_admin_uri(params) do
     # This page IS the list, so landing here forgets the remembered detail page

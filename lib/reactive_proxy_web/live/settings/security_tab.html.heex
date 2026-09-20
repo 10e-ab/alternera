@@ -71,7 +71,13 @@
           type="email"
           name="email_form[email]"
           value={@email_form[:email].value || ""}
-          help="We send a confirmation link to this address; it only becomes your sign-in address once you click that link."
+          help={
+            if @email_enabled,
+              do:
+                "We send a confirmation link to this address; it only becomes your sign-in address once you click that link.",
+              else:
+                "This becomes your sign-in address as soon as you submit: this installation does not send email, so there is no confirmation step. Check it for typos."
+          }
           required
         />
 
@@ -86,7 +92,9 @@
         <div data-palette-section="Actions">
           <.reactive_button type="submit">
             <.icon name="hero-envelope" class="w-4 h-4" />
-            <span class="hidden sm:inline ml-1">Send Confirmation Link</span>
+            <span id="change-email-submit-label" class="hidden sm:inline ml-1">
+              {if @email_enabled, do: "Send Confirmation Link", else: "Change Email Address"}
+            </span>
           </.reactive_button>
         </div>
       </.form>
