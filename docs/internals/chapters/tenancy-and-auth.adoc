@@ -144,6 +144,81 @@ never-confirmed user to *Confirmed* on the user page, the admin users
 tab and the members tab, drop the resend action and reword their next
 reset mail as a reset rather than an invite.
 
+Whether any of this mail is sent is an installation setting, not
+configuration. `ReactiveProxy.SystemSettings` reads the email columns of
+the single-row `installation_settings` table (`email_enabled`, the SMTP
+relay, port, username, a Vault-encrypted password, TLS and SSL modes, and
+the sender name and address), written from the Admin *System* tab. There
+are no SMTP environment variables; a row that was never saved means email
+is off, and `SystemSettings.email_enabled?/0` also requires the
+`multi_user` gate. The read is uncached, one row per call, so a save
+applies on the next send on every instance sharing the database. All three
+senders deliver through `ReactiveProxy.Email.deliver/1`, which hands the
+stored SMTP settings to Swoosh per call and returns
+`{:error, :email_disabled}` when email is off.
+
+The authentication add-ons are compiled in, so switching email off changes
+what the senders do rather than removing the flows. The new-user
+confirmation sender does nothing and `confirmed_at` stays nil, which blocks
+nothing: no sign-in path requires a confirmed account.
+`GatedRequestPasswordReset` ignores a reset request the same way it does in
+Free mode; a reset token minted earlier still works. The `confirm_change`
+sender completes the confirmation itself, calling the add-on's confirm
+action with the token it was handed, inside the `:change_email`
+transaction, so the new address is stored at once and no warning goes to
+the old one. `:change_email` still returns the record as it was before that
+nested update, so callers reload it. The interface hides the confirmation
+status, the resend and reset actions and the sign-in page's reset toggle,
+and the members tab refuses to create an account for an unknown address,
+because the invite that would let its owner set a password cannot be sent.
+
+The stored settings' `smtp_auth` column picks between two SMTP
+authentication methods: `:password` (plain SMTP AUTH) and
+`:oauth2_client_credentials`. The second exists because several hosted
+relays (Microsoft 365 among them) have retired plain SMTP AUTH in favour of
+OAuth2. `ReactiveProxy.Email.OAuthToken`, a small per-instance GenServer
+started right after `Vault` in the supervision tree, fetches an access
+token from the stored `oauth_token_url` with a client-credentials grant
+(`client_id`/`client_secret`/`scope` in the POST body, over a plain `Req`
+call — this never rides the proxy, unlike `AuthTokenFetcher`'s test-profile
+tokens) and hands `ReactiveProxy.Email` the token to send as the SMTP
+password. `gen_smtp` (`gen_smtp_client:do_AUTH_each/5`) implements AUTH
+XOAUTH2 itself, base64-encoding `user=<username>^Aauth=Bearer
+<token>^A^A`; its mechanism preference is fixed at CRAM-MD5, LOGIN, PLAIN,
+XOAUTH2, intersected with what the relay advertises, so a relay that still
+advertises LOGIN gets one failed `AUTH LOGIN` attempt with the token as the
+"password" before XOAUTH2 is tried and succeeds — harmless, and not
+something either module can influence.
+
+The token cache is keyed by a hash of `{token_url, client_id, scope,
+client_secret}`, so a settings change invalidates naturally: a fetch under
+the new key simply misses. A cached token is refreshed once it is within
+60 seconds of the deadline it was issued for, tracked in monotonic time so
+a system clock step can never misjudge it. A fetch retries up to 3 times,
+1s then 2s apart, but ONLY on a transport error (connection refused,
+timeout); a non-2xx response from the token endpoint is not retried —
+retrying the same bad client secret would just fail again. On an SMTP AUTH
+failure with the cached token (`gen_smtp`'s `permanent_failure` reason
+`:auth_failed`), `ReactiveProxy.Email` invalidates it and retries delivery
+exactly once with a fresh one, covering the common case of a revoked token
+or a rotated secret; a second auth failure is returned as-is. A stored
+`oauth2_client_credentials` configuration with no client secret fails
+closed with `{:error, :oauth_client_secret_missing}` at send time, not at
+save time — the changeset's keep-on-blank semantics for the secret argument
+mean it cannot tell "never configured" from "this save did not touch it".
+The `:password` method fails closed the same way and for the same reason: a
+blank `smtp_username` means an unauthenticated relay and no AUTH is
+attempted, but a username with no stored password gives
+`{:error, :smtp_password_missing}` rather than an `AUTH` offering an empty
+password.
+
+Certificate verification on the SMTP connection itself is not automatic:
+`gen_smtp` performs none by default, and `ReactiveProxy.Email` sets
+`tls_options` (STARTTLS, the default) or `sockopts` (implicit TLS,
+`ssl: true`) with `verify: :verify_peer` and the OS trust store from
+`:public_key.cacerts_get/0`, falling back to no verification — logged — if
+that store cannot be loaded, rather than failing every send outright.
+
 A user can be disabled without being deleted, and the flag is enforced in
 more than one place because no single one is enough.
 `Preparations.RejectDisabledUsers` filters disabled rows out of every read
@@ -175,6 +250,87 @@ enabled super admin still exists it refuses instead, names them, and
 changes no password; with several enabled ones the zero-arity form refuses
 as ambiguous and the operator passes the email to
 `reset_admin_password/1`.
+
+A non-admin user with no email has no recovery path at all otherwise: a
+reset request is silently ignored (`GatedRequestPasswordReset`) and
+`:console_reset_password` only ever targets the seeded admin. `:admin_set_password`
+closes that gap: a super admin sets another user's password from the user
+detail page. It is gated on the `:multi_user` licensing feature, not on
+email being off — it stays useful with email on too. Authorization for it
+is split across two layers, because Ash finalizes and validates a
+changeset before it ever calls the policy authorizer, so an in-action
+validation that unconditionally rejects a bad actor would always mask
+`Ash.Error.Forbidden` with `Ash.Error.Invalid` before the policy ever runs
+(confirmed directly, not assumed): `policy action(:admin_set_password) do
+authorize_if {SuperAdminCheck, []} end` is what makes a real but
+non-super-admin `%User{}` actor get `Ash.Error.Forbidden`; the action's own
+validation only refuses an actor that isn't a `%User{}` at all — closing
+what the resource's `SystemActor` and `AshAuthenticationInteraction` policy
+bypasses would otherwise leave open, since a matching bypass short-circuits
+every policy including that one — and separately refuses a super admin
+targeting their own id ("use Change Password instead") and a super admin
+when `:multi_user` is off. A disabled target is allowed, unlike
+`:change_password`: an admin may want to set a password before
+re-enabling someone, and sign-in is already blocked by the `disabled` flag
+regardless. The action sets `must_change_password` and clears
+`setup_pending`, same as `:console_reset_password`.
+
+Every action that changes `hashed_password` on this resource — currently
+`:change_password`, `:console_reset_password`, `:reset_password_with_token`,
+`:claim_initial_setup` and `:admin_set_password` — is covered by ONE
+resource-level global change, `Changes.RevokeTokensOnPasswordChange`
+(`changes do change ..., on: [:update] end`, outside the `actions` block),
+rather than by the `log_out_everywhere` add-on's own
+`apply_on_password_change?` option (declared `false`). That option installs
+a change guarded by `where: [{Changing, field: :hashed_password,
+touching?: true}]`, evaluated SYNCHRONOUSLY while the changeset is built —
+but `AshAuthentication.Strategy.Password.HashPasswordChange`'s non-atomic
+path only stages `hashed_password` inside a deferred `before_action` hook,
+so that `where:` clause always sees "not changing" and is skipped. Confirmed
+directly, not assumed: a token minted before a real `:change_password` call
+still verified with `AshAuthentication.Jwt.verify/2` afterward under
+`apply_on_password_change? true`, while calling `log_out_everywhere`'s
+action directly on the same user correctly made that verification fail.
+
+`RevokeTokensOnPasswordChange` instead registers its OWN `before_action`
+hook and checks `Ash.Changeset.changing_attribute?(changeset, :hashed_password)`
+from inside it — a resource-level (global) change's hooks run AFTER an
+action's own declared changes of the same kind (confirmed with a throwaway
+in-memory resource: an action-level `after_action` always fired before a
+global one, and a global `before_action` correctly saw an attribute an
+action-level `before_action` had staged moments earlier), so this sees the
+password hash `HashPasswordChange` just staged. Placement matters beyond
+that: `:reset_password_with_token` mints and STORES the user's fresh
+sign-in token from `AshAuthentication.GenerateTokenChange`'s `after_action`
+hook, and every `before_action` hook (for every change) runs before ANY
+`after_action` hook — an `after_action`-based revocation would run after
+that fresh token was stored and immediately kill the session the reset is
+supposed to grant. `before_action` guarantees revocation happens first.
+Revocation runs inside the same transaction, using `changeset.data` (the
+pre-image) rather than waiting for the post-commit record, since it is
+keyed by subject/user id.
+
+A revocation failure fails the whole change closed (adds an error, rolling
+the transaction back) for every action except `:console_reset_password`,
+which fails OPEN and logs at `:error` — it is the one last-resort recovery
+path for a locked-out installation, and a narrow revocation-subsystem fault
+must not be able to brick the escape hatch shell access is supposed to
+guarantee.
+
+Because `hashed_password` never changes on any OTHER `:update` action on
+this resource, `RevokeTokensOnPasswordChange` implements `atomic/3` as a
+no-op (`{:ok, changeset}`) whenever that attribute isn't changing, so
+`:record_sign_in`, `:update_preferences`, `:set_current_tenant` and the
+primary `:update` action run exactly as before. Every update action on the
+resource sets `require_atomic? false` today, so the callback matters only
+for an action added later: one that stays atomic keeps doing so, and one
+that changes `hashed_password` without setting `require_atomic? false` is
+forced non-atomic by it.
+
+This closes the revocation gap for password-authenticated sessions and
+bearer tokens specifically — `:api_key` credentials are a wholly separate
+mechanism (`ApiKey`/`api_key_hash`) and are never touched by a password
+change, by design.
 
 === Disabling a tenant
 

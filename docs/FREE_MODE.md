@@ -90,8 +90,17 @@ docker exec <container> bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_
 ```
 
 The command generates a fresh random password, prints it once to stdout, and
-revokes **all** of the user's existing sessions and tokens (the
-`log_out_everywhere` add-on applies on every password change).
+revokes **all** of the user's existing sessions and tokens —
+`ReactiveProxy.Accounts.Changes.RevokeTokensOnPasswordChange`, a
+resource-level change on `User` that calls the `log_out_everywhere`
+strategy directly whenever a password-changing action stages a new
+password hash (it does not rely on the `log_out_everywhere` add-on's own
+`apply_on_password_change?` option, which cannot see that change in time
+on this resource — see `docs/internals/chapters/tenancy-and-auth.adoc`).
+Uniquely for this console-reset action, a revocation failure does not block
+the reset itself (logged loudly instead): it is the last-resort recovery
+path, and a narrow fault in the revocation subsystem must not be able to
+brick it.
 
 The printed password is explicitly temporary: the reset sets
 `must_change_password`, so the next web sign-in is forced through

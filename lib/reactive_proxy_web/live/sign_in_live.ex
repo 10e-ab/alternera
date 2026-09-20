@@ -12,6 +12,20 @@ defmodule ReactiveProxyWeb.SignInLive do
   `ReactiveProxy.Accounts.Preparations.FreeModeAdminSignIn`), and password
   recovery points at the server console instead of email.
 
+  ## Email disabled
+
+  A licensed installation that sends no email
+  (`ReactiveProxy.SystemSettings.email_enabled?/0` false) cannot mail a reset
+  link, so the stock page must not offer one. `mount/3` puts
+  `ReactiveProxyWeb.AuthOverrides.EmailDisabled` in front of the override
+  list the router handed over, which switches off both the "Forgot your
+  password?" toggle and the reset-request form (see that module for why this
+  works at runtime). `reset_path: "/reset"` routes `/reset` to this same
+  LiveView with `live_action: :reset`; with the form gone that page would be
+  an empty card, so `handle_params/3` sends it back to sign-in, with no flash
+  — the page says nothing about why, like the backend, which ignores a reset
+  request silently (`Accounts.Actions.GatedRequestPasswordReset`).
+
   Wired up via `sign_in_route live_view: ReactiveProxyWeb.SignInLive` in the
   router, so the library's session plumbing (overrides, paths, on_mount) is
   unchanged.
@@ -40,10 +54,23 @@ defmodule ReactiveProxyWeb.SignInLive do
 
   defp mount_sign_in(session, socket) do
     overrides = Map.get(session, "overrides", [AshAuthentication.Phoenix.Overrides.Default])
+    free_mode? = not ReactiveProxy.Licensing.feature_enabled?(:multi_user)
+
+    # Free mode has its own page with no reset form at all, so the question
+    # only matters for the stock component.
+    email_reset? = not free_mode? and ReactiveProxy.SystemSettings.email_enabled?()
+
+    overrides =
+      if free_mode? or email_reset? do
+        overrides
+      else
+        [ReactiveProxyWeb.AuthOverrides.EmailDisabled | overrides]
+      end
 
     socket =
       socket
       |> assign(overrides: overrides)
+      |> assign(:email_reset?, email_reset?)
       |> assign(:page_title, "Sign In")
       |> assign_new(:otp_app, fn -> nil end)
       |> assign(:path, session["path"] || "/")
@@ -54,7 +81,7 @@ defmodule ReactiveProxyWeb.SignInLive do
       |> assign(:context, session["context"] || %{})
       |> assign(:auth_routes_prefix, session["auth_routes_prefix"])
       |> assign(:gettext_fn, session["gettext_fn"])
-      |> assign(:free_mode?, not ReactiveProxy.Licensing.feature_enabled?(:multi_user))
+      |> assign(:free_mode?, free_mode?)
 
     socket =
       if socket.assigns.free_mode? do
@@ -67,6 +94,13 @@ defmodule ReactiveProxyWeb.SignInLive do
   end
 
   @impl true
+  # /reset with nothing to reset through: back to sign-in, no hint. Free mode
+  # is left as it was (it renders its own page for every live_action).
+  def handle_params(_params, _uri, %{assigns: %{live_action: :reset} = assigns} = socket)
+      when assigns.free_mode? == false and assigns.email_reset? == false do
+    {:noreply, push_navigate(socket, to: ~p"/sign-in")}
+  end
+
   def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
   defp assign_free_mode(socket) do

@@ -127,6 +127,11 @@ defmodule ReactiveProxy.Application do
       ReactiveProxy.SearchRepo,
       # Cloak vault for encrypting sensitive data (variables/secrets)
       ReactiveProxy.Vault,
+      # Per-instance OAuth2 access-token cache for outbound SMTP (AUTH
+      # XOAUTH2). No DB/PubSub dependency of its own — placed right after
+      # Vault, alongside the other small infrastructure singletons, well
+      # ahead of anything that could plausibly send mail during boot.
+      ReactiveProxy.Email.OAuthToken,
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},
       # Reads the stored licence key (it lives in the database, so nothing
       # before the Repo can) and takes the boot feature snapshot that later

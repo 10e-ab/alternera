@@ -60,6 +60,11 @@ defmodule ReactiveProxyWeb.UserShowLive do
           |> assign(:query_string, query_string)
           |> assign(:user, user)
           |> assign(:admin_alias_at_risk?, admin_alias_at_risk?(user))
+          # Read once per mount. With email off nothing is ever confirmed or
+          # mailed, so the confirmation status and both email actions go.
+          |> assign(:email_enabled, ReactiveProxy.SystemSettings.email_enabled?())
+          |> assign(:show_set_password_modal, false)
+          |> assign(:set_password_errors, %{})
           |> assign(:tenant_memberships, user.tenant_memberships || [])
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
@@ -155,53 +160,91 @@ defmodule ReactiveProxyWeb.UserShowLive do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    if user.confirmed_at do
-      {:noreply,
-       push_event(socket, "notification", %{
-         type: "warning",
-         message: "User email is already confirmed"
-       })}
-    else
-      case send_confirmation_email(user, current_user) do
-        {:ok, _} ->
-          {:noreply,
-           push_event(socket, "notification", %{
-             type: "success",
-             message: "Confirmation email sent to #{user.email}"
-           })}
+    cond do
+      # The button is not rendered with email off; a hand-made event still
+      # gets the truth rather than a "sent" toast for a mail nobody sends.
+      not ReactiveProxy.SystemSettings.email_enabled?() ->
+        Logger.warning(
+          "Confirmation email for user #{user.id} not sent (requested by #{current_user.id}): " <>
+            "email is disabled for this installation"
+        )
 
-        {:error, reason} ->
-          Logger.error("Failed to send confirmation email: #{inspect(reason)}")
+        {:noreply, notify_error(socket, email_off_message_for_admin())}
 
-          {:noreply,
-           push_event(socket, "notification", %{
-             type: "error",
-             message: "Failed to send confirmation email"
-           })}
-      end
+      user.confirmed_at ->
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "warning",
+           message: "User email is already confirmed"
+         })}
+
+      true ->
+        resend_confirmation(socket, user, current_user)
     end
   end
 
   @impl true
   def handle_event("send_password_reset", _params, socket) do
-    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
-      send_password_reset(socket)
-    else
-      # The gated action answers :ok in free mode on purpose (the public
-      # forgot-password endpoint must not reveal anything), but an admin
-      # clicking this button deserves the truth: nothing is sent.
-      Logger.warning(
-        "Free-mode: password reset for #{socket.assigns.user.email} not sent " <>
-          "(email-based reset is disabled; use the console reset command)"
-      )
+    cond do
+      not ReactiveProxy.Licensing.feature_enabled?(:multi_user) ->
+        # The gated action answers :ok in free mode on purpose (the public
+        # forgot-password endpoint must not reveal anything), but an admin
+        # clicking this button deserves the truth: nothing is sent.
+        Logger.warning(
+          "Free-mode: password reset for #{socket.assigns.user.email} not sent " <>
+            "(email-based reset is disabled; use the console reset command)"
+        )
 
+        {:noreply,
+         notify_error(
+           socket,
+           "Email-based password reset is off on this installation. " <>
+             "Reset the admin password from the server console instead " <>
+             "(mix reactive_proxy.reset_admin_password)."
+         )}
+
+      # Same reasoning with the gate on but email switched off: the request
+      # action would answer :ok and send nothing.
+      not ReactiveProxy.SystemSettings.email_enabled?() ->
+        Logger.warning(
+          "Password reset for user #{socket.assigns.user.id} not sent " <>
+            "(requested by #{socket.assigns.current_user.id}): email is disabled for this installation"
+        )
+
+        {:noreply, notify_error(socket, email_off_message_for_admin())}
+
+      true ->
+        send_password_reset(socket)
+    end
+  end
+
+  # Set Password (`:admin_set_password`): a super admin sets ANOTHER user's
+  # password — with email off, the only recovery for a forgotten one. Every
+  # event re-checks what the button's visibility checks; the hidden button is
+  # not the guard. The typed password is never assigned: it is read from the
+  # submit payload, handed to the action, and dropped.
+  @impl true
+  def handle_event("show_set_password_modal", _params, socket) do
+    if set_password_allowed?(socket.assigns.current_user, socket.assigns.user) do
       {:noreply,
-       notify_error(
-         socket,
-         "Email-based password reset is off on this installation. " <>
-           "Reset the admin password from the server console instead " <>
-           "(mix reactive_proxy.reset_admin_password)."
-       )}
+       socket |> assign(:show_set_password_modal, true) |> assign(:set_password_errors, %{})}
+    else
+      {:noreply, refuse_set_password(socket)}
+    end
+  end
+
+  @impl true
+  def handle_event("hide_set_password_modal", _params, socket) do
+    {:noreply,
+     socket |> assign(:show_set_password_modal, false) |> assign(:set_password_errors, %{})}
+  end
+
+  @impl true
+  def handle_event("set_password", params, socket) do
+    if set_password_allowed?(socket.assigns.current_user, socket.assigns.user) do
+      set_password(socket, params)
+    else
+      {:noreply, refuse_set_password(socket)}
     end
   end
 
@@ -317,6 +360,148 @@ defmodule ReactiveProxyWeb.UserShowLive do
   end
 
   # Private helpers
+
+  @doc false
+  # Also what the template shows the Set Password button by. The action
+  # checks the same three things again (policy + validation).
+  def set_password_allowed?(viewer, user) do
+    viewer.is_super_admin == true and viewer.id != user.id and
+      ReactiveProxy.Licensing.feature_enabled?(:multi_user)
+  end
+
+  defp refuse_set_password(socket) do
+    %{current_user: viewer, user: user} = socket.assigns
+
+    Logger.warning(
+      "Refused set_password for user #{user.id} requested by #{viewer.id}: " <>
+        "needs a super admin, the multi_user licensing gate, and a target other than the viewer"
+    )
+
+    socket
+    |> assign(:show_set_password_modal, false)
+    |> notify_error(
+      if(viewer.id == user.id,
+        do: "Use Change Password under Settings → Security to change your own password",
+        else: "You don't have permission to set this user's password"
+      )
+    )
+  end
+
+  defp set_password(socket, params) do
+    %{current_user: viewer, user: user} = socket.assigns
+
+    # A phx-submit payload is whatever the client sent: only binaries go on.
+    args = %{
+      password: binary_param(params, "password"),
+      password_confirmation: binary_param(params, "password_confirmation")
+    }
+
+    case Ash.update(user, args, action: :admin_set_password, actor: viewer) do
+      {:ok, _updated} ->
+        {:noreply,
+         socket
+         |> assign(:show_set_password_modal, false)
+         |> assign(:set_password_errors, %{})
+         |> reload_user_after_set_password()
+         |> notify_success(
+           "Password set for #{user.email}. They must choose a new one at next sign-in."
+         )}
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "Unauthorized set_password for user #{user.id} by #{viewer.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:show_set_password_modal, false)
+         |> notify_error("You don't have permission to set this user's password")}
+
+      # A mismatch or a short password is ordinary input, not a fault. The
+      # error structs carry field names and messages, never the values
+      # (both arguments are `sensitive?`).
+      {:error, %Ash.Error.Invalid{errors: errors} = error} ->
+        Logger.warning(
+          "set_password for user #{user.id} by #{viewer.id} rejected: " <>
+            ReactiveProxy.ErrorMessage.human(error)
+        )
+
+        {:noreply, assign(socket, :set_password_errors, set_password_errors(error, errors))}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to set password for user #{user.id} by #{viewer.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         assign(socket, :set_password_errors, %{
+           base: "Failed to set the password — see the server logs for details"
+         })}
+    end
+  end
+
+  defp binary_param(params, key) do
+    case get_in(params, ["set_password", key]) do
+      value when is_binary(value) -> value
+      _other -> nil
+    end
+  end
+
+  @set_password_fields [:password, :password_confirmation]
+
+  # %{password: msg, password_confirmation: msg, base: msg} — whichever apply.
+  defp set_password_errors(error, errors) do
+    {fielded, other} =
+      Enum.split_with(errors, &(is_map(&1) and Map.get(&1, :field) in @set_password_fields))
+
+    by_field =
+      fielded
+      |> Enum.group_by(& &1.field, &ReactiveProxy.ErrorMessage.field_message/1)
+      |> Map.new(fn {field, messages} -> {field, Enum.join(messages, ", ")} end)
+
+    case other do
+      [] -> by_field
+      _ -> Map.put(by_field, :base, ReactiveProxy.ErrorMessage.human(%{error | errors: other}))
+    end
+  end
+
+  # The action set must_change_password and ended the target's sessions; show
+  # the page as the database now has it.
+  defp reload_user_after_set_password(socket) do
+    case load_user(socket.assigns.user.id, socket.assigns.current_user) do
+      {:ok, reloaded} ->
+        socket
+        |> assign(:user, reloaded)
+        |> assign(:tenant_memberships, reloaded.tenant_memberships || [])
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to reload user #{socket.assigns.user.id} after set_password: #{inspect(error)}"
+        )
+
+        socket
+    end
+  end
+
+  defp resend_confirmation(socket, user, current_user) do
+    case send_confirmation_email(user, current_user) do
+      {:ok, _} ->
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "success",
+           message: "Confirmation email sent to #{user.email}"
+         })}
+
+      {:error, reason} ->
+        Logger.error("Failed to send confirmation email: #{inspect(reason)}")
+
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "error",
+           message: "Failed to send confirmation email"
+         })}
+    end
+  end
 
   defp send_password_reset(socket) do
     user = socket.assigns.user

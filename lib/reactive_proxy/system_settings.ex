@@ -1,0 +1,464 @@
+defmodule ReactiveProxy.SystemSettings do
+  @moduledoc """
+  Persistence facade for installation-wide settings that are NOT the licence
+  key — today, just outbound email (SMTP). Mirrors
+  `ReactiveProxy.Licensing.Store`: wraps the singleton
+  `ReactiveProxy.Accounts.InstallationSettings` row so callers never touch
+  that resource, its actor, or its policy bypass directly. Every read and
+  write goes through as `ReactiveProxy.SystemActor`, `authorize?: false` —
+  the web layer (the Admin → System page) is responsible for authorizing the
+  operator action before calling here.
+
+  There is no environment-variable fallback for email configuration: a fresh
+  install with no saved row has email DISABLED, and the whole feature sits
+  behind the `:multi_user` licensing gate (`put_email/1` refuses to write,
+  and `email_enabled?/0` reports disabled, on an unlicensed installation —
+  see `ReactiveProxy.Licensing`).
+
+  No caching: `email/0` is one indexed row read per call. Email sends and
+  Admin page mounts are rare enough that this is fine, and it means a
+  changed setting takes effect on the very next call — unlike
+  `ReactiveProxy.Licensing`, which snapshots into `persistent_term` because
+  `feature_enabled?/1` is on hot paths (every TLS accept, etc).
+
+  ## Test override
+
+  Same mechanism as `ReactiveProxy.Licensing.put_test_override/2`: a
+  process-dictionary override, scoped to the calling process and every
+  process that lists it in `$callers` (so LiveView and `Task` children
+  inherit it), instead of a real DB write — a singleton row upserted from
+  many async sandboxed tests would serialize them on a row lock. Compiled
+  only when `config :reactive_proxy, :licensing_test_overrides` is true
+  (`config/test.exs`); everywhere else the setters raise and there is no way
+  to reach the override branch.
+
+      SystemSettings.put_test_override(:email, %{enabled: true, sender_address: "a@b.com"})
+      SystemSettings.delete_test_override(:email)
+
+  An override REPLACES the whole map returned by `email/0` (merged over the
+  disabled defaults for any key the caller left out) — it does not read or
+  write the database row at all, so it never round-trips through
+  `put_email/1`.
+
+  ### Test-env default: email defaults to ENABLED, not disabled
+
+  The wider test suite exercises confirmation, password-reset and
+  change-email mail (`Swoosh.Adapters.Test`) without ever configuring email
+  explicitly. If `email/0` fell back to the true "no row ⇒ disabled"
+  default in that environment, every one of those tests would need its own
+  `put_test_override/2` just to send mail at all. Instead, ONLY inside the
+  `@test_overrides` compiled branch, and ONLY when no row exists in the
+  database AND no test override is active, `email/0` returns
+  `config :reactive_proxy, :system_settings_test_email_default` (set in
+  `config/test.exs`) merged over the disabled defaults, instead of the
+  disabled defaults themselves. A row that DOES exist (e.g. a test that
+  called `put_email/1` itself) always wins over this fallback — the
+  fallback only stands in for a row that was never written. Tests that need
+  to see the true "no row" disabled shape should assert directly against
+  `Ash.Resource.Info.attribute(InstallationSettings, :email_enabled).default`
+  rather than through this facade in the test environment.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Accounts.InstallationSettings
+  alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Vault
+
+  @test_overrides Application.compile_env(:reactive_proxy, :licensing_test_overrides, false)
+
+  @type auth :: :password | :oauth2_client_credentials
+
+  @type email_settings :: %{
+          enabled: boolean(),
+          relay: String.t() | nil,
+          port: pos_integer(),
+          username: String.t() | nil,
+          password: String.t() | nil,
+          password_set?: boolean(),
+          tls: :always | :if_available | :never,
+          ssl: boolean(),
+          sender_name: String.t(),
+          sender_address: String.t() | nil,
+          auth: auth(),
+          oauth_token_url: String.t() | nil,
+          oauth_client_id: String.t() | nil,
+          oauth_scope: String.t() | nil,
+          oauth_client_secret: String.t() | nil,
+          oauth_client_secret_set?: boolean()
+        }
+
+  @disabled_defaults %{
+    enabled: false,
+    relay: nil,
+    port: 587,
+    username: nil,
+    password: nil,
+    password_set?: false,
+    tls: :always,
+    ssl: false,
+    sender_name: "Reactive Proxy",
+    sender_address: nil,
+    auth: :password,
+    oauth_token_url: nil,
+    oauth_client_id: nil,
+    oauth_scope: nil,
+    oauth_client_secret: nil,
+    oauth_client_secret_set?: false
+  }
+
+  @valid_auth_values [:password, :oauth2_client_credentials]
+
+  @doc """
+  The installation's email configuration. No stored row (a fresh install,
+  or one where email has never been configured) means disabled — see the
+  moduledoc for the test-environment exception. A database read error is
+  logged and treated the same as "no row" (fail closed: never let a
+  transient DB error be mistaken for "email is configured"). A password
+  that fails to Vault-decrypt is logged and reported as unset rather than
+  failing the whole read — every other field on the row is still good.
+  """
+  @spec email() :: email_settings()
+  def email, do: settings_source()
+
+  @doc """
+  Whether the installation should attempt to send email at all: the stored
+  `enabled` flag AND the `:multi_user` licensing gate. Free-mode
+  installations never send email even with `enabled: true` left over from a
+  lapsed licence.
+  """
+  @spec email_enabled?() :: boolean()
+  def email_enabled?, do: email_enabled?(email())
+
+  @doc """
+  The same question asked of settings already in hand. `email/0` does not
+  cache — it is one indexed row read plus a Vault decrypt of both secrets
+  every time — so one logical send reads once and asks this, rather than
+  calling `email_enabled?/0` and `email/0` back to back.
+  """
+  @spec email_enabled?(email_settings()) :: boolean()
+  def email_enabled?(settings) when is_map(settings) do
+    settings.enabled and ReactiveProxy.Licensing.feature_enabled?(:multi_user)
+  end
+
+  @doc """
+  Update the installation's email configuration. Refuses with
+  `{:error, :not_licensed}` (logged) when the `:multi_user` licensing
+  feature is not enabled — checked before anything is written, so a lapsed
+  licence can never be used to change stored email settings via this
+  facade.
+
+  `params` accepts:
+
+    * `:enabled` — boolean
+    * `:relay` — SMTP relay hostname
+    * `:port` — SMTP relay port
+    * `:username` — SMTP auth username (also the mailbox address XOAUTH2
+      authenticates as, when `:auth` is `:oauth2_client_credentials`)
+    * `:password` — new SMTP password; blank/omitted KEEPS the currently
+      stored password
+    * `:clear_password` — when true, removes the stored password regardless
+      of `:password`
+    * `:tls` — `:always` | `:if_available` | `:never`
+    * `:ssl` — boolean
+    * `:sender_name` — display name mail is sent from
+    * `:sender_address` — From address mail is sent from
+    * `:auth` — `:password` | `:oauth2_client_credentials`, or the same as a
+      string (from an HTML form); refused with `{:error, :invalid_auth}`
+      (logged) for anything else — this never calls `String.to_atom/1` on
+      caller input
+    * `:oauth_token_url` — OAuth2 client-credentials token endpoint
+    * `:oauth_client_id` — OAuth2 client id
+    * `:oauth_scope` — OAuth2 scope
+    * `:oauth_client_secret` — new OAuth2 client secret; blank/omitted KEEPS
+      the currently stored secret
+    * `:clear_oauth_client_secret` — when true, removes the stored OAuth2
+      client secret regardless of `:oauth_client_secret`
+
+  Returns `{:ok, email_settings()}` on success (the settings as they now
+  read, i.e. `email/0`'s shape) or `{:error, term()}`.
+  """
+  @spec put_email(map()) :: {:ok, email_settings()} | {:error, term()}
+  def put_email(params) when is_map(params) do
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do
+      do_put_email(params)
+    else
+      Logger.warning(
+        "[SystemSettings] refused to update email settings: installation is not licensed for :multi_user"
+      )
+
+      {:error, :not_licensed}
+    end
+  end
+
+  # {external param keys (atom and string form), accepted attribute}. Only
+  # keys the CALLER actually supplied are put into the action params below —
+  # this is a create-backed upsert, so an attribute simply absent from the
+  # changeset falls back to its declared default (fine: `email_enabled` etc.
+  # all have sane defaults), but an attribute explicitly set to `nil` is
+  # validated against `allow_nil?` right away. Building the map by presence
+  # rather than `Map.get/3` (which can't tell "omitted" from "sent as nil")
+  # is what makes a partial call — e.g. only `%{sender_address: "..."}` —
+  # resolve the OTHER fields to their attribute defaults instead of an
+  # explicit-nil error on `email_enabled`/`smtp_port` (both `allow_nil?
+  # false`). See `system_settings_test.exs`'s format-validation tests.
+  #
+  # `:auth` is deliberately NOT in this list — casting a caller-supplied
+  # string to the `smtp_auth` atom safely (never `String.to_atom/1`) needs
+  # its own step; see `put_auth/2`.
+  @field_map [
+    {[:enabled, "enabled"], :email_enabled},
+    {[:relay, "relay"], :smtp_relay},
+    {[:port, "port"], :smtp_port},
+    {[:username, "username"], :smtp_username},
+    {[:tls, "tls"], :smtp_tls},
+    {[:ssl, "ssl"], :smtp_ssl},
+    {[:sender_name, "sender_name"], :email_sender_name},
+    {[:sender_address, "sender_address"], :email_sender_address},
+    {[:oauth_token_url, "oauth_token_url"], :oauth_token_url},
+    {[:oauth_client_id, "oauth_client_id"], :oauth_client_id},
+    {[:oauth_scope, "oauth_scope"], :oauth_scope}
+  ]
+
+  defp do_put_email(params) do
+    case build_action_params(params) do
+      {:ok, action_params} ->
+        write(action_params)
+
+      {:error, reason} = error ->
+        Logger.error("[SystemSettings] refused to update email settings: #{inspect(reason)}")
+        error
+    end
+  end
+
+  defp build_action_params(params) do
+    base =
+      @field_map
+      |> Enum.reduce(%{}, fn {keys, attr}, acc ->
+        case fetch_present(params, keys) do
+          {:ok, value} -> Map.put(acc, attr, value)
+          :not_present -> acc
+        end
+      end)
+
+    with {:ok, base} <- put_auth(base, params) do
+      {:ok,
+       base
+       |> Map.put(:smtp_password, fetch(params, [:password, "password"]))
+       |> Map.put(
+         :clear_smtp_password,
+         fetch(params, [:clear_password, "clear_password"]) || false
+       )
+       |> Map.put(
+         :oauth_client_secret,
+         fetch(params, [:oauth_client_secret, "oauth_client_secret"])
+       )
+       |> Map.put(
+         :clear_oauth_client_secret,
+         fetch(params, [:clear_oauth_client_secret, "clear_oauth_client_secret"]) || false
+       )}
+    end
+  end
+
+  defp put_auth(base, params) do
+    case fetch_present(params, [:auth, "auth"]) do
+      :not_present ->
+        {:ok, base}
+
+      {:ok, value} ->
+        case cast_auth(value) do
+          {:ok, atom} -> {:ok, Map.put(base, :smtp_auth, atom)}
+          :error -> {:error, :invalid_auth}
+        end
+    end
+  end
+
+  defp cast_auth(value) when value in @valid_auth_values, do: {:ok, value}
+  defp cast_auth("password"), do: {:ok, :password}
+  defp cast_auth("oauth2_client_credentials"), do: {:ok, :oauth2_client_credentials}
+  defp cast_auth(_other), do: :error
+
+  defp write(action_params) do
+    # `InstallationSettings.email_columns/0` is the one list of email columns
+    # an upsert may write (never `license_key`, never a secret column); the
+    # secret columns are added only for the ones this call actually touches.
+    upsert_fields = InstallationSettings.email_columns() ++ secret_upsert_fields(action_params)
+
+    case InstallationSettings.set_email_settings(action_params,
+           actor: actor(),
+           authorize?: false,
+           upsert_fields: upsert_fields
+         ) do
+      {:ok, _settings} ->
+        {:ok, email()}
+
+      {:error, error} = result ->
+        Logger.error("[SystemSettings] failed to update email settings: #{inspect(error)}")
+        result
+    end
+  end
+
+  defp secret_upsert_fields(action_params) do
+    Enum.concat(
+      if(touching_password?(action_params), do: [:smtp_password_encrypted], else: []),
+      if(touching_oauth_secret?(action_params), do: [:oauth_client_secret_encrypted], else: [])
+    )
+  end
+
+  defp touching_password?(%{clear_smtp_password: true}), do: true
+
+  defp touching_password?(%{smtp_password: password}) when is_binary(password),
+    do: String.trim(password) != ""
+
+  defp touching_password?(_), do: false
+
+  defp touching_oauth_secret?(%{clear_oauth_client_secret: true}), do: true
+
+  defp touching_oauth_secret?(%{oauth_client_secret: secret}) when is_binary(secret),
+    do: String.trim(secret) != ""
+
+  defp touching_oauth_secret?(_), do: false
+
+  defp fetch_present(map, keys) do
+    Enum.find_value(keys, :not_present, fn key ->
+      if Map.has_key?(map, key), do: {:ok, Map.get(map, key)}
+    end)
+  end
+
+  defp fetch(map, keys) do
+    Enum.find_value(keys, fn key -> Map.get(map, key) end)
+  end
+
+  defp actor, do: SystemActor.new()
+
+  defp fetch_from_store do
+    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+      {:ok, [%InstallationSettings{} = row | _]} ->
+        from_row(row)
+
+      {:ok, []} ->
+        :no_row
+
+      {:error, error} ->
+        Logger.error("[SystemSettings] failed to fetch email settings: #{inspect(error)}")
+        :no_row
+    end
+  end
+
+  defp from_row(row) do
+    {password, password_set?} = decrypt_secret(row.smtp_password_encrypted, "SMTP password")
+
+    {oauth_client_secret, oauth_client_secret_set?} =
+      decrypt_secret(row.oauth_client_secret_encrypted, "OAuth2 client secret")
+
+    %{
+      enabled: row.email_enabled,
+      relay: row.smtp_relay,
+      port: row.smtp_port,
+      username: row.smtp_username,
+      password: password,
+      password_set?: password_set?,
+      tls: row.smtp_tls,
+      ssl: row.smtp_ssl,
+      sender_name: row.email_sender_name,
+      sender_address: row.email_sender_address,
+      auth: row.smtp_auth,
+      oauth_token_url: row.oauth_token_url,
+      oauth_client_id: row.oauth_client_id,
+      oauth_scope: row.oauth_scope,
+      oauth_client_secret: oauth_client_secret,
+      oauth_client_secret_set?: oauth_client_secret_set?
+    }
+  end
+
+  # `label` is only used in the log line, never in the returned value — the
+  # decrypted secret itself is never logged either way, here or by the
+  # caller (`nil` on failure, same as "no secret stored").
+  defp decrypt_secret(nil, _label), do: {nil, false}
+
+  defp decrypt_secret(ciphertext, label) do
+    case Vault.safe_decrypt(ciphertext) do
+      {:ok, plaintext} ->
+        {plaintext, true}
+
+      {:error, reason} ->
+        Logger.error("[SystemSettings] failed to decrypt stored #{label}: #{inspect(reason)}")
+
+        # Unset, not "stored": the System tab shows its "sending will fail"
+        # warning off this flag, and a secret nobody can decrypt sends nothing.
+        {nil, false}
+    end
+  end
+
+  if @test_overrides do
+    @email_pdict_key :reactive_proxy_system_settings_email_override
+
+    @doc """
+    Test-only. Scopes an email-settings override to the calling process and
+    every process that lists it in `$callers`. See the moduledoc. Only
+    compiled when `config :reactive_proxy, :licensing_test_overrides, true`
+    (`config/test.exs`).
+    """
+    @spec put_test_override(:email, map()) :: :ok
+    def put_test_override(:email, settings) when is_map(settings) do
+      Process.put(@email_pdict_key, settings)
+      :ok
+    end
+
+    @doc "Test-only. Drops an override placed by `put_test_override/2`."
+    @spec delete_test_override(:email) :: :ok
+    def delete_test_override(:email) do
+      Process.delete(@email_pdict_key)
+      :ok
+    end
+
+    defp settings_source do
+      case test_override() do
+        {:ok, value} -> Map.merge(@disabled_defaults, value)
+        nil -> Map.merge(@disabled_defaults, test_default_fallback())
+      end
+    end
+
+    defp test_default_fallback do
+      case fetch_from_store() do
+        :no_row -> Application.get_env(:reactive_proxy, :system_settings_test_email_default, %{})
+        settings -> settings
+      end
+    end
+
+    defp test_override do
+      case Process.get(@email_pdict_key, :__no_override__) do
+        :__no_override__ -> caller_override(Process.get(:"$callers", []))
+        value -> {:ok, value}
+      end
+    end
+
+    defp caller_override([]), do: nil
+
+    defp caller_override([pid | rest]) do
+      with {:dictionary, dict} <- Process.info(pid, :dictionary),
+           {@email_pdict_key, value} <- List.keyfind(dict, @email_pdict_key, 0) do
+        {:ok, value}
+      else
+        _ -> caller_override(rest)
+      end
+    end
+  else
+    @spec put_test_override(:email, map()) :: no_return()
+    def put_test_override(_kind, _value) do
+      raise "SystemSettings test overrides are only available when :licensing_test_overrides is set"
+    end
+
+    @spec delete_test_override(:email) :: no_return()
+    def delete_test_override(_kind) do
+      raise "SystemSettings test overrides are only available when :licensing_test_overrides is set"
+    end
+
+    defp settings_source do
+      case fetch_from_store() do
+        :no_row -> @disabled_defaults
+        settings -> settings
+      end
+    end
+  end
+end

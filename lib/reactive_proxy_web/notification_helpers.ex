@@ -95,6 +95,27 @@ defmodule ReactiveProxyWeb.NotificationHelpers do
   @spec error_message(term()) :: String.t()
   defdelegate error_message(error), to: ReactiveProxy.ErrorMessage, as: :human
 
+  @doc """
+  The one sentence a surface shows when it refuses to do something because
+  outbound email is off (`ReactiveProxy.SystemSettings.email_enabled?/0`).
+  `subject` names what was not sent — "nothing", "no invitation" — and is
+  read straight into "so \#{subject} was sent".
+
+  Every such refusal is worded here so the surfaces cannot drift apart. What
+  they must NOT share is the remedy: only a super admin can reach Admin →
+  System, so pointing a tenant admin at it would be an instruction they
+  cannot follow. `email_off_message_for_admin/1` adds it; this one states
+  the fact and stops.
+  """
+  @spec email_off_message(String.t()) :: String.t()
+  def email_off_message(subject \\ "nothing"),
+    do: "Email is off on this installation, so #{subject} was sent."
+
+  @doc "The same, for a page only a super admin reaches; names the remedy."
+  @spec email_off_message_for_admin(String.t()) :: String.t()
+  def email_off_message_for_admin(subject \\ "nothing"),
+    do: email_off_message(subject) <> " Turn it on under Admin → System to send mail."
+
   # Helper to format various error types
   defp format_error(%{message: message}), do: message
   defp format_error(%{error: error}), do: to_string(error)

@@ -2,6 +2,20 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
   @moduledoc """
   Security settings tab for Settings.
   Handles password change, email change and SSL certificate download.
+
+  ## Email change with email disabled
+
+  `@email_enabled` is `ReactiveProxy.SystemSettings.email_enabled?/0`, read
+  once when the component initializes. With email on, `:change_email` mails a
+  confirmation link and the stored address only moves when it is clicked.
+  With email off there is no link to click, so the action applies the new
+  address in place of mailing (see `User.Senders.SendEmailChangeConfirmationEmail`)
+  — but still RETURNS the pre-confirm struct. This component therefore
+  reloads the user, and hands the parent the new address with
+  `{:user_updated, user}` so the navbar and every other tab show it. The
+  session survives: its token's subject is the user id
+  (`AshAuthentication.user_to_subject/1` is built from the primary key), not
+  the email.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
@@ -37,6 +51,7 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
       |> assign(:password_form, to_form(password_form_data))
       |> assign(:email_form, to_form(blank_email_form_data()))
       |> assign(:email_confirmation_sent_to, nil)
+      |> assign(:email_enabled, ReactiveProxy.SystemSettings.email_enabled?())
     end
   end
 
@@ -129,17 +144,25 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
       {:ok, user_with_password} ->
         case Ash.update(user_with_password, params, action: :change_email, actor: current_user) do
           {:ok, _user} ->
-            # The stored address does NOT change here: :change_email emails a
-            # confirmation link to the new address and applies the change when
-            # that link is clicked. Say exactly that — a component's own flash
-            # is dropped, so notify_* (push_event toast) is the channel.
-            {:noreply,
-             socket
-             |> assign(:email_confirmation_sent_to, new_email)
-             |> assign(:email_form, to_form(blank_email_form_data()))
-             |> notify_success(
-               "Confirmation link sent to #{new_email}. Your current address stays active until you click it."
-             )}
+            # What "ok" means depends on whether this installation sends mail,
+            # and the sender decided that with a fresh read — so ask the same
+            # question fresh here rather than trusting the mount-time assign.
+            if ReactiveProxy.SystemSettings.email_enabled?() do
+              # The stored address does NOT change here: :change_email emails a
+              # confirmation link to the new address and applies the change when
+              # that link is clicked. Say exactly that — a component's own flash
+              # is dropped, so notify_* (push_event toast) is the channel.
+              {:noreply,
+               socket
+               |> assign(:email_enabled, true)
+               |> assign(:email_confirmation_sent_to, new_email)
+               |> assign(:email_form, to_form(blank_email_form_data()))
+               |> notify_success(
+                 "Confirmation link sent to #{new_email}. Your current address stays active until you click it."
+               )}
+            else
+              {:noreply, socket |> assign(:email_enabled, false) |> email_applied(new_email)}
+            end
 
           # A rejected address or a wrong password is ordinary user input, not
           # a fault: warning, like the password card above, so a typo does not
@@ -168,6 +191,47 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
       {:error, error} ->
         Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to load user data")}
+    end
+  end
+
+  # Email is off: the sender applied the change in place of mailing a link,
+  # but Ash.update/3 handed back the PRE-confirm struct, so the truth is only
+  # in the database. Reload, and report what is actually stored — if the
+  # auto-confirm failed (the sender logs why and still answers :ok) the
+  # address did not move, and saying "changed" would be a lie.
+  defp email_applied(socket, new_email) do
+    current_user = socket.assigns.current_user
+
+    case Ash.get(ReactiveProxy.Accounts.User, current_user.id, actor: current_user) do
+      {:ok, reloaded} ->
+        if String.downcase(to_string(reloaded.email)) == String.downcase(new_email) do
+          # Keep the struct the parent already holds (its per-tab tenant
+          # context is not on a fresh read) and move only what changed.
+          updated = %{current_user | email: reloaded.email, confirmed_at: reloaded.confirmed_at}
+          send(self(), {:user_updated, updated})
+
+          socket
+          |> assign(:current_user, updated)
+          |> assign(:email_form, to_form(blank_email_form_data()))
+          |> notify_success("Email address changed to #{new_email}")
+        else
+          Logger.error(
+            "Email change for user #{current_user.id} was accepted but not applied: " <>
+              "the stored address is unchanged (email is disabled; see the sender's log line)"
+          )
+
+          notify_error(socket, "Failed to change email address. Please try again.")
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to reload user #{current_user.id} after an email change: #{inspect(error)}"
+        )
+
+        notify_error(
+          socket,
+          "The email change was submitted, but the page could not be refreshed. Reload to see your current address."
+        )
     end
   end
 

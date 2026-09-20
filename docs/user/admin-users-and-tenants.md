@@ -8,9 +8,10 @@ verified: "0.1.0"
 
 The [**Admin Panel**](app:/admin) (`/admin`, the **Admin** link in the
 navigation bar, shortcut `G A`) manages the installation as a whole:
-every user account, every tenant, the installation's own notifications
-and the licence key, on four tabs (`?admin_tab=users`, `tenants`,
-`notifications`, `license`). It opens only for a super admin on an
+every user account, every tenant, the installation's own notifications,
+the licence key and, with the `multi_user` feature, outbound email, on
+five tabs (`?admin_tab=users`, `tenants`, `notifications`, `license`,
+`system`). It opens only for a super admin on an
 installation where the `super_admin_bypass` feature is licensed; anyone
 else is sent to the monitor with "You must be a super admin to access
 this page" — see [Super admins](#super-admins). Everything a tenant
@@ -30,7 +31,7 @@ sort and page live in the URL. Each row shows:
 |-----------------|--------------------------------------------------------------------|
 | User            | Email and name (**No name** when none is set)                      |
 | Status          | **Active** or **Disabled**, plus a **Super Admin** badge           |
-| Email Confirmed | **Confirmed**, or **Pending** until the confirmation email is used |
+| Email Confirmed | **Confirmed**, or **Pending** until the confirmation email is used; the column is absent while [email is off](#what-turning-email-off-changes) |
 | Tenants         | How many tenant memberships the user holds                         |
 | Created         | When the account was created                                       |
 | Last Sign In    | Last successful password sign-in, or **Never**                     |
@@ -42,9 +43,11 @@ Click a row to open [the user's page](#a-users-page).
 Creating users needs the `multi_user` feature on top of the panel's own
 gate; without it **New User** is not offered. **New User** opens a form with **Email Address**, **Name (Optional)**,
 **Password** (at least 8 characters) and **Confirm Password**. The
-account is created immediately and can sign in with that password; it
-gets a **Confirm your email address** message and shows **Pending**
-until the link is used. It belongs to no tenant yet: add it from a
+account is created immediately and can sign in with that password.
+When [email is enabled](#system) it gets a **Confirm your email
+address** message and shows **Pending** until the link is used; with
+email off nothing is sent and the confirmation status is not shown. It
+belongs to no tenant yet: add it from a
 tenant page's
 [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab (see
 [Members and proxy users](members-and-proxy-users.md)), or it signs in
@@ -78,24 +81,32 @@ Users change their own password under
 [Your account](your-account.md#security)); the change signs them out of
 every session, the one they used included. From the
 [Admin Panel](app:/admin), **Send Password Reset** on a user's page
-emails a reset link with the `multi_user` feature. Without it the
-button sends nothing and says so: "Email-based password
-reset is off on this installation. Reset the admin password from the
-server console instead". The public **Forgot your password?** form is
-absent without `multi_user`, where the sign-in page names the console
-command instead.
+emails a reset link with the `multi_user` feature and
+[email enabled](#system). Without the feature the button sends nothing
+and says so: "Email-based password reset is off on this installation.
+Reset the admin password from the server console instead"; with the
+feature but email off the button is not offered at all. **Set
+Password** on the same page needs no email: a super admin types a new
+password for someone else (see [setting a user's password](#setting-a-users-password)).
+The public **Forgot your password?** form is absent without `multi_user`, where
+the sign-in page names the console command instead, and absent while
+email is off.
 
 ### Resetting a forgotten password
 
-With the `multi_user` feature: on the sign-in page click **Forgot your
-password?**, enter the account's email and press **Request reset
+With the `multi_user` feature and [email enabled](#system): on the
+sign-in page click **Forgot your password?**, enter the account's email and press **Request reset
 link**. The **Reset your password** email carries a link to a page
 where you type the new password and press **Change password**; the
 reset also confirms the address, and a disabled account is refused. A
 super admin can send the same email for someone else with **Send
 Password Reset** on [the user's page](#a-users-page). Without
 `multi_user` there is no email reset: the sign-in page shows the console
-command described next.
+command described next. With `multi_user` but email off there is no
+email reset either: the link is not shown and a reset request is
+ignored without saying so. The way back in is then a super admin, who
+sets a new password with **Set Password** on
+[the user's page](#setting-a-users-password).
 
 ### The first sign-in and the console reset
 
@@ -265,12 +276,14 @@ with a membership in a tenant:
   and sets the password; a tenant admin then adds the address with
   **Add Member** on the tenant's **Tenant Members** tab
   (`multi_tenant`). Use this when you hand the password over yourself.
-- **Invite by email.** A super admin opens the tenant's **Tenant
+- **Invite by email** (only while [email is enabled](#system)). A super admin opens the tenant's **Tenant
   Members** tab, enters the unknown address under **Add Member** and
   picks the role. The person gets **You've been invited to Reactive
   Proxy**, follows **Set Up Your Account** within three days and
   chooses a password
   ([adding or inviting a member](members-and-proxy-users.md#adding-or-inviting-a-member)).
+  With email off an unknown address is refused instead, and the first
+  way is the only one.
 
 Either way the person then needs a way to send traffic — a
 [proxy user](members-and-proxy-users.md#creating-a-proxy-user) of their
@@ -322,8 +335,13 @@ must be a super admin to access this page".
   [the first sign-in](#the-first-sign-in-and-the-console-reset)).
 - **Account Status** — email confirmation, super-admin flag, account
   state, last sign-in and creation time, followed by the actions
-  **Make Admin** / **Remove Admin**, **Resend Confirmation Email** (only
-  while the email is pending) and **Send Password Reset**.
+  **Make Admin** / **Remove Admin**, **Set Password**
+  ([below](#setting-a-users-password)), **Resend Confirmation Email**
+  (only while the email is pending) and **Send Password Reset**. While
+  [email is off](#what-turning-email-off-changes) the confirmation
+  status and both email actions are absent; **Set Password** stays. A
+  **Password** item reading **Must change at next sign-in** appears
+  while the account holds a password someone else chose.
 - **Tenant Memberships** — one card per tenant the user belongs to,
   linking to the tenant, with the role (**Administrator**, **Test
   Admin** or **Log Viewer**) and whether the membership is **Active** or
@@ -331,6 +349,31 @@ must be a super admin to access this page".
   tenant without removing them from it; **Enable** restores it. A
   disabled membership grants nothing: it is skipped when signing in, when
   switching tenants and by API keys.
+
+### Setting a user's password
+
+**Set Password** lets a super admin give another account a new password
+without any email. It needs the `multi_user` feature and is offered
+whether email is on or off; with email off it is the only way back in
+for someone who forgot their password. The dialog asks for the **New
+password** (at least 8 characters) and **Confirm password**, and refuses
+a mismatch or a short password on the field concerned. On success it
+toasts "Password set for … They must choose a new one at next sign-in."
+and three things have happened:
+
+- The account signs in with the new password, including a disabled
+  account once it is enabled again.
+- Every session of that user has ended; an open page is sent to the
+  sign-in screen.
+- The password is marked temporary, because you know it: the next
+  sign-in is forced through **Change password** before anything else is
+  reachable, and the user's page shows **Must change at next sign-in**
+  until then.
+
+Hand the password over out of band. The button is not offered on your
+own page, and a request made anyway is refused: change your own password
+under [**Settings → Security**](app:/settings?settings_tab=security),
+which asks for the current one.
 
 Roles are not changed here. A member's role is set on the tenant's
 [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab — see
@@ -370,11 +413,13 @@ crippled one.
    so licensing an installation never locks its administrator out.
    Replace it from
    [**Settings → Security**](app:/settings?settings_tab=security) (see
-   [changing your email](your-account.md#changing-your-email)): the
-   address only moves once you click the link sent to the new one, and
-   from then on `admin` is no longer accepted and the new address is the
-   login. Do it promptly — until you do, a password reset is mailed to
-   `admin@example.com`, which is nobody's mailbox.
+   [changing your email](your-account.md#changing-your-email)): with
+   email off, as on a fresh installation, the address moves at once;
+   with [email enabled](#system) it only moves once you click the link
+   sent to the new one. From then on `admin` is no longer accepted and
+   the new address is the login. Do it promptly — until you do, a
+   password reset is mailed to `admin@example.com`, which is nobody's
+   mailbox.
 
 ### Installing, verifying and removing a key
 
@@ -428,3 +473,166 @@ key every four hours and keeps one installation notification in the
 error from 7), **License expired** through the grace period and after
 it, **License key rejected** for a stored key that fails; see
 [system notifications](system-notifications.md).
+
+## System [pro]
+
+The [**System**](app:/admin?admin_tab=system) tab holds settings that
+belong to the installation rather than to a tenant. It is offered with
+the `multi_user` feature; without it the tab is absent and
+`?admin_tab=system` opens the **Users** tab. Today it has one card,
+**Email**.
+
+### Email
+
+Outbound email — address confirmations, password resets, invitations and
+email-change confirmations — is off until it is configured here. The
+settings live in the database: a save applies at once, on every instance
+sharing that database, with no restart. There are no environment
+variables for SMTP any more; values left over in an environment file are
+ignored.
+
+Nothing carries over from those variables, so an installation upgrading
+from a release that used them sends no mail at all until the settings
+are entered here and saved — every attempted send says so in the server
+log. Re-enter the relay, port, TLS mode, credentials and sender address,
+tick **Email enabled**, save, and confirm with **Send test email**.
+
+**Email enabled** switches the whole feature. Ticking it reveals the
+relay settings:
+
+| Field | Meaning |
+|---|---|
+| **SMTP relay host** | Host name of the relay, required while email is enabled |
+| **Port** | 1 to 65535, 587 by default |
+| **Authentication** | **Username and password** or **OAuth2 (client credentials)**; see [authentication methods](#authentication-methods) |
+| **Username** | With a password: leave empty for a relay that takes unauthenticated mail. With OAuth2 it reads **Username (mailbox to send as)** and is required |
+| **Password** | Password method only. Write-only: stored encrypted and never shown again. Leave it empty to keep the stored one ("A password is stored"); tick **Remove stored password** to delete it |
+| **TLS (STARTTLS)** | **Always**, **If available** or **Never** |
+| **Implicit SSL (SMTPS, usually port 465)** | Connect over TLS from the first byte instead of upgrading with STARTTLS |
+| **Sender name** | Display name of the From header, "Reactive Proxy" by default |
+| **Sender address** | From address, required while email is enabled |
+
+**Save** validates and stores the card; a rejected field is marked in
+place ("is required when email is enabled", "must contain @", "must not
+contain spaces or control characters"). Unticking **Email enabled** and
+saving keeps the relay settings for later — including both stored
+secrets, even if a **Remove stored …** box was ticked before unticking
+it: pausing mail never deletes a secret, and the box unticks itself.
+
+### Authentication methods
+
+**Username and password** is plain SMTP AUTH, for a relay that still
+takes it. An empty **Username** means the relay takes mail without
+signing in and no password is sent. A username with no stored password
+is refused before anything is sent — "Test email not sent: a username is
+set but no SMTP password is stored" — rather than offering the relay an
+empty password.
+
+**OAuth2 (client credentials)** is for a relay that only takes tokens.
+To send, the proxy gets an access token from the provider's token
+endpoint with the client-credentials grant — the application signs in as
+itself, no person and no browser involved — and presents it to the relay
+as SMTP AUTH XOAUTH2. A token is cached on the instance that
+fetched it, each instance keeping its own, and is fetched again a
+minute before it expires. If the relay refuses a cached token the proxy
+drops it and retries the send once with a fresh one. Choosing this
+method replaces **Password** with:
+
+| Field | Meaning |
+|---|---|
+| **Username (mailbox to send as)** | The mailbox the token sends as (the XOAUTH2 user), normally the same as **Sender address**. Required |
+| **Token URL** | The provider's OAuth2 token endpoint; must be an `https://` URL |
+| **Client ID** | The application's id at the provider |
+| **Scope** | The scope to request, as the provider defines it |
+| **Client secret** | Write-only, stored encrypted and never shown again. Leave it empty to keep the stored one ("A client secret is stored"); tick **Remove stored client secret** to delete it |
+
+A missing token URL, client ID, scope or username is refused on its own
+field ("is required for OAuth2 SMTP authentication", "must be an
+https:// URL with a host"). A missing client secret is not: the card
+saves and warns "No client secret is stored. The settings can be saved,
+but sending will fail until one is saved."
+
+Switching the method hides the other method's fields but keeps what
+they held: the stored password, and the token URL, client ID, scope and
+client secret, all survive a save under the other method, so you can
+switch back.
+
+#### The Microsoft 365 preset
+
+In OAuth2 mode the card offers a **Microsoft 365 preset**. Enter the
+**Directory (tenant) ID** of your Microsoft Entra tenant — the GUID, or
+a verified domain — and press **Fill in**. It sets:
+
+| Field | Value |
+|---|---|
+| **Token URL** | `https://login.microsoftonline.com/<tenant id>/oauth2/v2.0/token` |
+| **Scope** | `https://outlook.office365.com/.default` |
+| **SMTP relay host** | `smtp.office365.com` |
+| **Port** | 587 |
+| **TLS (STARTTLS)** | **Always**, with **Implicit SSL** off |
+| **Username** | The **Sender address**, only when the username is empty |
+
+The preset only fills the form; nothing is stored until **Save**, and
+the ID itself is never stored. An ID with anything but letters, digits,
+dots and hyphens is refused. You still enter the **Client ID** and the
+**Client secret**. Any other provider works the same way without a
+preset: type its token URL and scope.
+
+Exchange Online no longer accepts basic username-and-password SMTP, so
+for a Microsoft 365 mailbox OAuth2 is the only method that works. On the
+provider side, before the first test mail:
+
+1. Register an application in Microsoft Entra, give it the
+   `SMTP.SendAsApp` *application* permission of Office 365 Exchange
+   Online, and grant admin consent. Create a client secret; the
+   application (client) ID and that secret go on the card.
+2. Register the application's service principal in Exchange Online and
+   grant it access to the sender mailbox.
+3. Make sure SMTP AUTH is enabled for that mailbox.
+4. Use that mailbox as **Username** and, normally, as **Sender
+   address**.
+
+**Send test email** sends a short message to your own address, the one
+you are signed in with, and reports "Test email sent to …" or what
+went wrong. With OAuth2 it tells three failures apart: "Test email not
+sent: no OAuth2 client secret is stored"; "Could not get an access
+token: …" with the token endpoint's HTTP status, when the provider
+refused the client ID, secret, scope or tenant (the endpoint's own error
+description is in the server log); and "Test email failed: …" when the
+token was issued but the relay refused the message — for a refused
+sign-in it adds that the application's permission to send as the
+mailbox, SMTP AUTH on the mailbox and the **Username** are the usual
+causes. It tests the *saved* settings, so it is offered only
+while the saved settings have email enabled, and is disabled while the
+card has unsaved changes — save first. The send runs in the background;
+the button reads **Sending…** until the relay has answered or timed
+out.
+
+### What turning email off changes
+
+With email off the application stops promising mail it cannot send:
+
+- No confirmation mails. A new account can sign in at once, and the
+  confirmation status disappears: the **Email Confirmed** column of the
+  [**Users**](app:/admin?admin_tab=users) tab, the **Email Confirmed**
+  item and **Resend Confirmation Email** on a user's page, and the
+  **Unverified** marker and resend button on a tenant's **Tenant
+  Members** tab.
+- No emailed password reset. **Forgot your password?** is absent from
+  the sign-in page, `/reset` returns to it, a reset request that arrives
+  anyway is ignored, and **Send Password Reset** is absent from a user's
+  page. A super admin sets the password when creating the account under
+  [**Users**](app:/admin?admin_tab=users), and replaces a forgotten one
+  with **Set Password** on the user's page
+  ([setting a user's password](#setting-a-users-password)); a super
+  admin's own password can always be reset from
+  [the server console](#the-first-sign-in-and-the-console-reset).
+- No invitations. **Add Member** on a tenant's **Tenant Members** tab
+  adds existing accounts only; for an address with no account it
+  answers that a super admin has to create the account, with a password,
+  under Admin → Users first.
+- Email changes apply immediately. Under
+  [**Settings → Security**](app:/settings?settings_tab=security) the
+  new address becomes the sign-in address as soon as the current
+  password is accepted, with no confirmation link
+  ([changing your email](your-account.md#changing-your-email)).

@@ -39,8 +39,12 @@ and click **Set password and finish setup**. The key can also be pasted
 later on the tenant page; see [Licensing](admin-users-and-tenants.md).
 
 After that, `/sign-in` asks for the username or email and the password.
-With the `multi_user` feature **Forgot your password?** emails a reset
-link. Without it there is no email reset: the sign-in page shows the server
+With the `multi_user` feature, and once email is enabled on the Admin
+Panel's [**System**](app:/admin?admin_tab=system) tab, **Forgot your
+password?** emails a reset link; a fresh installation has email off and
+does not show it, and a super admin sets a forgotten password from the
+user's page instead
+([setting a user's password](admin-users-and-tenants.md#setting-a-users-password)). Without the feature there is no email reset: the sign-in page shows the server
 console command that resets the admin password instead. A console reset
 prints a new password and forces you to replace it at the next sign-in,
 on `/change-password`, before anything else is reachable. Changing your

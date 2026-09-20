@@ -35,6 +35,40 @@ defmodule ReactiveProxy.ErrorMessage do
   @spec detailed(term()) :: String.t()
   def detailed(error), do: render(error, :detailed)
 
+  @doc """
+  ONE inner error's message, with its `vars` substituted into the `%{…}`
+  placeholders — "must have length of at least %{min}" becomes "must have
+  length of at least 12".
+
+  For a form that puts each message next to the input it belongs to, where
+  both of `human/1`'s conventions are wrong: it prefixes the field name (the
+  label already says it) and joins every error into one sentence (each input
+  wants its own). The caller groups the errors by field; this renders one.
+
+  A var whose value does not implement `String.Chars` leaves its placeholder
+  standing rather than discarding the substitutions around it, and anything
+  without a binary `:message` renders as "is invalid".
+  """
+  @spec field_message(term()) :: String.t()
+  def field_message(%{message: message} = error) when is_binary(message) do
+    error
+    |> Map.get(:vars, [])
+    |> Enum.reduce(message, fn {key, value}, acc ->
+      case printable(value) do
+        {:ok, string} -> String.replace(acc, "%{#{key}}", string)
+        :error -> acc
+      end
+    end)
+  end
+
+  def field_message(_error), do: "is invalid"
+
+  defp printable(value) do
+    {:ok, to_string(value)}
+  rescue
+    Protocol.UndefinedError -> :error
+  end
+
   # A denial says only that. Rendering `error.errors` here is what leaks the
   # policy breakdown, so this clause deliberately comes before the class one.
   defp render(%Ash.Error.Forbidden{}, _style), do: @denied

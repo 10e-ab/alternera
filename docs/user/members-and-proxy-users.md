@@ -34,7 +34,8 @@ A membership joins one user to one tenant with a role. The
 struck through when the membership is disabled, and under it the tab
 marks a **Super Admin** account, a **Disabled** membership and an
 **Unverified** account that has not yet followed the link in its
-invitation or confirmation email. Rows are in the order the members
+invitation or confirmation email (only when email is enabled; with
+email off nothing is confirmed and the marker is not shown). Rows are in the order the members
 joined.
 
 | Role           | Label in the list | May                                                                     |
@@ -59,7 +60,9 @@ Viewer**. The button is **Add/Invite Member**:
   no email. If that account never confirmed its address it shows as
   **Unverified**, and **Resend invitation email** is how to send it a
   link.
-- An unknown address creates the account with a random password and
+- When email is enabled (the Admin Panel's
+  [**System**](app:/admin?admin_tab=system) tab), an unknown address
+  creates the account with a random password and
   sends two emails: the ordinary **Confirm your email address** message
   that every new account gets, and **You've been invited to Reactive
   Proxy** with a **Set Up Your Account** link that is valid for three
@@ -70,6 +73,14 @@ Viewer**. The button is **Add/Invite Member**:
   perform this action". Invitations need the `multi_user` feature (and,
   being a super-admin action, the `super_admin_bypass` gate): without
   them no account is created from here and no password email is sent (see [admin users and tenants](admin-users-and-tenants.md)).
+- With email off an unknown address is refused and no account is
+  created, because nobody could ever sign in to it: "No account with
+  that address was found, and this installation does not send email, so
+  nobody can be invited. A super admin must first create the account,
+  with a password, under Admin → Users." The dialog says the same before you
+  submit, the button reads **Add Member**, and the **Unverified** marker
+  and **Resend invitation email** are not shown
+  ([what turning email off changes](admin-users-and-tenants.md#what-turning-email-off-changes)).
 
 "User is already a member of this tenant" is the one error the dialog
 checks for before saving.
@@ -77,7 +88,7 @@ checks for before saving.
 ### Changing a role, disabling and removing a member
 
 Each row's actions are **Resend invitation email** (unverified accounts
-only), **Edit role**, **Disable member** / **Enable member** and
+only, and only when email is enabled), **Edit role**, **Disable member** / **Enable member** and
 **Remove member**; only Remove asks for confirmation. Your own row shows
 **Current user** instead of actions, which is the only thing that stops
 you removing or disabling yourself; there is no other guard, so an

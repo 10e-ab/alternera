@@ -118,4 +118,29 @@ defmodule ReactiveProxy.ErrorMessageTest do
       refute message =~ "Bread Crumbs"
     end
   end
+
+  describe "field_message/1" do
+    test "substitutes the error's vars into its placeholders" do
+      error = %{field: :password, message: "must have length of at least %{min}", vars: [min: 12]}
+
+      assert ErrorMessage.field_message(error) == "must have length of at least 12"
+    end
+
+    test "takes vars as a map, and leaves a placeholder with no var alone" do
+      error = %{message: "%{one} and %{two}", vars: %{one: :atom_var}}
+
+      assert ErrorMessage.field_message(error) == "atom_var and %{two}"
+    end
+
+    test "keeps the substitutions around a var that cannot be printed" do
+      error = %{message: "%{min} then %{blob}", vars: [min: 12, blob: %{a: 1}]}
+
+      assert ErrorMessage.field_message(error) == "12 then %{blob}"
+    end
+
+    test "renders anything without a message as is invalid" do
+      assert ErrorMessage.field_message(%{field: :password}) == "is invalid"
+      assert ErrorMessage.field_message(:nonsense) == "is invalid"
+    end
+  end
 end

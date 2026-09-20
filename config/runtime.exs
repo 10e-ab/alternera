@@ -966,19 +966,4 @@ if config_env() == :prod do
   #     config :swoosh, :api_client, Swoosh.ApiClient.Req
   #
   # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
-
-  # SMTP Email configuration
-  if System.get_env("SMTP_RELAY") do
-    config :reactive_proxy, ReactiveProxy.Mailer,
-      adapter: Swoosh.Adapters.SMTP,
-      relay: System.get_env("SMTP_RELAY"),
-      port: env_int_or.("SMTP_PORT", 587),
-      username: System.get_env("SMTP_USERNAME"),
-      password: System.get_env("SMTP_PASSWORD"),
-      ssl: System.get_env("SMTP_SSL") == "true",
-      tls: if(System.get_env("SMTP_TLS") == "false", do: :never, else: :always),
-      auth: :always,
-      retries: 2,
-      no_mx_lookups: false
-  end
 end

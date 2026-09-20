@@ -1,6 +1,18 @@
 defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   @moduledoc """
   LiveComponent for managing tenant members in the tenant page.
+
+  ## Email disabled
+
+  `@email_enabled` (`ReactiveProxy.SystemSettings.email_enabled?/0`, read once
+  at mount) decides what "add member" does with an address that has no
+  account. With email on, the account is created with a throw-away password
+  and an invitation is mailed. With email off that account could never sign
+  in — nobody knows the password and no mail carries a link to set one — so
+  it is NOT created: the dialog says a super admin must create it, with a
+  password, under Admin → Users first. Existing accounts are added either
+  way. The Unverified marker and the resend-invitation control go too, since
+  nothing is ever confirmed without mail.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -10,6 +22,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Live.Shared.Pagination
+  alias ReactiveProxyWeb.NotificationHelpers
 
   @impl true
   def mount(socket) do
@@ -25,6 +38,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       |> assign(:show_add_member_modal, false)
       |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
       |> assign(:add_member_error, nil)
+      |> assign(:email_enabled, ReactiveProxy.SystemSettings.email_enabled?())
 
     {:ok, socket}
   end
@@ -86,7 +100,12 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       email = form_params["email"]
       role = String.to_existing_atom(form_params["role"])
 
-      case find_or_create_user(email, current_user) do
+      # Read fresh, not from the mount-time assign: email switched off under
+      # Admin → System while this tab is open must not create an account
+      # whose invitation can never be sent.
+      email_enabled = ReactiveProxy.SystemSettings.email_enabled?()
+
+      case find_or_create_user(email, current_user, email_enabled) do
         {:ok, user} ->
           if member_exists?(tenant.id, user.id, current_user) do
             socket =
@@ -210,15 +229,27 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    case get_membership_by_user(tenant.id, user_id, current_user) do
-      {:ok, membership} when not is_nil(membership.user) ->
-        resend_user_invitation(membership.user, current_user)
-        notify_parent({:info, "Invitation email has been resent to #{membership.user.email}"})
-        {:noreply, socket}
+    # The control is not rendered with email off; a hand-made event is told
+    # the truth instead of "has been resent" for a mail nobody sends.
+    if ReactiveProxy.SystemSettings.email_enabled?() do
+      case get_membership_by_user(tenant.id, user_id, current_user) do
+        {:ok, membership} when not is_nil(membership.user) ->
+          resend_user_invitation(membership.user, current_user)
+          notify_parent({:info, "Invitation email has been resent to #{membership.user.email}"})
+          {:noreply, socket}
 
-      _ ->
-        notify_parent({:error, "User not found"})
-        {:noreply, socket}
+        _ ->
+          notify_parent({:error, "User not found"})
+          {:noreply, socket}
+      end
+    else
+      Logger.warning(
+        "Invitation for user #{user_id} in tenant #{tenant.id} not resent " <>
+          "(requested by #{current_user.id}): email is disabled for this installation"
+      )
+
+      notify_parent({:error, NotificationHelpers.email_off_message("no invitation")})
+      {:noreply, socket}
     end
   end
 
@@ -374,7 +405,13 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     end
   end
 
-  defp find_or_create_user(email, current_user) do
+  # "was found", not "exists": a tenant admin's lookup only sees the accounts
+  # the User read policy lets them see.
+  @no_account_email_off "No account with that address was found, and this installation does " <>
+                          "not send email, so nobody can be invited. A super admin must first " <>
+                          "create the account, with a password, under Admin → Users."
+
+  defp find_or_create_user(email, current_user, email_enabled) do
     # Try to find existing user by email using proper Ash query
     query =
       User
@@ -382,6 +419,11 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       |> Ash.Query.limit(1)
 
     case Ash.read(query, actor: current_user) do
+      {:ok, []} when not email_enabled ->
+        # See the moduledoc: an invited account nobody can sign in to is worse
+        # than a refusal. The caller logs the reason.
+        {:error, @no_account_email_off}
+
       {:ok, []} ->
         # User doesn't exist, create an invitation
         # Generate a random temporary password for the user
@@ -414,7 +456,8 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
         # User already exists
         {:ok, user}
 
-      {:error, _error} ->
+      {:error, error} ->
+        Logger.error("Failed to look up user by email for add-member: #{inspect(error)}")
         {:error, "Failed to lookup user"}
     end
   end

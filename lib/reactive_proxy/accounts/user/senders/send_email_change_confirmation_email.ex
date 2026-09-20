@@ -17,6 +17,35 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
   address they control without the real owner hearing about it. See
   `warn_previous_address/2` for why that send must never fail the
   confirmation.
+
+  ## Email disabled
+
+  When email is disabled (`ReactiveProxy.SystemSettings.email_enabled?/0`
+  false) there is no way to click a confirmation link, so this sender
+  applies the change immediately instead of mailing anything: it calls
+  `AshAuthentication.AddOn.Confirmation.Actions.confirm/3` with the very
+  token it was just handed, which performs the SAME update the confirmation
+  link would have (it reads the pending `email` change back out of the
+  token resource and applies it, exactly as `ConfirmChange.change/3` does
+  for a real link click). No "warning to the old address" mail is sent
+  either — there is nothing to send.
+
+  This runs synchronously inside the OUTER `:change_email` changeset's
+  `after_action` hook (`ConfirmationHookChange.maybe_perform_confirmation/4`),
+  before that changeset's transaction commits, and the token-changes row this
+  reads was inserted moments earlier in that same hook
+  (`Confirmation.confirmation_token/4` → `Actions.store_changes/4`) — so the
+  nested `Ash.update/2` this performs sees that row even though it has not
+  committed yet, because it runs on the same connection inside the same
+  transaction.
+
+  IMPORTANT for callers of `:change_email`: `Ash.update(user, ..., action:
+  :change_email, ...)` returns the user record as it stood BEFORE this
+  confirmation — inhibit_updates? cleared `:email` from that changeset
+  before it committed, so the returned struct always carries the OLD
+  address, whether or not this sender just applied the new one. A caller
+  that needs to know whether the address is already live (e.g. to display
+  it) must reload the user after the call, not trust the returned struct.
   """
 
   use AshAuthentication.Sender
@@ -24,24 +53,36 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
 
   import Swoosh.Email
 
-  alias ReactiveProxy.Mailer
-
   require Logger
+
+  alias AshAuthentication.AddOn.Confirmation.Actions, as: ConfirmationActions
+  alias AshAuthentication.Info, as: AuthInfo
+  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Email
 
   @impl true
   def send(user, token, opts) do
+    if ReactiveProxy.SystemSettings.email_enabled?() do
+      mail_confirmation(user, token, opts)
+    else
+      auto_confirm(user, token, opts)
+    end
+  end
+
+  defp mail_confirmation(user, token, opts) do
     case Keyword.fetch(opts, :changeset) do
       {:ok, changeset} ->
         new_email = changeset |> Ash.Changeset.get_attribute(:email) |> to_string()
-        {sender_name, sender_address} = email_sender()
+        {sender_name, sender_address} = Email.sender()
 
-        result =
+        email =
           new()
           |> from({sender_name, sender_address})
           |> to(new_email)
           |> subject("Confirm your new email address")
           |> html_body(body(token: token))
-          |> Mailer.deliver!()
+
+        result = Email.deliver!(email, "the email-change confirmation for user #{user.id}")
 
         warn_previous_address(user, new_email)
 
@@ -56,6 +97,43 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
         )
 
         :ok
+    end
+  end
+
+  # Applies the pending email change immediately instead of mailing a link
+  # nobody could click. See the moduledoc's "Email disabled" section.
+  defp auto_confirm(user, token, opts) do
+    with {:ok, strategy} <- AuthInfo.strategy(User, :confirm_change),
+         confirm_opts <- confirm_opts(opts),
+         {:ok, confirmed} <-
+           ConfirmationActions.confirm(strategy, %{"confirm" => token}, confirm_opts) do
+      Logger.info(
+        "Email disabled: applied email change for user #{user.id} immediately " <>
+          "(new address #{inspect(to_string(confirmed.email))}) instead of mailing a confirmation link"
+      )
+
+      :ok
+    else
+      :error ->
+        Logger.error(
+          "Email disabled: could not find the :confirm_change authentication strategy for user #{user.id} — email change was NOT applied"
+        )
+
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Email disabled: failed to auto-apply the pending email change for user #{user.id}: #{inspect(reason)}"
+        )
+
+        :ok
+    end
+  end
+
+  defp confirm_opts(opts) do
+    case Keyword.get(opts, :tenant) do
+      nil -> []
+      tenant -> [tenant: tenant]
     end
   end
 
@@ -77,7 +155,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
     previous_email = to_string(user.email)
 
     if previous_email != "" and String.downcase(previous_email) != String.downcase(new_email) do
-      {sender_name, sender_address} = email_sender()
+      {sender_name, sender_address} = Email.sender()
 
       email =
         new()
@@ -86,7 +164,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
         |> subject("Your email address is being changed")
         |> html_body(previous_address_body(new_email))
 
-      case Mailer.deliver(email) do
+      case Email.deliver(email) do
         {:ok, _} ->
           :ok
 
@@ -118,13 +196,6 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
     <p>If this was not you, someone knows your password: change it now, and
     tell an administrator.</p>
     """
-  end
-
-  defp email_sender do
-    config = Application.get_env(:reactive_proxy, :email_sender, [])
-    name = Keyword.get(config, :name, "Reactive Proxy")
-    address = Keyword.get(config, :address, "noreply@example.com")
-    {name, address}
   end
 
   defp body(params) do
