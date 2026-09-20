@@ -38,7 +38,13 @@ defmodule ReactiveProxy.Test.StubOAuthTokenRequester do
   either direction.
   """
   def install do
-    case Agent.start_link(fn -> nil end, name: @store) do
+    # Supervised by the test, not linked to it: ExUnit stops the store
+    # synchronously before the next test starts. A linked Agent dies
+    # asynchronously with its test process, so the next install could see
+    # `:already_started` for a store that is gone by the time it is used.
+    spec = %{id: @store, start: {Agent, :start_link, [fn -> nil end, [name: @store]]}}
+
+    case ExUnit.Callbacks.start_supervised(spec) do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> Agent.update(@store, fn _ -> nil end)
     end
