@@ -728,32 +728,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_headers_field(query, operator, value, negate) do
     case operator do
       op when op in ["contains", "not_contains"] ->
-        string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
-        pattern = "%#{String.downcase(string_value)}%"
-        should_negate = op == "not_contains" or negate
+        case scan_text(value) do
+          :none ->
+            query
 
-        if should_negate do
-          filter(
-            query,
-            not fragment(
-              "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-              request_headers,
-              ^pattern,
-              response_headers,
-              ^pattern
-            )
-          )
-        else
-          filter(
-            query,
-            fragment(
-              "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-              request_headers,
-              ^pattern,
-              response_headers,
-              ^pattern
-            )
-          )
+          {:ok, needle} ->
+            apply_headers_contains(query, needle, op == "not_contains" or negate)
         end
 
       op when op in ["eq", "not_eq"] ->
@@ -762,6 +742,34 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
       _ ->
         query
+    end
+  end
+
+  defp apply_headers_contains(query, needle, should_negate) do
+    pattern = "%#{String.downcase(needle)}%"
+
+    if should_negate do
+      filter(
+        query,
+        not fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
+    else
+      filter(
+        query,
+        fragment(
+          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+          request_headers,
+          ^pattern,
+          response_headers,
+          ^pattern
+        )
+      )
     end
   end
 
@@ -1015,14 +1023,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_query_params_field(query, operator, value, negate) do
     case operator do
       op when op in ["contains", "not_contains"] ->
-        string_value = if is_map(value), do: Map.get(value, "value", ""), else: value
-        pattern = "%#{String.downcase(string_value)}%"
-        should_negate = op == "not_contains" or negate
+        case scan_text(value) do
+          :none ->
+            query
 
-        if should_negate do
-          filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-        else
-          filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+          {:ok, needle} ->
+            apply_query_params_contains(query, needle, op == "not_contains" or negate)
         end
 
       op when op in ["eq", "not_eq"] ->
@@ -1033,6 +1039,45 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query
     end
   end
+
+  defp apply_query_params_contains(query, needle, should_negate) do
+    pattern = "%#{String.downcase(needle)}%"
+
+    if should_negate do
+      filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    else
+      filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    end
+  end
+
+  # The needle for a `contains` scan over headers or query params, or `:none`
+  # when the value carries nothing to search for.
+  #
+  # `validate_condition/1` checks that a condition names a field and an
+  # operator, never that the value suits them, and an advanced query is plain
+  # URL or saved-search JSON — so a multi-select saved under `in` and later
+  # switched to `contains` hands a LIST to a branch that expected a string.
+  # `String.downcase/1` raised on it and `build_query/2`'s blanket rescue
+  # turned that into a failed SEARCH, when every neighbouring handler ignores
+  # a value it cannot use and leaves the rest of the query standing.
+  #
+  # A list takes its first element, as `tag_contains/4` does. Whitespace is
+  # NOT trimmed: for a substring scan the spaces are part of the needle, and
+  # `tag_values/1` trims only because an exact tag match cannot want them.
+  # A map without a usable `"value"` is `:none` rather than the old `""`,
+  # which built `%%` — harmless for `contains`, but `not_contains` then
+  # excluded every row on the strength of a value nobody supplied.
+  defp scan_text(value) when is_binary(value) do
+    if value == "", do: :none, else: {:ok, value}
+  end
+
+  defp scan_text(%{"value" => value}), do: scan_text(value)
+
+  defp scan_text([value | _]), do: scan_text(value)
+
+  defp scan_text(value) when is_integer(value), do: {:ok, to_string(value)}
+
+  defp scan_text(_value), do: :none
 
   # Query params equality - handles key/value combinations
   defp apply_query_params_eq(query, %{"key" => key, "value" => val}, negate)
