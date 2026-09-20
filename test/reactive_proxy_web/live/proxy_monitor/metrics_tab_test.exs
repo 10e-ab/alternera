@@ -1871,6 +1871,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       send_pool_stats_update(view, payload)
     end
 
+    # Push an instance-health payload and read the card back, retrying when a
+    # real `PerformanceMetrics` tick got there first.
+    #
+    # Same interference the note on assert_provisional_append/4 describes, on
+    # the RENDER side: the singleton broadcasts this machine's own health to
+    # every `:pool_stats` subscriber, and that message can be processed
+    # between our `send_update` and the `render` after it. The card then shows
+    # the runner's real CPU and memory instead of the fixture, and an
+    # assertion on a fixture value fails. CI caught it on "CPU with no reading
+    # yet", where the runner's CPU is available and the fixture's is not.
+    # Re-pushing is safe — the payload is idempotent, so a retry costs only
+    # the race.
+    defp health_html(view, tenant, overrides, marker, tries \\ 5) do
+      html = push_health(view, tenant, overrides)
+
+      cond do
+        html =~ marker ->
+          html
+
+        tries > 1 ->
+          health_html(view, tenant, overrides, marker, tries - 1)
+
+        true ->
+          flunk("""
+          the instance-health card never rendered #{inspect(marker)} — a real
+          PerformanceMetrics broadcast won every retry.
+          """)
+      end
+    end
+
     defp pick_graph(view, graph) do
       view
       |> element(~s{button[phx-value-graph="#{graph}"]})
@@ -1909,8 +1939,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       view = mount_metrics_tab(conn)
       render_async(view)
 
-      push_health(view, tenant, %{})
-      html = render(view)
+      html = health_html(view, tenant, %{}, "12.4")
 
       assert html =~ "Instance Health"
       # Named, because behind a load balancer "this instance" is not something
@@ -1938,18 +1967,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       view = mount_metrics_tab(conn)
       render_async(view)
 
-      push_health(view, tenant, %{
-        memory: %{
-          total: 1_000,
-          processes: 100,
-          binary: 100,
-          ets: 100,
-          ceiling_bytes: 8_000_000_000,
-          ceiling_source: :host
-        }
-      })
-
-      assert render(view) =~ "host total"
+      assert health_html(
+               view,
+               tenant,
+               %{
+                 memory: %{
+                   total: 1_000,
+                   processes: 100,
+                   binary: 100,
+                   ets: 100,
+                   ceiling_bytes: 8_000_000_000,
+                   ceiling_source: :host
+                 }
+               },
+               "host total"
+             ) =~ "host total"
     end
 
     test "CPU with no reading yet says so instead of drawing 0 %", %{conn: conn, tenant: tenant} do
@@ -1959,9 +1991,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       pick_graph(view, "cpu")
       render_async(view)
 
-      push_health(view, tenant, %{cpu: %{available: false}})
-
-      assert render(view) =~ "unavailable"
+      assert health_html(view, tenant, %{cpu: %{available: false}}, "unavailable") =~
+               "unavailable"
 
       # And no provisional point: 0 % would claim an idle node for a minute
       # that was never measured.
