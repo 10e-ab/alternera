@@ -499,6 +499,90 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
   # ── scripted refusing upstream (fake h2c server) ─────────────────────────
 
+  describe "upload backpressure towards the owner" do
+    # The holder raises `:flow_paused` only when the upstream's H2 send window
+    # runs out. An upstream that opens its windows all the way and then stops
+    # reading its TCP socket never makes it do so: the holder blocks in `send`
+    # and the translator's casts wait in its mailbox. The translator bounds
+    # what it has cast and the holder has not reported written.
+    test "an upstream that stops reading pauses the owner; draining resumes it" do
+      Process.flag(:trap_exit, true)
+      parent = self()
+
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, recbuf: 16_384])
+
+      {:ok, upstream_port} = :inet.port(listener)
+      upstream = spawn_link(fn -> scripted_stalled_upstream(listener, parent) end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          {"POST", "/stalled-upload", "HTTP/1.1"},
+          [{"host", "127.0.0.1:#{upstream_port}"}, {"transfer-encoding", "chunked"}],
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: false,
+          owner_pid: self()
+        )
+
+      ref = handle.ref
+      assert_receive :upstream_ready, 5_000
+
+      # 8 MiB, far past what the socket buffers of a peer that reads nothing
+      # take — an owner that ignored the pause, as this test does.
+      chunk = :binary.copy(<<0>>, 65_536)
+      for _ <- 1..128, do: H1ToH2Translator.feed_body(handle, chunk, false)
+
+      assert_receive {:h1_to_h2_translator, ^ref, :flow_paused}, 5_000
+      refute_receive {:h1_to_h2_translator, ^ref, :flow_resumed}, 300
+
+      send(upstream, :drain)
+
+      assert_receive {:h1_to_h2_translator, ^ref, :flow_resumed}, 10_000
+      # Told once each way: the owner's pause state is the last event it saw.
+      refute_receive {:h1_to_h2_translator, ^ref, :flow_paused}, 300
+
+      :gen_tcp.close(test_sock)
+    end
+  end
+
+  # h2c upstream with its windows wide open that reads nothing past the
+  # request HEADERS until told to `:drain`, then reads and discards for ever.
+  defp scripted_stalled_upstream(listener, parent) do
+    max_window = 2_147_483_647
+    {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+    {:ok, _preface} = :gen_tcp.recv(sock, 24, 5_000)
+
+    :ok =
+      :gen_tcp.send(sock, [
+        encode_frame(0x4, 0x0, 0, <<0x4::16, max_window::32>>),
+        encode_frame(0x8, 0x0, 0, <<0::1, max_window - 65_535::31>>),
+        encode_frame(0x4, 0x1, 0, <<>>)
+      ])
+
+    {_headers, _ps} =
+      server_recv_frame_of_type(sock, %{router: H2FrameRouter.new(), pending: []}, :headers)
+
+    send(parent, :upstream_ready)
+
+    receive do
+      :drain -> :ok
+    end
+
+    discard_forever(sock)
+  end
+
+  defp discard_forever(sock) do
+    case :gen_tcp.recv(sock, 0, 30_000) do
+      {:ok, _bytes} -> discard_forever(sock)
+      {:error, _} -> :ok
+    end
+  end
+
   defp scripted_refusing_upstream(listener, parent) do
     # Connection 1: handshake, read request HEADERS, refuse via GOAWAY.
     {:ok, s1} = :gen_tcp.accept(listener, 5_000)

@@ -656,7 +656,20 @@ Response-side backpressure on an H2-to-H1 bridge uses watermarks: the
 codec pauses the translator once 1 MiB is queued toward a slow inbound
 stream and resumes at 256 KiB. The count is per stream and covers only
 bytes the codec has queued, not chunks still in its mailbox, and nothing
-bounds the sum across the streams of one connection. A bridge that cannot
+bounds the sum across the streams of one connection.
+
+Request-side backpressure on an H1-to-H2 bridge pauses the owner, the
+HTTP/1.1 codec, which then stops reading the client socket until it is
+resumed. Two conditions pause it, and the translator tells the owner only
+when their combination changes: the holder's send window for the stream
+has run out (the holder's `:flow_paused` and `:flow_resumed`), or more
+than 1 MiB of request body is cast to the holder and not yet reported
+written by `{:data_sent, n}`, released again at 256 KiB. The second
+condition covers an upstream that keeps its HTTP/2 windows open but does
+not read its TCP socket: the holder then blocks in `send` without ever
+raising `:flow_paused`, and the casts wait in its mailbox.
+
+A bridge that cannot
 get an H1 pool worker
 synthesises a 503 with a two-second `Retry-After`. Its checkout wait is the
 tenant's `http1_pool_timeout_ms` when the tenant has set one and five
