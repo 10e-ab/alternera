@@ -248,6 +248,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "proxy_user_id", operator, value, negate),
     do: apply_uuid_field(query, :proxy_user_id, operator, value, negate)
 
+  defp apply_field_condition(query, "connection_id", operator, value, negate),
+    do: apply_connection_id_field(query, operator, value, negate)
+
   # `contains` is the advanced builder's fuzzy operator, so on a URL it obeys
   # the same path-only rule as the filter box — see `apply_url_path_filter/3`.
   # `eq`/`not_eq` still address the whole stored value, query string included.
@@ -358,6 +361,89 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query
     end
   end
+
+  # One field for both ends of the hop. An exchange carries an inbound and an
+  # outbound connection id, and an id pasted out of the Connections tab belongs
+  # to whichever side the user was looking at, so a condition on it matches
+  # either — the same rule the simple form's Connection ID box follows.
+  #
+  # Either id can be NULL (a passthrough has no inbound row, a served-from-mock
+  # exchange no outbound one), and SQL's three-valued logic would drop those
+  # rows from a negated condition: `NOT (NULL = x)` is NULL, not true. The
+  # negative form is therefore spelled out per side with its own null guard
+  # rather than wrapping the positive one in NOT — "connection id is not X"
+  # must keep the exchanges that have no connection id at all.
+  defp apply_connection_id_field(query, operator, value, negate) do
+    if negated?(operator, negate) do
+      apply_connection_id_mismatch(query, operator, value)
+    else
+      apply_connection_id_match(query, operator, value)
+    end
+  end
+
+  defp apply_connection_id_match(query, operator, value)
+       when operator in ["contains", "not_contains"] do
+    pattern = connection_id_pattern(value)
+
+    filter(
+      query,
+      fragment("CAST(? AS TEXT) ILIKE ?", inbound_connection_id, ^pattern) or
+        fragment("CAST(? AS TEXT) ILIKE ?", outbound_connection_id, ^pattern)
+    )
+  end
+
+  defp apply_connection_id_match(query, operator, value) when operator in ["eq", "not_eq"] do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} ->
+        filter(query, inbound_connection_id == ^uuid or outbound_connection_id == ^uuid)
+
+      # Not an id at all: compare as text so the condition narrows to nothing.
+      # Dropping it instead would silently widen the query to everything.
+      :error ->
+        filter(
+          query,
+          fragment("CAST(? AS TEXT) = ?", inbound_connection_id, ^value) or
+            fragment("CAST(? AS TEXT) = ?", outbound_connection_id, ^value)
+        )
+    end
+  end
+
+  defp apply_connection_id_match(query, _operator, _value), do: query
+
+  defp apply_connection_id_mismatch(query, operator, value)
+       when operator in ["contains", "not_contains"] do
+    pattern = connection_id_pattern(value)
+
+    filter(
+      query,
+      (is_nil(inbound_connection_id) or
+         not fragment("CAST(? AS TEXT) ILIKE ?", inbound_connection_id, ^pattern)) and
+        (is_nil(outbound_connection_id) or
+           not fragment("CAST(? AS TEXT) ILIKE ?", outbound_connection_id, ^pattern))
+    )
+  end
+
+  defp apply_connection_id_mismatch(query, operator, value) when operator in ["eq", "not_eq"] do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} ->
+        filter(
+          query,
+          (is_nil(inbound_connection_id) or inbound_connection_id != ^uuid) and
+            (is_nil(outbound_connection_id) or outbound_connection_id != ^uuid)
+        )
+
+      :error ->
+        query
+    end
+  end
+
+  defp apply_connection_id_mismatch(query, _operator, _value), do: query
+
+  defp connection_id_pattern(value), do: "%#{escape_like_pattern(value)}%"
+
+  # The builder can negate twice: a `not_*` operator and the row's NOT toggle
+  # cancel each other out.
+  defp negated?(operator, negate), do: operator in ["not_contains", "not_eq"] != negate
 
   # String field handler (url, client_ip)
   defp apply_string_field(query, field, operator, value, negate) do
@@ -935,6 +1021,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "status_code",
       "client_ip",
       "proxy_user_id",
+      "connection_id",
       "proxy_user_name",
       "proxy_user",
       "headers",
@@ -1019,6 +1106,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         type: :string,
         operators: [:contains, :not_contains, :eq, :not_eq],
         label: "Client IP"
+      },
+      "connection_id" => %{
+        type: :string,
+        operators: [:contains, :not_contains, :eq, :not_eq],
+        label: "Connection ID"
       },
       "proxy_user_name" => %{
         type: :string,

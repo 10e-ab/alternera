@@ -114,6 +114,7 @@ is ignored.
 | **URL**                                 | contains and does not contain match the path before the first `?`; equals and not equals compare the whole stored URL |
 | **Client IP**, **Proxy User**           | contains, does not contain, equals, not equals       |
 | **Exchange ID**                         | contains, does not contain, equals, not equals       |
+| **Connection ID**                       | contains, does not contain, equals, not equals — matches the inbound OR the outbound connection, the way simple search's **Connection ID** box does. Does not contain and not equals keep the exchanges that have no id on that side |
 | **Method**                              | equals, not equals, in, not in — GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS (CONNECT only in simple search); in and not in pick several |
 | **Status Code**                         | equals, not equals, greater/less than (or equal), in, not in — in and not in take a comma-separated list |
 | **Headers**, **Query Parameters**       | contains and does not contain search the text of the request and response headers, or the query string; equals and not equals take a **Key** and a **Value**: both for an exact pair (header names case-insensitive), the key alone for presence, the value alone for a substring anywhere |
