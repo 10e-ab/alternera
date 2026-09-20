@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
   alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.WebSocketRecorder
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
 
@@ -549,26 +550,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
 
-    # Build session struct for broadcast
-    session = %{
-      id: session_attrs.id,
-      session_id: session_attrs.session_id,
-      tenant_id: tenant_id,
-      client_ip: session_attrs.client_ip,
-      client_port: session_attrs.client_port,
-      upstream_url: session_attrs.upstream_url,
-      upstream_host: session_attrs.upstream_host,
-      upstream_port: session_attrs.upstream_port,
-      protocol: session_attrs.protocol,
-      status: "connecting",
-      headers: session_attrs.headers,
-      query_params: session_attrs.query_params,
-      connected_at: session_attrs.connected_at,
-      bytes_sent: 0,
-      bytes_received: 0,
-      messages_sent: 0,
-      messages_received: 0
-    }
+    # The same description of a new session the raw insert is built from, so
+    # the two cannot drift. Spelling it out here a second time is what lost
+    # `inbound_connection_id` and with it the monitor's Inbound Conn ID
+    # filter on live rows.
+    session = WebSocketRecorder.new_session_payload(session_attrs)
 
     StreamBuffer.add_message(
       stream_type,

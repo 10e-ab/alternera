@@ -1,0 +1,154 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
+  @moduledoc """
+  A session recorded through `WebSocketSessionBuffer` reaches the monitor as a
+  plain map rather than as the `%WebSocketSession{}` the non-buffered path
+  broadcasts, and that map has to carry everything the sessions tab reads.
+
+  It did not. `inbound_connection_id` was missing, so
+  `session_connection_matches?/2` saw `""` for every buffered session and an
+  Inbound Conn ID filter hid all of them — until a reload, where the list
+  query found them again. The map was written out separately from the raw
+  insert's row; both now come from
+  `WebSocketRecorder.new_session_payload/1`.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+  import ReactiveProxy.UUIDv7TestHelper
+  import ReactiveProxyWeb.ListHelpers
+
+  import Ecto.Query, only: [from: 2]
+
+  alias ReactiveProxy.Proxy.WebSocketRecorder
+
+  @table "#websocket-sessions-stream"
+  @tab "/monitor?monitor_tab=websocket"
+  @connection_id "019ff1b3-d09b-791e-86d1-4f9145fd58b5"
+  @other_connection_id "019ff1b3-d09b-791e-86d1-4f9145fd58b6"
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        name: "WS Broadcast Shape User",
+        current_tenant_id: tenant.id,
+        timezone: "UTC",
+        auto_pause_on_expand: false
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+  end
+
+  defp session_attrs(tenant, overrides) do
+    Map.merge(
+      %{
+        id: uuid7_from_datetime(DateTime.utc_now()),
+        session_id: "session-#{System.unique_integer([:positive])}",
+        tenant_id: tenant.id,
+        client_ip: "127.0.0.1",
+        client_port: 12_345,
+        upstream_url: "wss://app.example.test/socket",
+        upstream_host: "app.example.test",
+        upstream_port: 443,
+        protocol: "wss",
+        connected_at: DateTime.utc_now(),
+        inbound_connection_id: @connection_id
+      },
+      overrides
+    )
+  end
+
+  describe "the payload the buffer broadcasts" do
+    # Mirrors `websocket_session_display_fields/0` in WebSocketTab, which is
+    # what the tab selects for a listed row. A live row that is missing one of
+    # these renders blank where a listed row does not, and — for the fields
+    # the filters read — is judged on a value it never had.
+    @display_fields ~w(id session_id client_ip client_port upstream_url query_params
+                       upstream_host upstream_port protocol status connected_at
+                       disconnected_at instance_id bytes_sent bytes_received
+                       messages_sent messages_received close_code close_reason
+                       headers metadata inbound_connection_id)a
+
+    test "carries every field the sessions tab reads off a row", %{tenant: tenant} do
+      payload = WebSocketRecorder.new_session_payload(session_attrs(tenant, %{}))
+
+      missing = Enum.reject(@display_fields, &Map.has_key?(payload, &1))
+
+      assert missing == [],
+             "the broadcast payload is missing #{inspect(missing)}, which the tab reads"
+    end
+
+    test "carries the inbound connection id", %{tenant: tenant} do
+      payload = WebSocketRecorder.new_session_payload(session_attrs(tenant, %{}))
+
+      assert payload.inbound_connection_id == @connection_id
+    end
+
+    test "a new session is reported as connecting and still open", %{tenant: tenant} do
+      payload = WebSocketRecorder.new_session_payload(session_attrs(tenant, %{}))
+
+      assert payload.status == "connecting"
+      assert payload.disconnected_at == nil
+      assert payload.close_code == nil
+    end
+  end
+
+  describe "the raw row the buffered path inserts" do
+    # Nothing else exercises this: `record_session_async/2` only parks the row
+    # in ETS, and the insert happens later inside the buffer GenServer, which
+    # a sandboxed test does not own. The row bypasses Ash, so a key that is
+    # not a column fails at run time rather than at compile time.
+    test "inserts and reads back with the connection id intact", %{tenant: tenant} do
+      now = DateTime.utc_now()
+      attrs = session_attrs(tenant, %{})
+      record = WebSocketRecorder.build_db_record(attrs, now)
+
+      assert {1, _} = ReactiveProxy.Repo.insert_all("websocket_sessions", [record])
+
+      row =
+        ReactiveProxy.Repo.one!(
+          from(s in "websocket_sessions",
+            where: s.id == type(^attrs.id, :binary_id),
+            select: %{
+              session_id: s.session_id,
+              status: s.status,
+              upstream_url: s.upstream_url,
+              inbound_connection_id: type(s.inbound_connection_id, :binary_id)
+            }
+          )
+        )
+
+      assert row.session_id == attrs.session_id
+      assert row.status == "connecting"
+      assert row.upstream_url == attrs.upstream_url
+      assert row.inbound_connection_id == @connection_id
+    end
+  end
+
+  describe "an inbound connection filter against a buffered session" do
+    test "admits a session on that connection", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = live(conn, @tab <> "&inbound_connection_id=" <> @connection_id)
+
+      payload = WebSocketRecorder.new_session_payload(session_attrs(tenant, %{}))
+      push_live(view, :websocket_sessions, [{:websocket_session_created, payload}])
+
+      assert visible_row_ids(view, @table) == [payload.id]
+    end
+
+    test "hides a session on a different connection", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = live(conn, @tab <> "&inbound_connection_id=" <> @connection_id)
+
+      payload =
+        WebSocketRecorder.new_session_payload(
+          session_attrs(tenant, %{inbound_connection_id: @other_connection_id})
+        )
+
+      push_live(view, :websocket_sessions, [{:websocket_session_created, payload}])
+
+      assert visible_row_ids(view, @table) == []
+    end
+  end
+end

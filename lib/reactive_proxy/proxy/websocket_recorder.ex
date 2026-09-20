@@ -136,11 +136,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   # Build raw database record for direct insert
-  defp build_db_record(attrs, now) do
+  @doc """
+  What a freshly created session looks like, as plain values.
+
+  One description of a new session, used twice: `build_db_record/2` dumps the
+  uuids and adds the row timestamps on top of it for the raw insert, and
+  `WebSocketSessionBuffer` broadcasts it as-is for the monitor's live stream.
+
+  Those two used to be written out separately, and drifted — the broadcast
+  omitted `inbound_connection_id`, so a live session could never match the
+  monitor's Inbound Conn ID filter and only appeared on the next reload.
+  Keep this a superset of `websocket_session_display_fields/0` in
+  `ReactiveProxyWeb.ProxyMonitor.WebSocketTab`, which is what that tab reads
+  off a row.
+  """
+  def new_session_payload(attrs) do
     %{
-      id: Ecto.UUID.dump!(attrs.id),
+      id: attrs.id,
       session_id: attrs.session_id,
-      tenant_id: Ecto.UUID.dump!(attrs.tenant_id),
+      tenant_id: attrs.tenant_id,
       client_ip: attrs.client_ip,
       client_port: attrs.client_port,
       upstream_url: attrs.upstream_url,
@@ -151,7 +165,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       status: "connecting",
       headers: attrs[:headers] || %{},
       metadata: attrs[:metadata] || %{},
-      connected_at: now,
+      connected_at: attrs.connected_at,
       disconnected_at: nil,
       bytes_sent: 0,
       bytes_received: 0,
@@ -159,11 +173,30 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       messages_received: 0,
       close_code: nil,
       close_reason: nil,
+      inbound_connection_id: attrs[:inbound_connection_id],
+      instance_id: ReactiveProxy.InstanceIdentity.id()
+    }
+  end
+
+  @doc """
+  The raw `websocket_sessions` row for a freshly created session.
+
+  The insert counterpart of `new_session_payload/1`: the same values with the
+  uuids dumped to binaries and the row timestamps added. It bypasses Ash, so
+  its keys must match the table's columns exactly — an extra key fails the
+  insert at run time, and a missing one silently stores a default.
+  """
+  def build_db_record(attrs, now) do
+    attrs
+    |> Map.put(:connected_at, now)
+    |> new_session_payload()
+    |> Map.merge(%{
+      id: Ecto.UUID.dump!(attrs.id),
+      tenant_id: Ecto.UUID.dump!(attrs.tenant_id),
       inbound_connection_id: dump_uuid(attrs[:inbound_connection_id]),
-      instance_id: ReactiveProxy.InstanceIdentity.id(),
       inserted_at: now,
       updated_at: now
-    }
+    })
   end
 
   @doc """

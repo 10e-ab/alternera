@@ -18,12 +18,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabFilterOracleTest do
 
   ## Shape of a live session
 
-  `WebSocketRecorder` broadcasts the session record itself, so that is what
-  is pushed here. `WebSocketSessionBuffer` builds a trimmed map for the same
-  event which omits `inbound_connection_id`; a live session from that
-  producer therefore cannot match an inbound-connection filter, and appears
-  only on the next reload. That is a defect in the producer rather than in
-  this tab, and is not modelled here.
+  There are two producers of this event. `WebSocketRecorder` broadcasts the
+  session record itself, which is what is pushed here.
+  `WebSocketSessionBuffer` broadcasts a plain map built by
+  `WebSocketRecorder.new_session_payload/1`; that map used to be written out
+  separately and had drifted, losing `inbound_connection_id` and with it the
+  inbound-connection filter on live rows.
+  `WsSessionsBroadcastPayloadTest` pins that shape against what this tab
+  reads, so the map form is covered there rather than duplicated here.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
