@@ -55,7 +55,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Update if load_test/load_test.exs scenario ordering changes.
   @overload_scenario_threshold 5
 
-  @valid_payloads ~w(small medium large)
+  @valid_payloads ReactiveProxy.Observatory.payload_sizes()
   @warmup_options ~w(0 1 2 3)
 
   @chart_colors [
@@ -87,6 +87,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "filter_protocol" => "",
     "filter_suite" => "",
     "filter_target" => "",
+    "filter_run_id" => "",
     "show_direct" => "true"
   }
 
@@ -350,6 +351,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         filter_protocol: filters["protocol"],
         filter_suite: filters["suite"],
         filter_target: filters["target"],
+        filter_run_id: filters["run_id"],
         show_direct: toggles.show_direct
       })
 
@@ -423,9 +425,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, ""),
       "suite" =>
         validated_param(params["filter_suite"], ReactiveProxy.Conformance.suite_ids(), ""),
-      "target" => target_filter_param(params["filter_target"])
+      "target" => target_filter_param(params["filter_target"]),
+      "run_id" => run_id_filter_param(params["filter_run_id"])
     }
   end
+
+  # The run id an operator pastes in comes off a request header
+  # (`x-load-test-run-id`) or a runner log line, so it arrives with stray
+  # whitespace as often as not. Anything that is not a uuid is kept as typed
+  # and matched as a prefix — the id is only ever a pinned parameter, never
+  # interpolated into the query.
+  defp run_id_filter_param(value) when is_binary(value), do: String.trim(value)
+  defp run_id_filter_param(_value), do: ""
 
   # Target names are dynamic (they filter on the run's stored snapshot name,
   # so runs from deleted/renamed targets stay filterable) — no fixed valid
@@ -524,6 +535,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("filter_protocol", new_filters["protocol"] || "")
       |> Map.put("filter_suite", new_filters["suite"] || "")
       |> Map.put("filter_target", new_filters["target"] || "")
+      |> Map.put("filter_run_id", new_filters["run_id"] || "")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -536,6 +548,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.delete("filter_protocol")
       |> Map.delete("filter_suite")
       |> Map.delete("filter_target")
+      |> Map.delete("filter_run_id")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -2404,7 +2417,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           filter_event="update_filters"
           filter_form={@filter_form}
           filter_errors={@filter_errors}
-          grid_class="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5"
+          grid_class="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6"
         >
           <:collapsed_extra>
             <form id="observatory-time-range-form" phx-change="change_time_range">
@@ -2472,17 +2485,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             value={@filters["target"]}
             options={target_filter_select_options(@target_filter_options)}
           />
+          <%!-- Paste an `x-load-test-run-id` header value (or the first block
+               of one) to land on the run that produced the request. Debounced
+               so typing a uuid is one patch, not thirty-six. --%>
+          <.reactive_filter_text_input
+            label="Run ID"
+            name="filters[run_id]"
+            value={@filters["run_id"]}
+            placeholder="Paste a run id"
+            phx-debounce="300"
+          />
           <.reactive_filter_select
             :if={@active_tab == "load"}
             label="Size"
             name="filters[payload]"
             value={@filters["payload"]}
-            options={[
-              {"All Sizes", ""},
-              {"Small", "small"},
-              {"Medium", "medium"},
-              {"Large", "large"}
-            ]}
+            options={
+              [{"All Sizes", ""}] ++
+                Enum.map(@valid_payloads, &{String.capitalize(&1), &1})
+            }
           />
           <.reactive_filter_select
             :if={@active_tab == "load"}
@@ -6421,6 +6442,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     )
     |> maybe_filter_status(filters["status"])
     |> maybe_filter_target(filters["target"])
+    |> maybe_filter_run_id(filters["run_id"])
     |> then(fn q ->
       # Payload and protocol filters are load-test-only concepts, and the
       # suite filter is conformance-only. System tests have nil
@@ -6486,6 +6508,27 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp maybe_filter_target(query, name) when is_binary(name) do
     Ash.Query.filter(query, fragment("(config->'target_snapshot'->>'name') = ?", ^name))
   end
+
+  # Run id, so a `x-load-test-run-id` value read off a request header (or a
+  # run link pasted from somewhere else) finds the run that produced it.
+  # A full uuid matches exactly; anything shorter matches as a prefix, which
+  # is what makes the first block of an id enough to type. Applies on every
+  # tab — an id identifies a run whatever its type.
+  defp maybe_filter_run_id(query, nil), do: query
+  defp maybe_filter_run_id(query, ""), do: query
+
+  defp maybe_filter_run_id(query, value) when is_binary(value) do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} ->
+        Ash.Query.filter(query, id == ^uuid)
+
+      :error ->
+        prefix = value |> String.replace(["\\", "%", "_"], &("\\" <> &1)) |> Kernel.<>("%")
+        Ash.Query.filter(query, fragment("CAST(? AS TEXT) LIKE ?", id, ^prefix))
+    end
+  end
+
+  defp maybe_filter_run_id(query, _value), do: query
 
   defp maybe_filter_protocol(query, nil), do: query
   defp maybe_filter_protocol(query, ""), do: query

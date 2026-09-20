@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
   functions can be unit-tested without spinning up a LiveView.
   """
 
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Search.QueryEncoder
 
   # Pad the search time window by this many seconds on each side of
@@ -15,12 +16,26 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
   # before/after the run process boundaries (clock skew, async writes).
   @padding_seconds 5
 
+  # Header name -> the search field that matches it directly, for the headers
+  # that have one. A link built through a named field lands on the Search
+  # page showing "Load Test Run ID equals <uuid>" rather than a raw
+  # headers-key/value pair, so the condition can be read, edited and saved
+  # like any other. Headers without a field (the system-test run id) keep the
+  # generic `headers eq {key, value}` form.
+  @field_for_header QueryBuilder.load_test_tag_headers()
+                    |> Enum.flat_map(fn {field, keys} -> Enum.map(keys, &{&1, field}) end)
+                    |> Map.new()
+
   @doc """
   Build the `/search` URL that filters exchanges by a test run using
-  advanced-query mode: an exact `headers eq {<header_name> => run.id}`
-  condition, scoped to the right tenant, with a custom date window
-  bracketing the run's actual start/finish so the search doesn't fall
-  back to the default 5-minute window.
+  advanced-query mode: an exact match on the run id, scoped to the right
+  tenant, with a custom date window bracketing the run's actual
+  start/finish so the search doesn't fall back to the default 5-minute
+  window.
+
+  The condition uses the dedicated search field for `header_name` when one
+  exists (`load_test_run_id`), and `headers eq {header_name => run.id}`
+  otherwise.
   """
   @spec build(map(), String.t() | nil, String.t() | nil, String.t()) :: String.t()
   def build(run, tenant_id, timezone, header_name) do
@@ -29,18 +44,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
         "combinator" => "and",
         "not" => false,
         "enabled" => true,
-        "conditions" => [
-          %{
-            "field" => "headers",
-            "operator" => "eq",
-            "value" => %{
-              "key" => header_name,
-              "value" => to_string(run.id)
-            },
-            "enabled" => true,
-            "id" => "run-id-filter"
-          }
-        ],
+        "conditions" => [run_id_condition(header_name, to_string(run.id))],
         "groups" => []
       })
 
@@ -59,6 +63,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
       end
 
     "/search?" <> URI.encode_query(params)
+  end
+
+  defp run_id_condition(header_name, run_id) do
+    base = %{"operator" => "eq", "enabled" => true, "id" => "run-id-filter"}
+
+    case Map.fetch(@field_for_header, header_name) do
+      {:ok, field} ->
+        Map.merge(base, %{"field" => field, "value" => run_id})
+
+      :error ->
+        Map.merge(base, %{
+          "field" => "headers",
+          "value" => %{"key" => header_name, "value" => run_id}
+        })
+    end
   end
 
   @doc """

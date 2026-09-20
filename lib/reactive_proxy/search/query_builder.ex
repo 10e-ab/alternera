@@ -13,6 +13,37 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   alias ReactiveProxy.Partition.UUIDv7
 
+  # Load-test correlation tags, as search field -> the request-header keys
+  # that carry them.
+  #
+  # The load-test runner stamps every request it makes with the Observatory
+  # run it belongs to and the shape of the scenario that made it
+  # (`load_test/support/common.exs`). Those are ordinary request headers, so
+  # they were always reachable through the generic `headers` field — but only
+  # by typing the key by hand. Giving them their own fields puts "Load Test
+  # Run ID" in the field picker (paste a run uuid, done) and gives protocol
+  # and size a value dropdown instead of a free-text box.
+  #
+  # `x-load-test-payload` is the historical spelling of what the Observatory
+  # has always called "Size". The runner now sends `x-load-test-size`;
+  # exchanges recorded before that still carry the old key, so both are
+  # matched and old runs stay findable.
+  @load_test_tag_headers %{
+    "load_test_run_id" => ["x-load-test-run-id"],
+    "load_test_protocol" => ["x-load-test-protocol"],
+    "load_test_size" => ["x-load-test-size", "x-load-test-payload"],
+    "load_test_scenario" => ["x-load-test-scenario"]
+  }
+
+  @doc """
+  The load-test correlation tag fields, as field name -> request-header keys.
+
+  Exposed so the runner-side header names and the search-side field names
+  have one place to disagree loudly (see `load_test/support/common.exs`).
+  """
+  @spec load_test_tag_headers() :: %{String.t() => [String.t()]}
+  def load_test_tag_headers, do: @load_test_tag_headers
+
   @doc """
   Builds an Ash query from a query structure.
 
@@ -303,6 +334,17 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   defp apply_field_condition(query, "headers", operator, value, negate),
     do: apply_headers_field(query, operator, value, negate)
+
+  defp apply_field_condition(query, field, operator, value, negate)
+       when is_map_key(@load_test_tag_headers, field),
+       do:
+         apply_load_test_tag_field(
+           query,
+           Map.fetch!(@load_test_tag_headers, field),
+           operator,
+           value,
+           negate
+         )
 
   defp apply_field_condition(query, "query_params", operator, value, negate),
     do: apply_query_params_field(query, operator, value, negate)
@@ -745,6 +787,104 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   defp apply_headers_eq(query, _value, _negate), do: query
 
+  # Load-test correlation tags. These live in the REQUEST headers only — a
+  # response never carries them — so unlike the generic `headers` field they
+  # do not also scan `response_headers`.
+  #
+  # `keys` is a list because one tag may have been spelled more than one way
+  # over time (see @load_test_tag_headers); a row matches when any key holds
+  # any of the wanted values. Header names are compared case-insensitively
+  # (RFC 9110 §5.1) against stored original-case keys, values exactly.
+  defp apply_load_test_tag_field(query, keys, operator, value, negate) do
+    case operator do
+      op when op in ["eq", "not_eq", "in", "not_in"] ->
+        case tag_values(value) do
+          [] -> query
+          values -> tag_value_filter(query, keys, values, op in ["not_eq", "not_in"] or negate)
+        end
+
+      op when op in ["contains", "not_contains"] ->
+        case tag_values(value) do
+          [] ->
+            query
+
+          [pattern | _] ->
+            tag_contains_filter(query, keys, pattern, op == "not_contains" or negate)
+        end
+
+      _ ->
+        query
+    end
+  end
+
+  # Accept every shape the advanced-search UI and saved queries produce: a
+  # bare string, a multi-select list, and the {key, value} map the JSON field
+  # editor emits when a saved query is edited into one of these fields.
+  defp tag_values(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> []
+      trimmed -> [trimmed]
+    end
+  end
+
+  defp tag_values(value) when is_list(value), do: Enum.flat_map(value, &tag_values/1)
+
+  defp tag_values(%{"value" => value}), do: tag_values(value)
+
+  defp tag_values(value) when is_integer(value), do: [to_string(value)]
+
+  defp tag_values(_value), do: []
+
+  defp tag_value_filter(query, keys, values, true) do
+    filter(
+      query,
+      not fragment(
+        "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v = ANY(?))",
+        request_headers,
+        ^keys,
+        ^values
+      )
+    )
+  end
+
+  defp tag_value_filter(query, keys, values, false) do
+    filter(
+      query,
+      fragment(
+        "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v = ANY(?))",
+        request_headers,
+        ^keys,
+        ^values
+      )
+    )
+  end
+
+  defp tag_contains_filter(query, keys, pattern, negate) do
+    like = "%#{escape_like_pattern(pattern)}%"
+
+    if negate do
+      filter(
+        query,
+        not fragment(
+          "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v ILIKE ?)",
+          request_headers,
+          ^keys,
+          ^like
+        )
+      )
+    else
+      filter(
+        query,
+        fragment(
+          "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ANY(?) AND kv.v ILIKE ?)",
+          request_headers,
+          ^keys,
+          ^like
+        )
+      )
+    end
+  end
+
   # Header NAMES are case-insensitive (RFC 9110 §5.1). Stored header keys keep
   # their original casing, so key lookups match case-insensitively via
   # `lower(key)` (the search `key` is already lowercased by the caller). This
@@ -1036,10 +1176,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "test_executed",
       "test_result",
       "rules_applied"
-    ]
+    ] or is_map_key(@load_test_tag_headers, field)
   end
 
-  @text_scan_fields ~w(url headers query_params request_body response_body)
+  # `contains` on a load-test tag is the same unindexed jsonb+ILIKE walk the
+  # generic `headers` field does, so it belongs on the chunked-scan path too.
+  # The tag fields' `eq` is not listed, matching `headers eq`.
+  @text_scan_fields ~w(url headers query_params request_body response_body load_test_run_id load_test_scenario)
   @text_scan_operators ~w(contains not_contains)
 
   @doc """
@@ -1181,6 +1324,28 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq],
         values: ["true", "false"],
         label: "Rules Applied"
+      },
+      "load_test_run_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Load Test Run ID"
+      },
+      "load_test_protocol" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.protocols(),
+        label: "Load Test Protocol"
+      },
+      "load_test_size" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.payload_sizes(),
+        label: "Load Test Size"
+      },
+      "load_test_scenario" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Load Test Scenario"
       }
     }
   end

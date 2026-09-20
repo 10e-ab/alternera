@@ -127,8 +127,15 @@ defmodule ReactiveProxyWeb.Layouts do
         # Apply the same query params to all pages - each LiveView will maintain
         # its own current_uri with the params it wants to preserve
         # Strip page-specific params so they don't leak to other nav links
+        # Every param only the Observatory reads. The list had drifted behind
+        # the filter panel — `filter_payload`, `filter_protocol`,
+        # `filter_suite` and `filter_target` were riding along to /monitor and
+        # /search, where they mean nothing, and `filter_run_id` would have
+        # been the fifth.
         observatory_only_params =
-          ~w(trends_tab protocol scenario trends_collapsed filters_collapsed filter_type filter_status)
+          ~w(trends_tab protocol scenario trends_collapsed filters_collapsed
+             filter_type filter_status filter_payload filter_protocol
+             filter_suite filter_target filter_run_id)
 
         # For observatory nav link, preserve all current params
         observatory_query = if uri.query, do: "?" <> uri.query, else: ""

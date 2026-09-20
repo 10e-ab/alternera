@@ -1,0 +1,208 @@
+defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
+  @moduledoc """
+  The load-test correlation tag fields: `load_test_run_id`,
+  `load_test_protocol`, `load_test_size` and `load_test_scenario`.
+
+  The load-test runner stamps every request with `x-load-test-*` headers
+  (`load_test/support/common.exs`). These fields are what turns those headers
+  into something the Search page's field picker offers by name, instead of a
+  hand-typed `headers eq` condition.
+
+  The assertions go through the database because the whole mechanism is one
+  jsonb `EXISTS` fragment — a unit test of the query struct would prove
+  nothing about the SQL.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.Search.QueryBuilder
+
+  @run_a "01a0bcef-0c79-7e7e-b01e-76f20741749a"
+  @run_b "01a0bcef-0c79-7e7e-b01e-000000000000"
+
+  setup do
+    tenant = create_tenant()
+
+    rows = [
+      {"a-http-small-light",
+       %{
+         "x-load-test-run-id" => @run_a,
+         "x-load-test-protocol" => "http",
+         "x-load-test-size" => "small",
+         "x-load-test-scenario" => "Light load"
+       }},
+      {"a-https-large-peak",
+       %{
+         "x-load-test-run-id" => @run_a,
+         "x-load-test-protocol" => "https",
+         "x-load-test-size" => "large",
+         "x-load-test-scenario" => "Peak load"
+       }},
+      {"b-http2-medium-heavy",
+       %{
+         "x-load-test-run-id" => @run_b,
+         "x-load-test-protocol" => "http2",
+         "x-load-test-size" => "medium",
+         "x-load-test-scenario" => "Heavy load"
+       }},
+      # Recorded before the payload -> size rename, and with the header name
+      # in the casing a client happened to send it.
+      {"legacy-payload-key",
+       %{
+         "X-Load-Test-Run-Id" => @run_b,
+         "x-load-test-payload" => "large"
+       }},
+      # Ordinary traffic that was never part of a load test.
+      {"untagged", %{"accept" => "*/*"}}
+    ]
+
+    for {slug, headers} <- rows do
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        method: "GET",
+        url: "https://example.com/#{slug}",
+        status_code: 200,
+        requested_at: DateTime.utc_now(),
+        response_time_us: 1_000,
+        client_ip: "127.0.0.1",
+        request_headers: headers,
+        response_headers: %{"content-type" => "text/plain"}
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    %{tenant: tenant}
+  end
+
+  defp matching(tenant, field, operator, value) do
+    query = %{
+      "combinator" => "and",
+      "conditions" => [
+        %{"field" => field, "operator" => operator, "value" => value, "enabled" => true}
+      ]
+    }
+
+    {:ok, built} = QueryBuilder.build_query(HttpExchange, query)
+
+    built
+    |> TrafficQuery.all_history("test assertion: every seeded row")
+    |> Ash.read!(authorize?: false, tenant: tenant.id)
+    |> Enum.map(&(&1.url |> String.split("/") |> List.last()))
+    |> Enum.sort()
+  end
+
+  describe "load_test_run_id" do
+    test "eq finds exactly the run's exchanges, whatever the header casing", %{tenant: tenant} do
+      assert matching(tenant, "load_test_run_id", "eq", @run_a) ==
+               ["a-http-small-light", "a-https-large-peak"]
+
+      assert matching(tenant, "load_test_run_id", "eq", @run_b) ==
+               ["b-http2-medium-heavy", "legacy-payload-key"]
+    end
+
+    test "not_eq excludes the run but keeps untagged traffic", %{tenant: tenant} do
+      assert matching(tenant, "load_test_run_id", "not_eq", @run_a) ==
+               ["b-http2-medium-heavy", "legacy-payload-key", "untagged"]
+    end
+
+    test "contains matches a partial id", %{tenant: tenant} do
+      assert matching(tenant, "load_test_run_id", "contains", "76f20741749a") ==
+               ["a-http-small-light", "a-https-large-peak"]
+    end
+
+    test "a value that matches nothing returns nothing, not everything", %{tenant: tenant} do
+      assert matching(tenant, "load_test_run_id", "eq", "no-such-run") == []
+    end
+
+    test "a blank value is a no-op rather than an empty result", %{tenant: tenant} do
+      assert length(matching(tenant, "load_test_run_id", "eq", "")) == 5
+      assert length(matching(tenant, "load_test_run_id", "eq", "   ")) == 5
+    end
+  end
+
+  describe "load_test_protocol and load_test_scenario" do
+    test "eq on protocol", %{tenant: tenant} do
+      assert matching(tenant, "load_test_protocol", "eq", "https") == ["a-https-large-peak"]
+    end
+
+    test "in across several protocols", %{tenant: tenant} do
+      assert matching(tenant, "load_test_protocol", "in", ["http", "http2"]) ==
+               ["a-http-small-light", "b-http2-medium-heavy"]
+    end
+
+    test "not_in excludes those protocols and keeps everything untagged", %{tenant: tenant} do
+      assert matching(tenant, "load_test_protocol", "not_in", ["http", "http2"]) ==
+               ["a-https-large-peak", "legacy-payload-key", "untagged"]
+    end
+
+    test "scenario matches the runner's scenario name", %{tenant: tenant} do
+      assert matching(tenant, "load_test_scenario", "eq", "Peak load") == ["a-https-large-peak"]
+
+      assert matching(tenant, "load_test_scenario", "contains", "load") == [
+               "a-http-small-light",
+               "a-https-large-peak",
+               "b-http2-medium-heavy"
+             ]
+    end
+  end
+
+  describe "load_test_size" do
+    test "matches the current header key", %{tenant: tenant} do
+      assert matching(tenant, "load_test_size", "eq", "small") == ["a-http-small-light"]
+      assert matching(tenant, "load_test_size", "eq", "medium") == ["b-http2-medium-heavy"]
+    end
+
+    test "large matches both the current and the pre-rename payload key", %{tenant: tenant} do
+      assert matching(tenant, "load_test_size", "eq", "large") ==
+               ["a-https-large-peak", "legacy-payload-key"]
+    end
+
+    test "in across sizes", %{tenant: tenant} do
+      assert matching(tenant, "load_test_size", "in", ["small", "medium"]) ==
+               ["a-http-small-light", "b-http2-medium-heavy"]
+    end
+  end
+
+  describe "field registration" do
+    test "every tag field is offered by the picker and accepted by validation" do
+      fields = QueryBuilder.supported_fields()
+
+      for field <- Map.keys(QueryBuilder.load_test_tag_headers()) do
+        assert Map.has_key?(fields, field), "#{field} missing from supported_fields/0"
+
+        assert {:ok, :valid} =
+                 QueryBuilder.validate_query(%{
+                   "combinator" => "and",
+                   "conditions" => [
+                     %{"field" => field, "operator" => "eq", "value" => "x"}
+                   ]
+                 })
+      end
+    end
+
+    test "the enum fields offer the Observatory's own vocabularies" do
+      fields = QueryBuilder.supported_fields()
+
+      assert fields["load_test_protocol"].values == ReactiveProxy.Observatory.protocols()
+      assert fields["load_test_size"].values == ReactiveProxy.Observatory.payload_sizes()
+    end
+
+    test "contains on a tag is a chunked text scan, eq is not" do
+      scan = fn field, operator ->
+        QueryBuilder.text_scan?(%{
+          "combinator" => "and",
+          "conditions" => [%{"field" => field, "operator" => operator, "value" => "x"}]
+        })
+      end
+
+      assert scan.("load_test_run_id", "contains")
+      assert scan.("load_test_scenario", "contains")
+      refute scan.("load_test_run_id", "eq")
+      refute scan.("load_test_size", "eq")
+    end
+  end
+end

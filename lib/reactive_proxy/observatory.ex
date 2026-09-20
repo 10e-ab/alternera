@@ -58,6 +58,21 @@ defmodule ReactiveProxy.Observatory do
   """
   def default_protocols, do: @default_load_test_protocols
 
+  # Single source of truth for the load-test payload sizes — what the
+  # Observatory UI labels "Size" and the run config carries as `payloads`.
+  # `TestWorker` and the Observatory LiveView each kept their own copy; the
+  # search fields would have made a third.
+  @payload_sizes ~w(small medium large)
+
+  @doc """
+  Load-test payload sizes, in display order.
+
+  The vocabulary behind the Observatory's "Size" filter, the `payloads` run
+  config key and the `x-load-test-size` request header the runner stamps on
+  every request.
+  """
+  def payload_sizes, do: @payload_sizes
+
   @run_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
 
   @doc """

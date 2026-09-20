@@ -130,6 +130,42 @@ to the parent's abort topic as well as its own, so an abort kills the tier
 running right now and `batch_aborted?/2` stops the loop from starting the
 next.
 
+==== Correlating a run with the traffic it made
+
+Every request the runner sends carries the run it belongs to and the
+shape of the scenario that sent it. `LoadTest.Common.get_test_headers/0`
+builds them: `x-load-test-run-id` from `LOAD_TEST_RUN_ID` — which the
+Observatory sets to the child `TestRun` id, so the header value *is* the
+run row's primary key — plus one `x-load-test-<key>` header per key of
+the scenario context `load_test.exs` sets between scenarios
+(`protocol`, `scenario`, `size`, `concurrency`, `methods`). Setting the
+context calls `:persistent_term.put/2`, which triggers a global GC, so it
+happens between scenarios and never on the per-request path. The four
+standalone scenarios under `load_test/scenarios/` build their request
+bytes by hand and carry only run id, scenario number and mode.
+
+Four of those headers have their own Search field —
+`load_test_run_id`, `load_test_protocol`, `load_test_size` and
+`load_test_scenario` in `Search.QueryBuilder`, mapped to header keys by
+`@load_test_tag_headers`. Each compiles to one jsonb `EXISTS` over
+`request_headers` only (a response never carries them), matching the key
+case-insensitively and the value exactly. `load_test_size` matches
+`x-load-test-payload` as well as `x-load-test-size`: the runner sent the
+former until the key was renamed to match the Observatory's own "Size"
+label, and exchanges recorded then are still findable. `contains` on a
+tag field joins the chunked-scan list, as `headers contains` does.
+
+Both directions have a shortcut. `ObservatoryLive.ExchangeLink.build/4`
+renders the run panel's "Filter HTTP exchanges by this run" link as a
+`load_test_run_id eq <id>` condition when the header has a dedicated
+field, and falls back to `headers eq {key, value}` when it does not —
+which is what the system-test link, keyed on `x-test-run-id`, still
+uses. Going the other way, the Observatory's own `filter_run_id` filter
+takes a run id off a request header and finds the run: a full uuid
+matches `id` exactly, anything shorter is a `LIKE` prefix over the id as
+text, and it applies on every tab because an id identifies a run
+whatever its type.
+
 === Conformance suites
 
 Conformance is a third run type, deliberately not a test: the suite is

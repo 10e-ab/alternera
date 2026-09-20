@@ -57,7 +57,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   @overload_scenario_threshold 5
 
   @default_payloads ["small"]
-  @valid_payloads ~w(small medium large)
+  @valid_payloads ReactiveProxy.Observatory.payload_sizes()
   @default_scenarios "1,2,3,4"
   @default_warmup_rounds "1"
   @default_multiplier nil
