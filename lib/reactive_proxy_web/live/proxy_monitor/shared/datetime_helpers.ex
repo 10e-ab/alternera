@@ -58,10 +58,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
 
     case naive_result do
       {:ok, naive_dt} ->
-        # Convert from local timezone to UTC
+        # Convert from local timezone to UTC. A wall-clock time a DST change
+        # repeats takes its first occurrence; one a DST change skips takes
+        # the instant the clocks jump to.
         case DateTime.from_naive(naive_dt, timezone) do
           {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          _ -> nil
+          {:ambiguous, dt, _} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          {:gap, _, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          {:error, _} -> nil
         end
 
       _ ->

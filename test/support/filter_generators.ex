@@ -810,6 +810,91 @@ defmodule ReactiveProxy.FilterGenerators do
     |> URI.encode_query()
   end
 
+  # A load run with no protocol is an orchestrator wrapper: listed only while
+  # pending. nil is in the vocabulary so that rule is exercised.
+  @load_protocols ["http", "https", nil]
+  @suites ~w(h2spec-reverse autobahn-server)
+  @target_names ["alpha", nil]
+
+  @doc """
+  Generates one Observatory run: its type, the fields the filters read, and
+  the status it ends in. The oracle walks it there through the same
+  create/start/complete actions and broadcasts the worker uses.
+  """
+  def observatory_run_gen do
+    gen all(
+          type <- member_of([:load, :system, :conformance]),
+          load_protocol <- member_of(@load_protocols),
+          suite <- member_of(@suites),
+          payload <- member_of(~w(small large)),
+          target <- member_of(@target_names),
+          final_status <- member_of([:pending, :running, :passed, :failed, :error])
+        ) do
+      protocol =
+        case type do
+          :load -> load_protocol
+          :conformance -> suite
+          :system -> nil
+        end
+
+      %{
+        attrs: %{
+          type: type,
+          protocol: protocol,
+          payload: if(type == :load, do: payload),
+          config: if(target, do: %{"target_snapshot" => %{"name" => target}}, else: %{}),
+          trigger: :manual,
+          git_sha: "abc1234",
+          git_branch: "main"
+        },
+        final_status: final_status
+      }
+    end
+  end
+
+  @doc """
+  Generates an Observatory tab and a filter map with 0-3 active fields.
+
+  Two `run_id` values are placeholders the oracle resolves at run time:
+  `:shared_prefix` is the timestamp prefix every UUIDv7 minted in the same
+  minute carries, and `:shared_prefix_upcased` is the same in capitals (the
+  query matches it case-insensitively). The other two match nothing: a prefix
+  and a whole id.
+  """
+  def observatory_filters_gen do
+    gen all(
+          tab <- member_of(~w(load system conformance)),
+          fields <-
+            uniq_list_of(member_of(~w(status payload protocol suite target run_id)),
+              max_length: 3
+            ),
+          values <-
+            fixed_map(Map.new(fields, fn field -> {field, observatory_value_gen(field)} end))
+        ) do
+      {tab, values}
+    end
+  end
+
+  defp observatory_value_gen("status"), do: member_of(~w(passed failed error running pending))
+  defp observatory_value_gen("payload"), do: member_of(~w(small large))
+  defp observatory_value_gen("protocol"), do: member_of(~w(http https))
+  defp observatory_value_gen("suite"), do: member_of(@suites)
+  defp observatory_value_gen("target"), do: member_of(["alpha", "__none__"])
+
+  defp observatory_value_gen("run_id") do
+    member_of([:shared_prefix, :shared_prefix_upcased, "ffff", @unused_connection_id])
+  end
+
+  @doc """
+  Encodes an Observatory tab and filters as the page's query string.
+  """
+  def encode_observatory_filters(tab, filters) do
+    filters
+    |> Enum.map(fn {key, value} -> {"filter_" <> key, value} end)
+    |> Enum.concat([{"tab", tab}])
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 

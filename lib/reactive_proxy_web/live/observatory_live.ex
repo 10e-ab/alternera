@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   import ReactiveProxyWeb.ObservatoryLive.DownloadComponents, only: [download_failure_table: 1]
 
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @pubsub_topic "observatory:runs"
@@ -2037,7 +2038,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             reloaded
 
           run ->
-            if run_passes_filters?(run, socket.assigns.filters, active_tab) do
+            if run_in_view?(run, socket) do
               Logger.info(
                 "[Observatory UI] run_created #{run_id}: inserted " <>
                   "(type=#{inspect(run.type)} protocol=#{inspect(run.protocol)} " <>
@@ -2091,7 +2092,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_info({:run_started, run_id}, socket) do
     actor = ReactiveProxy.SystemActor.new()
-    active_tab = socket.assigns.active_tab
 
     # A run moving pending -> running changes BOTH abort buttons: the queue
     # shrinks by one and there is now something to abort in flight. Refreshing
@@ -2105,7 +2105,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           socket
 
         run ->
-          if run_passes_filters?(run, socket.assigns.filters, active_tab) do
+          if run_in_view?(run, socket) do
             stream_insert(socket, :runs, run)
           else
             # ⚠️ Delete, do not ignore. A run can stop passing the filters
@@ -2130,7 +2130,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_info({:run_completed, run_id}, socket) do
     actor = ReactiveProxy.SystemActor.new()
-    active_tab = socket.assigns.active_tab
 
     # Only refresh trends if the panel is visible; mark stale so expanding later triggers reload
     socket =
@@ -2159,7 +2158,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           socket
 
         run ->
-          if run_passes_filters?(run, socket.assigns.filters, active_tab) do
+          if run_in_view?(run, socket) do
             # Reload expanded data so the static raw_output is available
             socket = stream_insert(socket, :runs, run)
 
@@ -6578,9 +6577,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # from/to are DateTime or nil (nil means unbounded)
   defp time_range_bounds(socket) do
     case socket.assigns.time_range do
+      # The shared parser, because this page's own copy required seconds: the
+      # `datetime-local` inputs, the page's own default range and the chart
+      # zoom all produce "2026-02-23T14:30", so both ends parsed to nil and a
+      # custom range removed the time bound altogether.
       "custom" ->
-        {parse_datetime_local(socket.assigns.date_from, socket.assigns.timezone),
-         parse_datetime_local(socket.assigns.date_to, socket.assigns.timezone)}
+        {DatetimeHelpers.parse_datetime(socket.assigns.date_from, socket.assigns.timezone),
+         DatetimeHelpers.parse_datetime(socket.assigns.date_to, socket.assigns.timezone)}
 
       "" ->
         {nil, nil}
@@ -6593,25 +6596,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           {minutes, _} -> {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), nil}
           :error -> {nil, nil}
         end
-    end
-  end
-
-  defp parse_datetime_local("", _timezone), do: nil
-  defp parse_datetime_local(nil, _timezone), do: nil
-
-  defp parse_datetime_local(dt_str, timezone) do
-    # datetime-local format: "2026-02-23T14:30:00"
-    case NaiveDateTime.from_iso8601(dt_str) do
-      {:ok, naive} ->
-        case DateTime.from_naive(naive, timezone) do
-          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          {:ambiguous, dt, _} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          {:gap, _, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          {:error, _} -> nil
-        end
-
-      {:error, _} ->
-        nil
     end
   end
 
@@ -6946,9 +6930,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  defp run_passes_filters?(run, filters, active_tab) do
+  # Whether a run announced over PubSub belongs in the list as it is now.
+  defp run_in_view?(run, socket) do
+    %{filters: filters, active_tab: active_tab} = socket.assigns
+    run_passes_filters?(run, filters, active_tab, time_range_bounds(socket))
+  end
+
+  # Mirrors `get_runs_with_count/5`: `apply_filters/3`, the tab's type and
+  # the time range. `bounds` is REQUIRED, from `time_range_bounds/1`, so a new
+  # call site cannot skip the window — without it a custom range that had
+  # already ended still took every new run.
+  defp run_passes_filters?(run, filters, active_tab, bounds) do
     not wrapper_run?(run) and
       run.type == String.to_atom(active_tab) and
+      within_time_bounds?(run.inserted_at, bounds) and
+      run_id_filter_matches?(filters["run_id"], run.id) and
       filter_matches?(filters["status"], run.status) and
       target_filter_matches?(filters["target"], run_target_name(run)) and
       (active_tab in ["system", "conformance", "download"] or
@@ -7080,6 +7076,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp wrapper_run?(%{type: :load, protocol: nil}), do: true
   defp wrapper_run?(%{type: :load, protocol: ""}), do: true
   defp wrapper_run?(_), do: false
+
+  defp within_time_bounds?(_at, {nil, nil}), do: true
+
+  defp within_time_bounds?(at, {from, to}) do
+    (is_nil(from) or DateTime.compare(at, from) != :lt) and
+      (is_nil(to) or DateTime.compare(at, to) != :gt)
+  end
+
+  # Same two branches as `maybe_filter_run_id/2`: a whole uuid matches
+  # exactly (Ecto.UUID.cast/1 lowercases it), anything shorter is a
+  # case-insensitive prefix. A stored id is always lowercase.
+  defp run_id_filter_matches?(filter, _id) when filter in [nil, ""], do: true
+
+  defp run_id_filter_matches?(filter, id) do
+    case Ecto.UUID.cast(filter) do
+      {:ok, uuid} -> id == uuid
+      :error -> String.starts_with?(id, String.downcase(filter))
+    end
+  end
 
   defp filter_matches?(nil, _value), do: true
   defp filter_matches?("", _value), do: true
