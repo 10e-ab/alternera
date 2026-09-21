@@ -94,7 +94,15 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
           # (before the listener starts accepting) and periodically thereafter
           ReactiveProxy.Proxy.ConnectionCleanupWorker,
           # Temp file cleanup worker for removing orphaned streaming body files
-          ReactiveProxy.TempFileCleanup
+          ReactiveProxy.TempFileCleanup,
+          # LAST on purpose, and its moduledoc says why: children terminate in
+          # reverse start order, so this is the FIRST to stop. Its terminate/2
+          # waits for the unlinked processes recording writes run on, which the
+          # tree otherwise knows nothing about — they reach the buffer ETS
+          # tables before the buffers above terminate and drain those tables.
+          # Anywhere earlier in this list and it would wait after the drain had
+          # already happened.
+          ReactiveProxy.Proxy.RecordingDrainBarrier
         ]
 
     # Intensity is a SHARED budget across all children here, and the realistic

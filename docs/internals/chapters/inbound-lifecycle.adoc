@@ -74,9 +74,10 @@ running at all the connection is admitted, so a crash there degrades to
 "no overload protection" rather than "no service".
 
 With a token in hand, the worker spawns the *handler process* for the
-connection, registers it in `ConnectionTracker` under a unique connection
-id, transfers the admission token to it, asks `ConnectionReaper` to monitor
-it, and hands over socket ownership with `:gen_tcp.controlling_process/2`.
+connection, which registers itself in `ConnectionTracker` under a unique
+connection id. The worker transfers the admission token to it, asks
+`ConnectionReaper` to monitor it, and hands over socket ownership with
+`:gen_tcp.controlling_process/2`.
 The handler's `after` block unregisters, releases the token and closes the
 socket on every exit path.
 
@@ -116,6 +117,17 @@ back only when that process dies. `max_connections_per_ip` is therefore a
 ceiling on concurrent live connections from one source address, which is
 what makes it the limit that matters behind a NAT or the companion relay,
 where the observed peer address is shared by every client behind it.
+
+Every slot's monitor is held by the `ConnectionAdmission` process, so each
+connection that closes sends it a `DOWN`, and that process is also the one
+every new connection makes its admission call to. Handling a `DOWN` is
+therefore kept independent of how many connections are open: a pending
+handshake is found by its monitor ref, and a tenant or IP slot through a
+reverse index keyed by the pid (`:tenant_connection_pid_index`,
+`:ip_connection_pid_index`), with the ref checked against the slot's row so
+that a stale `DOWN` cannot release a slot twice. An explicit release asks
+the owning process to drop the monitor, because `Process.demonitor/2`
+called from any other process does nothing.
 
 Then `ConnectionProtocolDetector.detect_protocol/2` reads the first bytes
 and returns one of three shapes. The handshake token is released at this
@@ -368,7 +380,14 @@ machine:
   plain leg. Terminating an inner TLS session over an `:sslsocket` is
   something `:ssl` will not drive directly, so the inner handshake runs on a
   custom transport (`SecureIngress.TlsInTls`) that makes the outer socket
-  masquerade as the inner one.
+  masquerade as the inner one. The transport's proxy process owns the
+  outer socket and writes to it with a blocking send, so it sets a
+  30-second `send_timeout` with `send_timeout_close` on it: a client that
+  stops reading would otherwise park that process, and the socket, for the
+  life of the node. On expiry it reports closure to the inner side and
+  exits. `TlsInTlsCb.send/2` waits 35 seconds for the answer, longer than
+  that bound, so `:ssl` sees the transport's own error rather than a call
+  timeout; every other transport call waits 15 seconds.
 * An HTTP/2 preface is served by the same H2 stack over `socket_type:
   :ssl`. The endpoint's ALPN offers only `http/1.1`, so an H2 client
   reaches the TLS leg the way it reaches the plain port, by writing the
@@ -513,6 +532,11 @@ a passthrough dials exactly the authority the client named; on the
 intercepted path rules may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection` resolves the host and refuses
 private, loopback, link-local and cloud-metadata ranges unless allowlisted.
+The dial sets `nodelay`: the relay forwards each read as one write, so a
+request whose head and body reach the proxy separately goes upstream as two
+writes, and with Nagle's algorithm on the second waits for the origin's
+delayed ACK of the first (42 ms per request against a Linux origin, 2 ms
+with `nodelay`). The client side inherits `nodelay` from the listener.
 
 That relay is one process, not three. The loop is transport-generic, so the
 same code carries a CONNECT tunnel established on the TLS leg, and both
@@ -548,7 +572,14 @@ receives nothing for five minutes is torn down, whatever protocol it
 speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
 calls are for: the streaming forwarder, the H2 holder, the WebSocket
 relay and the blind `CONNECT` tunnel loop touch their row as bytes move,
-and the intercepted-HTTPS keep-alive loop touches once per request.
+and the intercepted-HTTPS keep-alive loop touches once per request. The
+HTTP/1.1 response body needs a touch of its own, because it is the one
+stretch of an exchange that bypasses the forwarder's `send_inbound/2`:
+`H1Connection.recv_body_to` is handed the inbound socket and writes to it
+directly. The forwarder therefore passes a tee that touches the row after
+each chunk has been written to the client (and, for a spy-buffered body,
+touches as chunks arrive), so a download or event stream outlives the idle
+timeout for as long as the client keeps reading.
 `touch/1` skips the write when the row is already stamped with the current
 second, which is what makes per-chunk call sites affordable. A passthrough
 tunnel that goes quiet is therefore reaped by this sweep after five minutes,
@@ -557,9 +588,12 @@ closed it, and one that keeps relaying lives until the tunnel timeout or
 either side closes.
 
 `ConnectionRecorder` writes the inbound and outbound connection rows
-through `TrafficRepo` in a `Task`, never on the connection's own process.
-Connection volume is orders of magnitude below exchange volume, so unlike
-exchanges these writes are not buffered or batched.
+through `TrafficRepo` in a spawned writer process per write, never on the
+connection's own process. These writes are not buffered or batched the way
+exchanges are, on the assumption that connection volume is far below
+exchange volume. That holds for keep-alive and HTTP/2 clients; a client
+that opens one `CONNECT` per request produces as many connection rows as
+exchanges, each an insert and a close update of its own.
 
 === Where a timeout comes from
 

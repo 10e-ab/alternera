@@ -1,0 +1,28 @@
+## Customize flags given to the VM: https://www.erlang.org/doc/man/erl.html
+## -mode/-name/-sname/-setcookie are configured via env vars, do not set them here
+
+## Increase number of concurrent ports/sockets
+##+Q 65536
+
+## Tweak GC to run more often
+##-env ERL_FULLSWEEP_AFTER 10
+
+## Enable deployment without epmd
+## (requires changing both vm.args and remote.vm.args)
+##-start_epmd false -erl_epmd_port 6789
+
+## A stop must end. Two stages of `init:stop/0` have no bound of their own:
+##
+##   * Stopping the applications. Ours is bounded by design (the pre-stop
+##     hold is capped at 120 s, the connection drain at
+##     `shutdown_drain_seconds`, every child by its shutdown timeout), so
+##     this is a backstop: after 180 s init kills whatever is left.
+-shutdown_time 180000
+
+##   * The halt itself, which waits for every port to flush its queued
+##     output. A socket whose peer stopped reading never flushes, and the VM
+##     then sits there for ever with nothing left running (measured: a test
+##     VM with one such socket was still up 10 minutes after the suite had
+##     finished). After 10 s the halt gives up on the flush; the VM then
+##     exits with status 255 instead of 0.
++zhft 10000

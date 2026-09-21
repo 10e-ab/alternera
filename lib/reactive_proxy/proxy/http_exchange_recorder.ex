@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   """
 
   require Logger
+  alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
@@ -26,6 +27,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -205,7 +207,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       record_fn.()
     else
       # Normal request - record async to not block proxy response
-      Task.start(record_fn)
+      RecordingTasks.start(record_fn)
     end
   end
 
@@ -291,7 +293,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     if scenario_execution_id do
       commit_fn.()
     else
-      Task.start(commit_fn)
+      RecordingTasks.start(commit_fn)
     end
 
     {:ok, exchange}
@@ -467,7 +469,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         content_type \\ "text/plain",
         opts \\ []
       ) do
-    Task.start(fn ->
+    RecordingTasks.start(fn ->
       with_exch_id(prepared_request[:record_id], fn ->
         try do
           record_failed_exchange(
@@ -1673,12 +1675,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         Defaults.body_preview_size()
       )
 
-    if byte_size(body) <= preview_size do
-      body
-    else
-      # Use binary_part instead of String.slice to safely handle non-UTF-8 binaries
-      binary_part(body, 0, preview_size)
-    end
+    # `BinarySlice.truncate/2` rather than `binary_part/3` (which, like
+    # `String.slice/2`, is safe for non-UTF-8 binaries but returns a sub-binary
+    # that keeps `body` alive). This preview is the value that OUTLIVES the
+    # body: it parks in the `:exchange_buffer` ETS row and is then broadcast
+    # into the monitor's stream, where it stays while the row is on screen.
+    # Dropping the full body fields two functions up (`build_exchange_for_
+    # broadcast/2`) bought nothing while a 1 KiB preview still pointed into the
+    # 64 KiB — or, for a truncated body, the multi-megabyte — binary it was cut
+    # from.
+    BinarySlice.truncate(body, preview_size)
   end
 
   # Catch-all for unexpected body types

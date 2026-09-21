@@ -10,6 +10,7 @@ defmodule ReactiveProxy.BodyStorage do
 
   require Logger
 
+  alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.Settings.Defaults
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
@@ -326,12 +327,13 @@ defmodule ReactiveProxy.BodyStorage do
   """
   @spec create_preview(binary(), String.t(), integer()) :: String.t()
   def create_preview(content, content_type, max_bytes \\ 1024) when is_binary(content) do
-    preview_content =
-      if byte_size(content) > max_bytes do
-        binary_part(content, 0, max_bytes)
-      else
-        content
-      end
+    # Detached: the text branch below returns this binary verbatim, and its
+    # callers put it in socket assigns (`DataMasker.retrieve_and_preview_file/3`
+    # hands it back after a whole-file `File.read/1`). A shared slice would keep
+    # the entire body file's contents in memory per expanded row, per operator.
+    # The hex-dump branches build a fresh binary anyway, so this only ever
+    # copies bytes that are about to be kept.
+    preview_content = BinarySlice.truncate(content, max_bytes)
 
     if is_binary_content?(preview_content, content_type) do
       create_hex_dump(preview_content)
@@ -546,7 +548,14 @@ defmodule ReactiveProxy.BodyStorage do
 
     result = %{
       storage_type: storage_type,
-      content: body,
+      # Detached, never the caller's slice. This map is the long-lived end of
+      # the recording path: it becomes the `http_exchanges` row that parks in
+      # the `:exchange_buffer` ETS table until a flush, and its content feeds
+      # the monitor's body previews. A body that arrived here as a
+      # `binary_part/3` cut of a larger one — the truncate branch of
+      # `store_body/10` above, or a prefix captured by `BodyTee` — would
+      # otherwise keep every byte it was cut from alive for that whole window.
+      content: BinarySlice.detach(body),
       file_path: nil,
       content_type: content_type,
       size: actual_size,

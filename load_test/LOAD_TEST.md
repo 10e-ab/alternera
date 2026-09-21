@@ -101,6 +101,12 @@ See `env.test.example` in the project root for all configuration options.
 ./load_test/run_load_test.sh http -w 1        # 1 warmup round
 ./load_test/run_load_test.sh http -s 3 -w 2   # 2 warmup rounds using Heavy load settings
 
+# Replicates: run each scenario N times, report mean ± stddev
+./load_test/run_load_test.sh https -s 3 -w 1 -r 3
+
+# Fail the run when the proxy node grows past a bound
+./load_test/run_load_test.sh http2 -P large -s 3 --max-binary-growth-mb 256
+
 # Skip server-side metrics collection
 ./load_test/run_load_test.sh http -n          # No PerformanceMetrics
 
@@ -121,6 +127,123 @@ The warmup uses settings from:
 - **If no scenario is specified**: Uses the Peak scenario settings (at capacity, not overload)
 
 Warmup results are not included in the final metrics.
+
+### Replicates: comparing two builds
+
+One run of a scenario is not a measurement. The same scenario against the
+same build has moved by more than half between successive runs on a
+developer machine, so a single before/after pair reads noise as a result.
+
+`-r <n>` runs every scenario `n` times. Inside each replicate the direct run
+and the proxy run alternate, and the socket-cleanup wait runs between
+replicates as it does between scenarios. The result table shows the mean, and
+under it:
+
+```
+   Spread across 3 replicates (mean ± stddev, CV = stddev / mean)
+     Successful req/s   direct 387.1 ± 36.9 (CV 9.5%)    proxy 356.8 ± 33.2 (CV 9.3%)
+     Median response    direct 21.0ms ± 0.0 (CV 0.0%)    proxy 23.5ms ± 0.7 (CV 3.0%)
+     Paired overhead    median +11.9% ± 3.37, throughput +7.83% ± 0.22
+```
+
+Read the *paired overhead* first. It is computed per replicate (this
+replicate's proxy run against this replicate's direct run) and then averaged,
+so drift between replicates cancels instead of landing in the difference. In
+the example the raw throughput varies by 9% and the paired overhead by 0.2
+points: the second is the number that can show a change. A difference between
+two builds counts when it is clearly larger than the spread on both; a
+warning is printed when throughput CV passes 15%, which means the machine was
+too busy for the run to say much.
+
+To compare builds: warm up (`-w 1`), use three or more replicates, keep the
+scenario selection identical, and compare the paired overheads. For
+replicates the minimum and maximum are the extremes over all runs, the error
+count is the sum, and everything else is the mean. The JSON report keeps the
+mean in the fields the Observatory reads and adds `replicate_count`, `spread`
+and the per-replicate results beside them.
+
+### Proxy-node sampling: is it bounded?
+
+Throughput and latency say whether the proxy is fast. They do not say whether
+it is *bounded*: a fast upstream feeding a slow client completes correctly
+whether the proxy held 64 KiB or 600 MiB to do it. Backpressure is judged on
+the proxy's own memory, so every proxy phase is sampled (every 250 ms by
+default) over distribution, through
+`ReactiveProxy.Testing.LoadTestProbe.snapshot/1`, and reported under the
+result table (figures here are illustrative):
+
+```
+   Proxy node (14 samples, baseline 412.0 MB)
+     memory peak      655.1 MB total (+243.1), binary 301.7 MB (+266.2), processes 96.0 MB, ets 61.3 MB
+     after cleanup    418.4 MB total (+6.4 vs baseline), deepest mailbox 0
+     deepest mailbox  4000  (ReactiveProxy.Proxy.Streaming.H2ConnectionHolder.init/1)
+     largest process  18.2 MB  (ReactiveProxy.Proxy.ExchangeBuffer)
+     peaks            600 connections, 2412 processes, run queue 9
+     recording queue  exchange_buffer 12000 rows
+```
+
+* *Growth over baseline* is the figure to read; the absolute total depends on
+  what the node already held.
+* *After cleanup* is read once the sockets have closed. Growth still there is
+  retention, not a peak.
+* *Deepest mailbox* names the process: a registered name, an OTP initial call,
+  or for a connection handler the innermost frame of the application on its
+  stack, which is the codec it is running.
+* *Recording queue* is the depth of the recording buffers' ETS tables, the
+  same reading `Telemetry.RecordingBufferDepth` warns on.
+
+#### CPU per request: the figure for comparing builds
+
+```
+     CPU per request  1147.1 ± 83.6 (CV 7.3%) µs of scheduler work, 18081.3 ± 199.2 (CV 1.1%) reductions  (9.81 cores busy, 15000 requests)
+       incl. deferred 1154.6 ± 78.3 (CV 6.8%) µs, 18214.3 ± 21.0 (CV 0.1%) reductions  (through socket cleanup: ...)
+```
+
+The probe reports the node's cumulative CPU counters, and the sampler divides
+the difference across a proxy phase by the requests it served. **Compare
+builds on reductions per request.** A reduction is the VM's own unit of
+work: it has no clock in it, so it does not move when the load generator,
+the mock server or anything else competes for the machine. Measured on a
+developer machine, its run-to-run CV is 0.1 to 2% where throughput's is 10 to
+15%, which is the difference between resolving a 2% change with three
+replicates and not resolving a 10% one. One such change measured both ways:
+throughput 6,765 ± 1,045 against 6,560 ± 446 req/s (nothing to see),
+reductions 18,815 ± 55 against 18,411 ± 332 per request (2% less work).
+
+* *µs of scheduler work* is core-microseconds: each scheduler's active share
+  of the phase, summed, times its length, per request. A scheduler spinning
+  for work is not active. On a **saturated** node this is only throughput
+  upside down (busy cores divided by requests per second) and is as noisy as
+  throughput; it becomes informative below saturation, where it says how much
+  of the machine a request costs. *Cores busy* says which case a run was.
+* *Reductions* undercount work done inside NIFs, which is where TLS
+  encryption happens, so a change that only moves bytes through `:ssl`
+  differently can be invisible here. Process hops, message passing, parsing,
+  ETS and map work all show.
+* *Incl. deferred* closes the account at the post-cleanup snapshot, so work
+  the proxy put off past the traffic (the recording flush) is charged to the
+  requests that caused it. Idle time adds nothing to either figure.
+* The sampler's own probe calls are in the total. They are the same in every
+  run, so they cancel in a comparison.
+
+Four flags turn the observation into a verdict; exceeding one fails the run
+with exit code 1, judged on the worst replicate:
+
+| Flag | Bound |
+|------|-------|
+| `--max-mem-growth-mb <n>` | Peak total memory growth over the baseline |
+| `--max-binary-growth-mb <n>` | The same for the binary allocator, where bodies in flight live |
+| `--max-mailbox <n>` | Deepest mailbox of any process on the node |
+| `--max-process-mb <n>` | Largest single process, the per-connection bound |
+
+`--sample-interval <ms>` changes the interval and `--no-sampler` turns it off.
+The sampler needs distribution, which the shell wrapper always starts, and a
+proxy running a build that has the probe module. Against an older build or an
+unreachable node it prints one "Proxy sampler off" line and the test runs as
+before; a ceiling set on a run that could not be sampled fails, because a
+bound nobody measured was not met. Scenarios 7 and 8
+(`load_test/scenarios/`) run under the same sampler with a default binary
+ceiling of 32 MB.
 
 ### Direct Script Usage
 

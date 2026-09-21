@@ -656,7 +656,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def emit_pending(%Accumulator{}, %{record_exchange: false}), do: :ok
 
   def emit_pending(%Accumulator{} = acc, ctx) when is_map(ctx) do
-    if RateLimitChecker.http_recording_admitted?(ctx.tenant_id) do
+    # The pending row exists for someone looking at the monitor. With nobody
+    # on the tenant's HTTP stream, StreamBuffer would discard it, so ask first
+    # and skip the header split and both redaction passes that build it.
+    if pending_row_watched?(ctx.tenant_id) and
+         RateLimitChecker.http_recording_admitted?(ctx.tenant_id) do
       do_emit_pending(acc, ctx)
     end
 
@@ -677,6 +681,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       )
 
       :ok
+  end
+
+  defp pending_row_watched?(tenant_id) do
+    tenant_id
+    |> StreamTypes.normalize_tenant_id()
+    |> StreamTypes.http_exchanges()
+    |> StreamBuffer.watched?()
   end
 
   defp do_emit_pending(acc, ctx) do

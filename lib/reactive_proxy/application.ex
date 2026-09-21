@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
@@ -23,6 +24,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
+  alias ReactiveProxy.Telemetry.MetricsAccumulator
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.AuthHostMatcher
@@ -94,6 +96,19 @@ defmodule ReactiveProxy.Application do
     # so slots survive pool/translator churn and the table exists before the
     # first outbound dial.
     H1Connection.init_tls_gate()
+
+    # Watched-streams table the StreamBuffer publishes to and every producer
+    # reads — owned here so it outlives a StreamBuffer restart.
+    ReactiveProxy.StreamBuffer.init_watch_table()
+
+    # Per-request metrics table that every emitting process writes to and
+    # PerformanceMetrics drains — owned here so it outlives that process.
+    MetricsAccumulator.init()
+
+    # In-flight counter for the unlinked processes recording writes run on, so
+    # RecordingDrainBarrier can wait for them at shutdown. Owned here for the
+    # same reason as the two above: it outlives the recording island.
+    RecordingTasks.init()
 
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()

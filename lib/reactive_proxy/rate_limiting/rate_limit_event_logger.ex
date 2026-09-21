@@ -9,6 +9,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
   """
 
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.RateLimiting.RateLimitEvent
 
   @doc """
@@ -73,7 +74,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
   # ── retried async writer ──────────────────────────────────────────────────
 
   defp log_event_async(event_type, attrs) do
-    Task.start(fn -> create_with_retry(event_type, attrs) end)
+    RecordingTasks.start(fn -> create_with_retry(event_type, attrs) end)
     :ok
   end
 

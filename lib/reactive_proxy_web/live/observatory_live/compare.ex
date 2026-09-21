@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxyWeb.ObservatoryLive.MetricLabels
 
   @impl true
   def mount(_params, _session, socket) do
@@ -169,9 +170,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
         delta = if old_value && new_value, do: new_value - old_value, else: nil
 
+        # Relative to the magnitude of the old value: memory growth after
+        # cleanup can be negative, and dividing by a negative would flip the
+        # percentage's sign against the delta beside it.
         pct_change =
           if old_value && new_value && old_value != 0.0,
-            do: (new_value - old_value) / old_value * 100.0,
+            do: (new_value - old_value) / abs(old_value) * 100.0,
             else: nil
 
         direction = metric_direction(metric_name, delta)
@@ -224,22 +228,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   defp change_priority(:removed), do: 4
   defp change_priority(:unchanged), do: 5
 
-  # For response time metrics, lower is better. For throughput, higher is better.
-  defp metric_direction(_name, nil), do: :neutral
-
-  defp metric_direction(name, delta) when delta > 0 do
-    if String.contains?(name, "response_time") or String.contains?(name, "error"),
-      do: :regressed,
-      else: :improved
-  end
-
-  defp metric_direction(name, delta) when delta < 0 do
-    if String.contains?(name, "response_time") or String.contains?(name, "error"),
-      do: :improved,
-      else: :regressed
-  end
-
-  defp metric_direction(_name, _delta), do: :neutral
+  # Which way is "better" is a property of the metric, not of its name's
+  # spelling: `MetricLabels.direction/2` holds the classification.
+  defp metric_direction(name, delta), do: MetricLabels.direction(name, delta)
 
   @impl true
   def render(assigns) do
@@ -431,8 +422,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
             </thead>
             <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
               <%= for d <- deltas do %>
-                <tr>
-                  <td class="px-4 py-2 text-sm">{d.metric_name}</td>
+                <tr
+                  id={"metric-delta-#{d.scenario_number}-#{d.metric_name}"}
+                  data-direction={d.direction}
+                >
+                  <td class="px-4 py-2 text-sm" title={d.metric_name}>
+                    {MetricLabels.format_metric_label(d.metric_name)}
+                  </td>
                   <td class="px-4 py-2 text-sm text-right font-mono">
                     {format_value(d.old_value, d.unit)}
                   </td>
@@ -548,27 +544,41 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
   defp format_value(nil, _unit), do: "—"
 
-  defp format_value(value, "us") when value >= 1000 do
-    "#{Float.round(value / 1000, 2)} ms"
-  end
+  # Microseconds stay microseconds. Rounded to "1.29 ms" on both sides, two
+  # CPU-per-request figures 0.4% apart read as identical next to a non-zero
+  # delta, and a difference of that size is what this page is opened for.
+  defp format_value(value, "us"), do: "#{round(value)} µs"
 
-  defp format_value(value, _unit) do
-    if value == Float.round(value),
-      do: "#{round(value)}",
-      else: "#{Float.round(value, 2)}"
+  defp format_value(value, unit) do
+    number =
+      if value == Float.round(value),
+        do: "#{round(value)}",
+        else: "#{Float.round(value, 2)}"
+
+    with_unit(number, unit)
   end
 
   defp format_delta(nil, _unit), do: "—"
 
-  defp format_delta(delta, "us") when abs(delta) >= 1000 do
+  defp format_delta(delta, "us") do
     sign = if delta > 0, do: "+", else: ""
-    "#{sign}#{Float.round(delta / 1000, 2)} ms"
+    "#{sign}#{round(delta)} µs"
   end
 
-  defp format_delta(delta, _unit) do
+  defp format_delta(delta, unit) do
     sign = if delta > 0, do: "+", else: ""
-    "#{sign}#{Float.round(delta, 2)}"
+    with_unit("#{sign}#{Float.round(delta, 2)}", unit)
   end
+
+  # `load_metrics_map/2` loads every metric a run has, with no `node_metric?`
+  # split of its own, so the node metrics read "MB" and "messages" alongside
+  # the scenario ones. Without a suffix a delta of 12.5 gave no clue whether
+  # it was megabytes of growth or mailbox depth, while `show.ex` labelled the
+  # very same metric in its unit column. Every unit the parser emits reads as
+  # a suffix; only a percentage closes up against its number.
+  defp with_unit(number, unit) when unit in [nil, ""], do: number
+  defp with_unit(number, "%"), do: number <> "%"
+  defp with_unit(number, unit), do: number <> " " <> unit
 
   defp format_pct(nil), do: "—"
 

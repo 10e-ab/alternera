@@ -334,7 +334,10 @@ The cards, top to bottom:
   **Reverse Proxy Handshake** with p95 (the last two only when they had
   samples); a **Samples** row, the **Worst minute P95**, and the
   **Authentication**, **Routing Rules** and **Test Matching** stages under
-  **Stage overhead**.
+  **Stage overhead**. Request counts are exact. Timings are computed from
+  at most 10,000 samples per minute for each figure, taken across the
+  whole minute, so under heavy traffic the percentiles are estimates and
+  **Samples** stops at that number.
 - **Front Doors** — handshakes and refusals at the secure ingress
   (including client-certificate and plaintext refusals and the relay
   preamble), the reverse-proxy listener (accepts, completed handshakes,

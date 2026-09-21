@@ -91,5 +91,10 @@ RUN mix assets.setup
 # Expose ports
 EXPOSE 4000 8888
 
+# `mix phx.server` reads no vm.args, so the stop bounds of rel/vm.args.eex are
+# repeated here: init kills what is left 180 s into a stop, and the halt gives
+# up after 10 s on flushing a socket whose peer stopped reading.
+ENV ELIXIR_ERL_OPTIONS="-shutdown_time 180000 +zhft 10000"
+
 # Don't use entrypoint for development - run commands directly
 CMD ["mix", "phx.server"]

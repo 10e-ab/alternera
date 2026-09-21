@@ -218,8 +218,19 @@ config :reactive_proxy,
     inbound_initial_request_timeout_ms: 30_000,
     inbound_headers_timeout_ms: 10_000,
     inbound_body_timeout_ms: 60_000,
+    # NOT an idle timeout despite the name: this is the `send_timeout` the
+    # CONNECT/MITM establishment path puts on the client socket. Idle
+    # connections are reaped by `monitoring.connection_idle_timeout_s`.
     inbound_idle_timeout_ms: 600_000,
     inbound_tunnel_idle_timeout_ms: 600_000,
+    # Bound on ONE blocking write to a client, for every inbound door (H1
+    # forwarder, H2 codec, CONNECT establishment). A client that stops reading
+    # its TCP socket blocks the writer; without this the listeners' `:infinity`
+    # applied, and the writer sat there holding an upstream pool worker until
+    # the 300 s stale sweep killed it. Paired with `send_timeout_close`
+    # everywhere it is used, because after a send timeout the number of bytes
+    # actually written is unknown and the socket must not be reused.
+    inbound_send_timeout_ms: 30_000,
     inbound_http2_max_concurrent_streams: 128,
     # Conservative initial limit for all HTTP/2 connections. The proxy starts low
     # and dynamically increases via SETTINGS update once upstream capacity is discovered.

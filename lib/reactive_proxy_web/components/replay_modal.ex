@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
 
   alias ReactiveProxy.Accounts.TenantRole
+  alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
@@ -1041,11 +1042,18 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   defp truncate_preview(body, _text?), do: {body, false}
 
   # Drop up to 3 trailing bytes so a byte-boundary cut doesn't end mid-codepoint.
+  #
+  # The winning candidate is detached before it leaves: it is assigned to
+  # `response_record` and sits in the LiveView's socket assigns for as long as
+  # the operator leaves the modal open, and as a sub-binary it would hold the
+  # whole decompressed body (up to @max_decompressed_body_bytes) there with it.
   defp valid_utf8_prefix(bin) do
-    Enum.find_value(0..3, bin, fn drop ->
+    0..3
+    |> Enum.find_value(bin, fn drop ->
       candidate = binary_part(bin, 0, byte_size(bin) - drop)
       if String.valid?(candidate), do: candidate
     end)
+    |> BinarySlice.detach()
   end
 
   # Folds the response header tuples into a display map (original casing,

@@ -515,6 +515,9 @@ inbound_overrides =
     if(val = env_int.("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS"),
       do: {:idle_timeout_ms, val}
     ),
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_SEND_TIMEOUT_MS"),
+      do: {:send_timeout_ms, val}
+    ),
     if(val = env_int.("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS"),
       do: {:tunnel_idle_timeout_ms, val}
     ),

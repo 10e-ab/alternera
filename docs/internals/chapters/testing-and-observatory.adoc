@@ -108,6 +108,71 @@ whose output says metrics could not be enabled, but the exit code is
 checked first and the runner exits 1 on that path, so such a run is
 recorded `:failed` in practice.
 
+Two things make a run say more than one timing. `-r <n>` runs every
+scenario `n` times with the direct and proxy runs alternating inside each
+replicate, and reports the mean, the standard deviation and the *paired*
+overhead, which is computed per replicate and then averaged so that drift
+between replicates cancels. A single run is inside the run-to-run noise
+of a developer machine, so comparing two builds needs replicates. The JSON
+keeps the mean in the fields `MetricsParser` reads and adds the spread and
+the per-replicate results beside them.
+
+The second is the proxy-node sampler. Latency cannot tell a proxy that
+pushed back on a fast peer from one that buffered the body, so every proxy
+phase is sampled over distribution, every 250 ms, through
+`Testing.LoadTestProbe.snapshot/1`: memory by allocator class, the deepest
+mailbox and the largest process with the process named, the recording
+buffers' depth and the connection count, each reported as a peak, as
+growth over the pre-scenario baseline, and again after socket cleanup. The
+probe lives in `lib/` because a closure from an `.exs` script cannot run on
+a remote node. It only reads. Its process scan is one `Process.info/2` per
+live process, a few milliseconds at ten thousand processes, so
+the interval is not shorter than that.
+
+The probe also returns the node's cumulative CPU counters (reductions,
+`:scheduler_wall_time_all` for the normal and dirty-CPU schedulers, and OS
+runtime), and the sampler divides their growth over a proxy phase by the
+requests served. Reductions per request is the figure two builds are
+compared on: it has no clock in it, so contention from the load generator
+sharing the machine does not move it, and its run-to-run CV is 0.1 to 2%
+against 10 to 15% for throughput. Scheduler microseconds per request are
+reported beside it but are throughput inverted once the node is saturated.
+Reductions undercount NIF work, TLS encryption included. A second pair of
+figures runs to the post-cleanup snapshot, which charges the recording
+flush to the requests that caused it. That snapshot is taken after a fixed
+wait, not when the node is idle, so it also records how many rows each
+recording queue still held, and the report warns when that is not zero:
+the figures including deferred work are then a lower bound. They count the
+proxy's scheduler time only; the inserts themselves run in PostgreSQL and
+appear in neither figure. Four optional
+ceilings (`--max-mem-growth-mb`, `--max-binary-growth-mb`, `--max-mailbox`,
+`--max-process-mb`) fail the run when the worst replicate exceeds them;
+the slow-client and slow-upstream scenarios apply a binary-growth ceiling
+of 32 MB by default. A proxy build without the probe, or a run without
+distribution, turns the sampler off with one line and leaves the rest of
+the run as it was, except that a ceiling set on an unsampled run fails.
+
+The Observatory keeps the sampler's numbers. `MetricsParser` reads the
+`proxy_node` block of each scenario into ordinary `PerformanceMetric` rows
+named `node_*` (scheduler microseconds and reductions per request, each
+with and without the deferred work; cores busy; peak, binary and
+after-cleanup memory growth; the deepest mailbox and the largest process;
+run queue, connections, process count; the deepest each recording queue
+got), so they need no column of their own. A key the sampler did not write
+produces no row: an unsampled run must not read as a run with no CPU and
+no memory growth. The process names are text and are not stored. The run
+page shows them as a *Proxy node* block under each scenario's
+proxy-versus-direct table, since they have no direct-run counterpart. The
+compare page classifies every metric as lower-is-better,
+higher-is-better or context in `ObservatoryLive.MetricLabels`, which
+replaced a rule that read any increase outside latency and errors as an
+improvement, proxy overhead included. The trends tab draws CPU per
+request on an axis fitted to the data, because that figure is read for
+changes of a percent or two that an axis from zero flattens, and proxy
+memory on an axis that may go below zero, because a node can end a run
+smaller than it started. Microseconds are shown as microseconds
+throughout for the same reason.
+
 A load run is not one row. The run `PullWorker` creates is a wrapper
 parent with a `nil` protocol that the run list hides once it starts;
 while it is still `:pending` it is shown, because it has no children yet

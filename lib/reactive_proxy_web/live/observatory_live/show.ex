@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   alias ReactiveProxy.Observatory.{PerformanceMetric, RunAbort, TestResult, TestRun}
   alias ReactiveProxyWeb.ObservatoryLive.ConformanceComponents
   alias ReactiveProxyWeb.ObservatoryLive.DownloadComponents
+  alias ReactiveProxyWeb.ObservatoryLive.MetricLabels
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
@@ -20,6 +21,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
 
   import ReactiveProxyWeb.ObservatoryLive.DownloadComponents,
     only: [download_summary_block: 1, download_failure_table: 1]
+
+  import ReactiveProxyWeb.ObservatoryLive.MetricLabels, only: [format_metric_label: 1]
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -373,7 +376,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
         <%= if @run.type == :load and @metrics != [] do %>
           <div class="space-y-4 mb-6">
             <%= for {scenario_number, scenario_metrics} <- group_metrics(@metrics) do %>
-              <% {proxy_metrics, direct_metrics, context_metrics} = split_metrics(scenario_metrics) %>
+              <% {proxy_metrics, direct_metrics, context_metrics, node_metrics} =
+                split_metrics(scenario_metrics) %>
               <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                   <h2 class="font-medium">{scenario_name(scenario_number)}</h2>
@@ -451,6 +455,45 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                       <% end %>
                     </tbody>
                   </table>
+                <% end %>
+                <%!-- Proxy node: measured on the proxy itself, so one value column, no Direct --%>
+                <%= if node_metrics != [] do %>
+                  <div
+                    id={"proxy-node-metrics-#{scenario_number}"}
+                    class="border-t border-gray-200 dark:border-gray-700"
+                  >
+                    <h3 class="px-4 py-2 text-sm font-medium bg-gray-50 dark:bg-gray-900">
+                      Proxy node
+                    </h3>
+                    <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                      <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                        <%= for {heading, grouped} <- MetricLabels.group_node_metrics(node_metrics) do %>
+                          <tr>
+                            <th
+                              colspan="3"
+                              scope="colgroup"
+                              class="px-4 py-1.5 text-left text-xs font-medium text-gray-500 uppercase"
+                            >
+                              {heading}
+                            </th>
+                          </tr>
+                          <%= for metric <- grouped do %>
+                            <tr>
+                              <td class="px-4 py-2 text-sm">
+                                {format_metric_label(metric.metric_name)}
+                              </td>
+                              <td class="px-4 py-2 text-sm text-right font-mono">
+                                {node_metric_value(metric.value, metric.unit)}
+                              </td>
+                              <td class="px-4 py-2 text-sm text-gray-500">
+                                {node_metric_unit(metric.unit)}
+                              </td>
+                            </tr>
+                          <% end %>
+                        <% end %>
+                      </tbody>
+                    </table>
+                  </div>
                 <% end %>
               </div>
             <% end %>
@@ -556,17 +599,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   defp scenario_name(5), do: "Scenario 5: Overload"
   defp scenario_name(n), do: "Scenario #{n}"
 
-  # Split metrics into proxy, direct, and context categories
+  # Split metrics into proxy, direct, context and proxy-node categories. The
+  # node group is taken out before the proxy/direct split: those metrics have
+  # no direct twin, so in the paired table they would be rows with an empty
+  # Direct column in among the latency figures.
   defp split_metrics(metrics) do
     context_names = ~w(concurrency total_requests file_size)
 
     {context, rest} =
       Enum.split_with(metrics, fn m -> m.metric_name in context_names end)
 
+    {node, rest} = Enum.split_with(rest, fn m -> MetricLabels.node_metric?(m.metric_name) end)
+
     {direct, proxy} =
       Enum.split_with(rest, fn m -> String.starts_with?(m.metric_name, "direct_") end)
 
-    {proxy, direct, context}
+    {proxy, direct, context, node}
   end
 
   # Pair proxy and direct metrics by their base name for side-by-side display
@@ -602,39 +650,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
     proxy_pairs ++ direct_only
   end
 
-  @metric_labels %{
-    "throughput" => "Throughput",
-    "p50_response_time" => "Median Response Time",
-    "avg_response_time" => "Avg Response Time",
-    "p95_response_time" => "P95 Response Time",
-    "p99_response_time" => "P99 Response Time",
-    "max_response_time" => "Max Response Time",
-    "min_response_time" => "Min Response Time",
-    "error_count" => "Error Count",
-    "error_rate" => "Error Rate",
-    "success_rate" => "Success Rate",
-    "duration" => "Duration",
-    "proxy_overhead_pct" => "Proxy Overhead",
-    "data_throughput_mbps" => "Data Throughput",
-    "bytes_transferred" => "Bytes Transferred",
-    "concurrency" => "Concurrency",
-    "total_requests" => "Total Requests",
-    "file_size" => "File Size",
-    "throughput_rps" => "Throughput",
-    "overhead_auth" => "Auth Overhead",
-    "overhead_routing" => "Routing Overhead",
-    "overhead_connect" => "Connect Overhead",
-    "overhead_broadcast" => "Broadcast Overhead",
-    "overhead_response" => "Response Overhead",
-    "overhead_total" => "Total Overhead",
-    "db_queue_avg" => "DB Queue Avg",
-    "db_queue_p95" => "DB Queue P95"
-  }
-
-  defp format_metric_label(name) do
-    Map.get(@metric_labels, name, name |> String.replace("_", " ") |> String.capitalize())
-  end
-
   defp format_metric_value(value, "us") when value >= 1000 do
     "#{Float.round(value / 1000, 2)} ms"
   end
@@ -646,4 +661,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
       "#{Float.round(value, 2)}"
     end
   end
+
+  # CPU per request stays in whole microseconds. `format_metric_value/2` would
+  # print 1285.6 and 1290.3 both as "1.29 ms", and these two figures are read
+  # for differences of a percent or less (their run-to-run spread is 0.1-2%).
+  defp node_metric_value(value, "us"), do: "#{round(value)}"
+  defp node_metric_value(value, unit), do: format_metric_value(value, unit)
+
+  defp node_metric_unit("us"), do: "µs"
+  defp node_metric_unit(unit), do: unit
 end

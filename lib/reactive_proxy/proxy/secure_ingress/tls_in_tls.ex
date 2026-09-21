@@ -71,6 +71,20 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
   is re-armed as soon as the inner side has drained the buffer. Without that,
   a slow or stalled inner consumer would let `buf` grow to whatever the client
   cares to send.
+
+  ## A client that stops reading
+
+  The proxy writes to the outer socket with a blocking `:ssl.send/2`, and the
+  TLS-leg listener sets no `send_timeout`. A client that stopped reading
+  would therefore park this process in `send` for good: `TlsInTlsCb`'s call
+  timeout frees the INNER side, but nothing freed the proxy, which is linked
+  to a handler whose `:normal` exit does not propagate, so the process and
+  the outer socket it owns leaked for the life of the node. The proxy sets
+  `send_timeout` with `send_timeout_close` on the outer socket when it takes
+  it over; on expiry the socket is closed, the transport reports closure to
+  its owner and the proxy exits. `TlsInTlsCb.send/2` waits longer than this
+  bound, so `:ssl` gets the transport's own answer rather than a call
+  timeout.
   """
 
   require Logger
@@ -91,6 +105,12 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
   # up, so a slow inner consumer backpressures the client instead of growing
   # `buf` without bound.
   @buf_high_water 1_048_576
+
+  # Bound on one blocking write to the client (see "A client that stops
+  # reading"). Same value as the codecs' bound on a plain inbound socket and
+  # `H2Connector`'s on the upstream leg; `TlsInTlsCb`'s send call timeout must
+  # stay above it.
+  @outer_send_timeout 30_000
 
   @typedoc "The proxy process that stands in for the inner transport socket."
   @type proxy :: pid()
@@ -128,9 +148,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
   Exposed for tests and for callers that want to drive `:ssl.handshake/3`
   themselves; `handshake/4` is the normal entry point.
   """
-  @spec start(:ssl.sslsocket(), binary()) :: {:ok, proxy()} | {:error, term()}
-  def start(outer, leftover \\ <<>>) when is_binary(leftover) do
+  @spec start(:ssl.sslsocket(), binary(), keyword()) :: {:ok, proxy()} | {:error, term()}
+  def start(outer, leftover \\ <<>>, opts \\ []) when is_binary(leftover) do
     caller = self()
+    send_timeout = Keyword.get(opts, :outer_send_timeout_ms, @outer_send_timeout)
 
     proxy =
       spawn_link(fn ->
@@ -142,7 +163,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
         # simply that the handshake fails and the caller decides what to do.
         receive do
           {:tls_in_tls_owned, ^caller} ->
-            case :ssl.setopts(outer, active: @outer_active) do
+            case :ssl.setopts(outer,
+                   active: @outer_active,
+                   send_timeout: send_timeout,
+                   send_timeout_close: true
+                 ) do
               :ok ->
                 loop(%{
                   outer: outer,
@@ -260,8 +285,26 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
   end
 
   defp handle_call(state, from, ref, {:send, data}) do
-    reply(from, ref, :ssl.send(state.outer, data))
-    state
+    case :ssl.send(state.outer, data) do
+      {:error, :timeout} = timed_out ->
+        # `send_timeout_close` has closed the outer socket. Finish exactly as
+        # on `:ssl_closed` — which never arrives while the socket is passive
+        # (buffer over the high-water mark), so waiting for it could leak
+        # this process after all.
+        Logger.warning(
+          "[TlsInTls] send on the outer socket timed out (the client stopped reading) — " <>
+            "transport closed"
+        )
+
+        reply(from, ref, timed_out)
+        state = serve(%{state | closed: true})
+        notify_closed(state)
+        exit(:normal)
+
+      result ->
+        reply(from, ref, result)
+        state
+    end
   end
 
   defp handle_call(state, from, ref, {:recv, length}) do

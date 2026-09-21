@@ -43,12 +43,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   @h2_refused_stream 0x7
 
   # Components of the `start/5` init backstop: the child's
-  # `H2ConnectionHolder.open_stream/3` is a GenServer.call with an EXPLICIT
+  # `H2ConnectionHolder.open_stream/4` is a GenServer.call with an EXPLICIT
   # 30s timeout (`h2_connection_holder.ex` — not the OTP 5s default), plus
   # slack so a slow-but-progressing start under a loaded holder isn't killed
   # spuriously. Keep this in sync with `open_stream`'s call timeout.
   @h2_open_stream_call_timeout_ms 30_000
   @start_backstop_slack_ms 2_000
+
+  # Request bytes cast to the holder and not yet reported written: the owner
+  # is paused at the HIGH mark and resumed at the LOW one (see
+  # `sync_owner_pause/1`). Same marks as `H2HolderCodec`'s bridge pause, and
+  # the gap absorbs the chunks the owner reads before it sees the pause.
+  @upload_in_flight_high 1 * 1024 * 1024
+  @upload_in_flight_low 256 * 1024
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -224,6 +231,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # or successful sync send). Sent bytes are not retained, so a
               # retry is only safe while this is false.
               request_data_sent?: false,
+              # Upload backpressure towards the owner (see
+              # `track_upload_in_flight/2`): request bytes cast to the holder
+              # that it has not reported written, whether that count holds the
+              # owner paused, whether the holder's send window does, and what
+              # the owner was last told.
+              upload_in_flight: 0,
+              in_flight_paused?: false,
+              holder_paused?: false,
+              owner_paused?: false,
               # One refused-stream retry per exchange — a second refusal
               # finalizes like today (best-effort 502).
               refused_stream_retried?: false,
@@ -398,7 +414,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # Open the outbound H2 stream on an acquired holder, logging + tagging failure.
   defp open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
-    case H2ConnectionHolder.open_stream(holder, decoded_h2_headers, end_stream_on_headers?) do
+    # `ack_sends` — the holder reports request DATA as written; see
+    # `track_upload_in_flight/2`.
+    case H2ConnectionHolder.open_stream(holder, decoded_h2_headers, end_stream_on_headers?,
+           ack_sends: true
+         ) do
       {:ok, stream_handle} ->
         {:ok, stream_handle}
 
@@ -743,7 +763,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     H2ConnectionHolder.send_data_async(state.stream_handle, bytes, false)
     # The cast is fire-and-forget: these bytes may reach the wire and are not
     # retained, so from here on a refused-stream retry is no longer safe.
-    %{state | request_data_sent?: true}
+    track_upload_in_flight(%{state | request_data_sent?: true}, IO.iodata_length(bytes))
   end
 
   defp forward_request_body(state, bytes, true = _end_stream?) do
@@ -973,22 +993,61 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     }
   end
 
-  # T045: H2 holder backpressure events. Forward to the inbound-side
-  # owner (the H1PoolForwarder) so it can suspend / resume reads on
-  # the inbound socket. The translator itself does nothing — its
-  # `forward_request_body` already returns :ok even when the holder
-  # buffers internally, but unbounded buffering is a memory risk.
-  defp handle_outbound_event(state, :flow_paused) do
-    send(state.owner_pid, {:h1_to_h2_translator, state.ref, :flow_paused})
-    state
-  end
+  # T045: upload backpressure. The inbound-side owner (the H1PoolForwarder)
+  # suspends its reads of the client socket on `:flow_paused` and takes them
+  # up again on `:flow_resumed`. Two conditions pause it, and it is told only
+  # when the combination changes:
+  #
+  #   * the holder's send window for this stream ran out (`:flow_paused` /
+  #     `:flow_resumed` from the holder) — an upstream throttling with H2
+  #     flow control;
+  #   * more than `@upload_in_flight_high` bytes are cast to the holder and
+  #     not yet reported written (`{:data_sent, n}`) — an upstream that leaves
+  #     its H2 windows open but does not read its TCP socket. The holder then
+  #     blocks in `send` and never raises `:flow_paused`, and the casts wait
+  #     in its mailbox, which none of its own caps can see.
+  defp handle_outbound_event(state, :flow_paused),
+    do: sync_owner_pause(%{state | holder_paused?: true})
 
-  defp handle_outbound_event(state, :flow_resumed) do
-    send(state.owner_pid, {:h1_to_h2_translator, state.ref, :flow_resumed})
-    state
+  defp handle_outbound_event(state, :flow_resumed),
+    do: sync_owner_pause(%{state | holder_paused?: false})
+
+  # Clamped at zero: the final chunk goes out on the synchronous `send_data`
+  # and is reported written without ever having been counted.
+  defp handle_outbound_event(state, {:data_sent, nbytes}) do
+    in_flight = max(state.upload_in_flight - nbytes, 0)
+    resumed? = state.in_flight_paused? and in_flight <= @upload_in_flight_low
+
+    sync_owner_pause(%{
+      state
+      | upload_in_flight: in_flight,
+        in_flight_paused?: state.in_flight_paused? and not resumed?
+    })
   end
 
   defp handle_outbound_event(state, _other), do: state
+
+  defp track_upload_in_flight(state, nbytes) do
+    in_flight = state.upload_in_flight + nbytes
+
+    sync_owner_pause(%{
+      state
+      | upload_in_flight: in_flight,
+        in_flight_paused?: state.in_flight_paused? or in_flight >= @upload_in_flight_high
+    })
+  end
+
+  defp sync_owner_pause(state) do
+    paused? = state.holder_paused? or state.in_flight_paused?
+
+    if paused? == state.owner_paused? do
+      state
+    else
+      event = if paused?, do: :flow_paused, else: :flow_resumed
+      send(state.owner_pid, {:h1_to_h2_translator, state.ref, event})
+      %{state | owner_paused?: paused?}
+    end
+  end
 
   defp handle_rst_stream_abort(state, code) do
     # Log the upstream RST_STREAM code — without it, abort patterns

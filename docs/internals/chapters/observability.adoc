@@ -15,6 +15,10 @@ session. This chapter is about how the pieces are wired.
 | The aggregator. Receives telemetry events, folds them into a minute
   window per tenant and one for the installation, flushes snapshots.
 
+| `Telemetry.MetricsAccumulator`
+| The ETS table the per-request events are counted in by the process that
+  emits them; the aggregator drains it.
+
 | `Telemetry.PerformanceMetricSnapshot`, `Telemetry.SystemMetricSnapshot`
 | The two snapshot tables: per tenant, and per node.
 
@@ -38,9 +42,33 @@ session. This chapter is about how the pieces are wired.
 
 === Metrics
 
-Hot paths emit `:telemetry` events fire-and-forget. A handler sends each
-event to `PerformanceMetrics`, a single GenServer that accumulates them in
-memory and flushes a snapshot every minute. Nothing on a hot path ever
+Hot paths emit `:telemetry` events fire-and-forget, and the handler runs in
+the emitting process. `PerformanceMetrics` is a single GenServer that holds
+the windows in memory and flushes a snapshot every minute, and events reach
+it by two roads. The ones that fire per connection or less (a holder
+opening, a handshake, a refusal) are sent to it as messages. The ones that
+fire per request, per WebSocket message or per database query are not:
+the handler counts them where it stands, in `MetricsAccumulator`'s public
+ETS table, and the aggregator drains that table into its windows whenever
+it is about to read or flush them, which includes its pool tick every five
+seconds. Those events used to be messages too, and on a saturated node a
+single process gets one scheduler slice among hundreds: under load its
+mailbox ran to 109,000 messages, and each database query event copied
+Ecto's whole metadata, bulk-insert parameters included, into it to read
+one integer.
+
+In that table a counter is one `:ets.update_counter/4` and is exact: the
+drain removes rows with `:ets.take/2`, so an increment lands in this window
+or the next. A duration is offered to a reservoir (Algorithm R), and a
+window keeps at most 10,000 samples per series, so percentiles and averages
+are estimates once a series passes that, and a sample count stops there.
+Every row is keyed by the writing scheduler as well, and the drain sums the
+shards: with one shared row per counter the schedulers queued on the same
+few bucket locks, which cost about 4% more scheduler time per request than
+the messages had. A telemetry handler that raises is detached by
+`:telemetry`, so the periodic flush re-attaches it if it has gone.
+
+Nothing on a hot path ever
 blocks on this process. The list of subscribed events is exposed as `subscribed_events/0`, so a
 test can hold the module to its contract. That contract
 was rebuilt from scratch: before the rework the aggregator subscribed to
@@ -284,8 +312,24 @@ design here, and it happens in five places, all of them protecting a
 screen rather than storage. A stream turned off in configuration, either
 the global `stream_buffer` flag or that stream's own `enabled` key, drops
 at the door with a telemetry event and no counter, since there is no batch
-for a count to arrive on. A message for a stream nobody is subscribed to
-is dropped at the door and never buffered. A full buffer is flushed inline
+for a count to arrive on. A message for a stream nobody is watching never
+leaves the producer. The buffer mirrors "which streams have an active,
+unpaused subscriber" into a public ETS table, `:stream_buffer_watched_streams`,
+keyed by its own pid and rewritten on every change to its subscriber map
+(subscribe, which publishes before it replies, unsubscribe, a subscriber's
+death, a tab switch, a pause or resume), and `add_message/3` reads that
+table before anything else. The recording path calls `add_message/3` twice
+per exchange, and before the table existed each call cost a
+`Process.info/2` against the singleton and a cast the buffer then
+discarded: sampled under HTTP/2 load with no monitor open, 7% of the node's
+busy processes were connection handlers in that mailbox check.
+`StreamBuffer.watched?/1` is the same read for a producer whose message is
+expensive to build, and `Recording.emit_pending/2` uses it to skip the
+header split and the two redaction passes behind a pending row nobody would
+see. The buffer keeps its own no-subscriber drop, with a telemetry event,
+for the race the table cannot close: the last subscriber leaving between a
+producer's read and its cast. A missing table fails open to that path. A
+full buffer is flushed inline
 instead, at most once every 100 ms; when that rate limit says no, the
 *oldest* message is dropped and the new one kept, so the live tail never
 lags behind reality. Messages that survived long enough to go stale (five

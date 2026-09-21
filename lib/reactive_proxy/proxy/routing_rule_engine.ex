@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
@@ -994,12 +995,12 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   This allows us to correlate rule executions with the exchange ID.
   Uses bulk insert for better performance when multiple rules match.
   """
-  # Hands back `Task.start/1`'s `{:ok, pid}` — same shape as
+  # Hands back `RecordingTasks.start/1`'s `{:ok, pid}` — same shape as
   # `HttpExchangeRecorder.record_failed_exchange_async/6` — so the write can be
   # awaited. Every production caller ignores it; tests monitor it instead of
   # sleeping a guess at how long the unlinked Task needs.
   def save_rule_executions(matching_rules, exchange_id, tenant_id) when is_list(matching_rules) do
-    Task.start(fn ->
+    RecordingTasks.start(fn ->
       bulk_create_rule_executions(matching_rules, exchange_id, tenant_id)
     end)
   end

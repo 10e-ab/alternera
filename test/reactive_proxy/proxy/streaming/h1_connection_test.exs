@@ -2,6 +2,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.H1Connection
+  alias ReactiveProxy.Test.MtlsFixtures
 
   # ── helpers ────────────────────────────────────────────────────────────
 
@@ -617,6 +618,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
                H1Connection.send_request_head(conn, "GET / HTTP/1.1\r\n", "Host: x\r\n\r\n")
 
       assert :discard = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  # `:ssl.connect/3` on an already-connected socket drops transport options
+  # without an error, so the only proof that they took is reading them back
+  # off a dialed socket. `reverse_trusted?` skips the SSRF guard, which
+  # refuses loopback.
+  describe "upstream socket options" do
+    test "a plain dial has Nagle off" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      on_exit(fn -> :gen_tcp.close(listener) end)
+
+      conn =
+        H1Connection.new(host: "127.0.0.1", port: port, scheme: :http, reverse_trusted?: true)
+
+      assert {:ok, conn} = H1Connection.connect(conn)
+
+      assert {:ok, [nodelay: true]} = :inet.getopts(conn.socket, [:nodelay])
+
+      H1Connection.close(conn)
+    end
+
+    test "a TLS dial keeps Nagle off through the upgrade" do
+      srv = MtlsFixtures.mtls_server(client_auth: :none)
+      on_exit(srv.stop)
+
+      conn =
+        H1Connection.new(
+          host: "localhost",
+          port: srv.port,
+          scheme: :https,
+          reverse_trusted?: true,
+          tls_opts: [verify: :verify_none]
+        )
+
+      assert {:ok, conn} = H1Connection.connect(conn)
+      assert conn.transport == :tls
+
+      assert {:ok, [nodelay: true]} = :ssl.getopts(conn.socket, [:nodelay])
+
+      H1Connection.close(conn)
     end
   end
 

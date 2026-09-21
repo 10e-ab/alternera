@@ -435,6 +435,21 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
+  # `nodelay`: the relay forwards each read as one write, so a client whose
+  # request head and body reach the proxy as two reads becomes two writes
+  # upstream. With Nagle on, the second one waits for the ACK of the first,
+  # and a Linux origin that has nothing to send yet delays that ACK ~40 ms.
+  # The dial ran without `nodelay` until 2026-09-19. Measured that day in a
+  # Linux container with this function and `tunnel_data/5` between a client
+  # (head, 1 ms, 100-byte body; 200 keep-alive requests) and an origin that
+  # answers once it has the whole request: median 42.3 ms per request
+  # without it, 2.0 ms with it. With no gap the two writes arrive as ONE
+  # read on loopback and nothing stalls either way (118 vs 102 µs), and
+  # macOS ACKs at once, so neither a Mac nor a same-box load test shows it.
+  # The client side needs nothing here: accepted sockets inherit `nodelay`
+  # from the listener.
+  @passthrough_socket_opts [:binary, active: false, packet: :raw, nodelay: true]
+
   @doc """
   Dial a blind passthrough tunnel's target: the SSRF allowlist check and the
   TCP connect as ONE step, so no passthrough relay can exist without the check.
@@ -454,7 +469,8 @@ defmodule ReactiveProxy.Proxy.Connect do
   A refusal is logged here (once, at error level, with the client IP); the
   caller owns the wire answer and the inbound-row close. Options:
   `:label` (log prefix), `:client_ip`, `:socket_opts` (default
-  `[:binary, active: false, packet: :raw]`), `:timeout` (default 30 s).
+  `[:binary, active: false, packet: :raw, nodelay: true]`), `:timeout`
+  (default 30 s).
   """
   @spec dial_passthrough(String.t(), :inet.port_number(), keyword()) ::
           {:ok, :gen_tcp.socket()}
@@ -465,7 +481,7 @@ defmodule ReactiveProxy.Proxy.Connect do
 
     case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
       :ok ->
-        socket_opts = Keyword.get(opts, :socket_opts, [:binary, active: false, packet: :raw])
+        socket_opts = Keyword.get(opts, :socket_opts, @passthrough_socket_opts)
         timeout = Keyword.get(opts, :timeout, 30_000)
 
         case :gen_tcp.connect(String.to_charlist(host), port, socket_opts, timeout) do

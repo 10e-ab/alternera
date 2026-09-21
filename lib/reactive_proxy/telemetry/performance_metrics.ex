@@ -2,10 +2,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @moduledoc """
   Performance telemetry aggregator for the Live Monitor's Metrics tab.
 
-  Hot paths emit `:telemetry` events fire-and-forget; a handler `send`s them
-  to this singleton GenServer, which accumulates them in memory and flushes a
-  per-minute snapshot to the database. Nothing on a proxy hot path ever blocks
-  on this process (FR-012).
+  Hot paths emit `:telemetry` events fire-and-forget. The per-request events
+  (a request, a pool checkout, a DB query, a WebSocket message) are counted by
+  the emitting process itself in `MetricsAccumulator`'s ETS table; the rare
+  ones (a connection opening, a refusal) are `send`t to this singleton
+  GenServer. It folds the accumulator into its in-memory windows whenever it
+  reads or flushes them, and writes a per-minute snapshot to the database.
+  Nothing on a proxy hot path ever blocks on this process (FR-012), and
+  nothing per-request queues on it either — see `MetricsAccumulator` for what
+  that cost when it did. Counters are exact; duration samples are a capped
+  reservoir, so percentiles are estimates under heavy traffic.
 
   ## What is measured (feature 033)
 
@@ -69,6 +75,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.Telemetry.InstanceHealth
+  alias ReactiveProxy.Telemetry.MetricsAccumulator
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
 
@@ -706,7 +713,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     state = %__MODULE__{
       enabled: enabled,
       flush_timer: flush_timer,
-      metrics: reset_metrics(),
+      metrics: rotate_window_metrics(),
       periodic_timer: nil,
       start_time: System.monotonic_time(:millisecond),
       queue_history: :queue.new(),
@@ -728,6 +735,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     # Detach first to prevent duplicate handlers
     detach_handlers()
+    MetricsAccumulator.clear()
     attach_handlers()
 
     InstanceHealth.enable_scheduler_wall_time()
@@ -765,6 +773,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # tick while disabled writes nothing at all — see the :flush_to_db_periodic
     # clause. Any metrics collected up to this point are flushed right here.
 
+    state = absorb(state)
     {count, snapshots, _updated_active_tenants, reclaimed_now} = do_flush(state)
 
     if count > 0 do
@@ -789,6 +798,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   def handle_call(:reset, _from, state) do
+    state = absorb(state)
     {count, snapshots, updated_active_tenants, reclaimed_now} = do_flush(state)
 
     Logger.debug("PerformanceMetrics reset: flushed #{count} tenant snapshots to DB")
@@ -797,7 +807,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     new_state = %{
       state
-      | metrics: reset_metrics(),
+      | metrics: rotate_window_metrics(),
         start_time: System.monotonic_time(:millisecond),
         active_tenants: updated_active_tenants,
         last_reclaimed: reclaimed_now,
@@ -825,6 +835,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Under `hold_metrics` the rows are still written but the window is NOT
     # reset: a load-test run asked to accumulate, and a manual flush silently
     # clearing that accumulation would defeat the reason it was turned on.
+    state = absorb(state)
     {count, snapshots, updated_active_tenants, reclaimed_now} = do_flush(state)
 
     if snapshots != [], do: broadcast_metrics_snapshot(snapshots)
@@ -840,7 +851,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       else
         %{
           state
-          | metrics: reset_metrics(),
+          | metrics: rotate_window_metrics(),
             start_time: System.monotonic_time(:millisecond),
             active_tenants: updated_active_tenants,
             last_reclaimed: reclaimed_now,
@@ -856,14 +867,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   def handle_call(:get_metrics, _from, state) do
+    state = absorb(state)
     {:reply, state.metrics, state}
   end
 
   def handle_call(:get_global_window, _from, state) do
+    state = absorb(state)
     {:reply, merge_tenant_windows(Map.values(state.metrics.tenants)), state}
   end
 
   def handle_call({:get_tenant_metrics, tenant_id}, _from, state) do
+    state = absorb(state)
     {:reply, Map.get(state.metrics.tenants, tenant_id), state}
   end
 
@@ -959,8 +973,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   def handle_info(:flush_to_db_periodic, state) do
     # Use try/rescue to ensure we ALWAYS reschedule, even if flush fails.
+    # A handler that raises is detached by :telemetry, which would leave the
+    # aggregator enabled and counting nothing until a restart.
+    ensure_handlers_attached()
+
     new_state =
       try do
+        state = absorb(state)
         {count, snapshots, updated_active_tenants, reclaimed_now} = do_flush(state)
 
         if snapshots != [] do
@@ -983,7 +1002,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         else
           %{
             state
-            | metrics: reset_metrics(),
+            | metrics: rotate_window_metrics(),
               start_time: System.monotonic_time(:millisecond),
               active_tenants: updated_active_tenants,
               last_reclaimed: reclaimed_now
@@ -996,7 +1015,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           # Lost metrics are acceptable; an OOM crash is not.
           %{
             state
-            | metrics: reset_metrics(),
+            | metrics: rotate_window_metrics(),
               start_time: System.monotonic_time(:millisecond)
           }
       end
@@ -1034,6 +1053,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           # is made of, and it must not depend on somebody having the Metrics
           # tab open. The broadcast stays subscriber-gated.
           samples = sample_pool_gauges()
+          state = absorb(state)
           new_state = if state.enabled, do: fold_tenant_gauges(state, samples), else: state
           new_state = fold_instance_5s(new_state, samples)
 
@@ -1199,6 +1219,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # created lazily on that tenant's first event, so an installation with 500
   # configured tenants and 3 active ones holds 3 windows, not 500.
   # ------------------------------------------------------------------
+
+  # The window and the reservoir feeding it rotate TOGETHER. `reset_metrics/0`
+  # on its own would start a new window while `MetricsAccumulator` still held
+  # the previous one's samples, and since `absorb/1` copies rather than drains
+  # them, the old minute's latencies would reappear in the new minute's
+  # percentiles for as long as they survived Algorithm R.
+  defp rotate_window_metrics do
+    MetricsAccumulator.clear_samples()
+    reset_metrics()
+  end
 
   defp reset_metrics do
     %{tenants: %{}, system: new_system_window()}
@@ -1459,36 +1489,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   # ---- tenant-attributable ----
 
-  defp classify([:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta) do
-    protocol_key = if meta[:protocol] == :http2, do: :http2_requests, else: :http1_requests
-    status_key = status_class_key(meta[:status_class])
-    second = System.system_time(:second)
-    # Feature 038 (FR-009): an aborted exchange is a request, not a latency
-    # sample — its duration is time nobody waited for (the `:h2_acquire`
-    # rule, for the same reason). Emitters that predate the key are delivered.
-    completed? = Map.get(meta, :completed?, true)
-
-    {:tenant,
-     fn w ->
-       w
-       |> Map.update!(:total_requests, &(&1 + 1))
-       |> Map.update!(protocol_key, &(&1 + 1))
-       |> bump_status(status_key)
-       |> then(fn w -> if completed?, do: Map.update!(w, :latency, &[d | &1]), else: w end)
-       |> Map.update!(:rps_buckets, fn b -> Map.update(b, second, 1, &(&1 + 1)) end)
-     end}
-  end
-
-  defp classify([:reactive_proxy, :pool, :checkout], %{duration: d}, _meta),
-    do: {:tenant, &prepend(&1, :checkout, d)}
-
-  # Only a SUCCESSFUL acquire is a latency sample: a failed one is a full
-  # connect-timeout wait and would swamp the figure (same rule as the H1
-  # checkout tile).
-  defp classify([:reactive_proxy, :streaming, :h2_holder, :acquire], %{duration: d}, meta) do
-    if meta[:result] == :ok, do: {:tenant, &prepend(&1, :h2_acquire, d)}, else: :ignore
-  end
-
   # Inbound: the CONNECT interception handshake the proxy performs WITH THE
   # CLIENT (connect.ex wraps `:ssl.handshake/3` on the client socket). The
   # event name means "handshake with the client", not "as a client".
@@ -1498,15 +1498,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # Outbound: TLS negotiation with an upstream, TCP connect already subtracted.
   defp classify([:reactive_proxy, :ssl, :upstream_handshake], %{duration_us: d}, _meta),
     do: {:tenant, &prepend(&1, :upstream_handshake, d)}
-
-  defp classify([:reactive_proxy, :hot_path, :authentication], %{duration: d}, _meta),
-    do: {:tenant, &prepend(&1, :overhead_auth, d)}
-
-  defp classify([:reactive_proxy, :hot_path, :test_matching], %{duration: d}, _meta),
-    do: {:tenant, &prepend(&1, :overhead_test_matching, d)}
-
-  defp classify([:reactive_proxy, :routing_rules, :apply, :stop], %{duration: d}, _meta),
-    do: {:tenant, &prepend(&1, :overhead_routing, d)}
 
   defp classify([:reactive_proxy, :streaming, :h1_pool, :checkout_full], _m, _meta),
     do: {:tenant, &bump(&1, :checkout_full_count)}
@@ -1522,12 +1513,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp classify([:reactive_proxy, :streaming, :h2_holder, :terminate], _m, _meta),
     do: {:tenant, &bump(&1, :h2_connections_closed)}
-
-  # The holder's event, not the codec twin: the codec's fires only for
-  # inbound-HTTP/2 traffic, while the holder's covers every upstream stream
-  # including H1→H2 bridged ones (contract AMENDMENT 3).
-  defp classify([:reactive_proxy, :streaming, :h2_holder, :stream, :open], _m, _meta),
-    do: {:tenant, &bump(&1, :h2_streams_opened)}
 
   defp classify([:reactive_proxy, :streaming, :h2, :push_promise, :refused], _m, _meta),
     do: {:tenant, &bump(&1, :h2_streams_refused)}
@@ -1568,19 +1553,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
        |> Map.update!(:ws_bytes_c2u, &(&1 + c2u))
        |> Map.update!(:ws_bytes_u2c, &(&1 + u2c))
      end}
-  end
-
-  defp classify([:reactive_proxy, :streaming, :websocket, :message], m, meta) do
-    count = Map.get(m, :count, 1)
-
-    key =
-      case meta[:direction] do
-        :c2u -> :ws_messages_c2u
-        :u2c -> :ws_messages_u2c
-        _ -> nil
-      end
-
-    if key, do: {:tenant, fn w -> Map.update!(w, key, &(&1 + count)) end}, else: :ignore
   end
 
   # ---- reverse proxy: attributable once SNI resolved a site ----
@@ -1650,21 +1622,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp classify([:reactive_proxy, :connection_admission, :tenant_quota_exceeded], _m, _meta),
     do: {:tenant, &bump(&1, :tenant_quota_rejections)}
 
-  # Ecto reports times in native units; the rest of this module is µs.
-  #
-  # A checkout DROPPED from the pool queue reaches us here too: db_connection
-  # keeps the meter on a checkout error, so Ecto still emits this event with
-  # `queue_time` set and `result` an error. That is the only place the shed
-  # work is observable — count it, or a saturated pool looks like nothing but
-  # a slightly worse percentile.
-  defp classify([:reactive_proxy, :traffic_repo, :query], measurements, meta) do
-    {:system, db_query_update(:db_traffic_queue, :db_traffic_queue_timeouts, measurements, meta)}
-  end
-
-  defp classify([:reactive_proxy, :repo, :query], measurements, meta) do
-    {:system, db_query_update(nil, :db_main_queue_timeouts, measurements, meta)}
-  end
-
   defp classify([:reactive_proxy, :recording_buffer, :depth], measurements, meta) do
     case Map.get(@buffer_prefixes, meta[:buffer]) do
       nil ->
@@ -1693,26 +1650,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # subscribed-events guard test makes that impossible to reach unnoticed.
   defp classify(_event, _measurements, _meta), do: :ignore
 
-  # Every DB query lands in `db_queue`; a repo with its own series also lands
-  # there, and a dropped checkout bumps that repo's timeout counter. Kept as
-  # one builder so adding a pool means adding a clause above, not another
-  # conditional inside a shared one.
-  defp db_query_update(own_series, timeout_key, measurements, meta) do
-    queue_us =
-      measurements
-      |> Map.get(:queue_time, 0)
-      |> System.convert_time_unit(:native, :microsecond)
-
-    timed_out? = queue_timeout?(meta)
-
-    fn window ->
-      window
-      |> prepend(:db_queue, queue_us)
-      |> then(&if own_series, do: prepend(&1, own_series, queue_us), else: &1)
-      |> then(&if timed_out?, do: bump(&1, timeout_key), else: &1)
-    end
-  end
-
   defp queue_timeout?(%{result: {:error, %DBConnection.ConnectionError{reason: :queue_timeout}}}),
     do: true
 
@@ -1720,9 +1657,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp bump(window, key), do: Map.update!(window, key, &(&1 + 1))
   defp prepend(window, key, value), do: Map.update!(window, key, &[value | &1])
-
-  defp bump_status(window, nil), do: window
-  defp bump_status(window, key), do: Map.update!(window, key, &(&1 + 1))
 
   defp status_class_key(:s1xx), do: :responses_1xx
   defp status_class_key(:s2xx), do: :responses_2xx
@@ -3023,11 +2957,201 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @doc false
   # Public handler for telemetry events (must be public for telemetry to call it)
+  #
+  # Runs in the EMITTING process. The per-request events are counted right
+  # here (see `accumulate/3`); only the rare ones become a message.
   def handle_telemetry_event(event, measurements, metadata, _config) do
-    case Process.whereis(@name) do
-      nil -> :ok
-      pid -> send(pid, {:telemetry_event, event, measurements, metadata})
+    case accumulate(event, measurements, metadata) do
+      :ok ->
+        :ok
+
+      :rare ->
+        case Process.whereis(@name) do
+          nil -> :ok
+          pid -> send(pid, {:telemetry_event, event, measurements, metadata})
+        end
     end
+  end
+
+  # ------------------------------------------------------------------
+  # Per-request events — counted by the caller, never queued.
+  #
+  # One clause per event that fires per request, per WebSocket message or per
+  # DB query. Each writes what the matching `classify/3` clause used to fold
+  # into the window, and `absorb/1` folds it in later. An event that is NOT
+  # listed here falls through to `:rare` and takes the message path, which is
+  # fine for anything that fires per connection or less.
+  #
+  # The DB query events are here for their size as much as their rate: Ecto's
+  # metadata carries the query's parameters and result, 19,404 words per
+  # `traffic_repo.query` on a recording bulk insert, and the message path
+  # copied all of it to read `queue_time` out of it.
+  # ------------------------------------------------------------------
+
+  defp accumulate([:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta) do
+    with_tenant(meta, fn tenant_id ->
+      protocol_key = if meta[:protocol] == :http2, do: :http2_requests, else: :http1_requests
+
+      # Resolved once and threaded in: this clause writes up to five rows, and
+      # nothing here yields, so every one of them would otherwise re-run the
+      # same `:erlang.system_info(:scheduler_id)` BIF for the same answer.
+      shard = MetricsAccumulator.shard()
+
+      MetricsAccumulator.count(tenant_id, :total_requests, 1, shard)
+      MetricsAccumulator.count(tenant_id, protocol_key, 1, shard)
+
+      if status_key = status_class_key(meta[:status_class]),
+        do: MetricsAccumulator.count(tenant_id, status_key, 1, shard)
+
+      # Feature 038 (FR-009): an aborted exchange is a request, not a latency
+      # sample — its duration is time nobody waited for (the `:h2_acquire`
+      # rule, for the same reason). Emitters that predate the key are delivered.
+      if Map.get(meta, :completed?, true),
+        do: MetricsAccumulator.sample(tenant_id, :latency, d, shard)
+
+      MetricsAccumulator.rps(tenant_id, System.system_time(:second), shard)
+    end)
+  end
+
+  defp accumulate([:reactive_proxy, :pool, :checkout], %{duration: d}, meta),
+    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :checkout, d))
+
+  # Only a SUCCESSFUL acquire is a latency sample: a failed one is a full
+  # connect-timeout wait and would swamp the figure (same rule as the H1
+  # checkout tile).
+  defp accumulate([:reactive_proxy, :streaming, :h2_holder, :acquire], %{duration: d}, meta) do
+    if meta[:result] == :ok,
+      do: with_tenant(meta, &MetricsAccumulator.sample(&1, :h2_acquire, d)),
+      else: :ok
+  end
+
+  # The holder's event, not the codec twin: the codec's fires only for
+  # inbound-HTTP/2 traffic, while the holder's covers every upstream stream
+  # including H1→H2 bridged ones (contract AMENDMENT 3).
+  defp accumulate([:reactive_proxy, :streaming, :h2_holder, :stream, :open], _m, meta),
+    do: with_tenant(meta, &MetricsAccumulator.count(&1, :h2_streams_opened))
+
+  defp accumulate([:reactive_proxy, :hot_path, :authentication], %{duration: d}, meta),
+    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_auth, d))
+
+  defp accumulate([:reactive_proxy, :hot_path, :test_matching], %{duration: d}, meta),
+    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_test_matching, d))
+
+  defp accumulate([:reactive_proxy, :routing_rules, :apply, :stop], %{duration: d}, meta),
+    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_routing, d))
+
+  defp accumulate([:reactive_proxy, :streaming, :websocket, :message], m, meta) do
+    key =
+      case meta[:direction] do
+        :c2u -> :ws_messages_c2u
+        :u2c -> :ws_messages_u2c
+        _ -> nil
+      end
+
+    if key,
+      do: with_tenant(meta, &MetricsAccumulator.count(&1, key, Map.get(m, :count, 1))),
+      else: :ok
+  end
+
+  # Ecto reports times in native units; the rest of this module is µs.
+  #
+  # A checkout DROPPED from the pool queue reaches us here too: db_connection
+  # keeps the meter on a checkout error, so Ecto still emits this event with
+  # `queue_time` set and `result` an error. That is the only place the shed
+  # work is observable — count it, or a saturated pool looks like nothing but
+  # a slightly worse percentile.
+  defp accumulate([:reactive_proxy, :traffic_repo, :query], measurements, meta),
+    do: accumulate_db_query(:db_traffic_queue, :db_traffic_queue_timeouts, measurements, meta)
+
+  defp accumulate([:reactive_proxy, :repo, :query], measurements, meta),
+    do: accumulate_db_query(nil, :db_main_queue_timeouts, measurements, meta)
+
+  defp accumulate(_event, _measurements, _meta), do: :rare
+
+  # Every DB query lands in `db_queue`; a repo with its own series also lands
+  # there, and a dropped checkout bumps that repo's timeout counter. Kept as
+  # one builder so adding a pool means adding a clause above, not another
+  # conditional inside a shared one.
+  defp accumulate_db_query(own_series, timeout_key, measurements, meta) do
+    queue_us =
+      measurements
+      |> Map.get(:queue_time, 0)
+      |> System.convert_time_unit(:native, :microsecond)
+
+    MetricsAccumulator.sample(:system, :db_queue, queue_us)
+    if own_series, do: MetricsAccumulator.sample(:system, own_series, queue_us)
+    if queue_timeout?(meta), do: MetricsAccumulator.count(:system, timeout_key)
+    :ok
+  end
+
+  # An event whose metadata has no tenant_id is DROPPED rather than spread
+  # across tenants (the `update_tenant/3` rule).
+  defp with_tenant(meta, fun) do
+    case meta[:tenant_id] do
+      tenant_id when is_binary(tenant_id) -> fun.(tenant_id)
+      _ -> :ok
+    end
+
+    :ok
+  end
+
+  # ------------------------------------------------------------------
+  # Folding the accumulator into the windows.
+  #
+  # Called wherever the windows are about to be read or flushed, so nothing
+  # downstream knows the per-request numbers arrived by another road.
+  # ------------------------------------------------------------------
+
+  defp absorb(%__MODULE__{enabled: false} = state), do: state
+
+  defp absorb(state) do
+    metrics =
+      Enum.reduce(MetricsAccumulator.drain(), state.metrics, fn
+        {:system, scoped}, metrics ->
+          %{metrics | system: absorb_scope(metrics.system, scoped)}
+
+        {tenant_id, scoped}, metrics ->
+          update_tenant(metrics, tenant_id, &absorb_scope(&1, scoped))
+      end)
+
+    %{state | metrics: metrics}
+  end
+
+  defp absorb_scope(window, %{counts: counts, samples: samples, rps: rps}) do
+    window = Enum.reduce(counts, window, fn {key, n}, w -> Map.update!(w, key, &(&1 + n)) end)
+
+    # REPLACE, not append. `MetricsAccumulator.drain/0` no longer empties the
+    # reservoirs, so what it hands back is already a uniform sample of
+    # everything this window has seen — appending it to what a previous absorb
+    # copied out of the same reservoir would count those samples twice, and
+    # re-capping the result is what skewed the window toward its last few
+    # seconds. `Map.replace!/3` so an unknown key raises here rather than
+    # quietly growing the window map.
+    window =
+      Enum.reduce(samples, window, fn {key, values}, w ->
+        Map.replace!(w, key, values)
+      end)
+
+    if rps == %{} do
+      window
+    else
+      Map.update!(window, :rps_buckets, &Map.merge(&1, rps, fn _second, a, b -> a + b end))
+    end
+  end
+
+  defp ensure_handlers_attached do
+    attached? =
+      Enum.any?(:telemetry.list_handlers([:reactive_proxy]), &(&1.id == "perf-metrics"))
+
+    unless attached? do
+      Logger.warning(
+        "PerformanceMetrics: telemetry handler was detached (a handler raised) — re-attaching"
+      )
+
+      attach_handlers()
+    end
+
+    :ok
   end
 
   # Operator enable/disable toggle, persisted across process restarts (the

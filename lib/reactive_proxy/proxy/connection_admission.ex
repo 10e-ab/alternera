@@ -40,6 +40,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @ip_connection_counts_table :ip_connection_counts
   # ETS table for tracking which PIDs have claimed which IP slots
   @ip_pid_table :ip_connection_pids
+  # Reverse index of @ip_pid_table (pid -> ip_key), for the same reason as
+  # @pid_tenant_table: a DOWN carries the pid, and matching {{:"$1", pid}, ref}
+  # on the composite key scans the whole table. That scan ran for EVERY DOWN
+  # this process received — and it received one per monitor per connection
+  # close, released or not (see demonitor/1). Measured 2026-09-19, 1,000
+  # closes with N other connections open: 69 reductions per close at N=0,
+  # 4,000 at 1,000, 36,017 (276 µs) at 10,000, 196,005 (1.7 ms) at 50,000 —
+  # in the process every new connection makes a 1 s-timeout call to. With
+  # the index it is 18 reductions per close at every N.
+  # A :bag, because nothing stops one pid claiming slots for two addresses.
+  @pid_ip_table :ip_connection_pid_index
 
   # Client API
 
@@ -437,6 +448,14 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       {:read_concurrency, true}
     ])
 
+    :ets.new(@pid_ip_table, [
+      :named_table,
+      :bag,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
+
     max_per_ip = get_config(:max_connections_per_ip)
 
     # Cache max_connections_per_ip in persistent_term for zero-cost reads.
@@ -456,6 +475,9 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       # demonitor on transfer/release — otherwise the monitor on the
       # long-lived AcceptWorker (the original caller) leaks forever.
       pending_handshakes: %{},
+      # monitor_ref => token, so a DOWN finds its handshake without walking
+      # every pending one (up to max_pending_handshakes of them, per DOWN).
+      pending_refs: %{},
       total_admitted: 0,
       total_rejected: 0,
       total_released: 0,
@@ -506,7 +528,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         new_pending = Map.put(state.pending_handshakes, token, {from_pid, ref})
 
         {:reply, {:ok, token},
-         %{state | pending_handshakes: new_pending, total_admitted: state.total_admitted + 1}}
+         %{
+           state
+           | pending_handshakes: new_pending,
+             pending_refs: Map.put(state.pending_refs, ref, token),
+             total_admitted: state.total_admitted + 1
+         }}
     end
   end
 
@@ -534,56 +561,82 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   def handle_cast({:release_handshake, token}, state) do
     {popped, new_pending} = Map.pop(state.pending_handshakes, token)
 
-    released =
+    {released, new_refs} =
       case popped do
         {_pid, ref} ->
           Process.demonitor(ref, [:flush])
-          1
+          {1, Map.delete(state.pending_refs, ref)}
 
         nil ->
-          0
+          {0, state.pending_refs}
       end
 
     {:noreply,
-     %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
+     %{
+       state
+       | pending_handshakes: new_pending,
+         pending_refs: new_refs,
+         total_released: state.total_released + released
+     }}
   end
 
   @impl true
   def handle_cast({:transfer_to_handler, token, handler_pid}, state) do
-    new_pending =
-      case Map.fetch(state.pending_handshakes, token) do
-        {:ok, {_old_pid, old_ref}} ->
-          # Stop monitoring the original caller (the AcceptWorker) — it never
-          # dies, so leaving that monitor in place leaks one ref per connection.
-          # Monitor the handler instead so its DOWN auto-releases the token.
-          Process.demonitor(old_ref, [:flush])
-          new_ref = Process.monitor(handler_pid)
-          Map.put(state.pending_handshakes, token, {handler_pid, new_ref})
+    case Map.fetch(state.pending_handshakes, token) do
+      {:ok, {_old_pid, old_ref}} ->
+        # Stop monitoring the original caller (the AcceptWorker) — it never
+        # dies, so leaving that monitor in place leaks one ref per connection.
+        # Monitor the handler instead so its DOWN auto-releases the token.
+        Process.demonitor(old_ref, [:flush])
+        new_ref = Process.monitor(handler_pid)
 
-        :error ->
-          state.pending_handshakes
-      end
+        {:noreply,
+         %{
+           state
+           | pending_handshakes: Map.put(state.pending_handshakes, token, {handler_pid, new_ref}),
+             pending_refs: state.pending_refs |> Map.delete(old_ref) |> Map.put(new_ref, token)
+         }}
 
-    {:noreply, %{state | pending_handshakes: new_pending}}
+      :error ->
+        {:noreply, state}
+    end
+  end
+
+  # A slot's monitor belongs to THIS process, so only this process can remove
+  # it: `Process.demonitor/2` called by anyone else returns true and does
+  # nothing (verified on OTP 29). The release functions run in the connection
+  # handler and used to call it there, so no monitor was ever removed — every
+  # released slot still delivered its DOWN, and a pid that outlived its slot
+  # (a keep-alive connection switching tenant) kept one more monitor per claim.
+  @impl true
+  def handle_cast({:demonitor, ref}, state) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, state}
   end
 
   @impl true
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    # Remove any pending handshakes for this process. The monitor that fired
-    # is already gone, so no demonitor is needed here.
-    new_pending =
-      :maps.filter(fn _token, {entry_pid, _ref} -> entry_pid != pid end, state.pending_handshakes)
+    # A monitor ref is one of three things: a pending handshake's, a tenant
+    # slot's or an IP slot's. Each is an O(1) lookup by that ref or by the pid;
+    # the monitor that fired is already gone, so no demonitor is needed here.
+    state =
+      case Map.pop(state.pending_refs, ref) do
+        {nil, _refs} ->
+          state
 
-    released = map_size(state.pending_handshakes) - map_size(new_pending)
+        {token, refs} ->
+          %{
+            state
+            | pending_refs: refs,
+              pending_handshakes: Map.delete(state.pending_handshakes, token),
+              total_released: state.total_released + 1
+          }
+      end
 
-    # Also check if this was a tenant slot monitor
     release_tenant_slot_by_monitor(ref, pid)
-
-    # Also check if this was an IP slot monitor
     release_ip_slot_by_monitor(ref, pid)
 
-    {:noreply,
-     %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
+    {:noreply, state}
   end
 
   # Private
@@ -701,8 +754,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         [{{^tenant_id, ^pid}, ref}] ->
           :ets.delete(@tenant_pid_table, {tenant_id, pid})
           delete_pid_index(tenant_id, pid)
-          # Demonitor (best effort)
-          Process.demonitor(ref, [:flush])
+          demonitor(ref)
           true
 
         [] ->
@@ -845,6 +897,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         [] ->
           ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
           :ets.insert(@ip_pid_table, {{ip_key, pid}, ref})
+          :ets.insert(@pid_ip_table, {pid, ip_key})
 
         _ ->
           :ok
@@ -862,7 +915,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       case :ets.lookup(@ip_pid_table, {ip_key, pid}) do
         [{{^ip_key, ^pid}, ref}] ->
           :ets.delete(@ip_pid_table, {ip_key, pid})
-          Process.demonitor(ref, [:flush])
+          :ets.delete_object(@pid_ip_table, {pid, ip_key})
+          demonitor(ref)
           true
 
         [] ->
@@ -878,20 +932,25 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   # Release IP slot when a monitored process dies
   defp release_ip_slot_by_monitor(ref, pid) do
     if ip_pid_table_exists?() do
-      case :ets.match(@ip_pid_table, {{:"$1", pid}, ref}) do
-        [[ip_key]] ->
-          :ets.delete(@ip_pid_table, {ip_key, pid})
-          decrement_ip_count(ip_key)
+      # Via the reverse index; the ref is checked against the source of truth
+      # so a stale DOWN (slot already re-claimed) cannot double-release.
+      for {^pid, ip_key} <- :ets.lookup(@pid_ip_table, pid),
+          [{{^ip_key, ^pid}, ^ref}] <- [:ets.lookup(@ip_pid_table, {ip_key, pid})] do
+        :ets.delete(@ip_pid_table, {ip_key, pid})
+        :ets.delete_object(@pid_ip_table, {pid, ip_key})
+        decrement_ip_count(ip_key)
 
-          Logger.debug("[ConnectionAdmission] Auto-released IP slot for #{ip_key} (process died)")
-
-        _ ->
-          :ok
+        Logger.debug("[ConnectionAdmission] Auto-released IP slot for #{ip_key} (process died)")
       end
     end
+
+    :ok
   rescue
     _ -> :ok
   end
+
+  # See handle_cast({:demonitor, _}): the monitor is this GenServer's.
+  defp demonitor(ref), do: GenServer.cast(__MODULE__, {:demonitor, ref})
 
   defp emit_ip_rejection_telemetry(ip_key, current, limit) do
     :telemetry.execute(

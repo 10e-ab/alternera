@@ -88,12 +88,26 @@ const ObservatoryChart = {
           formatter: (val) => {
             if (config.y_format === "us") return this.formatMicroseconds(val);
             if (config.y_format === "ms") return this.formatMilliseconds(val);
+            if (config.y_format === "us_plain") return Math.round(val) + "\u03BCs";
             if (config.y_format === "mbps") return val.toFixed(2) + " MB/s";
+            if (config.y_format === "mb") return val.toFixed(1) + " MB";
             if (config.y_format === "percent") return val.toFixed(1) + "%";
             return Math.round(val).toString();
           },
         },
-        min: 0,
+        // Every chart starts at 0, with two per-chart exceptions:
+        //  * y_allow_negative still includes 0 but lets the axis follow the
+        //    data below it, stepped down to a multiple of 50 so that 0 and
+        //    the other ticks land on round numbers.
+        //  * y_fit_data drops the 0 baseline altogether. CPU per request is
+        //    read for changes of a percent or two around ~1,300; on an axis
+        //    from 0 such a change is a fraction of a pixel.
+        min: config.y_fit_data
+          ? undefined
+          : config.y_allow_negative
+            ? (dataMin) => Math.min(0, Math.floor(dataMin / 50) * 50)
+            : 0,
+        forceNiceScale: Boolean(config.y_fit_data || config.y_allow_negative),
       },
       colors: colors.slice(0, seriesNames.length),
       dataLabels: { enabled: false },
@@ -112,7 +126,9 @@ const ObservatoryChart = {
           formatter: (val) => {
             if (config.y_format === "us") return this.formatMicroseconds(val);
             if (config.y_format === "ms") return this.formatMilliseconds(val);
+            if (config.y_format === "us_plain") return Math.round(val) + "\u03BCs";
             if (config.y_format === "mbps") return val.toFixed(2) + " MB/s";
+            if (config.y_format === "mb") return val.toFixed(2) + " MB";
             if (config.y_format === "percent") return val.toFixed(2) + "%";
             if (config.y_format === "rps") return val.toFixed(1) + " req/s";
             return val.toFixed(2);

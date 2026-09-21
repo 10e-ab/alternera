@@ -136,6 +136,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :tls -> :ssl.setopts(inbound_socket, packet: :raw)
       end
 
+    # A separate call from the `packet: :raw` above on purpose: that one is
+    # load-bearing for the recv path, and a transport that refuses these
+    # options must not take it down with them.
+    bound_inbound_sends(inbound_socket, state.inbound_transport)
+
     try do
       # Feature 026 (defense in depth): a reverse connection whose fixed
       # upstream is malformed must fail CLOSED, never fall back to the client's
@@ -4742,6 +4747,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # sets a tiny value so it doesn't have to wall-clock the full 1.5s.
   defp drain_budget_ms(state), do: Map.get(state, :drain_budget_ms) || @drain_budget_ms
 
+  # Bound on ONE blocking write to the client, the response side of the
+  # `@drain_budget_ms` above.
+  #
+  # That budget stops a client that stops SENDING from pinning a pool worker.
+  # A client that stops READING was unbounded: neither listener sets a
+  # `send_timeout`, and an accepted socket inherits the listener's options, so
+  # `:gen_tcp.send` / `:ssl.send` blocked for ever. `do_proxy_exchange/3` runs
+  # INSIDE the NimblePool checkout function, so that writer holds an upstream
+  # worker the whole time — 16 such clients (the default pool size) exhaust a
+  # pool key. The handler does not trap exits, so the ConnectionTracker sweep
+  # did eventually kill it, but only after `connection_idle_timeout_s` (300 s).
+  #
+  # `send_timeout_close: true` because after a send timeout the number of bytes
+  # actually written is unknown: the socket cannot be reused, only closed. The
+  # recv path then sees `{:error, :closed}` and takes the normal client-gone
+  # route, exactly as `H2HolderCodec.bound_inbound_sends/3` arranges.
+  defp bound_inbound_sends(socket, transport) do
+    timeout_ms = ProxyHelpers.get_inbound_timeout(:send_timeout_ms, 30_000)
+    opts = [send_timeout: timeout_ms, send_timeout_close: true]
+
+    result =
+      case transport do
+        :tls -> :ssl.setopts(socket, opts)
+        :tcp -> :inet.setopts(socket, opts)
+      end
+
+    # Not silently discarded, but not fatal either: the TLS-in-TLS transport
+    # ignores every option but `:active` (its own callback bounds a send), and
+    # a socket the client has already closed answers `{:error, :einval}`.
+    if result != :ok do
+      Logger.debug("[H1PoolForwarder] could not bound inbound sends: #{inspect(result)}")
+    end
+
+    :ok
+  end
+
   # Public (`@doc false`) so the unit tests can pin the outcome semantics
   # (budget expiry ⇒ :incomplete, pipelined leftover ⇒ :complete) without
   # standing up the full mock-serving loop.
@@ -5513,7 +5554,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # feeds the decoded bytes into the recording acc (`rec`) per chunk.
     fold0 = %{buf: [], size: 0, head_sent?: false, rec: acc}
 
+    # Bytes arriving from the upstream are liveness here as well: while the
+    # body is being buffered for the spy nothing reaches `send_inbound/2`.
     collector = fn bytes, fold ->
+      touch_tracker_activity()
       spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, bytes, fold)
     end
 
@@ -6916,7 +6960,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         fold0 = %{rec: acc, decoder: decoder}
 
         case H1Connection.recv_body_to(conn, state.inbound_socket, fold0,
-               tee: &capture_response_chunk/2,
+               tee: &touch_and_capture_response_chunk/2,
                timeout_ms: response_recv_timeout(state)
              ) do
           {:ok, total, fold, conn} -> {:ok, total, fold.rec, conn}
@@ -6930,9 +6974,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # configured a short read timeout to fail fast on stalled upstreams
         # still waited the full default.
         H1Connection.recv_body_to(conn, state.inbound_socket, acc,
+          tee: &touch_on_response_chunk/1,
           timeout_ms: response_recv_timeout(state)
         )
     end
+  end
+
+  # The response body is the one stretch of an exchange that does not pass
+  # through `send_inbound/2`: `H1Connection.recv_body_to/4` is handed the
+  # client socket and writes to it itself, so nothing touched the
+  # ConnectionTracker row between the response head and the next request.
+  # `cleanup_stale/0` therefore hard-killed any download or event stream
+  # still running `connection_idle_timeout_s` (300 s) after its head went
+  # out, however fast it was moving (reproduced 2026-09-19 —
+  # h1_pool_forwarder_tracker_touch_test.exs). A tee runs only after a
+  # successful write to the client, so this is liveness in the same sense as
+  # `send_inbound/2`: a client that has stopped reading still goes stale.
+  #
+  # Cost, measured the same day on 50 MB downloads (https Heavy, large
+  # payloads, old and new forwarder interleaved twice, 3 replicates each):
+  # 14,190,334 -> 14,209,775 reductions per request, +0.14%, which is ~24
+  # per 64 KB chunk; throughput 855 vs 869 MB/s, inside the noise.
+  defp touch_on_response_chunk(_bytes), do: touch_tracker_activity()
+
+  defp touch_and_capture_response_chunk(bytes, fold) do
+    touch_tracker_activity()
+    capture_response_chunk(bytes, fold)
   end
 
   # Fold tee for response body bytes: runs IN THIS PROCESS (we own the

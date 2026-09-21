@@ -118,6 +118,104 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
     end
   end
 
+  describe "proxy-node sampler metrics" do
+    defp scenario_with_node(node) do
+      %{
+        "scenarios" => [
+          %{
+            "name" => "Heavy load",
+            "proxy" => %{"requests_per_sec" => 8_000, "proxy_node" => node}
+          }
+        ]
+      }
+    end
+
+    test "CPU per request, memory growth and the queue peaks become metrics of the proxy side" do
+      results =
+        MetricsParser.parse_json_map(
+          scenario_with_node(%{
+            "cpu_us_per_request" => 1202.2,
+            "cpu_us_per_request_settled" => 1207.4,
+            "cpu_reductions_per_request" => 17_938,
+            "cpu_reductions_per_request_settled" => 17_972,
+            "cpu_cores_busy" => 9.61,
+            "peak_growth_mb" => 17.0,
+            "peak_binary_growth_mb" => 0.4,
+            "settled_growth_mb" => -32.5,
+            "peak_total_mb" => 513.7,
+            "max_mailbox" => 2,
+            "max_process_memory_mb" => 72.5,
+            "peak_run_queue" => 1,
+            "peak_connections" => 77,
+            "peak_process_count" => 1776,
+            "peak_buffer_queued" => %{
+              "exchange_buffer" => 1705,
+              "websocket_message_buffer" => 0,
+              "websocket_session_buffer" => 0,
+              "test_execution_buffer" => 0
+            },
+            # text, and a breakdown the Observatory has no row shape for
+            "max_mailbox_process" => "ReactiveProxy.Proxy.ExchangeBuffer",
+            "cpu_spread" => %{"cpu_us_per_request" => %{"mean" => 1202.2}}
+          })
+        )
+
+      assert %{value: 1207.4, unit: "us"} =
+               find_metric(results, "node_cpu_us_per_request_settled")
+
+      assert %{value: 17_938.0, unit: "reductions"} =
+               find_metric(results, "node_reductions_per_request")
+
+      assert %{value: 9.61, unit: "cores"} = find_metric(results, "node_cores_busy")
+      assert %{value: 17.0, unit: "MB"} = find_metric(results, "node_memory_peak_growth")
+      # Negative is real: the node ended the run smaller than it started.
+      assert %{value: -32.5} = find_metric(results, "node_memory_settled_growth")
+      assert %{value: 2.0, unit: "messages"} = find_metric(results, "node_max_mailbox")
+      assert %{value: 1705.0, unit: "rows"} = find_metric(results, "node_peak_exchange_queue")
+
+      # A queue the run never reached is not stored as a zero.
+      assert find_metric(results, "node_peak_ws_message_queue") == nil
+
+      # None of them has a direct-run twin, and all carry the scenario.
+      node_metrics = Enum.filter(results, &String.starts_with?(&1.metric_name, "node_"))
+      assert length(node_metrics) == 15
+      assert Enum.all?(node_metrics, &(&1.scenario_number == 3))
+      refute Enum.any?(results, &String.starts_with?(&1.metric_name, "direct_node_"))
+    end
+
+    test "a WebSocket run's queues are stored once they were used" do
+      results =
+        MetricsParser.parse_json_map(
+          scenario_with_node(%{
+            "peak_buffer_queued" => %{"exchange_buffer" => 0, "websocket_message_buffer" => 412}
+          })
+        )
+
+      # `==`, not a pattern: matching on the literal 0.0 is a compiler warning
+      # (+0.0 vs -0.0), and CI runs the suite with --warnings-as-errors.
+      assert find_metric(results, "node_peak_exchange_queue").value == 0.0
+      assert %{value: 412.0} = find_metric(results, "node_peak_ws_message_queue")
+    end
+
+    # `--no-sampler`, or a server build without the probe: an absent figure
+    # must stay absent. Stored as 0 it would read as "no CPU, no memory growth".
+    test "a run without the sampler stores no node metrics at all" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [%{"name" => "Heavy load", "proxy" => %{"requests_per_sec" => 8_000}}]
+        })
+
+      refute Enum.any?(results, &String.starts_with?(&1.metric_name, "node_"))
+    end
+
+    test "a sampler that wrote only some keys stores only those" do
+      results = MetricsParser.parse_json_map(scenario_with_node(%{"peak_growth_mb" => 3.5}))
+
+      assert [%{metric_name: "node_memory_peak_growth", value: 3.5}] =
+               Enum.filter(results, &String.starts_with?(&1.metric_name, "node_"))
+    end
+  end
+
   describe "parse_json_results/1" do
     test "returns an empty list when the file is missing" do
       assert MetricsParser.parse_json_results("/nonexistent/load_test_results.json") == []

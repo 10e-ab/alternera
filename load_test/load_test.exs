@@ -39,7 +39,18 @@
       # Observatory finds a run's metrics by matching <label>_<timestamp>.json,
       # so ingress variants MUST carry distinct labels or their metrics land
       # on the wrong protocol. Defaults to --protocol.
-      label: :string
+      label: :string,
+      # Run every scenario N times and report mean ± stddev; one run is not a
+      # measurement (see support/replicates.exs).
+      replicates: :integer,
+      # Proxy-node sampling (support/proxy_sampler.exs): interval, opt-out, and
+      # the ceilings that turn an observation into a pass/fail bound.
+      sample_interval: :integer,
+      no_sampler: :boolean,
+      max_mem_growth_mb: :integer,
+      max_binary_growth_mb: :integer,
+      max_mailbox: :integer,
+      max_process_mb: :integer
     ],
     aliases: [
       p: :protocol,
@@ -52,7 +63,8 @@
       c: :cores,
       S: :summary,
       l: :list,
-      h: :help
+      h: :help,
+      r: :replicates
     ]
   )
 
@@ -70,6 +82,9 @@ if opts[:help] do
                        "peak", "overload", or comma-separated like "1,3,5"
     -m, --multiplier   Multiply request count (e.g., 2.0 doubles requests)
     -w, --warmup <n>   Run n warmup rounds before recording metrics (default: 0)
+    -r, --replicates <n>  Run every scenario n times, direct and proxy alternating, and
+                       report mean ± stddev plus the paired overhead (default: 1).
+                       One run is not a measurement: use 3 or more to compare builds.
     -d, --delay <ms>   Add delay between requests in milliseconds (default: 0 = stress test)
                        Use -d 1 or higher for realistic load simulation
     -P, --payload      Payload size: "small" (default), "medium" (~73KB), or "large" (MB files)
@@ -119,8 +134,21 @@ if opts[:help] do
     4. 100MB single     - Very large single file
     5. 10MB concurrent  - Multiple concurrent large downloads
 
+  Proxy-node sampling (needs distribution, i.e. the shell wrapper or --name):
+    While a scenario's proxy phase runs, the proxy's memory, deepest mailbox,
+    largest process and recording-queue depth are sampled and reported under
+    the result table, with the reading after socket cleanup beside the peak.
+    --sample-interval <ms>      Sampling interval (default: 250)
+    --no-sampler                Do not sample
+    Ceilings turn the observation into a verdict; exceeding one fails the run:
+    --max-mem-growth-mb <n>     Peak total memory growth over the pre-scenario baseline
+    --max-binary-growth-mb <n>  Same, binary allocator only (bodies in flight)
+    --max-mailbox <n>           Deepest mailbox of any process on the node
+    --max-process-mb <n>        Largest single process (per-connection memory)
+
   Examples:
     elixir load_test/load_test.exs -p http                    # Run all scenarios (stress test)
+    elixir load_test/load_test.exs -p https -s 3 -w 1 -r 3    # Warmed, 3 replicates: comparable numbers
     elixir load_test/load_test.exs -p https -s 3              # Run only heavy load
     elixir load_test/load_test.exs -p http2 -s 1,2,3          # Run first 3 scenarios
     elixir load_test/load_test.exs -p https1_https2 -s 2      # Test HTTP/2 outbound
@@ -319,6 +347,9 @@ Mix.install(mix_install_deps)
 script_dir = Path.dirname(__ENV__.file)
 Code.require_file("support/setup.exs", script_dir)
 Code.require_file("support/common.exs", script_dir)
+Code.require_file("support/format.exs", script_dir)
+Code.require_file("support/replicates.exs", script_dir)
+Code.require_file("support/proxy_sampler.exs", script_dir)
 Code.require_file("support/mock_server.exs", script_dir)
 Code.require_file("support/websocket_mock_server.exs", script_dir)
 Code.require_file("support/connection_tracker.exs", script_dir)
@@ -1073,6 +1104,8 @@ defmodule LoadTest.Runner do
   alias LoadTest.Http2Client
   alias LoadTest.LargeFileClient
   alias LoadTest.MockServer
+  alias LoadTest.ProxySampler
+  alias LoadTest.Replicates
   alias LoadTest.Scenarios
   alias LoadTest.WebSocketClient
   alias LoadTest.WebSocketMockServer
@@ -1113,7 +1146,8 @@ defmodule LoadTest.Runner do
         ports,
         cfg.delay_ms,
         cfg.http_methods,
-        cfg.payload_mode
+        cfg.payload_mode,
+        cfg
       )
 
     pass_status =
@@ -1132,15 +1166,40 @@ defmodule LoadTest.Runner do
     if mock_servers, do: MockServer.stop(mock_servers)
     if proxy_available, do: reset_tenant_settings()
 
+    pass_status =
+      if proxy_available and check_ceilings(results, cfg.ceilings) == :exceeded,
+        do: :failed,
+        else: pass_status
+
     case pass_status do
       :passed ->
         IO.puts("\n✅ #{cfg.title} Load test completed")
 
       :failed ->
-        IO.puts("\n❌ #{cfg.title} Load test FAILED — nominal pass rate below 100%")
+        IO.puts(
+          "\n❌ #{cfg.title} Load test FAILED — nominal pass rate below 100% or a proxy-node ceiling exceeded"
+        )
     end
 
     pass_status
+  end
+
+  # A ceiling is judged on the worst replicate of each scenario: a bound that
+  # holds on average is not a bound.
+  defp check_ceilings(results, ceilings) do
+    violations =
+      for {name, _concurrency, _total, _ports, _direct, proxy} <- results,
+          violation <- ProxySampler.violations(proxy && proxy[:proxy_node], ceilings) do
+        {name, violation}
+      end
+
+    if violations == [] do
+      :ok
+    else
+      IO.puts("\n#{IO.ANSI.red()}Proxy-node ceilings exceeded:#{IO.ANSI.reset()}")
+      Enum.each(violations, fn {name, violation} -> IO.puts("  ✗ #{name}: #{violation}") end)
+      :exceeded
+    end
   end
 
   defp build_run_config(protocol, opts) do
@@ -1154,6 +1213,10 @@ defmodule LoadTest.Runner do
       http_methods: Keyword.get(opts, :http_methods, [:get]),
       show_summary: Keyword.get(opts, :show_summary, false),
       cores_override: Keyword.get(opts, :cores_override),
+      replicates: max(Keyword.get(opts, :replicates, 1), 1),
+      sampler_enabled: Keyword.get(opts, :sampler_enabled, true),
+      sample_interval_ms: Keyword.get(opts, :sample_interval_ms, 250),
+      ceilings: Keyword.get(opts, :ceilings, []),
       is_passthrough: protocol in [:http_passthrough, :https_passthrough],
       # Names the JSON report and its "protocol" field. Ingress variants share
       # a protocol but MUST NOT share a label — the Observatory attributes
@@ -1184,6 +1247,10 @@ defmodule LoadTest.Runner do
       IO.puts("Delay: #{cfg.delay_ms}ms between requests (realistic load simulation)")
     else
       IO.puts("Delay: disabled (stress test mode)")
+    end
+
+    if cfg.replicates > 1 do
+      IO.puts("Replicates: #{cfg.replicates} per scenario (mean ± stddev reported)")
     end
 
     if cfg.protocol == :http2 do
@@ -1667,7 +1734,8 @@ defmodule LoadTest.Runner do
          ports,
          delay_ms,
          http_methods,
-         payload_mode
+         payload_mode,
+         cfg
        ) do
     ctx = %{
       protocol: protocol,
@@ -1676,7 +1744,9 @@ defmodule LoadTest.Runner do
       ports: ports,
       delay_ms: delay_ms,
       http_methods: http_methods,
-      payload_mode: payload_mode
+      payload_mode: payload_mode,
+      replicates: cfg.replicates,
+      sampler_opts: [enabled: cfg.sampler_enabled, interval_ms: cfg.sample_interval_ms]
     }
 
     Enum.map(scenarios, &run_one_scenario(&1, ctx))
@@ -1689,16 +1759,62 @@ defmodule LoadTest.Runner do
     effective_total = total * iterations
     print_scenario_header(name, file_size_mb, concurrency, total, num_ports, iterations, ctx.payload_mode)
 
+    # Direct and proxy alternate INSIDE each replicate, so whatever drifts
+    # between replicates hits both sides of a pair (Replicates.paired_overhead/4).
+    runs =
+      for replicate <- 1..ctx.replicates do
+        if ctx.replicates > 1, do: IO.puts("   ── replicate #{replicate}/#{ctx.replicates}")
+        run_one_replicate(name, file_size_mb, concurrency, total, num_ports, iterations, ctx)
+      end
+
+    direct_results = runs |> Enum.map(&elem(&1, 0)) |> Replicates.aggregate()
+
+    proxy_results =
+      if ctx.proxy_available do
+        runs
+        |> Enum.map(&elem(&1, 1))
+        |> Replicates.aggregate()
+        |> Map.put(:proxy_node, aggregate_node_summaries(Enum.map(runs, &elem(&1, 2))))
+      end
+
+    {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
+  end
+
+  # Ceilings judge the worst replicate; the CPU figures are compared, so they
+  # carry the mean and its spread instead.
+  defp aggregate_node_summaries(summaries) do
+    case ProxySampler.worst(summaries) do
+      nil ->
+        nil
+
+      worst ->
+        spread = ProxySampler.cpu_spread(summaries)
+
+        spread
+        |> Enum.reduce(worst, fn {field, %{mean: mean}}, acc -> Map.put(acc, field, mean) end)
+        |> Map.put(:cpu_spread, spread)
+    end
+  end
+
+  defp run_one_replicate(name, file_size_mb, concurrency, total, num_ports, iterations, ctx) do
     set_scenario_context(name, concurrency, ctx)
 
     direct_results =
       run_scenario_mode(:direct, file_size_mb, concurrency, total, num_ports, iterations, ctx)
 
-    proxy_results =
+    {proxy_results, node_summary} =
       if ctx.proxy_available do
         IO.puts("   └─ #{proxy_label(ctx.protocol)}")
         set_scenario_context(name, concurrency, ctx)
-        run_scenario_mode(:proxy, file_size_mb, concurrency, total, num_ports, iterations, ctx)
+
+        ProxySampler.measure(
+          fn ->
+            run_scenario_mode(:proxy, file_size_mb, concurrency, total, num_ports, iterations, ctx)
+          end,
+          ctx.sampler_opts
+        )
+      else
+        {nil, nil}
       end
 
     Common.set_scenario_context(nil)
@@ -1706,8 +1822,24 @@ defmodule LoadTest.Runner do
     show_error_summary(direct_results, proxy_results)
     cleanup_after_scenario(concurrency, ctx.payload_mode)
 
-    {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
+    # Read again once the sockets are gone: growth that outlives the cleanup
+    # window is retention, not a peak. The same reading closes the CPU account,
+    # so work the proxy deferred past the traffic is charged to these requests.
+    node_summary =
+      node_summary
+      |> ProxySampler.settle()
+      |> ProxySampler.per_request(served_requests(proxy_results, total * iterations))
+
+    if ctx.replicates > 1, do: ProxySampler.print(node_summary)
+
+    {direct_results, proxy_results, node_summary}
   end
+
+  # Requests the proxy actually served: what the CPU is divided by.
+  defp served_requests(%{success_rate: rate}, attempted) when is_number(rate),
+    do: round(attempted * rate / 100)
+
+  defp served_requests(_results, _attempted), do: nil
 
   defp print_scenario_header(name, file_size_mb, concurrency, total, num_ports, iterations, :large) do
     iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
@@ -2385,8 +2517,28 @@ defmodule LoadTest.Runner do
         {dst, result[src] || default}
       end)
 
-    Map.merge(base, ttfb_metrics(result))
+    base
+    |> Map.merge(ttfb_metrics(result))
+    |> Map.merge(replicate_fields(result))
+    |> Map.merge(proxy_node_fields(result))
   end
+
+  # Extra keys only: the Observatory's MetricsParser reads the headline keys
+  # above, which for a replicate set hold the mean.
+  defp replicate_fields(%{replicates: replicates, spread: spread}) do
+    %{
+      replicate_count: length(replicates),
+      spread: spread,
+      replicates: Enum.map(replicates, &result_to_map/1)
+    }
+  end
+
+  defp replicate_fields(_result), do: %{}
+
+  defp proxy_node_fields(%{proxy_node: %{} = summary}),
+    do: %{proxy_node: Map.drop(summary, [:baseline_total_bytes, :baseline_cpu, :baseline_at_ms])}
+
+  defp proxy_node_fields(_result), do: %{}
 
   defp ttfb_metrics(result) do
     [
@@ -2452,6 +2604,8 @@ defmodule LoadTest.Runner do
     print_scenario_result_header(name, concurrency, total, scenario_num_ports, direct, proxy, protocol, payload_mode)
     display_metrics(direct, proxy, protocol, proxy_available, payload_mode)
     display_scenario_errors(direct, proxy, protocol, proxy_available)
+    Replicates.print_spread(direct, proxy)
+    ProxySampler.print(proxy && proxy[:proxy_node])
   end
 
   defp print_scenario_result_header(name, concurrency, total, scenario_num_ports, direct, proxy, _protocol, :large) do
@@ -2724,7 +2878,16 @@ run_status =
     http_methods: http_methods,
     show_summary: show_summary,
     cores_override: cores_override,
-    report_label: opts[:label]
+    report_label: opts[:label],
+    replicates: opts[:replicates] || 1,
+    sampler_enabled: opts[:no_sampler] != true,
+    sample_interval_ms: opts[:sample_interval] || 250,
+    ceilings: [
+      max_mem_growth_mb: opts[:max_mem_growth_mb],
+      max_binary_growth_mb: opts[:max_binary_growth_mb],
+      max_mailbox: opts[:max_mailbox],
+      max_process_mb: opts[:max_process_mb]
+    ]
   )
 
 # A run that expected tunnels but opened none reached the proxy by some other

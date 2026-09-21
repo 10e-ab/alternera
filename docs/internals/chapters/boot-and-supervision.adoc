@@ -412,3 +412,16 @@ seconds so the supervisor does not `:brutal_kill` it mid-drain, and
 `ExchangeBuffer` sits earlier in the `:rest_for_one` chain, so it is still
 alive to flush the last exchanges the drain recorded. An orchestrator's stop
 grace period must exceed hold plus drain plus five seconds.
+
+Two stages of `init:stop/0` have no bound of their own, so
+`rel/vm.args.eex` sets one for each. `-shutdown_time 180000` lets init kill
+whatever is still alive 180 seconds into the stop; the application's own
+stop is bounded by design (the hold, the drain, every child's shutdown
+timeout), so this is a backstop. `+zhft 10000` bounds the halt that
+follows: it waits for every port to flush its queued output, and a socket
+whose peer stopped reading never does, which left a VM with nothing
+running that never exited. When the flush times out the VM exits with
+status 255 rather than 0. `Dockerfile.dev` passes the same two flags in
+`ELIXIR_ERL_OPTIONS`, because `mix phx.server` reads no `vm.args`; a node
+started by hand with `mix phx.server` or `iex -S mix phx.server` has
+neither.

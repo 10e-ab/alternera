@@ -1,0 +1,194 @@
+defmodule ReactiveProxy.Testing.LoadTestProbe do
+  @moduledoc """
+  One read-only snapshot of what a load test needs to see *inside* the proxy
+  node: memory by allocator class, the deepest mailboxes, the largest process
+  heaps, the recording buffers and the live connection count.
+
+  Called over RPC by `load_test/support/proxy_sampler.exs`, once per sampling
+  interval, for the length of a scenario's proxy phase. It lives in `lib/`
+  rather than in the load test because a closure defined in an `.exs` script
+  cannot run on a remote node, and one RPC per sample is what keeps the
+  sampler's own footprint small.
+
+  Latency and throughput say whether the proxy is fast. They say nothing about
+  whether it is *bounded*: a fast upstream feeding a slow client completes
+  correctly whether the proxy held 64 KiB or 600 MiB to do it. Backpressure is
+  judged on memory and mailbox depth, so that is what this measures.
+
+  It also reports the node's cumulative CPU counters, so a caller that takes
+  two snapshots can divide the difference by the requests served in between.
+  On a machine the load generator shares, throughput moves 10 to 15% from run
+  to run for reasons that have nothing to do with the proxy; the work the
+  proxy itself did per request does not, which makes it the figure that can
+  show a single-digit improvement.
+
+  Everything here is a plain read. The process scan is one `Process.info/2`
+  per live process, a few milliseconds at ten thousand processes, which is why
+  the sampler's default interval is 250 ms rather than a tick.
+  """
+
+  alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Telemetry.RecordingBufferDepth
+
+  @default_top_n 5
+
+  @type process_entry :: %{pid: String.t(), name: String.t(), value: non_neg_integer()}
+
+  @type snapshot :: %{
+          at_ms: integer(),
+          memory: %{
+            total: non_neg_integer(),
+            processes: non_neg_integer(),
+            binary: non_neg_integer(),
+            ets: non_neg_integer()
+          },
+          process_count: non_neg_integer(),
+          run_queue: non_neg_integer(),
+          connections: non_neg_integer(),
+          buffers: %{optional(atom()) => %{queued: non_neg_integer(), mailbox: non_neg_integer()}},
+          max_mailbox: non_neg_integer(),
+          top_mailboxes: [process_entry()],
+          max_process_memory: non_neg_integer(),
+          top_memory: [process_entry()],
+          cpu: %{
+            reductions: non_neg_integer(),
+            runtime_ms: non_neg_integer(),
+            schedulers: [{pos_integer(), non_neg_integer(), non_neg_integer()}] | nil
+          }
+        }
+
+  @doc """
+  Take one snapshot. `top_n` bounds how many processes are named in each of
+  the two rankings; the maxima are always exact.
+
+  Every value is a plain term (pids are rendered to strings) so the result
+  crosses the distribution boundary without dragging node-local references
+  into the caller.
+  """
+  @spec snapshot(pos_integer()) :: snapshot()
+  def snapshot(top_n \\ @default_top_n) when is_integer(top_n) and top_n > 0 do
+    scanned = scan_processes()
+
+    top_mailboxes = top(scanned, :mailbox, top_n)
+    top_memory = top(scanned, :memory, top_n)
+
+    %{
+      at_ms: System.monotonic_time(:millisecond),
+      memory: %{
+        total: :erlang.memory(:total),
+        processes: :erlang.memory(:processes),
+        binary: :erlang.memory(:binary),
+        ets: :erlang.memory(:ets)
+      },
+      process_count: :erlang.system_info(:process_count),
+      run_queue: :erlang.statistics(:total_run_queue_lengths_all),
+      connections: ConnectionTracker.count(),
+      buffers: RecordingBufferDepth.sample(),
+      max_mailbox: max_value(top_mailboxes),
+      top_mailboxes: top_mailboxes,
+      max_process_memory: max_value(top_memory),
+      top_memory: top_memory,
+      cpu: cpu_counters()
+    }
+  end
+
+  # Cumulative since the VM started; only differences mean anything.
+  #
+  #   * `reductions` — the VM's own unit of work, independent of the clock and
+  #     of what else the machine is doing. The steadiest of the three.
+  #   * `schedulers` — `{id, active, total}` per normal and dirty-CPU scheduler.
+  #     `active / total` over an interval is that scheduler's utilisation; a
+  #     scheduler spinning while it looks for work is NOT active, so this is
+  #     work done, not cores occupied. The unit is unspecified, only the ratio
+  #     is usable. `nil` until `:scheduler_wall_time` is switched on, which
+  #     `PerformanceMetrics` does at boot.
+  #   * `runtime_ms` — OS CPU time of every VM thread, spinning included. A
+  #     cross-check on the other two, and the one that is in real milliseconds.
+  defp cpu_counters do
+    {reductions, _since_last} = :erlang.statistics(:reductions)
+    {runtime_ms, _since_last} = :erlang.statistics(:runtime)
+
+    %{reductions: reductions, runtime_ms: runtime_ms, schedulers: scheduler_counters()}
+  end
+
+  # Normal schedulers are ids 1..S and dirty-CPU schedulers follow them. The
+  # dirty-IO schedulers after those are left out: they sit idle here and would
+  # only dilute the utilisation.
+  defp scheduler_counters do
+    case :erlang.statistics(:scheduler_wall_time_all) do
+      :undefined ->
+        nil
+
+      times ->
+        last_cpu_id =
+          :erlang.system_info(:schedulers) + :erlang.system_info(:dirty_cpu_schedulers)
+
+        times |> Enum.filter(fn {id, _active, _total} -> id <= last_cpu_id end) |> Enum.sort()
+    end
+  end
+
+  # A process can exit between `Process.list/0` and the info call; that is a
+  # `nil`, not an error, and it is dropped.
+  defp scan_processes do
+    for pid <- Process.list(),
+        info = Process.info(pid, [:message_queue_len, :memory]),
+        info != nil do
+      {pid, info[:message_queue_len], info[:memory]}
+    end
+  end
+
+  defp top(scanned, :mailbox, top_n) do
+    scanned
+    |> Enum.filter(fn {_pid, mailbox, _memory} -> mailbox > 0 end)
+    |> Enum.sort_by(fn {_pid, mailbox, _memory} -> mailbox end, :desc)
+    |> Enum.take(top_n)
+    |> Enum.map(fn {pid, mailbox, _memory} -> entry(pid, mailbox) end)
+  end
+
+  defp top(scanned, :memory, top_n) do
+    scanned
+    |> Enum.sort_by(fn {_pid, _mailbox, memory} -> memory end, :desc)
+    |> Enum.take(top_n)
+    |> Enum.map(fn {pid, _mailbox, memory} -> entry(pid, memory) end)
+  end
+
+  defp entry(pid, value), do: %{pid: inspect(pid), name: process_name(pid), value: value}
+
+  defp max_value([]), do: 0
+  defp max_value([%{value: value} | _]), do: value
+
+  # Names only the handful of processes that made a ranking, so the per-sample
+  # cost stays in the scan. A registered name says the most. Failing that, an
+  # OTP process carries its real initial call in the dictionary. A connection
+  # handler has neither — the accept worker starts it with a bare `spawn`, so
+  # its initial call is `:erlang.apply/2` — and is named by the innermost
+  # frame of this application on its stack, which is the codec it is running.
+  defp process_name(pid) do
+    case Process.info(pid, [:registered_name, :dictionary, :current_stacktrace]) do
+      nil ->
+        "exited"
+
+      info ->
+        case info[:registered_name] do
+          name when is_atom(name) -> inspect(name)
+          _ -> otp_initial_call(info) || app_frame(info) || "unnamed"
+        end
+    end
+  end
+
+  defp otp_initial_call(info) do
+    case Keyword.get(info[:dictionary] || [], :"$initial_call") do
+      {module, function, arity} -> Exception.format_mfa(module, function, arity)
+      _ -> nil
+    end
+  end
+
+  defp app_frame(info) do
+    Enum.find_value(info[:current_stacktrace] || [], fn {module, function, arity, _location} ->
+      if String.starts_with?(Atom.to_string(module), "Elixir.ReactiveProxy") do
+        arity = if is_list(arity), do: length(arity), else: arity
+        Exception.format_mfa(module, function, arity)
+      end
+    end)
+  end
+end

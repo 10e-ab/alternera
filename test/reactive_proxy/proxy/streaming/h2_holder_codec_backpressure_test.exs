@@ -1,14 +1,15 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecBackpressureTest do
   @moduledoc """
-  W2.3 — same-protocol (H2→H2) request-upload backpressure.
+  Same-protocol (H2→H2) request-upload backpressure.
 
-  When the upstream holder can't push a stream's request DATA (its upstream send
-  window is exhausted) it emits `:flow_paused`. The codec must then WITHHOLD that
-  stream's inbound WINDOW_UPDATE so the client's send window drains and it
-  throttles the upload — instead of crediting on receipt and letting a fast
-  uploader flood the holder's `pending_send` to the RST abort ceiling. The
-  connection-level window keeps flowing (only the paused stream throttles), and
-  `:flow_resumed` flushes the credit that accumulated while paused.
+  The codec casts a stream's request DATA to the upstream holder and holds the
+  STREAM's WINDOW_UPDATE until the holder reports the bytes written to the
+  upstream socket (`{:data_sent, n}`). The client's upload rate is thereby
+  chained to what the upstream takes — whether the upstream throttles with H2
+  windows (the bytes sit in the holder's `pending`) or by not reading its TCP
+  socket (the holder blocks in `send` and the casts sit in its mailbox, where
+  no cap inside the holder can see them). The connection-level window is
+  credited on receipt, so the client's other streams keep flowing.
 
   Drives the private request-frame / holder-event handlers via the codec's
   `@doc false` test shims over a loopback socket — no live upstream required.
@@ -16,11 +17,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecBackpressureTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
+  alias ReactiveProxy.Proxy.Streaming.Recording.Accumulator
 
   @window_update 0x8
   # Above `H2FlowControl.window_update_to_send/2`'s threshold (½ the RFC default
   # window = 32,767) so a single DATA frame is enough to trigger a WINDOW_UPDATE.
-  @flow_size 40_000
+  @payload :binary.copy(<<0>>, 40_000)
 
   setup do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
@@ -48,60 +50,101 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecBackpressureTest do
       :gen_tcp.close(codec_sock)
     end)
 
-    # A bare same-protocol holder stream (sid 1): no bridge_translator, no
-    # handle — the DATA arm runs the flow accounting (record_recv / withhold)
-    # and then drops the payload, which is exactly the path under test.
+    # A same-protocol holder stream (sid 1). The handle points at the test
+    # process, so the codec's `send_data_async` casts land in our mailbox.
     ref = make_ref()
+    handle = %{holder: self(), upstream_stream_id: 1, ref: ref}
 
     state =
       H2HolderCodec.test_init_state(codec_sock, tenant_id: nil, idle_timeout_ms: 60_000)
 
     state = %{
       state
-      | streams: Map.put(state.streams, 1, %{ref: ref}),
+      | streams: Map.put(state.streams, 1, %{ref: ref, handle: handle, rec: %Accumulator{}}),
         stream_by_ref: Map.put(state.stream_by_ref, ref, 1)
     }
 
     %{state: state, ref: ref, client: client}
   end
 
-  test "unpaused stream credits its WINDOW_UPDATE on receipt", %{state: state, client: client} do
+  test "DATA is cast to the holder; only the connection is credited on receipt",
+       %{state: state, client: client} do
     _state = feed_data(state, 1)
 
-    frames = drain_frames(client)
-    assert {@window_update, 0} in frames, "connection-level WINDOW_UPDATE expected"
-    assert {@window_update, 1} in frames, "stream-level WINDOW_UPDATE expected when not paused"
-  end
-
-  test "flow_paused withholds the stream WINDOW_UPDATE but keeps crediting the connection",
-       %{state: state, ref: ref, client: client} do
-    state = H2HolderCodec.test_handle_holder_stream_event(state, ref, :flow_paused)
-    assert MapSet.member?(state.holder_flow_paused, 1)
-
-    _state = feed_data(state, 1)
+    assert_received {:"$gen_cast", {:send_data_async, 1, @payload, false}}
 
     frames = drain_frames(client)
 
     assert {@window_update, 0} in frames,
-           "connection-level WINDOW_UPDATE must still flow while a single stream is paused"
+           "connection-level WINDOW_UPDATE must flow on receipt"
 
     refute {@window_update, 1} in frames,
-           "stream-level WINDOW_UPDATE must be withheld while the holder is flow-paused"
+           "stream-level WINDOW_UPDATE must wait for the holder's {:data_sent, _}"
   end
 
-  test "flow_resumed flushes the credit that accumulated while paused",
+  test "{:data_sent, n} credits the stream with what the holder wrote",
        %{state: state, ref: ref, client: client} do
-    state = H2HolderCodec.test_handle_holder_stream_event(state, ref, :flow_paused)
     state = feed_data(state, 1)
-
-    # Nothing credited to the stream yet.
     refute {@window_update, 1} in drain_frames(client)
 
-    state = H2HolderCodec.test_handle_holder_stream_event(state, ref, :flow_resumed)
-    refute MapSet.member?(state.holder_flow_paused, 1)
+    state =
+      H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data_sent, byte_size(@payload)})
 
-    assert {@window_update, 1} in drain_frames(client),
-           "resume must flush the stream WINDOW_UPDATE withheld during the pause"
+    assert [{@window_update, 1, increment}] = drain_window_updates(client)
+    assert increment == byte_size(@payload)
+    assert state.streams[1].held_bytes == 0
+  end
+
+  test "a report larger than what is held credits no more than was held",
+       %{state: state, ref: ref, client: client} do
+    state = feed_data(state, 1)
+    _ = drain_frames(client)
+
+    state = H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data_sent, 1_000_000})
+
+    assert [{@window_update, 1, increment}] = drain_window_updates(client)
+    assert increment == byte_size(@payload)
+    assert state.streams[1].held_bytes == 0
+  end
+
+  test "bytes credited while they were buffered for inspection are not credited again",
+       %{state: state, ref: ref, client: client} do
+    prefix = 50_000
+    state = put_in(state.streams[1][:precredited_bytes], prefix)
+    state = feed_data(state, 1)
+    _ = drain_frames(client)
+
+    # The holder reports the prefix first: nothing to release.
+    state = H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data_sent, prefix})
+    assert drain_window_updates(client) == []
+    assert state.streams[1].held_bytes == byte_size(@payload)
+
+    _state =
+      H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data_sent, byte_size(@payload)})
+
+    assert [{@window_update, 1, increment}] = drain_window_updates(client)
+    assert increment == byte_size(@payload)
+  end
+
+  test "padding never reaches the holder, so it is credited on receipt",
+       %{state: state, client: client} do
+    padded = byte_size(@payload) + 40_000
+
+    _state =
+      H2HolderCodec.test_handle_inbound_frame(state, {:data, 1, false, @payload, padded})
+
+    assert [{@window_update, 0, ^padded}, {@window_update, 1, 40_000}] =
+             drain_window_updates(client)
+  end
+
+  test "a stream the codec consumes itself is credited on receipt",
+       %{state: state, client: client} do
+    state = put_in(state.streams[1][:mock_served?], true)
+    _state = feed_data(state, 1)
+
+    frames = drain_frames(client)
+    assert {@window_update, 0} in frames
+    assert {@window_update, 1} in frames
   end
 
   # ── Adaptive-budget SETTINGS re-advertisement (StreamBudget governor) ──────
@@ -156,8 +199,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecBackpressureTest do
   end
 
   defp feed_data(state, sid) do
-    H2HolderCodec.test_handle_inbound_frame(state, {:data, sid, false, <<>>, @flow_size})
+    H2HolderCodec.test_handle_inbound_frame(
+      state,
+      {:data, sid, false, @payload, byte_size(@payload)}
+    )
   end
+
+  # Every WINDOW_UPDATE the codec wrote, as `{type, sid, increment}`.
+  defp drain_window_updates(sock, acc \\ <<>>) do
+    case :gen_tcp.recv(sock, 0, 200) do
+      {:ok, bytes} -> drain_window_updates(sock, acc <> bytes)
+      {:error, _} -> parse_window_updates(acc)
+    end
+  end
+
+  defp parse_window_updates(
+         <<4::24, @window_update::8, _flags::8, _r::1, sid::31, _::1, inc::31, rest::binary>>
+       ),
+       do: [{@window_update, sid, inc} | parse_window_updates(rest)]
+
+  defp parse_window_updates(<<len::24, _type::8, _flags::8, _r::1, _sid::31, rest::binary>>)
+       when byte_size(rest) >= len do
+    <<_payload::binary-size(^len), tail::binary>> = rest
+    parse_window_updates(tail)
+  end
+
+  defp parse_window_updates(_), do: []
 
   # Read the SETTINGS frames the codec wrote and return every advertised
   # MAX_CONCURRENT_STREAMS (id 0x3) value.
