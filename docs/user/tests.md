@@ -464,7 +464,8 @@ this.
 Every run of a test is recorded as an execution: a mock answering, a
 spy evaluating its assertions after the upstream replied, or a probe
 completing. The [**Executions**](app:/tests?tests_tab=executions) tab
-lists them, fifty per page, with filters **Test Name**, **Result** (All
+lists them, fifty per page, with filters **Test Name** (any part of the
+name, ignoring case), **Result** (All
 Results, Success, Failure, Error,
 Timeout), **Type** (All Types, Mock, Spy, and Probe when probes are
 enabled) and **Time Range** from **Last 5 minutes** to **Last 7 days**

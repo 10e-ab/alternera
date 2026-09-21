@@ -743,6 +743,73 @@ defmodule ReactiveProxy.FilterGenerators do
     |> URI.encode_query()
   end
 
+  # Mixed case on purpose: the test-name filter is a substring match, and the
+  # query and the live predicate each decide case sensitivity on their own.
+  @test_names ["Orders Mock", "orders spy", "Billing Probe"]
+
+  @doc """
+  The names of the tests a test-executions oracle creates executions against.
+  """
+  def test_execution_test_names, do: @test_names
+
+  @doc """
+  Generates one test execution: which of the tests it belongs to, and the two
+  enumerated fields the tab filters on.
+
+  `execution_type` is drawn independently of the test's own type. The row
+  carries it as recorded, and the filter reads the row.
+  """
+  def test_execution_gen(test_count) do
+    gen all(
+          test_index <- integer(0..(test_count - 1)),
+          result <- member_of([:success, :failure, :error, :timeout]),
+          type <- member_of([:mock, :spy, :probe])
+        ) do
+      %{test_index: test_index, attrs: %{execution_result: result, execution_type: type}}
+    end
+  end
+
+  @doc """
+  Generates a test-executions filter map with 0-3 active fields.
+
+  The name values differ from the stored names only by case in two of five
+  draws, and `zzz` matches nothing.
+  """
+  def test_execution_filters_gen do
+    gen all(
+          fields <- uniq_list_of(member_of(~w(result type test_name)), max_length: 3),
+          values <-
+            fixed_map(Map.new(fields, fn field -> {field, test_execution_value_gen(field)} end))
+        ) do
+      values
+    end
+  end
+
+  defp test_execution_value_gen("result"),
+    do: member_of(~w(all success failure error timeout))
+
+  defp test_execution_value_gen("type"), do: member_of(~w(all mock spy probe))
+
+  defp test_execution_value_gen("test_name"),
+    do: member_of(~w(Orders orders Billing billing spy zzz))
+
+  @doc """
+  Encodes test-executions filters as the tests page's query string.
+  """
+  def encode_test_execution_filters(filters) do
+    # `ExecutionsTab.apply_url_params/2` reads these names, not the form's.
+    names = %{
+      "result" => "tests_result",
+      "type" => "tests_type",
+      "test_name" => "tests_exec_name"
+    }
+
+    filters
+    |> Enum.map(fn {key, value} -> {Map.fetch!(names, key), value} end)
+    |> Enum.concat([{"tests_tab", "executions"}])
+    |> URI.encode_query()
+  end
+
   @doc """
   The `{from_id, to_id}` UUIDv7 bounds a `window` puts on the query.
 

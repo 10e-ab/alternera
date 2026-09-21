@@ -397,8 +397,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   defp filter_by_execution_type(query, _), do: query
 
+  # Case-insensitive, like the live predicate: `test.name` is a plain string,
+  # so a binary here would compile to a case-sensitive LIKE. A CiString makes
+  # it ILIKE, and `contains` escapes `%` and `_` so they match literally, as
+  # `String.contains?/2` does.
   defp filter_by_test_name(query, name) when is_binary(name) and name != "" do
-    Ash.Query.filter(query, contains(test.name, ^name))
+    Ash.Query.filter(query, contains(test.name, ^Ash.CiString.new(name)))
   end
 
   defp filter_by_test_name(query, _), do: query
@@ -677,6 +681,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   defp process_execution_batch(socket, batch) do
     tenant_id = socket.assigns.tenant_id
 
+    # The list bounds its window on the UUIDv7 primary key, so a live execution
+    # is held to the same bounds. Worked out once per batch and never kept in
+    # an assign: a relative range slides, so a stored copy would go stale.
+    bounds = DatetimeHelpers.id_bounds(calculate_date_range(socket, socket.assigns.timezone))
+
     # Process each message in the batch
     Enum.reduce(batch.messages, socket, fn message, acc_socket ->
       case message do
@@ -687,8 +696,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
           if not is_nil(current_tenant_id) and execution_tenant_id == current_tenant_id do
             case load_execution_for_stream(execution.id, acc_socket) do
-              {:ok, loaded_execution} -> handle_live_execution(acc_socket, loaded_execution)
-              {:error, _reason} -> acc_socket
+              {:ok, loaded_execution} ->
+                handle_live_execution(acc_socket, loaded_execution, bounds)
+
+              {:error, _reason} ->
+                acc_socket
             end
           else
             acc_socket
@@ -722,14 +734,14 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     end
   end
 
-  defp handle_live_execution(socket, execution) do
+  defp handle_live_execution(socket, execution, bounds) do
     cond do
       socket.assigns.paused ->
         assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
 
       socket.assigns.current_page == 1 ->
         # Check if the execution passes current filters before inserting
-        if execution_passes_filters?(execution, socket.assigns.filters) do
+        if execution_passes_filters?(execution, socket.assigns.filters, bounds) do
           socket
           |> stream_insert(:executions, execution, at: 0, limit: @page_size)
           |> increment_execution_counts()
@@ -752,9 +764,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> assign(:total_pages, max(1, ceil(total_count / socket.assigns.per_page)))
   end
 
-  # Check if a test execution passes all current filters (for real-time updates)
-  defp execution_passes_filters?(execution, filters) do
-    result_filter_match?(execution, filters["result"]) and
+  # Check if a test execution passes all current filters (for real-time updates).
+  # `bounds` is the list's id window; without it a custom range that has
+  # already ended still took every new execution.
+  defp execution_passes_filters?(execution, filters, bounds) do
+    DatetimeHelpers.within_id_bounds?(execution.id, bounds) and
+      result_filter_match?(execution, filters["result"]) and
       type_filter_match?(execution, filters["type"]) and
       test_name_filter_match?(execution, filters["test_name"])
   end
