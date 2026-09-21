@@ -14,8 +14,9 @@ defmodule ReactiveProxyWeb.ListHelpers do
     * `push_live/3` injects a row the way `StreamBuffer` delivers it.
     * `settle_filters/2` waits out the server-side filter debounce.
 
-  Rows are addressed through the `data-row-id` attribute that
-  `ReactiveProxyWeb.ReactiveExpandableTable` already stamps on every row, so
+  Rows are addressed through the `data-row-id` attribute that both table
+  components stamp on every row — `ReactiveProxyWeb.ReactiveExpandableTable`
+  and `reactive_simple_table` — so any list in the app reads the same way and
   no production markup exists purely for the tests.
   """
 

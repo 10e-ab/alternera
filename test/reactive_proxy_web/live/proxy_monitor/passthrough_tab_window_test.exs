@@ -16,7 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
-  import ReactiveProxyWeb.ListHelpers, only: [push_live: 3]
+  import ReactiveProxyWeb.ListHelpers
 
   @table "#passthrough-hosts-table"
   @tab "/monitor?monitor_tab=passthrough"
@@ -55,20 +55,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     |> String.slice(0, 16)
   end
 
-  # `visible_row_ids/2` reads `data-row-id`, which `reactive_expandable_table`
-  # stamps on every row. This table is a `reactive_simple_table`, which has no
-  # row-id concept at all and emits only the stream's DOM id, so the rows are
-  # read that way here.
-  defp visible_hosts(view) do
-    view
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#{@table} > div[id]")
-    |> LazyHTML.attribute("id")
-    |> Enum.reject(&String.ends_with?(&1, "-empty"))
-    |> Enum.map(&String.replace_prefix(&1, "passthrough_hosts-", ""))
-  end
-
   defp host_update(host) do
     {:passthrough_host_update,
      %{
@@ -84,7 +70,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
 
     push_live(view, :passthrough_stats, [host_update("live.example.test")])
 
-    assert visible_hosts(view) == ["host-live.example.test"]
+    assert visible_row_ids(view, @table) == ["host-live.example.test"]
   end
 
   test "a live host stays out of a range that has already ended", %{conn: conn} do
@@ -94,7 +80,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
 
     push_live(view, :passthrough_stats, [host_update("late.example.test")])
 
-    assert visible_hosts(view) == []
+    assert visible_row_ids(view, @table) == []
   end
 
   test "a live host stays out of a range that has not started", %{conn: conn} do
@@ -102,6 +88,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
 
     push_live(view, :passthrough_stats, [host_update("early.example.test")])
 
-    assert visible_hosts(view) == []
+    assert visible_row_ids(view, @table) == []
   end
 end
