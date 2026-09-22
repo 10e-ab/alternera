@@ -30,6 +30,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   # parent merges the single key and drops it when the value is empty.
   @expanded_param "rules_exec_expanded"
 
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  @page_param "rules_exec_page"
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -183,6 +188,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       |> assign(:paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])
       |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded_rows]))
+      |> assign(:rules_page, assigns[:initial_page] || 1)
       |> load_rule_executions()
     end
   end
@@ -257,6 +263,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
     active_count = count_active_filters(normalized_filters)
 
+    # Notify the parent for URL sync before loading: the load republishes the
+    # page, and sending the filters first puts them and the dropped page into
+    # one patch instead of two.
+    notify_parent(
+      {:url_params_changed,
+       normalized_filters |> filters_to_url_params() |> Map.put(@page_param, "")}
+    )
+
     socket =
       socket
       |> assign(:rules_filters, normalized_filters)
@@ -264,9 +278,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       |> assign(:rules_active_filter_count, active_count)
       |> assign(:rules_page, 1)
       |> load_rule_executions()
-
-    # Notify parent for URL sync
-    notify_parent({:url_params_changed, filters_to_url_params(normalized_filters)})
 
     {:noreply, socket}
   end
@@ -289,14 +300,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   def handle_event("change_rules_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str, @page_param => ""}})
+
     socket =
       socket
       |> assign(:rules_time_range, time_range)
       |> assign(:rules_custom_range, false)
       |> assign(:rules_page, 1)
       |> load_rule_executions()
-
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
 
     {:noreply, socket}
   end
@@ -349,7 +360,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
          "rules_host" => "",
          "rules_exchange_id" => "",
          "rules_status" => "",
-         "rules_path" => ""
+         "rules_path" => "",
+         @page_param => ""
        }}
     )
 
@@ -381,12 +393,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   end
 
   defp filters_to_url_params(filters) do
-    # Use "rules_" prefix to avoid conflicts with the rules-list filter params
+    # Use "rules_" prefix to avoid conflicts with the rules-list filter params.
+    # The default status is left out ("" drops the param), so an untouched
+    # Status select does not write `rules_status=all` into every filter change.
     %{
       "rules_rule_name" => filters["rule_name"],
       "rules_host" => filters["host"],
       "rules_exchange_id" => filters["exchange_id"],
-      "rules_status" => filters["status"],
+      "rules_status" => if(filters["status"] == "all", do: "", else: filters["status"]),
       "rules_path" => filters["path"]
     }
   end
@@ -551,8 +565,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   defp status_match?(_execution, ""), do: true
   defp status_match?(_execution, "all"), do: true
 
+  # The form offers "error"; the query reads anything but "success" as a
+  # failure, so both spellings a URL can carry mean `success == false` here.
   defp status_match?(execution, "success"), do: execution.success == true
-  defp status_match?(execution, "failure"), do: execution.success == false
+
+  defp status_match?(execution, status) when status in ["error", "failure"],
+    do: execution.success == false
 
   defp path_match?(_execution, []), do: true
 
@@ -579,8 +597,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   defp sync_expanded_rows(socket, executions) do
     loaded = MapSet.new(executions, &to_string(&1.id))
     expanded = ExpansionIds.resolve(socket.assigns.expanded_rows, loaded)
+    page = socket.assigns.rules_page
 
-    notify_row_expansion(expanded)
+    notify_parent(
+      {:url_params_changed,
+       %{
+         @expanded_param => ExpansionIds.to_param(expanded),
+         @page_param => if(page > 1, do: to_string(page), else: "")
+       }}
+    )
 
     socket
     |> assign(:expanded_rows, expanded)
@@ -615,7 +640,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     {all_results, socket} =
       case load_rule_list(socket,
              page: page,
-             per_page: per_page + 1,
+             per_page: per_page,
              window: {capped_from_date, to_date}
            ) do
         {:ok, results} ->
@@ -639,6 +664,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
     {executions, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
 
+    # The page can come from the URL, so it may point past the end once rows
+    # have aged out of the window or a link was shared. The list has no total
+    # count, so only an empty page past the first pays for one, to find the
+    # last page and show it rather than an empty table.
+    last_page = if executions == [] and page > 1, do: last_page(socket, per_page)
+
+    if last_page && last_page < page do
+      socket |> assign(:rules_page, last_page) |> load_rule_executions()
+    else
+      finish_load(socket, executions, has_next_page, scan_capped_from, scan_cap_limit)
+    end
+  end
+
+  defp finish_load(socket, executions, has_next_page, scan_capped_from, scan_cap_limit) do
     # Prune the expanded rows to this page and republish them BEFORE the stream
     # reset below, so the URL mirrors what is on screen.
     socket = sync_expanded_rows(socket, executions)
@@ -661,23 +700,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     {from_id, to_id} = DatetimeHelpers.id_bounds(window)
 
     if tenant_id && current_user do
+      # One row past the page is read as the sentinel that says a next page
+      # exists. The offset is still counted in whole pages: counting it with the
+      # sentinel included skipped a row at the top of every page after the
+      # first.
       offset = (page - 1) * per_page
 
-      paused_at = socket.assigns[:paused_at]
-
       query =
-        RuleExecution
-        |> Ash.Query.for_read(:executions_in_window, %{
-          tenant_id: tenant_id,
-          from_id: from_id,
-          to_id: to_id
-        })
-        |> FrozenWindow.apply_ceiling(paused_at)
+        socket
+        |> window_query(from_id, to_id)
         |> Ash.Query.select(rule_execution_display_fields())
         |> Ash.Query.load(routing_rule: routing_rule_display_fields())
         |> apply_filters(filters)
         |> Ash.Query.offset(offset)
-        |> Ash.Query.limit(per_page)
+        |> Ash.Query.limit(per_page + 1)
 
       case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
         {:ok, executions} ->
@@ -704,6 +740,50 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     e ->
       Logger.error("Failed to load rule executions: #{inspect(e)}")
       {:error, :query_failed}
+  end
+
+  defp window_query(socket, from_id, to_id) do
+    RuleExecution
+    |> Ash.Query.for_read(:executions_in_window, %{
+      tenant_id: socket.assigns.tenant_id,
+      from_id: from_id,
+      to_id: to_id
+    })
+    |> FrozenWindow.apply_ceiling(socket.assigns[:paused_at])
+  end
+
+  # The last page holding a row under the current filters and window, or 1
+  # when there are none. Counts over the same bounds `load_rule_list/2` reads.
+  defp last_page(socket, per_page) do
+    {from_date, to_date} = effective_date_range(socket)
+
+    {capped_from_date, _scan_capped_from, _limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        to_date,
+        [
+          table: "rule_executions",
+          active_filter_count: count_active_filters(socket.assigns.rules_filters)
+        ],
+        socket.assigns.tenant_id
+      )
+
+    {from_id, to_id} = DatetimeHelpers.id_bounds({capped_from_date, to_date})
+    tenant_id = socket.assigns.tenant_id
+
+    query =
+      socket
+      |> window_query(from_id, to_id)
+      |> apply_filters(socket.assigns.rules_filters)
+
+    case Ash.count(query, actor: socket.assigns.current_user, tenant: tenant_id, timeout: 5_000) do
+      {:ok, count} ->
+        max(ceil(count / per_page), 1)
+
+      {:error, error} ->
+        Logger.error("Failed to count rule executions for the last page: #{inspect(error)}")
+        1
+    end
   end
 
   defp apply_filters(query, filters) do

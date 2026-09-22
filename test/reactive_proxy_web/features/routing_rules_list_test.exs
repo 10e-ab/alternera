@@ -1,0 +1,346 @@
+defmodule ReactiveProxyWeb.Features.RoutingRulesListTest do
+  @moduledoc """
+  The Routing Rules list, driven through its filter panel, table headers,
+  label buttons and pager the way a user does it: fields found by their
+  labels, buttons clicked by their text, and the rows and URL read back.
+
+  Every URL assertion is exact, so a param that leaks through (or one the
+  page forgets to write) fails the test.
+  """
+
+  use ReactiveProxyWeb.FeatureCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.RoutingRules.RoutingRule
+
+  @page "/routing-rules?rules_view=table"
+  @form "#rules-filter-form"
+  @table "#rules-table"
+  @base_params %{"rules_view" => "table"}
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id, timezone: "UTC"})
+
+    rules = %{
+      orders:
+        create_rule(tenant, "B orders rule", "orders.example.com",
+          priority: 10,
+          labels: %{"env" => "prod", "team" => "shop"}
+        ),
+      billing:
+        create_rule(tenant, "C billing rule", "billing.example.com",
+          priority: 100,
+          labels: %{"env" => "prod"}
+        ),
+      continuing:
+        create_rule(tenant, "A orders continue", "orders.internal",
+          priority: 200,
+          continue: true,
+          labels: %{"env" => "staging"}
+        ),
+      disabled:
+        create_rule(tenant, "D orders disabled", "legacy.example.com",
+          priority: 20,
+          enabled: false
+        )
+    }
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, rules: rules}
+  end
+
+  describe "filter panel" do
+    test "each field narrows the rows and is written to the URL", %{conn: conn, rules: r} do
+      session = visit(conn, @page)
+      assert rows(session) == ids(r, [:orders, :disabled, :billing, :continuing])
+
+      session = within(session, @form, &fill_in(&1, "Name/Description", with: "orders"))
+      assert rows(session) == ids(r, [:orders, :disabled, :continuing])
+
+      assert_url(session, "/routing-rules",
+        query_params: Map.put(@base_params, "rules_list_name", "orders")
+      )
+
+      session = within(session, @form, &fill_in(&1, "Pattern", with: "orders"))
+      assert rows(session) == ids(r, [:orders, :continuing])
+
+      session = within(session, @form, &select(&1, "Status", option: "Enabled"))
+      assert rows(session) == ids(r, [:orders, :continuing])
+
+      session = within(session, @form, &select(&1, "Continue", option: "Yes"))
+      assert rows(session) == ids(r, [:continuing])
+
+      assert_url(session, "/routing-rules",
+        query_params:
+          Map.merge(@base_params, %{
+            "rules_list_name" => "orders",
+            "rules_list_pattern" => "orders",
+            "rules_list_enabled" => "enabled",
+            "rules_list_continue" => "yes"
+          })
+      )
+    end
+
+    test "a deep link shows the same rows and fills the fields in", %{conn: conn, rules: r} do
+      session =
+        visit(
+          conn,
+          @page <>
+            "&rules_list_name=orders&rules_list_pattern=example" <>
+            "&rules_list_enabled=enabled&rules_list_continue=no"
+        )
+
+      assert rows(session) == ids(r, [:orders])
+
+      session
+      |> assert_has(~s(#{@form} input[name="filters[name]"][value="orders"]))
+      |> assert_has(~s(#{@form} input[name="filters[pattern]"][value="example"]))
+      |> assert_has(~s(#{@form} select[name="filters[enabled]"] option[selected]),
+        text: "Enabled"
+      )
+      |> assert_has(~s(#{@form} select[name="filters[continue]"] option[selected]), text: "No")
+    end
+
+    test "Clear brings every row back and drops the params", %{conn: conn, rules: r} do
+      session =
+        conn
+        |> visit(@page <> "&rules_list_name=orders&rules_list_enabled=disabled")
+        |> click_button(~s(#{@form} [aria-label="Clear Filters"]), "Clear")
+
+      assert rows(session) == ids(r, [:orders, :disabled, :billing, :continuing])
+      assert_url(session, "/routing-rules", query_params: @base_params)
+
+      assert_has(session, ~s(#{@form} input[name="filters[name]"][value=""]))
+    end
+
+    test "the filters stay in the URL behind the editor", %{conn: conn, rules: r} do
+      filtered = Map.put(@base_params, "rules_list_name", "orders")
+
+      session =
+        conn
+        |> visit("/routing-rules?" <> URI.encode_query(filtered))
+        |> click_link("New Rule")
+
+      assert_url(session, "/routing-rules/new", query_params: filtered)
+      assert rows(session) == ids(r, [:orders, :disabled, :continuing])
+    end
+  end
+
+  describe "sorting" do
+    test "a header click sorts, and the sort outlives a filter change and a reload", %{
+      conn: conn,
+      rules: r
+    } do
+      session = conn |> visit(@page) |> click_button("Name / Description")
+      assert rows(session) == ids(r, [:continuing, :orders, :billing, :disabled])
+
+      sorted = Map.merge(@base_params, %{"sort_by" => "name", "sort_dir" => "asc"})
+      assert_url(session, "/routing-rules", query_params: sorted)
+
+      session = within(session, @form, &fill_in(&1, "Name/Description", with: "orders"))
+      assert rows(session) == ids(r, [:continuing, :orders, :disabled])
+
+      filtered = Map.put(sorted, "rules_list_name", "orders")
+      assert_url(session, "/routing-rules", query_params: filtered)
+
+      reloaded = visit(conn, "/routing-rules?" <> URI.encode_query(filtered))
+      assert rows(reloaded) == ids(r, [:continuing, :orders, :disabled])
+    end
+
+    test "a second click reverses the order", %{conn: conn, rules: r} do
+      session =
+        conn
+        |> visit(@page)
+        |> click_button("Name / Description")
+        |> click_button("Name / Description")
+
+      assert rows(session) == ids(r, [:disabled, :billing, :orders, :continuing])
+
+      assert_url(session, "/routing-rules",
+        query_params: Map.merge(@base_params, %{"sort_by" => "name", "sort_dir" => "desc"})
+      )
+    end
+
+    test "sorting back to the default leaves the URL without a sort", %{conn: conn} do
+      conn
+      |> visit(@page <> "&sort_by=priority&sort_dir=desc")
+      |> click_button("Priority")
+      |> assert_url("/routing-rules", query_params: @base_params)
+    end
+  end
+
+  describe "label filters" do
+    # A rule's labels are buttons in its expanded row. The row is opened by
+    # deep link — expansion lives in the URL — because the row toggle is a
+    # click on the row itself, not a button.
+    test "clicking a label narrows the list, and the filter lives in the URL", %{
+      conn: conn,
+      rules: r
+    } do
+      open = %{"rules_row_expanded" => r.orders.id}
+
+      session =
+        conn
+        |> visit(@page <> "&rules_row_expanded=#{r.orders.id}")
+        |> click_button("env: prod")
+        |> settle_path()
+
+      assert rows(session) == ids(r, [:orders, :billing])
+
+      labelled = Map.put(@base_params, "rules_list_labels", "env=prod")
+      assert_url(session, "/routing-rules", query_params: Map.merge(labelled, open))
+
+      assert_has(session, ~s(button[title="Remove filter env: prod"]))
+
+      reloaded = visit(conn, "/routing-rules?" <> URI.encode_query(labelled))
+      assert rows(reloaded) == ids(r, [:orders, :billing])
+    end
+
+    test "a second label narrows further; removing one widens again", %{conn: conn, rules: r} do
+      open = %{"rules_row_expanded" => r.orders.id}
+
+      session =
+        conn
+        |> visit(@page <> "&rules_row_expanded=#{r.orders.id}")
+        |> click_button("env: prod")
+        |> click_button("team: shop")
+        |> settle_path()
+
+      assert rows(session) == ids(r, [:orders])
+
+      assert_url(session, "/routing-rules",
+        query_params:
+          @base_params
+          |> Map.merge(open)
+          |> Map.put("rules_list_labels", "env=prod&team=shop")
+      )
+
+      session = click_button(session, ~s(button[title="Remove filter team: shop"]), "team")
+      assert rows(session) == ids(r, [:orders, :billing])
+
+      session = session |> click_button("Clear all") |> settle_path()
+      assert rows(session) == ids(r, [:orders, :disabled, :billing, :continuing])
+      assert_url(session, "/routing-rules", query_params: Map.merge(@base_params, open))
+    end
+
+    # The tree groups by host by default and starts collapsed, so a rule shows
+    # as its host's group.
+    test "the tree view filters by label too", %{conn: conn, rules: r} do
+      session =
+        conn
+        |> visit("/routing-rules?rules_list_labels=env%3Dstaging")
+        |> assert_has("#rules-labels-view", text: r.continuing.host_pattern)
+
+      refute_has(session, "#rules-labels-view", text: r.orders.host_pattern)
+    end
+
+    test "a hand-edited label param matches nothing and can be removed", %{
+      conn: conn,
+      rules: r
+    } do
+      session = visit(conn, @page <> "&rules_list_labels=%25zz")
+      assert rows(session) == []
+
+      session = click_button(session, ~s(button[title="Remove filter %zz: "]), "%zz")
+      assert rows(session) == ids(r, [:orders, :disabled, :billing, :continuing])
+    end
+  end
+
+  describe "pagination" do
+    test "page 2 keeps the filter and holds the rest of the matches", %{
+      conn: conn,
+      tenant: tenant,
+      rules: r
+    } do
+      # Twenty per page. With the three existing "orders" rules, twenty more
+      # push exactly three onto page 2 — the three with the highest priority
+      # numbers, since the default sort is priority ascending.
+      extra =
+        for n <- 1..20 do
+          create_rule(tenant, "E orders extra #{n}", "extra.example.com", priority: 30 + n)
+        end
+
+      session =
+        conn
+        |> visit(@page)
+        |> within(@form, &fill_in(&1, "Name/Description", with: "orders"))
+        |> click_button("Next")
+
+      on_page_2 = Enum.map(Enum.take(extra, -2), & &1.id) ++ ids(r, [:continuing])
+      assert rows(session) == on_page_2
+
+      filtered = Map.put(@base_params, "rules_list_name", "orders")
+
+      session
+      |> assert_has(~s(#{@form} input[name="filters[name]"][value="orders"]))
+      |> assert_url("/routing-rules", query_params: Map.put(filtered, "rules_list_page", "2"))
+
+      # The page is in the URL, so a reload lands on it.
+      reloaded =
+        visit(
+          conn,
+          "/routing-rules?" <> URI.encode_query(Map.put(filtered, "rules_list_page", "2"))
+        )
+
+      assert rows(reloaded) == on_page_2
+
+      # Any change that re-queries from the top drops it again.
+      session = within(session, @form, &select(&1, "Status", option: "Enabled"))
+
+      assert_url(session, "/routing-rules",
+        query_params: Map.put(filtered, "rules_list_enabled", "enabled")
+      )
+
+      session = click_button(session, "Next")
+      session = click_button(session, "Priority")
+
+      assert_url(session, "/routing-rules",
+        query_params:
+          Map.merge(filtered, %{
+            "rules_list_enabled" => "enabled",
+            "sort_by" => "priority",
+            "sort_dir" => "desc"
+          })
+      )
+    end
+
+    test "a page past the end shows the last page", %{conn: conn, tenant: tenant, rules: r} do
+      for n <- 1..20 do
+        create_rule(tenant, "E orders extra #{n}", "extra.example.com", priority: 30 + n)
+      end
+
+      session = visit(conn, @page <> "&rules_list_name=orders&rules_list_page=9")
+
+      assert List.last(rows(session)) == r.continuing.id
+      assert_has(session, "span", text: "Page 2")
+    end
+  end
+
+  defp rows(session), do: visible_row_ids(session, @table)
+
+  defp ids(rules, keys), do: Enum.map(keys, &Map.fetch!(rules, &1).id)
+
+  defp create_rule(tenant, name, host_pattern, opts) do
+    RoutingRule
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: name,
+        description: "Feature test rule",
+        host_pattern: host_pattern,
+        priority: Keyword.fetch!(opts, :priority),
+        enabled: Keyword.get(opts, :enabled, true),
+        continue: Keyword.get(opts, :continue, false),
+        labels: Keyword.get(opts, :labels, %{}),
+        conditions: [],
+        request_transformations: [],
+        response_transformations: []
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+end

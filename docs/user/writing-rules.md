@@ -223,7 +223,8 @@ downloads a ZIP with one YAML file per rule and **Import** leads to the
 [import page](import-export.md#importing). The filter panel, which
 collapses to a bar showing how many filters are active, narrows the list
 by **Name/Description** (a substring of either), **Pattern** (a substring
-of the host pattern), **Status** and **Continue**.
+of the host pattern), **Status** and **Continue**. **Clear** resets those
+four; label chips have their own **Clear all**.
 
 ### Grouping and filtering the list
 
@@ -237,9 +238,13 @@ the delete asks for confirmation, and a toast reports the outcome. A leaf
 shows the priority as `P100`, a green or grey status dot, the host
 pattern, a **Continue** badge when set, and inline buttons: pause or play
 to toggle it, a beaker to open the [rule tester](#the-rule-tester), a
-pencil to edit and a bin to delete. Clicking a label on a rule adds a
-`key: value` chip under **Labels:** that filters the list; **Clear all**
-removes the chips. The tree always shows every matching rule.
+pencil to edit and a bin to delete. The tree always shows every
+matching rule.
+
+Clicking a label in a rule's expanded details, in either view, adds a
+`key: value` chip under **Labels:** that narrows the list to rules
+carrying it; each further label narrows it more. × on a chip removes that
+one and **Clear all** removes them all.
 
 **Table** shows twenty rules per page with **Name / Description** (and a
 badge per configuration override), **Pattern**, **Priority**, **Status**
@@ -268,8 +273,9 @@ confirmation. Any member of the tenant may create, change and delete
 rules in the UI; over the JSON:API a key needs the tenant admin role. Deleting a rule
 deletes its executions with it.
 
-The view, grouping, expanded rows and sort order are kept in the URL, so
-a bookmarked or shared link opens the list the same way. A disabled rule
+The view, grouping, expanded rows, filters, label chips, sort order and
+table page are kept in the URL, so a bookmarked or shared link opens the
+list the same way; a page past the end opens the last one. A disabled rule
 is skipped by the interpreted engine at once; a compiled version keeps
 it until recompiled.
 
@@ -351,7 +357,9 @@ is **Last 1 hour**. In the three text filters a `|` separates
 alternatives. Rows arrive live, twenty per page; **Pause** freezes the
 window and counts what arrives as **N pending**, **Resume** reloads. A
 banner offers **Go to Page 1** when new rows land while you are on a
-later page. With text filters set, the scan is capped to the most recent
+later page. The filters, time range, expanded rows and page are kept in
+the URL; a page past the end opens the last one, and a filter change
+returns to page 1. With text filters set, the scan is capped to the most recent
 rows and a notice names the cap and points to [Search](app:/search) for
 older history; a query that takes longer than five seconds is abandoned
 with a message.
