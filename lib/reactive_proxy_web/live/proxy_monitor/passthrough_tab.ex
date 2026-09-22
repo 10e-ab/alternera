@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   use ReactiveProxyWeb, :live_component
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
@@ -667,9 +668,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   #
   # `now` is read BEFORE the window: a relative range ends at the instant it
   # is worked out, so a `now` read after it lay past its end by a few
-  # microseconds, and no live host ever joined the default "Last 1 hour".
+  # microseconds, and no live host ever joined the default "Last 1 hour". And
+  # it is read from the window's own clock, `UUIDv7.now/0`: an OS-clock `now`
+  # runs ahead of it while the OS slews a correction the other way, and would
+  # land past the window's end just the same.
   defp window_contains_now?(socket) do
-    now = DateTime.utc_now()
+    now = UUIDv7.now()
 
     case effective_date_range(socket) do
       {%DateTime{} = from, %DateTime{} = to} ->

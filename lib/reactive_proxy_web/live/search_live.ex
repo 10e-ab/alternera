@@ -3270,7 +3270,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(:chunked_search_active, true)
       |> assign(:chunked_date_range, date_range)
-      |> assign(:next_chunk_upper, to_date || DateTime.utc_now())
+      |> assign(:next_chunk_upper, to_date || UUIDv7.now())
       |> assign(:current_chunk_index, 0)
       |> assign(:current_chunk_size, @initial_chunk_size)
       |> assign(:accumulated_results, [])
@@ -3761,7 +3761,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       time_range ->
         # Calculate relative time range; fall back to no-filter for unrecognised values
         # (e.g. stale bookmarks from a removed "All Time" option).
-        now = DateTime.utc_now()
+        # `UUIDv7.now/0`, not `DateTime.utc_now/0`: the range becomes id
+        # bounds, and the ids are minted from Erlang system time.
+        now = UUIDv7.now()
 
         case calculate_relative_time(now, time_range) do
           nil ->

@@ -36,7 +36,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
 
   def calculate_date_range(time_range_minutes, _date_from, _date_to, _timezone)
       when is_integer(time_range_minutes) do
-    now = DateTime.utc_now()
+    # The clock ids are minted from, since the range becomes id bounds.
+    now = UUIDv7.now()
     from_date = DateTime.add(now, -time_range_minutes, :minute)
     {from_date, now}
   end

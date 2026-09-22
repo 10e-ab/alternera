@@ -111,6 +111,17 @@ and `outbound_connections` serve the other two branches, which would
 otherwise scan every retained partition. Message and exchange rows need
 none of this — each describes one instant and carries a fresh id.
 
+A window that ends at "now" reads `Partition.UUIDv7.now/0`, not
+`DateTime.utc_now/0`, because the window becomes id bounds and the two
+clocks differ. Ash's `uuid_v7_primary_key` mints ids from Ecto's monotonic
+generator, which reads Erlang system time; `DateTime.utc_now/0` reads the
+OS clock. While the OS slews a correction, the two part by tens of
+milliseconds, and an upper bound taken from the OS clock fell below the
+id of a row recorded just before it: the live list dropped the row and a
+reload a moment later showed it. `FrozenWindow.now/1`, the pause anchor,
+the relative ranges in `DatetimeHelpers` and Search, and the passthrough
+tab's "does the window contain now" check all read the id clock.
+
 `RecordCache` is a shared TTL-bounded ETS cache for the short-lived
 memoisation that render paths need, such as resolving a proxy user's or
 rule's name for an expanded row. It replaced per-process dictionary caches

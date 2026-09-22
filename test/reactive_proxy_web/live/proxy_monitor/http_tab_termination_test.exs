@@ -20,7 +20,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
-  import ReactiveProxy.UUIDv7TestHelper
 
   @delivered_nil_url "https://termination.example.test/delivered-nil"
   @delivered_explicit_url "https://termination.example.test/delivered-explicit"
@@ -101,7 +100,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
           # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time
           # range is a bound on the id itself, so a v4 id sorts outside the window
           # and the row is never inserted.
-          id: uuid7_from_datetime(DateTime.utc_now()),
+          id: Uniq.UUID.uuid7(),
           method: "GET",
           url: url,
           status_code: 200,

@@ -16,7 +16,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
-  import ReactiveProxy.UUIDv7TestHelper
   import ReactiveProxyWeb.ListHelpers
 
   import Ecto.Query, only: [from: 2]
@@ -45,7 +44,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
   defp session_attrs(tenant, overrides) do
     Map.merge(
       %{
-        id: uuid7_from_datetime(DateTime.utc_now()),
+        id: Uniq.UUID.uuid7(),
         session_id: "session-#{System.unique_integer([:positive])}",
         tenant_id: tenant.id,
         client_ip: "127.0.0.1",

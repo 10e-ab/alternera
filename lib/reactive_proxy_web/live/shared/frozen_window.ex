@@ -19,6 +19,10 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
       both ends of the window and makes the frozen view reproducible: the same
       URL yields the same rows, and pagination stops shifting under the reader.
 
+  Every instant here reads `UUIDv7.now/0`, the clock row ids are minted from,
+  not `DateTime.utc_now/0`: the windows become UUIDv7 id bounds, and a bound
+  on the other clock can sit below a row recorded a moment earlier.
+
   Only pages whose data arrives by broadcast honour it. Search is query-driven
   and ignores the parameter entirely.
   """
@@ -61,7 +65,7 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
   it just produced, and the resulting "changed" anchor triggers work — a reload,
   a re-render — on a pause where conceptually nothing moved.
   """
-  def anchor_now, do: DateTime.utc_now() |> DateTime.truncate(:millisecond)
+  def anchor_now, do: UUIDv7.now() |> DateTime.truncate(:millisecond)
 
   @doc "Serializes a pause anchor for the URL."
   def to_param(%DateTime{} = at), do: at |> DateTime.to_unix(:millisecond) |> Integer.to_string()
@@ -85,7 +89,7 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
   window stops sliding at both ends rather than only stopping at the top.
   """
   def now(%DateTime{} = paused_at), do: paused_at
-  def now(_), do: DateTime.utc_now()
+  def now(_), do: UUIDv7.now()
 
   @doc """
   A relative lookback as a `{from, to}` range ending at the reference instant.
@@ -138,7 +142,7 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
   Pair it with `apply_ceiling/2`, which closes the top.
   """
   def extend_minutes(minutes, %DateTime{} = paused_at) do
-    elapsed_seconds = DateTime.utc_now() |> DateTime.diff(paused_at, :second) |> max(0)
+    elapsed_seconds = UUIDv7.now() |> DateTime.diff(paused_at, :second) |> max(0)
 
     minutes + ceil(elapsed_seconds / 60)
   end

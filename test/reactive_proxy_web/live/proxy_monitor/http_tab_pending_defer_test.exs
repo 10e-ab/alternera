@@ -17,7 +17,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
-  import ReactiveProxy.UUIDv7TestHelper
 
   alias ReactiveProxyWeb.ProxyMonitor.HttpTab
 
@@ -39,9 +38,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
       # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time
       # range is a bound on the id itself, so a v4 id sorts outside the window
       # and the row is never inserted.
-      conn: log_in_user(conn, user),
-      tenant: tenant,
-      request_id: uuid7_from_datetime(DateTime.utc_now())
+      conn: log_in_user(conn, user), tenant: tenant, request_id: Uniq.UUID.uuid7()
     }
   end
 
