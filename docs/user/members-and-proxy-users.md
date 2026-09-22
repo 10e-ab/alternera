@@ -164,11 +164,13 @@ saving, as the dialog's note says. Removing **Client certificate**
 releases every certificate bound to the user. Removing **IP address**
 hides the address list but keeps it, so the same addresses are live
 again if the method is re-ticked later. **Deactivate** refuses the
-user's connections on the next request. A proxy user that has ever
-served a request cannot be deleted — "Cannot delete proxy user that has
-been used. Please disable it instead to preserve audit trail." — so
-Deactivate is the way to retire one. Deleting an unused user deletes its
-addresses; its access certificates survive as **Unassigned**.
+user's connections on the next request. A proxy user that served a
+request in the last 24 hours — the same window as **Requests (24h)** —
+cannot be deleted: "Cannot delete proxy user that served traffic in the
+last 24 hours. Please disable it instead." Deactivate it, and it can be
+deleted once a day has passed without traffic. Deleting a user deletes
+its addresses; its access certificates survive as **Unassigned**. The
+user's recorded exchanges are kept either way.
 
 ### Allowing a client by IP address
 

@@ -565,19 +565,11 @@ defmodule ReactiveProxyWeb.TestController do
   defp destroy_previous_minted(tenant_id, actor) do
     require Ash.Query
 
-    # Only ACTIVE identities are worth rotating. An inactive minted user is one
-    # this endpoint already revoked: `remove_or_deactivate_minted/3`
-    # deactivates exactly when the destroy was refused for having served
-    # traffic, and that refusal is permanent — re-running it every mint pays
-    # another existence probe against the traffic table (see
-    # `ProxyUser.proxy_user_used?/3`) to be told the same thing, which is how a
-    # handful of old identities grew into a 30s request.
-    #
-    # Basic auth requires `active == true`, so a skipped row cannot be used to
-    # authenticate; it stays only as the audit trail the destroy guard exists
-    # to protect.
+    # Every minted identity goes, inactive ones included: the delete reads no
+    # traffic table, so there is no longer a reason to skip the rows an
+    # earlier guarded destroy refused and left deactivated.
     case ReactiveProxy.Accounts.ProxyUser
-         |> Ash.Query.filter(contains(display_name, @minted_identity_prefix) and active == true)
+         |> Ash.Query.filter(contains(display_name, @minted_identity_prefix))
          |> Ash.read(actor: actor, tenant: tenant_id) do
       {:ok, previous} ->
         previous
@@ -593,21 +585,33 @@ defmodule ReactiveProxyWeb.TestController do
     end
   end
 
-  # Destroy is refused for proxy users with recorded traffic ("Cannot delete
-  # proxy user that has been used... disable it instead") — so a minted
-  # identity that carried a run gets DEACTIVATED, which is full revocation:
-  # basic auth requires active == true and the update invalidates the auth
-  # cache. Unused ones (mint-but-never-ran) are destroyed outright.
+  # `:destroy_minted_test_identity`, not `:destroy`: a minted identity is a
+  # fixture and goes even if it served traffic. The guarded `:destroy` would
+  # leave every recently used one behind and pay an existence probe against
+  # the traffic table for each of them on every mint.
+  #
+  # Deactivation is the fallback for a delete that fails, and it is full
+  # revocation: auth requires active == true and the update invalidates the
+  # auth cache.
   #
   # Callers run outside any surrounding transaction, so Ash dispatches each
   # write's notifications itself and its after_transaction hooks (auth-cache
   # invalidation, cert-store refresh) fire against committed state.
   defp remove_or_deactivate_minted(proxy_user, actor, tenant_id) do
-    case Ash.destroy(proxy_user, actor: actor, tenant: tenant_id) do
+    case Ash.destroy(proxy_user,
+           action: :destroy_minted_test_identity,
+           actor: actor,
+           tenant: tenant_id
+         ) do
       :ok ->
         :ok
 
-      {:error, _destroy_error} ->
+      {:error, destroy_error} ->
+        Logger.warning(
+          "Could not delete previous minted identity #{proxy_user.username}, " <>
+            "deactivating it instead: #{inspect(destroy_error)}"
+        )
+
         case proxy_user
              |> Ash.Changeset.for_update(:update, %{active: false}, actor: actor)
              |> Ash.update(tenant: tenant_id) do

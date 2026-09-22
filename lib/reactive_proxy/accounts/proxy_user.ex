@@ -18,6 +18,10 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
   alias ReactiveProxy.Partition.UUIDv7
 
+  # How far back the destroy guard looks for traffic. Matches the window of
+  # the `total_requests` / `last_used_at` calculations.
+  @usage_guard_window_hours 24
+
   postgres do
     table "proxy_users"
     repo ReactiveProxy.Repo
@@ -92,73 +96,50 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       primary? true
       require_atomic? false
 
-      # Check if proxy user has been used
+      # Refuse to delete a proxy user that served traffic recently.
+      #
+      # Deliberately NOT "has this user ever served a request". Every read of
+      # a traffic table carries a real time range: `http_exchanges` has no
+      # index on `proxy_user_id`, so an existence probe that finds nothing
+      # reads every row in its window. Bounded only by the user's own
+      # creation, that window grew with the identity's age — 18s on the
+      # load-test tenant, past the 15s checkout timeout, which 500ed identity
+      # rotation and failed the mtls load runs in setup.
+      #
+      # The window is the same 24 hours the user's usage calculations
+      # report, so the guard refuses exactly the users the UI shows as used.
       change fn changeset, _context ->
         proxy_user = changeset.data
         proxy_user_id = proxy_user.id
         tenant_id = proxy_user.tenant_id
 
-        # Has this proxy user ever served a request?
-        #
-        # Deliberately NOT a COUNT over the whole tenant's exchanges.
-        # `http_exchanges` is a partitioned traffic table with no index on
-        # `proxy_user_id`, so counting scanned every partition the tenant
-        # owns — on a load-test instance that is gigabytes, and the destroy
-        # blew past the 15s DB checkout timeout and 500ed (which is what
-        # broke every mtls load run at setup, since it rotates its minted
-        # identity through this action).
-        #
-        # Two bounds make it cheap without weakening the guard: only the
-        # FIRST row matters (existence, not how many), and no exchange can
-        # predate the user that authenticated it — so the scan is pruned to
-        # the partitions covering this user's own lifetime. The one-minute
-        # slack absorbs clock skew between nodes.
-        used? = proxy_user_used?(proxy_user_id, tenant_id, proxy_user.inserted_at)
+        used? = used_recently?(proxy_user_id, tenant_id, proxy_user.inserted_at)
 
         if used? do
-          # Don't allow deletion if proxy user has been used
+          # Served traffic inside the window: deactivate, do not delete
           Ash.Changeset.add_error(
             changeset,
-            "Cannot delete proxy user that has been used. Please disable it instead to preserve audit trail."
+            "Cannot delete proxy user that served traffic in the last " <>
+              "#{@usage_guard_window_hours} hours. Please disable it instead."
           )
         else
-          # Safe to delete - also clean up any IP addresses.
-          #
-          # `strategy` and the logged status are both load-bearing: with the
-          # atomic-only default, adding any non-atomic change to
-          # ProxyIpAddress's destroy makes this match no strategy and delete
-          # NOTHING, and without the status check the failure is invisible —
-          # the user is destroyed, their IP rows survive with a dangling
-          # proxy_user_id, and the auth cache reloads them.
-          result =
-            ReactiveProxy.Accounts.ProxyIpAddress
-            |> Ash.Query.new()
-            |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
-            |> Ash.bulk_destroy(:destroy, %{},
-              actor: ReactiveProxy.SystemActor.new(),
-              tenant: tenant_id,
-              strategy: [:atomic, :atomic_batches, :stream],
-              return_errors?: true
-            )
-
-          case result.status do
-            :success ->
-              changeset
-
-            status ->
-              Logger.error(
-                "Failed to delete IP addresses of proxy user #{proxy_user_id} " <>
-                  "(status #{inspect(status)}, #{result.error_count} errors): " <>
-                  inspect(result.errors)
-              )
-
-              Ash.Changeset.add_error(
-                changeset,
-                "Could not delete this proxy user's IP addresses. Please try again."
-              )
-          end
+          delete_ip_addresses(changeset)
         end
       end
+    end
+
+    # Deletes a minted test identity whether or not it served traffic.
+    #
+    # Only the test API's identity rotation calls this. Those identities are
+    # fixtures, re-minted on every run, so the `:destroy` guard protects
+    # nothing for them — and asking it once per leftover identity, on the
+    # load-test tenant, cost seconds a check during a sweep. It reads no
+    # traffic table at all. The recorded exchanges are kept either way:
+    # `http_exchanges` has no foreign key to this table.
+    destroy :destroy_minted_test_identity do
+      require_atomic? false
+
+      change fn changeset, _context -> delete_ip_addresses(changeset) end
     end
 
     create :create do
@@ -582,29 +563,75 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     binary
   end
 
-  # Existence check behind the destroy guard — see the comment there for why
-  # this is not a count.
+  # A user's IP addresses go with it.
   #
-  # `created_at` is NOT what the traffic table is partitioned on, so bounding
-  # on it alone prunes NOTHING: `http_exchanges` is LIST (tenant_id) and
-  # sub-partitioned RANGE (id) over UUIDv7 ids. The `id` bound below is what
-  # keeps the scan off partitions written before this user existed. Without it
-  # each call reads every partition the tenant owns — measured at ~6s on the
-  # load-test tenant, and identity rotation runs one call per previously
-  # minted user, which is what pushed that endpoint past the download
-  # runner's 15s timeout.
+  # `strategy` and the logged status are both load-bearing: with the
+  # atomic-only default, adding any non-atomic change to ProxyIpAddress's
+  # destroy makes this match no strategy and delete NOTHING, and without the
+  # status check the failure is invisible — the user is destroyed, their IP
+  # rows survive with a dangling proxy_user_id, and the auth cache reloads
+  # them.
+  defp delete_ip_addresses(changeset) do
+    %{id: proxy_user_id, tenant_id: tenant_id} = changeset.data
+
+    result =
+      ReactiveProxy.Accounts.ProxyIpAddress
+      |> Ash.Query.new()
+      |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id,
+        strategy: [:atomic, :atomic_batches, :stream],
+        return_errors?: true
+      )
+
+    case result.status do
+      :success ->
+        changeset
+
+      status ->
+        Logger.error(
+          "Failed to delete IP addresses of proxy user #{proxy_user_id} " <>
+            "(status #{inspect(status)}, #{result.error_count} errors): " <>
+            inspect(result.errors)
+        )
+
+        Ash.Changeset.add_error(
+          changeset,
+          "Could not delete this proxy user's IP addresses. Please try again."
+        )
+    end
+  end
+
+  # Existence check behind the destroy guard, bounded on both sides.
   #
-  # Both bounds are kept: `id` is the one that prunes, `created_at` is the one
-  # that states the actual rule (no exchange predates the user that
-  # authenticated it), with a minute of slack for clock skew.
-  defp proxy_user_used?(proxy_user_id, tenant_id, inserted_at) do
-    since = DateTime.add(inserted_at || DateTime.from_unix!(0), -60, :second)
+  # `http_exchanges` is LIST (tenant_id) and sub-partitioned RANGE (id) over
+  # UUIDv7 ids, so the `id` bounds are what prune partitions; `created_at`
+  # states the same rule on the column it is about. The lower bound never
+  # reaches before the user existed (no exchange predates the user that
+  # authenticated it), less a minute of slack for clock skew between nodes;
+  # the upper bound keeps the pre-created future partitions out of the plan.
+  defp used_recently?(proxy_user_id, tenant_id, inserted_at) do
+    now = DateTime.utc_now()
+    window_start = DateTime.add(now, -@usage_guard_window_hours * 3600, :second)
+
+    window_start =
+      case inserted_at do
+        %DateTime{} -> Enum.max([inserted_at, window_start], DateTime)
+        nil -> window_start
+      end
+
+    since = DateTime.add(window_start, -60, :second)
+
+    until = DateTime.add(now, 60, :second)
     since_id = UUIDv7.from_datetime(since)
+    until_id = UUIDv7.upper_bound(until)
 
     ReactiveProxy.Proxy.HttpExchange
     |> Ash.Query.new()
     |> Ash.Query.filter(
-      proxy_user_id == ^proxy_user_id and id >= ^since_id and created_at >= ^since
+      proxy_user_id == ^proxy_user_id and id >= ^since_id and id <= ^until_id and
+        created_at >= ^since and created_at <= ^until
     )
     |> Ash.Query.select([:id])
     |> Ash.Query.limit(1)

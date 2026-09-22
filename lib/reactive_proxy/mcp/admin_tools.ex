@@ -542,8 +542,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
     action :delete_proxy_user, :map do
       description """
-      Delete a proxy user. Fails if the user has been used (has recorded exchanges).
-      Disable instead to preserve audit trail.
+      Delete a proxy user. Fails if the user served traffic in the last 24 hours;
+      deactivate it instead, and delete it once a day has passed without traffic.
       """
 
       argument :proxy_user_id, :string do
