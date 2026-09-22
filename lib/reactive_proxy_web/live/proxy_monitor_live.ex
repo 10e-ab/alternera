@@ -212,9 +212,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         url_params
       )
 
-    # Check for passthrough filter parameter changes
-    socket = apply_passthrough_filters_update(socket, params)
-
     # Sync WS session filters from URL params (restores filters on page reload / navigate-back)
     socket = apply_ws_session_filters_update(socket, params)
 
@@ -484,15 +481,31 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, elem(handle_event(event_name, params, socket), 1)}
   end
 
-  # Complex URL params handlers - filter specific keys before merging
+  # Complex URL params handlers - filter specific keys before merging.
+  # `http_page`, `errors_page`, `ws_page` and `ws_messages_page` are listed with
+  # the filters so that a new filter always starts over from page 1, including
+  # where the tab has not loaded yet to republish its page: "Show Traffic" on a
+  # connection opens the tab under a new filter through
+  # `filter_keys_for_target_tab/1`, "View Messages" on a session drops the
+  # messages tab's keys the same way, and a page left in the URL would
+  # otherwise carry over. The tabs publish the page itself through the plain-merge
+  # `{:row_expansion, ...}` handler below.
+  #
+  # Every tab shares one query string, so a key two tabs read is a filter that
+  # follows the user from one tab to the other. The WebSocket and Connections
+  # tabs write the keys the HTTP and Passthrough tabs also use under a prefix
+  # of their own (`ws_url`, `msg_direction`, `conn_status`, ...), as the SSL
+  # errors tab does with `error_host`. `inbound_connection_id` stays shared on
+  # purpose: it names the same connection on both tabs that read it.
   @tab_filter_keys %{
     websocket_tab:
-      ~w(url status upstream_host inbound_connection_id time_range date_from date_to),
-    websocket_messages_tab: ~w(session_id url direction message_type payload size_min size_max),
+      ~w(ws_url ws_status upstream_host inbound_connection_id time_range date_from date_to ws_page),
+    websocket_messages_tab:
+      ~w(session_id msg_url msg_direction message_type payload size_min size_max ws_messages_page),
     http_tab:
-      ~w(id methods status protocol client_protocol direction termination url query_params headers body response_time_min response_time_max request_body_size response_body_size connection_id time_range date_from date_to),
+      ~w(id methods status protocol client_protocol direction termination url query_params headers body response_time_min response_time_max request_body_size response_body_size connection_id time_range date_from date_to http_page),
     ssl_errors_tab:
-      ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to)
+      ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to errors_page)
   }
 
   # Keys that should only be stripped from URL when the incoming params explicitly replace them.
@@ -1754,8 +1767,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp apply_ws_session_filters_update(socket, params) do
     ws_session_filters = %{
-      "url" => Map.get(params, "url", ""),
-      "status" => Map.get(params, "status", "all"),
+      "url" => Map.get(params, "ws_url", ""),
+      "status" => Map.get(params, "ws_status", "all"),
       "upstream_host" => Map.get(params, "upstream_host", ""),
       "inbound_connection_id" => Map.get(params, "inbound_connection_id", "")
     }
@@ -1771,34 +1784,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       )
 
     assign(socket, :ws_message_filters, ws_message_filters)
-  end
-
-  # Note: apply_passthrough_filters_update simplified
-  # PassthroughTab handles its own data loading, parent just syncs URL params
-  defp apply_passthrough_filters_update(socket, params) do
-    host_filter = Map.get(params, "host", "")
-    protocol_filter = Map.get(params, "protocol", "")
-    current_url_params = socket.assigns.url_params
-    current_host_filter = Map.get(current_url_params, "host", "")
-    current_protocol_filter = Map.get(current_url_params, "protocol", "")
-
-    filters_changed =
-      host_filter != current_host_filter || protocol_filter != current_protocol_filter
-
-    if filters_changed do
-      url_params =
-        socket.assigns.url_params
-        |> Map.put("host", host_filter)
-        |> Map.put("protocol", protocol_filter)
-
-      current_uri = build_current_uri(url_params)
-
-      socket
-      |> assign(:url_params, url_params)
-      |> assign(:current_uri, current_uri)
-    else
-      socket
-    end
   end
 
   # Build URL params with time range handling

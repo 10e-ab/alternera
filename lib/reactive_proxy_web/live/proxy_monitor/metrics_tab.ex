@@ -44,11 +44,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.SafeParams
 
   @default_per_page 10
   @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
   @valid_sort_directions ~w(asc desc)a
+  @default_sort_field :total_pools
+  @default_sort_direction :desc
+
+  # URL params carrying the Pools by Host table's search, sort and page, so a
+  # reload or a shared link lands on the same rows. Prefixed because every
+  # monitor tab shares one query string, and a bare `host` or `page` would be
+  # read by whichever other tab uses that name. The default sort stays out of
+  # the URL. The page is published after every change to the rows or the
+  # page, which is also where a page past the end has been clamped; page 1
+  # publishes "" (param dropped).
+  @host_param "pools_host"
+  @sort_param "pools_sort"
+  @sort_dir_param "pools_sort_dir"
+  @page_param "pools_page"
 
   # Snapshots land once a minute, so re-reading the range aggregate faster
   # than that only burns database round trips. Between reloads the live
@@ -211,8 +226,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:host_search, "")
      |> assign(:pools_page, 1)
      |> assign(:pools_per_page, @default_per_page)
-     |> assign(:sort_field, :total_pools)
-     |> assign(:sort_direction, :desc)
+     |> assign(:sort_field, @default_sort_field)
+     |> assign(:sort_direction, @default_sort_direction)
      |> assign(:last_refresh, System.system_time(:second))
      |> assign(:paused_at, nil)
      # Time range filter
@@ -270,6 +285,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       )
       |> assign(:system_live, Map.get(stats, :system) || socket.assigns.system_live)
       |> assign(:last_refresh, System.system_time(:second))
+      |> sync_pools_page()
 
     socket =
       case Map.get(stats, :perf_metrics) do
@@ -397,7 +413,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:ok, socket}
   end
 
+  # Reset on every entry to the tab (see TabVisit), so the table's search,
+  # sort and page are read back from the URL each time, as the other tabs do.
   defp maybe_initialize(socket, assigns) do
+    socket = TabVisit.reset_on_revisit(socket, assigns)
+
     if socket.assigns.initialized do
       socket
     else
@@ -434,9 +454,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:time_range_minutes, time_range_minutes)
       |> assign(:timeline_graph, initial_timeline_graph)
       |> select_node(presence(assigns[:initial_timeline_node]))
+      |> assign(:host_search, assigns[:initial_pools_host] || "")
+      |> assign(:sort_field, parse_sort_field(assigns[:initial_pools_sort]))
+      |> assign(:sort_direction, parse_sort_direction(assigns[:initial_pools_sort_dir]))
+      |> assign(:pools_page, SafeParams.to_page(assigns[:initial_pools_page]))
       |> load_pool_data()
       |> load_metrics()
       |> load_timeline_data()
+    end
+  end
+
+  # The sort from the URL is user input: anything but a sortable column and a
+  # direction falls back to the default.
+  defp parse_sort_field(value) do
+    case validate_atom(value || "", @valid_sort_fields) do
+      {:ok, field} -> field
+      :error -> @default_sort_field
+    end
+  end
+
+  defp parse_sort_direction(value) do
+    case validate_atom(value || "", @valid_sort_directions) do
+      {:ok, direction} -> direction
+      :error -> @default_sort_direction
     end
   end
 
@@ -553,6 +593,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     |> assign(:pool_config, pool_config)
     |> assign(:tenant_pools, tenant_pools)
     |> assign(:last_refresh, System.system_time(:second))
+    |> sync_pools_page()
   end
 
   # ------------------------------------------------------------------
@@ -675,26 +716,47 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:noreply, socket}
   end
 
+  # A search or a sort sends the table back to page 1; `sync_pools_page/1`
+  # publishes that, and the search or sort goes into the URL beside it.
   def handle_event("search_hosts", %{"host_search" => search}, socket) do
-    {:noreply,
-     socket
-     |> assign(:host_search, search)
-     |> assign(:pools_page, 1)}
+    socket =
+      socket
+      |> assign(:host_search, search)
+      |> assign(:pools_page, 1)
+      |> sync_pools_page()
+
+    notify_parent({:url_params_changed, %{@host_param => search}})
+
+    {:noreply, socket}
   end
 
   def handle_event("change_pools_page", %{"page" => page}, socket) do
-    {:noreply, assign(socket, :pools_page, SafeParams.to_page(page))}
+    {:noreply,
+     socket
+     |> assign(:pools_page, SafeParams.to_page(page))
+     |> sync_pools_page()}
   end
 
   def handle_event("sort_pools", %{"field" => field, "direction" => direction}, socket) do
     with {:ok, field_atom} <- validate_atom(field, @valid_sort_fields),
          {:ok, dir_atom} <- validate_atom(direction, @valid_sort_directions) do
-      {:noreply,
-       socket
-       |> assign(:sort_field, field_atom)
-       |> assign(:sort_direction, dir_atom)}
+      socket =
+        socket
+        |> assign(:sort_field, field_atom)
+        |> assign(:sort_direction, dir_atom)
+        |> assign(:pools_page, 1)
+        |> sync_pools_page()
+
+      notify_parent({:url_params_changed, pools_sort_params(field_atom, dir_atom)})
+
+      {:noreply, socket}
     else
-      :error -> {:noreply, socket}
+      :error ->
+        Logger.warning(
+          "Ignoring pools sort on #{inspect(field)} #{inspect(direction)}: not a sortable column"
+        )
+
+        {:noreply, socket}
     end
   end
 
@@ -984,6 +1046,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   def total_pages(total_count, per_page) do
     max(1, ceil(total_count / per_page))
+  end
+
+  defp pools_sort_params(@default_sort_field, @default_sort_direction),
+    do: %{@sort_param => "", @sort_dir_param => ""}
+
+  defp pools_sort_params(field, direction),
+    do: %{@sort_param => Atom.to_string(field), @sort_dir_param => Atom.to_string(direction)}
+
+  # Clamps the page to the rows there are and publishes it. The rows are
+  # node-local live state that changes on every 5s tick, so a page from the
+  # URL, or one the user was on when pools closed, can point past the end;
+  # the last page is shown rather than an empty table.
+  #
+  # The page goes through the parent's plain-merge `{:row_expansion, ...}`
+  # handler rather than `{:url_params_changed, ...}`: it only patches when the
+  # URL actually changes, and replaces the history entry, so a tick
+  # republishing the same page costs nothing.
+  defp sync_pools_page(socket) do
+    total_count =
+      socket.assigns.tenant_pools
+      |> filtered_pools(socket.assigns.host_search)
+      |> length()
+
+    page = min(socket.assigns.pools_page, total_pages(total_count, socket.assigns.pools_per_page))
+
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed, %{@page_param => if(page > 1, do: to_string(page), else: "")}}}
+    )
+
+    assign(socket, :pools_page, page)
   end
 
   # ------------------------------------------------------------------

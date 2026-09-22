@@ -385,8 +385,14 @@ defmodule ReactiveProxy.FilterGenerators do
   and a non-nil `window` becomes the `time_range=custom` triplet.
   """
   def encode_ws_message_filters(filters, window \\ nil) do
+    # `url` and `direction` are the HTTP tab's; this tab reads its own under
+    # a `msg_` prefix.
     filters
-    |> Enum.to_list()
+    |> Enum.map(fn
+      {"url", value} -> {"msg_url", value}
+      {"direction", value} -> {"msg_direction", value}
+      {key, value} -> {key, value}
+    end)
     |> Enum.concat(window_params(window))
     |> URI.encode_query()
   end
@@ -467,8 +473,14 @@ defmodule ReactiveProxy.FilterGenerators do
   Encodes WebSocket session filters as the monitor's URL query string.
   """
   def encode_ws_session_filters(filters, window \\ nil) do
+    # `url` and `status` are the HTTP tab's; this tab reads its own under a
+    # `ws_` prefix.
     filters
-    |> Enum.to_list()
+    |> Enum.map(fn
+      {"url", value} -> {"ws_url", value}
+      {"status", value} -> {"ws_status", value}
+      {key, value} -> {key, value}
+    end)
     |> Enum.concat(window_params(window))
     |> URI.encode_query()
   end
@@ -646,6 +658,8 @@ defmodule ReactiveProxy.FilterGenerators do
     |> Enum.map(fn
       {"connection_type", value} -> {"conn_type", value}
       {"proxy_user_id", value} -> {"proxy_user", value}
+      {"host", value} -> {"conn_host", value}
+      {"status", value} -> {"conn_status", value}
       {key, value} -> {key, value}
     end)
     |> Enum.concat([{"connection_subtab", "inbound"}])

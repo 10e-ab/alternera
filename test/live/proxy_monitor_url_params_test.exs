@@ -36,7 +36,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
 
       # Simulate reload: open the page directly with the filter in the URL
       {:ok, view, _html} =
-        live(conn, "/monitor?monitor_tab=websocket&url=example.com&time_range=60")
+        live(conn, "/monitor?monitor_tab=websocket&ws_url=example.com&time_range=60")
 
       html = render(view)
 
@@ -58,7 +58,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
-        live(conn, "/monitor?monitor_tab=websocket&status=active&time_range=60")
+        live(conn, "/monitor?monitor_tab=websocket&ws_status=active&time_range=60")
 
       html = render(view)
       # The select for status should have "active" selected
@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
 
       # Start on websocket tab with filter
       {:ok, view, _html} =
-        live(conn, "/monitor?monitor_tab=websocket&url=myws.example.com&time_range=60")
+        live(conn, "/monitor?monitor_tab=websocket&ws_url=myws.example.com&time_range=60")
 
       # Switch to http tab
       view
@@ -319,7 +319,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
-        live(conn, "/monitor?monitor_tab=passthrough&host=cdn.example.com&time_range=60")
+        live(conn, "/monitor?monitor_tab=passthrough&pt_host=cdn.example.com&time_range=60")
 
       html = render(view)
       assert html =~ ~r/value="cdn\.example\.com"/

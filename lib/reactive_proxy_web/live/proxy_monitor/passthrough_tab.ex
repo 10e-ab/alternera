@@ -21,7 +21,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
   import ReactiveProxyWeb.NotificationHelpers
 
+  require Logger
+
   @page_size 20
+
+  # URL params carrying the filters, the sort and the page, so a reload or a
+  # shared link lands on the same list. Every monitor tab shares one query
+  # string and switching tabs keeps all of it, so each key carries a `pt_`
+  # prefix: this tab used to write `host`, `protocol` and `reason`, and the
+  # HTTP tab reads `protocol` too — its Protocol (Server) filter arrived here
+  # as a Type no option matched, a Type set here arrived there, and any
+  # filter change here wrote `protocol` back empty, dropping the HTTP tab's
+  # filter behind the user's back.
+  @host_param "pt_host"
+  @type_param "pt_type"
+  @reason_param "pt_reason"
+  @sort_param "pt_sort"
+  @sort_dir_param "pt_sort_dir"
+  # Published after every load, which is also where a page past the end has
+  # been clamped; page 1 publishes "" (param dropped).
+  @page_param "pt_page"
+
+  # The sortable columns (Last Accessed, Host, Connections), by the field the
+  # header sends. The default sort stays out of the URL.
+  @sort_fields ~w(last_accessed name connection_count)a
+  @default_sort_by :connection_count
+  @default_sort_order :desc
 
   @impl true
   def mount(socket) do
@@ -34,8 +59,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:hosts_page, 1)
      |> assign(:hosts_per_page, @page_size)
      |> assign(:new_hosts_count, 0)
-     |> assign(:hosts_sort_by, :connection_count)
-     |> assign(:hosts_sort_order, :desc)
+     |> assign(:hosts_sort_by, @default_sort_by)
+     |> assign(:hosts_sort_order, @default_sort_order)
      |> assign(:host_filter, "")
      |> assign(:protocol_filter, "")
      |> assign(:reason_filter, "")
@@ -94,6 +119,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:ok, socket}
   end
 
+  # A preset range picked here reaches the parent as a URL change, which sends
+  # it back down. Without this clause it fell through to the mount-time
+  # `update/2` below, which reads `tenant_id` from the assigns and crashed the
+  # whole monitor on a message that carries only the range.
+  def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
+    socket =
+      socket
+      |> assign(:time_range, time_range)
+      |> assign(:filter_errors, %{})
+      |> assign(:hosts_page, 1)
+      |> load_passthrough_data()
+
+    {:ok, socket}
+  end
+
   def update(%{refresh: true} = assigns, socket) do
     # The parent sends the current anchor with the refresh; on resume it is
     # already nil there while this component's own copy still says paused.
@@ -145,6 +185,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       |> assign(:host_filter, assigns[:initial_host_filter] || "")
       |> assign(:protocol_filter, assigns[:initial_protocol_filter] || "")
       |> assign(:reason_filter, assigns[:initial_reason_filter] || "")
+      |> assign(:hosts_sort_by, parse_sort_by(assigns[:initial_sort_by]))
+      |> assign(:hosts_sort_order, parse_sort_order(assigns[:initial_sort_order]))
+      |> assign(:hosts_page, SafeParams.to_page(assigns[:initial_page]))
       |> assign(:time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
@@ -234,34 +277,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
         socket
       end
 
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "host" => host_filter,
-         "protocol" => protocol_filter,
-         "reason" => reason_filter
-       }}
-    )
+    notify_parent({:url_params_changed, filter_url_params(socket)})
 
     {:noreply, socket}
   end
 
+  # A sort change sends the list back to page 1; the reload publishes that.
   def handle_event("sort_hosts", %{"field" => field, "direction" => direction}, socket) do
-    field_atom = String.to_existing_atom(field)
-    direction_atom = String.to_existing_atom(direction)
+    with {:ok, sort_by} <- validate_sort_by(field),
+         {:ok, sort_order} <- validate_sort_order(direction) do
+      socket =
+        socket
+        |> assign(:hosts_sort_by, sort_by)
+        |> assign(:hosts_sort_order, sort_order)
+        |> assign(:hosts_page, 1)
+        |> assign(:hosts_loading, true)
+        |> load_hosts_data()
 
-    socket =
-      socket
-      |> assign(:hosts_sort_by, field_atom)
-      |> assign(:hosts_sort_order, direction_atom)
-      |> assign(:hosts_loading, true)
-      |> load_hosts_data()
+      notify_parent({:url_params_changed, sort_url_params(socket)})
 
-    {:noreply, socket}
+      {:noreply, socket}
+    else
+      :error ->
+        Logger.warning(
+          "Ignoring passthrough host sort on #{inspect(field)} #{inspect(direction)}: not a sortable column"
+        )
+
+        {:noreply, socket}
+    end
   end
 
   def handle_event("change_hosts_page", %{"page" => page_str}, socket) do
-    page = String.to_integer(page_str)
+    page = SafeParams.to_page(page_str)
 
     socket =
       socket
@@ -405,23 +452,66 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   # Private functions
 
   defp do_clear_passthrough_filters(socket) do
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "host" => "",
-         "protocol" => "",
-         "reason" => ""
-       }}
-    )
+    socket =
+      socket
+      |> assign(:host_filter, "")
+      |> assign(:protocol_filter, "")
+      |> assign(:reason_filter, "")
+      |> assign(:hosts_page, 1)
+      |> assign(:hosts_loading, true)
+      |> load_hosts_data()
+
+    notify_parent({:url_params_changed, filter_url_params(socket)})
 
     socket
-    |> assign(:host_filter, "")
-    |> assign(:protocol_filter, "")
-    |> assign(:reason_filter, "")
-    |> assign(:hosts_page, 1)
-    |> assign(:hosts_loading, true)
-    |> load_hosts_data()
   end
+
+  # The filters as URL params. The parent merges them into the query string,
+  # where an empty value drops the param.
+  defp filter_url_params(socket) do
+    %{
+      @host_param => socket.assigns.host_filter,
+      @type_param => socket.assigns.protocol_filter,
+      @reason_param => socket.assigns.reason_filter
+    }
+  end
+
+  defp sort_url_params(socket) do
+    case {socket.assigns.hosts_sort_by, socket.assigns.hosts_sort_order} do
+      {@default_sort_by, @default_sort_order} ->
+        %{@sort_param => "", @sort_dir_param => ""}
+
+      {sort_by, sort_order} ->
+        %{@sort_param => Atom.to_string(sort_by), @sort_dir_param => Atom.to_string(sort_order)}
+    end
+  end
+
+  # The sort from the URL is user input: anything but a sortable column and a
+  # direction falls back to the default.
+  defp parse_sort_by(value) do
+    case validate_sort_by(value) do
+      {:ok, sort_by} -> sort_by
+      :error -> @default_sort_by
+    end
+  end
+
+  defp parse_sort_order(value) do
+    case validate_sort_order(value) do
+      {:ok, sort_order} -> sort_order
+      :error -> @default_sort_order
+    end
+  end
+
+  defp validate_sort_by(value) do
+    case Enum.find(@sort_fields, &(Atom.to_string(&1) == value)) do
+      nil -> :error
+      sort_by -> {:ok, sort_by}
+    end
+  end
+
+  defp validate_sort_order("asc"), do: {:ok, :asc}
+  defp validate_sort_order("desc"), do: {:ok, :desc}
+  defp validate_sort_order(_value), do: :error
 
   defp default_stats do
     %{
@@ -469,13 +559,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
         socket
       end
 
-    url_params = %{
-      "host" => socket.assigns.host_filter,
-      "protocol" => socket.assigns.protocol_filter,
-      "reason" => socket.assigns.reason_filter,
-      "date_from" => date_from,
-      "date_to" => date_to
-    }
+    url_params =
+      socket
+      |> filter_url_params()
+      |> Map.merge(%{"date_from" => date_from, "date_to" => date_to})
 
     notify_parent({:url_params_changed, url_params})
 
@@ -577,11 +664,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   # while the selected window contains now — a range that has already ended
   # must not keep collecting rows the next reload will not show, and one that
   # has not started yet holds nothing at all.
+  #
+  # `now` is read BEFORE the window: a relative range ends at the instant it
+  # is worked out, so a `now` read after it lay past its end by a few
+  # microseconds, and no live host ever joined the default "Last 1 hour".
   defp window_contains_now?(socket) do
+    now = DateTime.utc_now()
+
     case effective_date_range(socket) do
       {%DateTime{} = from, %DateTime{} = to} ->
-        now = DateTime.utc_now()
-
         DateTime.compare(now, from) != :lt and DateTime.compare(now, to) != :gt
 
       _ ->
@@ -676,20 +767,51 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
           reason_filter: socket.assigns.reason_filter
         })
 
-      # Build the hosts map for tracking
-      hosts_map =
-        (hosts_data.hosts || [])
-        |> Enum.map(fn host -> {host.id, host} end)
-        |> Map.new()
+      last_page = last_page(hosts_data)
 
-      socket
-      |> assign(:hosts_data, hosts_data)
-      |> assign(:hosts_loading, false)
-      |> assign(:passthrough_hosts_map, hosts_map)
-      |> stream(:passthrough_hosts, hosts_data.hosts || [], reset: true)
+      # The page can come from the URL, so it may point past the end once
+      # hosts have aged out of the window or a link was shared. Show the last
+      # page rather than an empty table.
+      if socket.assigns.hosts_page > last_page do
+        socket
+        |> assign(:hosts_page, last_page)
+        |> load_hosts_data()
+      else
+        # Build the hosts map for tracking
+        hosts_map =
+          (hosts_data.hosts || [])
+          |> Enum.map(fn host -> {host.id, host} end)
+          |> Map.new()
+
+        socket
+        |> assign(:hosts_data, hosts_data)
+        |> assign(:hosts_loading, false)
+        |> assign(:passthrough_hosts_map, hosts_map)
+        |> stream(:passthrough_hosts, hosts_data.hosts || [], reset: true)
+        |> publish_page()
+      end
     else
       assign(socket, :hosts_loading, false)
     end
+  end
+
+  defp last_page(%{total_count: total_count, per_page: per_page}),
+    do: max(ceil(total_count / per_page), 1)
+
+  # The page goes through the parent's plain-merge `{:row_expansion, ...}`
+  # handler rather than `{:url_params_changed, ...}`: it only patches when the
+  # URL actually changes, and it replaces the history entry, so a refresh
+  # tick republishing the same page costs nothing.
+  defp publish_page(socket) do
+    page = socket.assigns.hosts_page
+
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed, %{@page_param => if(page > 1, do: to_string(page), else: "")}}}
+    )
+
+    socket
   end
 
   defp build_hosts_query_opts(socket) do

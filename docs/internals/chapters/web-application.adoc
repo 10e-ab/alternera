@@ -119,8 +119,28 @@ renamed tenant kept its old name on screen.
 
 === URL state
 
-Expanded rows, sort order and tree expansion live in the URL, so a
-reload, a shared link or the back button restores the view.
+A list's filters, sort, page, label filters, expanded rows and tree
+expansion live in the URL, so a reload, a shared link or the back button
+restores the view. A value at its default is left out, so an untouched
+list has a bare URL, and any change that sends a list back to its first
+page drops the page parameter with it. A page past the end, after rows
+were deleted or aged out of the window, shows the last page. Most lists
+are LiveComponents that cannot patch the URL themselves: they send their
+parent a map of parameters, `nil` meaning "back to the default", and the
+parent merges it and patches the URL. Most patches replace the current
+history entry; an admin table's sort and a filter change on the
+monitor's Passthrough and Metrics tabs push a new one.
+
+The monitor's tabs share one query string, and switching tabs keeps all
+of it, so a key two tabs read is a filter that follows the user from one
+tab to the next. Each tab therefore reads its filters and page under a
+name of its own (`ws_url`, `conn_host`, `pt_type`, `errors_page` and so
+on); only `inbound_connection_id` is shared on purpose, because it names
+the same connection on both tabs that read it. Label filters are free
+text, so a list's label filters travel as one parameter holding an
+encoded query string: every URL builder in the application drops nested
+parameters.
+
 `Shared.ExpansionIds` carries the last twelve hex characters of each
 expanded row's UUIDv7 rather than the whole id, and only the first fifty
 expansions are written out: past that the ids stay in the tab's assigns,

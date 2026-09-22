@@ -12,6 +12,7 @@ defmodule ReactiveProxy.ListFixtures do
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.InboundConnection
+  alias ReactiveProxy.Proxy.OutboundConnection
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
 
@@ -318,6 +319,69 @@ defmodule ReactiveProxy.ListFixtures do
       local_ip: connection.local_ip,
       local_port: connection.local_port,
       instance_id: connection.instance_id,
+      connected_at: connection.connected_at,
+      disconnected_at: connection.disconnected_at,
+      close_reason: connection.close_reason
+    }
+  end
+
+  @doc """
+  Inserts one outbound connection for `tenant`.
+
+  As with the inbound one, `close_reason` and `disconnected_at` belong to the
+  close rather than the create action, so a closed connection has them forced
+  on afterwards.
+  """
+  def create_outbound_connection(tenant, attrs \\ %{}) do
+    attrs = Map.new(attrs)
+    {close_reason, attrs} = Map.pop(attrs, :close_reason)
+    {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+
+    attrs =
+      Map.merge(
+        %{
+          tenant_id: tenant_id(tenant),
+          pool_type: :http1,
+          host: "api.example.test",
+          port: 443,
+          connection_type: :https,
+          connected_at: DateTime.utc_now()
+        },
+        attrs
+      )
+
+    OutboundConnection
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> force_attribute(:close_reason, close_reason)
+    |> force_attribute(:disconnected_at, disconnected_at)
+    |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
+  end
+
+  @doc """
+  Rebuilds `connection` in the shape `ConnectionRecorder` broadcasts on an
+  outbound open: a plain map, with the pool and connection types stringified
+  as the recorder sends them so a live row can match the tab's selects.
+  """
+  def outbound_connection_broadcast_shape(connection) do
+    %{
+      id: to_string(connection.id),
+      pool_type: to_string(connection.pool_type),
+      host: connection.host,
+      port: connection.port,
+      connection_type: to_string(connection.connection_type),
+      tls_version: connection.tls_version,
+      cipher_suite: connection.cipher_suite,
+      alpn_protocol: connection.alpn_protocol,
+      tls_session_resumed: connection.tls_session_resumed,
+      server_cert_fingerprint: connection.server_cert_fingerprint,
+      server_cert_subject: connection.server_cert_subject,
+      server_cert_issuer: connection.server_cert_issuer,
+      server_cert_key_type: connection.server_cert_key_type,
+      server_cert_key_size: connection.server_cert_key_size,
+      handshake_duration_us: connection.handshake_duration_us,
+      max_concurrent_streams: connection.max_concurrent_streams,
+      initial_window_size: connection.initial_window_size,
+      server_cert_san: connection.server_cert_san,
       connected_at: connection.connected_at,
       disconnected_at: connection.disconnected_at,
       close_reason: connection.close_reason

@@ -30,6 +30,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "websocket_expanded"
 
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  # The parent also lists it among this tab's filter keys, so a filter set
+  # from elsewhere ("Show Traffic" on a connection) starts on page 1 too.
+  @page_param "ws_page"
+
+  # The URL key each filter is written under. Every monitor tab shares one
+  # query string, so a key another tab also reads is a filter that follows the
+  # user from tab to tab: `url` and `status` belong to the HTTP tab, where a
+  # status of 500 left the session list alone but zeroed the statistics
+  # above it. The form's own field names are unchanged.
+  @url_keys %{
+    "url" => "ws_url",
+    "status" => "ws_status",
+    "upstream_host" => "upstream_host",
+    "inbound_connection_id" => "inbound_connection_id"
+  }
+
   @page_size 20
 
   @impl true
@@ -215,6 +234,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:ws_time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
+      |> assign(:ws_page, SafeParams.to_page(assigns[:initial_page]))
       |> load_websocket_data()
     end
   end
@@ -336,12 +356,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:filter_errors, %{})
 
     notify_parent(
-      {:url_params_changed,
-       %{
-         "time_range" => "custom",
-         "date_from" => date_from,
-         "date_to" => date_to
-       }}
+      {:url_params_changed, filters_with_time_range(socket.assigns.ws_session_filters, socket)}
     )
 
     {:noreply, socket}
@@ -357,7 +372,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:ws_page, 1)
       |> load_websocket_data()
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    # The parent strips every filter key this tab owns from the URL unless the
+    # message repeats it, so the filters ride along or a reload afterwards
+    # would come back unfiltered.
+    notify_parent(
+      {:url_params_changed, filters_with_time_range(socket.assigns.ws_session_filters, socket)}
+    )
 
     {:noreply, socket}
   end
@@ -446,15 +466,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp do_clear_ws_session_filters(socket) do
     initial_filters = default_filters()
 
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "url" => "",
-         "status" => "",
-         "upstream_host" => "",
-         "inbound_connection_id" => ""
-       }}
-    )
+    notify_parent({:url_params_changed, Map.new(Map.values(@url_keys), &{&1, ""})})
 
     socket
     |> assign(:ws_session_filters, initial_filters)
@@ -657,9 +669,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       {_key, ""} -> false
       {_key, nil} -> false
       {"status", "all"} -> false
-      {_key, _value} -> true
+      {key, _value} -> Map.has_key?(@url_keys, key)
     end)
-    |> Enum.into(%{})
+    |> Map.new(fn {key, value} -> {Map.fetch!(@url_keys, key), value} end)
   end
 
   defp clearing_filter?(old_filters, new_filters) do
@@ -754,10 +766,61 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     query = build_session_query(start_time, to_date, filters, page, per_page)
 
-    {all_results, socket} =
+    {result, socket} =
       execute_session_query(query, tenant_id, socket.assigns.current_user, socket)
 
+    {all_results, loaded?} = loaded_rows(result)
     {sessions, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+
+    count_last_page = fn ->
+      last_page(session_list_query(start_time, to_date, filters), tenant_id, socket, per_page)
+    end
+
+    if last_page = last_page_if_past_end(sessions, page, loaded?, count_last_page) do
+      socket |> assign(:ws_page, last_page) |> do_load_websocket_data(tenant_id)
+    else
+      finish_load(socket, sessions, has_next_page, %{
+        page: page,
+        per_page: per_page,
+        ws_time_range: ws_time_range,
+        tenant_id: tenant_id,
+        from_date: from_date,
+        to_date: to_date,
+        filters: filters,
+        scan_capped_from: scan_capped_from,
+        scan_cap_limit: scan_cap_limit
+      })
+    end
+  end
+
+  # A failed read shows an empty table; it must not be mistaken for a page
+  # past the end.
+  defp loaded_rows({:ok, rows}), do: {rows, true}
+  defp loaded_rows(:error), do: {[], false}
+
+  # The page can come from the URL, so it may point past the end once rows
+  # have aged out of the window or a link was shared. The list has no total
+  # count, so only an empty page past the first pays for one, to find the
+  # last page and show it rather than an empty table. nil means "stay".
+  defp last_page_if_past_end([], page, true, count_last_page) when page > 1 do
+    last_page = count_last_page.()
+    if last_page && last_page < page, do: last_page
+  end
+
+  defp last_page_if_past_end(_rows, _page, _loaded?, _count_last_page), do: nil
+
+  defp finish_load(socket, sessions, has_next_page, load) do
+    %{
+      page: page,
+      per_page: per_page,
+      ws_time_range: ws_time_range,
+      tenant_id: tenant_id,
+      from_date: from_date,
+      to_date: to_date,
+      filters: filters,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    } = load
 
     Logger.info(
       "[WebSocket Tab] Loading #{length(sessions)} sessions (page #{page}, #{per_page} per page, time_range: #{inspect(ws_time_range)}) for tenant #{tenant_id}"
@@ -792,8 +855,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   defp do_sync_expanded_rows(socket, rows) do
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
-    RowExpansion.notify(@expanded_param, expanded)
+    publish_url_state(expanded, socket.assigns.ws_page)
     assign(socket, :expanded_rows, expanded)
+  end
+
+  # The expanded rows and the page travel in one message, through the parent's
+  # plain-merge handler: `{:url_params_changed, ...}` strips every filter key
+  # this tab owns unless the message repeats it, so the page cannot use it.
+  defp publish_url_state(expanded_rows, page) do
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{
+          @expanded_param => RowExpansion.to_param(expanded_rows),
+          @page_param => if(page > 1, do: to_string(page), else: "")
+        }}}
+    )
   end
 
   # While paused the anchor pins both ends, so a reload of the frozen view
@@ -854,6 +932,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp build_session_query(start_time, to_date, filters, page, per_page) do
     offset = (page - 1) * per_page
 
+    start_time
+    |> session_list_query(to_date, filters)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.select(websocket_session_display_fields())
+    |> Ash.Query.limit(per_page + 1)
+    |> Ash.Query.offset(offset)
+  end
+
+  # The sessions the list reads, before it is sorted and paged. The last page
+  # below counts over the same bounds.
+  defp session_list_query(start_time, to_date, filters) do
     start_id = UUIDv7.from_datetime(start_time)
     start_naive = DateTime.to_naive(start_time)
 
@@ -870,11 +959,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         query
       end
     end)
-    |> Ash.Query.sort(id: :desc)
     |> apply_session_filters(filters)
-    |> Ash.Query.select(websocket_session_display_fields())
-    |> Ash.Query.limit(per_page + 1)
-    |> Ash.Query.offset(offset)
+  end
+
+  # The last page holding a session under the current filters and window, or
+  # nil when the count fails (the page is then left as it is).
+  defp last_page(query, tenant_id, socket, per_page) do
+    case Ash.count(query, tenant: tenant_id, actor: socket.assigns.current_user, timeout: 5_000) do
+      {:ok, count} ->
+        max(ceil(count / per_page), 1)
+
+      {:error, error} ->
+        Logger.error("Failed to count WebSocket sessions for the last page: #{inspect(error)}")
+        nil
+    end
   end
 
   defp apply_session_filters(query, filters) do
@@ -940,13 +1038,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp execute_session_query(query, tenant_id, current_user, socket) do
     case Ash.read(query, tenant: tenant_id, actor: current_user, timeout: 5_000) do
       {:ok, results} ->
-        {results, socket}
+        {{:ok, results}, socket}
 
       {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
         if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
           Logger.error("WebSocket sessions query timed out after 5s: #{inspect(reason)}")
 
-          {[],
+          {:error,
            push_event(socket, "notification", %{
              type: "error",
              message:
@@ -955,7 +1053,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         else
           Logger.error("Failed to load WebSocket sessions: #{inspect(reason)}")
 
-          {[],
+          {:error,
            push_event(socket, "notification", %{
              type: "error",
              message: "Failed to load WebSocket sessions. Please try again."
@@ -965,7 +1063,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       {:error, reason} ->
         Logger.error("Failed to load WebSocket sessions: #{inspect(reason)}")
 
-        {[],
+        {:error,
          push_event(socket, "notification", %{
            type: "error",
            message: "Failed to load WebSocket sessions. Please try again."

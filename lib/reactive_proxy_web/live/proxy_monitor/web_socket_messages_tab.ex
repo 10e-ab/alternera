@@ -25,6 +25,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "websocket_messages_expanded"
 
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  # The parent also lists it among this tab's filter keys, so "View Messages"
+  # on a session starts on page 1 too.
+  @page_param "ws_messages_page"
+
+  # The URL key each filter is written under, where it is not the filter's
+  # own name. Every monitor tab shares one query string, and `url` and
+  # `direction` are the HTTP tab's: an HTTP URL filter followed the user here
+  # and hid every message, and an HTTP direction of `forward` left the list
+  # alone but turned away every live message. The time range is the
+  # monitor's, shared on purpose.
+  @url_keys %{"url" => "msg_url", "direction" => "msg_direction"}
+
   # Rows per page. The only page size this tab has: there is no UI control
   # and no URL parameter for it, and FilterHelpers carries no default either,
   # so the tab and the parent LiveView cannot disagree.
@@ -257,6 +272,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:filter_errors, initial_filter_errors)
+      |> assign(:ws_messages_page, SafeParams.to_page(assigns[:initial_page]))
       |> then(fn socket ->
         if map_size(initial_filter_errors) == 0 do
           load_websocket_messages(socket)
@@ -538,8 +554,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {:url_params_changed,
        %{
          "session_id" => "",
-         "url" => "",
-         "direction" => "",
+         "msg_url" => "",
+         "msg_direction" => "",
          "message_type" => "",
          "payload" => "",
          "size_min" => "",
@@ -847,7 +863,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {"message_type", "all"} -> false
       {_key, _value} -> true
     end)
-    |> Enum.into(%{})
+    |> Map.new(fn {key, value} -> {Map.get(@url_keys, key, key), value} end)
   end
 
   defp clearing_filter?(old_filters, new_filters) do
@@ -884,6 +900,60 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
+  # A failed read shows an empty table; it must not be mistaken for a page
+  # past the end.
+  defp loaded_rows({:ok, rows}), do: {rows, true}
+  defp loaded_rows(:error), do: {[], false}
+
+  # The page can come from the URL, so it may point past the end once rows
+  # have aged out of the window or a link was shared. The list has no total
+  # count, so only an empty page past the first pays for one, to find the
+  # last page and show it rather than an empty table. nil means "stay".
+  defp last_page_if_past_end([], page, true, count_last_page) when page > 1 do
+    last_page = count_last_page.()
+    if last_page && last_page < page, do: last_page
+  end
+
+  defp last_page_if_past_end(_rows, _page, _loaded?, _count_last_page), do: nil
+
+  # The paginated read; a failure logs, tells the user, and yields `:error`
+  # with the socket carrying the notification.
+  defp read_messages(socket, query, current_user, tenant_id) do
+    case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
+      {:ok, results} ->
+        {{:ok, results}, socket}
+
+      {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
+        if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
+          Logger.error("WebSocket messages query timed out after 5s: #{inspect(reason)}")
+
+          {:error,
+           push_event(socket, "notification", %{
+             type: "error",
+             message:
+               "WebSocket messages query timed out. Try a shorter time range or fewer filters."
+           })}
+        else
+          Logger.error("Failed to load WebSocket messages: #{inspect(reason)}")
+
+          {:error,
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Failed to load WebSocket messages. Please try again."
+           })}
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to load WebSocket messages: #{inspect(reason)}")
+
+        {:error,
+         push_event(socket, "notification", %{
+           type: "error",
+           message: "Failed to load WebSocket messages. Please try again."
+         })}
+    end
+  end
+
   defp do_load_websocket_messages(socket, tenant_id, current_user) do
     filters = socket.assigns[:ws_message_filters] || default_filters()
     page = socket.assigns[:ws_messages_page] || 1
@@ -908,55 +978,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     # Calculate offset for pagination
     offset = (page - 1) * per_page
 
-    # Build paginated query with per_page + 1 (sentinel pattern - no COUNT query needed)
-    query =
+    list_query =
       WebSocketMessage
       |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(cutoff))
       |> FrozenWindow.apply_ceiling(socket.assigns[:paused_at])
       |> apply_message_filters(filters, timezone, socket.assigns[:paused_at])
+
+    # Build paginated query with per_page + 1 (sentinel pattern - no COUNT query needed)
+    query =
+      list_query
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.limit(per_page + 1)
       |> Ash.Query.offset(offset)
       |> Ash.Query.select(ws_message_base_fields())
       |> Ash.Query.load(session: ws_session_fields_for_rows())
 
-    # Execute query
-    {all_results, socket} =
-      case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
-        {:ok, results} ->
-          {results, socket}
+    {result, socket} = read_messages(socket, query, current_user, tenant_id)
 
-        {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
-          if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
-            Logger.error("WebSocket messages query timed out after 5s: #{inspect(reason)}")
-
-            {[],
-             push_event(socket, "notification", %{
-               type: "error",
-               message:
-                 "WebSocket messages query timed out. Try a shorter time range or fewer filters."
-             })}
-          else
-            Logger.error("Failed to load WebSocket messages: #{inspect(reason)}")
-
-            {[],
-             push_event(socket, "notification", %{
-               type: "error",
-               message: "Failed to load WebSocket messages. Please try again."
-             })}
-          end
-
-        {:error, reason} ->
-          Logger.error("Failed to load WebSocket messages: #{inspect(reason)}")
-
-          {[],
-           push_event(socket, "notification", %{
-             type: "error",
-             message: "Failed to load WebSocket messages. Please try again."
-           })}
-      end
-
+    {all_results, loaded?} = loaded_rows(result)
     {messages, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+    count_last_page = fn -> last_page(list_query, current_user, tenant_id, per_page) end
+
+    if last_page = last_page_if_past_end(messages, page, loaded?, count_last_page) do
+      socket
+      |> assign(:ws_messages_page, last_page)
+      |> do_load_websocket_messages(tenant_id, current_user)
+    else
+      finish_load(socket, messages, has_next_page, %{
+        page: page,
+        per_page: per_page,
+        tenant_id: tenant_id,
+        current_user: current_user,
+        time_range_desc: time_range_desc,
+        scan_capped_from: scan_capped_from,
+        scan_cap_limit: scan_cap_limit
+      })
+    end
+  end
+
+  # The last page holding a message under the current filters and window, or
+  # nil when the count fails (the page is then left as it is).
+  defp last_page(query, current_user, tenant_id, per_page) do
+    case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
+      {:ok, count} ->
+        max(ceil(count / per_page), 1)
+
+      {:error, error} ->
+        Logger.error("Failed to count WebSocket messages for the last page: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp finish_load(socket, messages, has_next_page, load) do
+    %{
+      page: page,
+      per_page: per_page,
+      tenant_id: tenant_id,
+      current_user: current_user,
+      time_range_desc: time_range_desc,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    } = load
+
     displayed_count = length(messages)
 
     Logger.info(
@@ -1008,9 +1091,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Keeps the expanded set (and the URL) to rows actually on this page, so a
   # filter change or page turn cannot leave stale ids behind. Cached expanded
   # details are pruned alongside so memory follows the URL.
+  #
+  # The page travels in the same message, through the parent's plain-merge
+  # handler: `{:url_params_changed, ...}` strips every filter key this tab
+  # owns unless the message repeats it, so the page cannot use it.
   defp sync_expanded_rows(socket, rows) do
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
-    RowExpansion.notify(@expanded_param, expanded)
+    page = socket.assigns.ws_messages_page
+
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{
+          @expanded_param => RowExpansion.to_param(expanded),
+          @page_param => if(page > 1, do: to_string(page), else: "")
+        }}}
+    )
 
     socket
     |> assign(:expanded_rows, expanded)

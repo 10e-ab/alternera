@@ -37,6 +37,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "http_expanded"
 
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  # The parent also lists it among this tab's filter keys, so a filter set
+  # from elsewhere ("Show Traffic" on a connection) starts on page 1 too.
+  @page_param "http_page"
+
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
   import ReactiveProxyWeb.NotificationHelpers
@@ -431,6 +438,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:date_to, initial_date_to)
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:paused, initial_paused)
+      |> assign(:http_page, SafeParams.to_page(assigns[:initial_page]))
       |> then(fn socket ->
         if map_size(initial_filter_errors) == 0, do: load_http_data(socket), else: socket
       end)
@@ -512,7 +520,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def handle_event("change_http_time_range", %{"time_range" => "custom"}, socket) do
     socket = assign(socket, :http_time_range, :custom)
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    notify_parent({:url_params_changed, time_range_url_params(socket, "custom")})
     {:noreply, socket}
   end
 
@@ -529,7 +537,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:expanded_exchange_cache, %{})
       |> load_http_data()
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    notify_parent({:url_params_changed, time_range_url_params(socket, time_range_str)})
     {:noreply, socket}
   end
 
@@ -2088,6 +2096,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end)
   end
 
+  # The parent strips every filter key this tab owns from the URL unless the
+  # message repeats it, so a time range change has to carry the filters along
+  # or a reload afterwards would come back unfiltered.
+  defp time_range_url_params(socket, time_range_str) do
+    socket.assigns.filters
+    |> filters_to_url_params()
+    |> Map.put("time_range", time_range_str)
+  end
+
   defp filters_to_url_params(filters) do
     filters
     |> Enum.filter(fn
@@ -2184,11 +2201,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         socket.assigns.tenant_id
       )
 
-    # Load per_page + 1 exchanges (sentinel pattern - no COUNT query needed)
+    # One row past the page is read as the sentinel that says a next page
+    # exists (no COUNT query needed); `load_http_exchanges/5` adds it.
     query_result =
       load_http_exchanges(from_date, to_date, filters, current_user,
         page: page,
-        per_page: per_page + 1,
+        per_page: per_page,
         paused_at: socket.assigns[:paused_at]
       )
 
@@ -2217,6 +2235,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       end
 
     {exchanges, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+
+    # The page can come from the URL, so it may point past the end once rows
+    # have aged out of the window or a link was shared. The list has no total
+    # count, so only an empty page past the first pays for one, to find the
+    # last page and show it rather than an empty table.
+    last_page =
+      if exchanges == [] and page > 1 and is_nil(error_message) do
+        last_page(from_date, to_date, filters, current_user,
+          per_page: per_page,
+          paused_at: socket.assigns[:paused_at]
+        )
+      end
+
+    if last_page && last_page < page do
+      socket |> assign(:http_page, last_page) |> do_load_http_data(current_user)
+    else
+      finish_load(socket, exchanges, has_next_page, error_message, %{
+        page: page,
+        current_user: current_user,
+        scan_capped_from: scan_capped_from,
+        scan_cap_limit: scan_cap_limit
+      })
+    end
+  end
+
+  defp finish_load(socket, exchanges, has_next_page, error_message, load) do
+    %{page: page, current_user: current_user} = load
     displayed_count = length(exchanges)
 
     Logger.info("[HTTP Tab] Loaded #{displayed_count} exchanges (page #{page})")
@@ -2227,7 +2272,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     cleaned_expanded_rows =
       RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(exchanges, & &1.id))
 
-    RowExpansion.notify(@expanded_param, cleaned_expanded_rows)
+    publish_url_state(cleaned_expanded_rows, page)
 
     # Load details for expanded rows BEFORE stream reset to preserve order.
     # The enriched rows also repopulate expanded_exchange_cache — collapse
@@ -2240,8 +2285,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket
     |> assign(:loading, false)
     |> assign(:error_message, error_message)
-    |> assign(:scan_capped_from, scan_capped_from)
-    |> assign(:scan_cap_limit, scan_cap_limit)
+    |> assign(:scan_capped_from, load.scan_capped_from)
+    |> assign(:scan_cap_limit, load.scan_cap_limit)
     |> assign(:has_next_page, has_next_page)
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
@@ -2250,6 +2295,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # to rows that no longer exist in the freshly streamed list.
     |> assign(:pending_ids, MapSet.new())
     |> stream(:http_exchanges, exchanges_with_details, reset: true)
+  end
+
+  # The expanded rows and the page travel in one message, through the parent's
+  # plain-merge handler: `{:url_params_changed, ...}` strips every filter key
+  # this tab owns unless the message repeats it, so the page cannot use it.
+  defp publish_url_state(expanded_rows, page) do
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{
+          @expanded_param => RowExpansion.to_param(expanded_rows),
+          @page_param => if(page > 1, do: to_string(page), else: "")
+        }}}
+    )
   end
 
   # Enrich expanded exchanges with full details BEFORE stream reset to preserve order
@@ -2414,31 +2474,66 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp format_scan_cap_time(dt, timezone), do: ScanCap.format_scan_cap_time(dt, timezone)
   defp search_url_from_current_uri(uri), do: ScanCap.search_url_from_current_uri(uri)
 
-  # No usable window (a custom range that failed to parse) - fall back to the
-  # last hour, anchored at the pause when frozen.
-  defp load_http_exchanges(nil, nil, filters, current_user, opts) do
-    paused_at = Keyword.get(opts, :paused_at)
-    from_date = DateTime.add(FrozenWindow.now(paused_at), -60, :minute)
-
-    load_http_exchanges(from_date, FrozenWindow.cap(nil, paused_at), filters, current_user, opts)
-  end
-
   defp load_http_exchanges(from_date, to_date, filters, current_user, opts) do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, 20)
+    # One row past the page is read as the sentinel that says a next page
+    # exists. The offset is still counted in whole pages: counting it with the
+    # sentinel included started every page after the first (page - 1) rows
+    # late, so each page boundary skipped a row.
     offset = (page - 1) * per_page
 
     # NOTE: Always select only base fields for display - body fields are fetched on-demand
     # when rows are expanded. Filters can still query body fields without selecting them.
-    HttpExchange
-    |> apply_date_range_filter(from_date, to_date)
+    from_date
+    |> exchange_list_query(to_date, filters, current_user, Keyword.get(opts, :paused_at))
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
-    |> Ash.Query.limit(per_page)
+    |> Ash.Query.limit(per_page + 1)
     |> Ash.Query.select(exchange_base_fields())
+    |> execute_exchange_query(current_user)
+  end
+
+  # The last page holding a row under the current filters and window, or 1
+  # when there are none. Counts over the same bounds `load_http_exchanges/5`
+  # reads.
+  defp last_page(from_date, to_date, filters, current_user, opts) do
+    per_page = Keyword.fetch!(opts, :per_page)
+
+    query =
+      exchange_list_query(from_date, to_date, filters, current_user, opts[:paused_at])
+
+    actor = current_user || :system
+
+    case Ash.count(query, actor: actor, authorize?: current_user != nil, timeout: 5_000) do
+      {:ok, count} ->
+        max(ceil(count / per_page), 1)
+
+      {:error, error} ->
+        Logger.error("Failed to count HTTP exchanges for the last page: #{inspect(error)}")
+        1
+    end
+  end
+
+  # No usable window (a custom range that failed to parse) - fall back to the
+  # last hour, anchored at the pause when frozen.
+  defp exchange_list_query(nil, nil, filters, current_user, paused_at) do
+    from_date = DateTime.add(FrozenWindow.now(paused_at), -60, :minute)
+
+    exchange_list_query(
+      from_date,
+      FrozenWindow.cap(nil, paused_at),
+      filters,
+      current_user,
+      paused_at
+    )
+  end
+
+  defp exchange_list_query(from_date, to_date, filters, current_user, _paused_at) do
+    HttpExchange
+    |> apply_date_range_filter(from_date, to_date)
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)
-    |> execute_exchange_query(current_user)
   end
 
   defp exchange_base_fields do
