@@ -426,6 +426,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             <input
               type="text"
               name="key"
+              aria-label="Condition key"
               value={if is_map(@value), do: Map.get(@value, "key", ""), else: ""}
               placeholder="Key (optional)"
               class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
@@ -434,6 +435,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             <input
               type="text"
               name="value_field"
+              aria-label="Condition value"
               value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
               placeholder="Value (optional)"
               class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
@@ -456,6 +458,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               <select
                 name="value[]"
                 multiple
+                aria-label="Condition values"
                 class="w-full rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
                 size="3"
               >
@@ -482,6 +485,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               <select
                 name="value"
                 size="1"
+                aria-label="Condition value"
                 class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
               >
                 <option value="">Select...</option>
@@ -505,6 +509,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             <input
               type={if @field_type == :integer, do: "number", else: "text"}
               name="value"
+              aria-label="Condition value"
               value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
               placeholder={get_placeholder(@field_type, @operator)}
               class="w-full h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
@@ -522,6 +527,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-target={@target}
         class="flex-shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
         title="Remove condition"
+        aria-label="Remove condition"
       >
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path
