@@ -2101,8 +2101,36 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Handle TestsListTab filter changes
   def handle_info({:tests_list_tab_filters_changed, filters}, socket) do
-    path = build_tests_url(socket.assigns.url_params, socket.assigns.active_tab, filters)
+    # A filter change sends the list back to page 1, so the page goes too.
+    url_params = Map.delete(socket.assigns.url_params, "tests_page")
+    path = build_tests_url(url_params, socket.assigns.active_tab, filters)
     {:noreply, push_patch(socket, to: path, replace: true)}
+  end
+
+  # Handle TestsListTab URL params outside its filter form (sort, label
+  # filters, page): a map of params, where nil means "back to the default,
+  # drop the param". Only a change patches, and not while the editor is open
+  # over another route, as for `{:scenarios_tab_params_changed, _}`.
+  def handle_info({:tests_list_tab_params_changed, changes}, socket) do
+    url_params =
+      Enum.reduce(changes, socket.assigns.url_params, fn
+        {key, nil}, acc -> Map.delete(acc, key)
+        {key, value}, acc -> Map.put(acc, key, value)
+      end)
+
+    current_uri = build_current_uri(url_params)
+    uri_changed? = current_uri != socket.assigns.current_uri
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+
+    if uri_changed? and socket.assigns.live_action == :index do
+      {:noreply, push_patch(socket, to: current_uri, replace: true)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # Handle TestsListTab view mode change (table/labels)

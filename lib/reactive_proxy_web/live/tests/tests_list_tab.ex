@@ -578,7 +578,72 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     # sync_expanded_rows resolves them against the first page it loads.
     |> assign(:expanded_rows, ExpansionIds.parse(params[@row_expanded_param]))
     |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
+    |> assign(:sort_field, parse_sort_field(params["tests_sort"]))
+    |> assign(:sort_direction, parse_sort_direction(params["tests_sort_dir"]))
+    |> assign(:label_filters, decode_label_filters(params["tests_labels"]))
+    |> assign(:current_page, parse_page(params["tests_page"]))
   end
+
+  # Sort, label filters and page live in the URL like the panel's filters, so
+  # a reload, a shared link or any later patch keeps them. They go through
+  # their own message because `{:tests_list_tab_filters_changed, _}` carries
+  # the panel's form and nothing else. Defaults are left out, and a change
+  # that sends the table back to page 1 drops the page with it.
+  defp notify_sort_changed(socket) do
+    {field, direction} =
+      case {socket.assigns.sort_field, socket.assigns.sort_direction} do
+        {:priority, :asc} -> {nil, nil}
+        {field, direction} -> {Atom.to_string(field), Atom.to_string(direction)}
+      end
+
+    notify_params_changed(socket, %{
+      "tests_sort" => field,
+      "tests_sort_dir" => direction,
+      "tests_page" => nil
+    })
+  end
+
+  defp notify_label_filters_changed(socket) do
+    notify_params_changed(socket, %{
+      "tests_labels" => encode_label_filters(socket.assigns.label_filters),
+      "tests_page" => nil
+    })
+  end
+
+  # Reads the page back from the assigns, after `load_tests/1` has clamped it.
+  defp notify_page_changed(socket) do
+    page = if socket.assigns.current_page > 1, do: to_string(socket.assigns.current_page)
+    notify_params_changed(socket, %{"tests_page" => page})
+  end
+
+  defp notify_params_changed(socket, params) do
+    send(self(), {:tests_list_tab_params_changed, params})
+    socket
+  end
+
+  defp parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 1 -> page
+      _ -> 1
+    end
+  end
+
+  defp parse_page(_value), do: 1
+
+  # Label keys and values are free text, so the map travels as one query
+  # string inside the `tests_labels` param rather than as nested params, which
+  # every URL builder on this page drops.
+  defp encode_label_filters(label_filters) when map_size(label_filters) == 0, do: nil
+  defp encode_label_filters(label_filters), do: URI.encode_query(label_filters)
+
+  # `URI.decode_query/1` is lenient and never raises, so a hand-edited value
+  # becomes a label filter that matches nothing, shown as a chip that can be
+  # removed like any other.
+  defp decode_label_filters(encoded) when is_binary(encoded) and encoded != "" do
+    URI.decode_query(encoded)
+  end
+
+  defp decode_label_filters(_encoded), do: %{}
 
   # Sentinel used in `?tests_group_by=none` to mean "user explicitly chose no grouping".
   # Distinguishes from the param being absent (→ default grouping applies).
@@ -750,6 +815,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:sort_direction, sort_direction)
       |> assign(:current_page, 1)
       |> load_tests()
+      |> notify_sort_changed()
 
     {:noreply, socket}
   end
@@ -761,6 +827,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:current_page, page)
       |> load_tests()
+      |> notify_page_changed()
 
     {:noreply, socket}
   end
@@ -772,6 +839,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:current_page, page)
       |> load_tests()
+      |> notify_page_changed()
 
     {:noreply, socket}
   end
@@ -789,6 +857,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:current_page, page)
       |> load_tests()
+      |> notify_page_changed()
 
     {:noreply, socket}
   end
@@ -801,6 +870,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:label_filters, label_filters)
       |> assign(:current_page, 1)
       |> load_tests()
+      |> notify_label_filters_changed()
 
     {:noreply, socket}
   end
@@ -813,6 +883,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:label_filters, label_filters)
       |> assign(:current_page, 1)
       |> load_tests()
+      |> notify_label_filters_changed()
 
     {:noreply, socket}
   end
@@ -823,6 +894,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:label_filters, %{})
       |> assign(:current_page, 1)
       |> load_tests()
+      |> notify_label_filters_changed()
 
     {:noreply, socket}
   end
@@ -3218,12 +3290,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
     filters = socket.assigns.filters
-    page = socket.assigns.current_page
     per_page = socket.assigns.per_page
     sort_field = socket.assigns.sort_field
     sort_direction = socket.assigns.sort_direction
     test_type = socket.assigns.test_type
-    offset = (page - 1) * per_page
 
     label_filters = socket.assigns.label_filters
 
@@ -3235,9 +3305,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     total_count =
       case Ash.count(base_query, actor: current_user, tenant: tenant_id) do
-        {:ok, count} -> count
-        _ -> 0
+        {:ok, count} ->
+          count
+
+        {:error, error} ->
+          Logger.error("Failed to count tests: #{inspect(error)}")
+          0
       end
+
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+
+    # The page can come from the URL, so it may point past the end after tests
+    # were deleted or a link was shared; show the last page rather than none.
+    page = socket.assigns.current_page |> max(1) |> min(total_pages)
+    offset = (page - 1) * per_page
 
     paginated_query =
       base_query
@@ -3278,8 +3359,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           []
       end
 
-    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
-
     # Prune the expanded rows to this page and republish them to the URL, then
     # load the detail those rows render. Both must happen BEFORE the stream
     # reset below: a stream_insert after a reset appends, which would drop the
@@ -3289,6 +3368,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket
     |> stream(:tests, tests, reset: true)
+    |> assign(:current_page, page)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(tests))
     |> assign(:total_pages, total_pages)
@@ -4483,6 +4563,37 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     """
   end
 
+  attr :labels, :map, default: nil
+  attr :myself, :any, required: true
+
+  @doc """
+  A test's labels, each a button that narrows the list to tests carrying
+  that label. The active label filters show above the list, where each can
+  be removed again.
+  """
+  def label_filter_chips(assigns) do
+    ~H"""
+    <div :if={@labels && map_size(@labels) > 0}>
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
+      <div class="flex flex-wrap gap-1 mt-1">
+        <button
+          :for={{key, value} <- Enum.sort(@labels)}
+          type="button"
+          data-no-expand="true"
+          phx-click="filter_by_label"
+          phx-target={@myself}
+          phx-value-key={key}
+          phx-value-value={value}
+          class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800 cursor-pointer"
+          title={"Filter by #{key}: #{value}"}
+        >
+          {key}: {value}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
   # Tree view expanded test details component
   attr :test, :any, required: true
   attr :myself, :any, required: true
@@ -4504,18 +4615,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         monospace
       />
 
-      <%!-- Labels --%>
-      <div :if={@test.labels && map_size(@test.labels) > 0}>
-        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
-        <div class="flex flex-wrap gap-1 mt-1">
-          <span
-            :for={{key, value} <- Enum.sort(@test.labels)}
-            class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
-          >
-            {key}: {value}
-          </span>
-        </div>
-      </div>
+      <.label_filter_chips labels={@test.labels} myself={@myself} />
 
       <%!-- Conditions --%>
       <.details_kv_list

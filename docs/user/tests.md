@@ -39,8 +39,10 @@ to a bar that shows how many filters are active, with **Clear** and
 **Refresh** beside it. On the combined tab **New** opens a menu with
 [**New Mock**](app:/tests/new) and **New Spy**; the Probes tab has
 **New Probe**. Clicking
-a label on a test adds a `key: value` chip under **Labels:** that
-filters the list; **Clear all** removes the chips.
+a label in a test's expanded details adds a `key: value` chip under
+**Labels:** that narrows the list to tests carrying it; each further
+label narrows it more. × on a chip removes that one and **Clear all**
+removes them all.
 
 ### Grouping and filtering the list
 
@@ -134,7 +136,8 @@ conditions can never both match — the compile dialog lists such
 groups, and a compile that includes them reports how many tests are
 unreachable.
 
-The view, grouping, expanded nodes and filters are kept in the URL. An
+The view, grouping, expanded nodes, filters, label chips, table sort
+and page are kept in the URL. An
 execution can be deep-linked as `/tests?execution_id=<id>`, which the
 [monitor](app:/monitor?monitor_tab=http) and [Search](app:/search) use
 to open the **Execution Details** modal

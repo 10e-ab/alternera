@@ -628,18 +628,7 @@
             monospace
           />
 
-          <%!-- Labels --%>
-          <div :if={test.labels && map_size(test.labels) > 0}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
-            <div class="flex flex-wrap gap-1 mt-1">
-              <span
-                :for={{key, value} <- Enum.sort(test.labels)}
-                class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
-              >
-                {key}: {value}
-              </span>
-            </div>
-          </div>
+          <.label_filter_chips labels={test.labels} myself={@myself} />
 
           <%!-- Conditions --%>
           <.details_kv_list
