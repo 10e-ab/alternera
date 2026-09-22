@@ -159,6 +159,9 @@ defmodule ReactiveProxy.MixProject do
       {:test_server,
        github: "johan-carlsson/test_server", tag: "v0.1.21-dispatch-timeout", only: [:test, :dev]},
       {:floki, "~> 0.35", only: :test},
+      # Feature tests that drive forms by their labels and follow the page the
+      # way a user does; see test/support/feature_case.ex.
+      {:phoenix_test, "~> 0.12.1", only: :test, runtime: false},
       {:excoveralls, "~> 0.17", only: :test},
       {:uniq, "~> 0.6"},
       {:stream_data, "~> 1.0"},

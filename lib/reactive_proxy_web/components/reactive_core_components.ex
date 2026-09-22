@@ -446,6 +446,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                     simple_table_col_class(col[:class])
                   ]}
                   phx-click={col[:sortable] && @sort_event && @sort_event}
+                  role={col[:sortable] && @sort_event && "button"}
+                  tabindex={col[:sortable] && @sort_event && "0"}
+                  phx-keydown={col[:sortable] && @sort_event && @sort_event}
+                  phx-key={col[:sortable] && @sort_event && "Enter"}
                   phx-target={col[:sortable] && @sort_event && @sort_target}
                   phx-value-field={col[:sortable] && @sort_event && col[:field]}
                   phx-value-direction={

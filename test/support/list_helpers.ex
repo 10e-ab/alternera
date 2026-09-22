@@ -42,7 +42,32 @@ defmodule ReactiveProxyWeb.ListHelpers do
     |> LazyHTML.attribute("data-row-id")
   end
 
+  # A PhoenixTest session on a LiveView page. Reads the whole view, not the
+  # session's `within/3` scope: the rows are rarely inside the scoped form.
+  def visible_row_ids(%PhoenixTest.Live{view: view}, container),
+    do: visible_row_ids(view, container)
+
   def visible_row_ids(view, container), do: visible_row_ids(render(view), container)
+
+  @doc """
+  Waits until the rows in `container` are exactly `expected`, in order, and
+  returns `subject`.
+
+  For pages that fill their table asynchronously — search results arrive from
+  a task after the event that asked for them returns, so the render right
+  after a click is often still the old table. Accepts a view or a PhoenixTest
+  session, like `visible_row_ids/2`.
+
+      session |> click_button("Search") |> await_rows("#http-exchanges-stream", [a.id])
+  """
+  def await_rows(subject, container, expected, opts \\ []) do
+    ReactiveProxy.TestHelpers.assert_eventually(
+      fn -> assert visible_row_ids(subject, container) == expected end,
+      timeout: Keyword.get(opts, :timeout, 5_000)
+    )
+
+    subject
+  end
 
   @doc """
   Sends `messages` to `view` as one `StreamBuffer` batch of `stream_type`.

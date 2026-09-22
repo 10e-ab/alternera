@@ -170,6 +170,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                     col.class
                   ]}
                   phx-click={col.effectively_sortable && @sort_event}
+                  role={col.effectively_sortable && "button"}
+                  tabindex={col.effectively_sortable && "0"}
+                  phx-keydown={col.effectively_sortable && @sort_event}
+                  phx-key={col.effectively_sortable && "Enter"}
                   phx-target={col.effectively_sortable && @sort_target}
                   phx-value-field={col.effectively_sortable && col.field}
                   phx-value-direction={col.direction}
