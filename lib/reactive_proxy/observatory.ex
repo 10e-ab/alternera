@@ -73,12 +73,26 @@ defmodule ReactiveProxy.Observatory do
   """
   def payload_sizes, do: @payload_sizes
 
-  @run_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
+  # The request methods `load_test/load_test.exs` accepts for `-M`. A run
+  # mixes every selected method into one run, so methods are a run-wide
+  # option like `multiplier`, not a protocol x payload sub-run dimension.
+  @http_methods ~w(get post put patch delete)
+
+  @doc """
+  Load-test HTTP methods, in display order.
+
+  The vocabulary behind the `methods` run config key, which `TestWorker`
+  hands to `run_load_test.sh -M`. The default is `["get"]`. WebSocket
+  protocols ignore it.
+  """
+  def http_methods, do: @http_methods
+
+  @run_config_keys ~w(protocols payloads methods warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
 
   @doc """
   Every run-configuration key a trigger may carry and `TestWorker` reads:
-  the load-test knobs (`protocols`, `payloads`, `warmup`, `scenarios`,
-  `multiplier`), the system-test file subset (`test_files`) and the
+  the load-test knobs (`protocols`, `payloads`, `methods`, `warmup`,
+  `scenarios`, `multiplier`), the system-test file subset (`test_files`) and the
   conformance selection (`suite`/`suites`, `sections`, `cases`,
   `exclude_cases`) and the download run's leg (`protocol`).
 

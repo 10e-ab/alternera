@@ -59,8 +59,9 @@ and `ROUTING_MAX_CONCURRENT` (500) are read by `Proxy.RoutingRuleEngine`
 into module attributes, so they are fixed at *compile* time: setting them
 on a release has no effect, and changing them means a rebuild. The
 Observatory and conformance runners read their own set when a run starts:
-`OBSERVATORY_PROTOCOLS`, `OBSERVATORY_PAYLOAD`, `OBSERVATORY_WARMUP_ROUNDS`,
-`OBSERVATORY_SCENARIOS`, `LOAD_TEST_MULTIPLIER`, `GIT_SSH_KEY_PATH`,
+`OBSERVATORY_PROTOCOLS`, `OBSERVATORY_PAYLOAD`, `OBSERVATORY_METHODS`,
+`OBSERVATORY_WARMUP_ROUNDS`, `OBSERVATORY_SCENARIOS`, `LOAD_TEST_MULTIPLIER`,
+`GIT_SSH_KEY_PATH`,
 `HOST_PROJECT_DIR`, `API_BASE_URL`, `MAVEN_IMAGE`, `AUTOBAHN_IMAGE` and
 `TESTSSL_IMAGE` (<<testing-and-observatory>>).
 

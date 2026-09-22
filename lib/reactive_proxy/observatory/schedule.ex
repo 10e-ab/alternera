@@ -115,7 +115,7 @@ defmodule ReactiveProxy.Observatory.Schedule do
     end
 
     attribute :options, :map do
-      description "Run options, same shape the trigger UI produces: system -> %{mode, test_files}; load -> %{protocols, scenarios, payloads, warmup, multiplier}; conformance -> %{suite}; download -> %{protocol}"
+      description "Run options, same shape the trigger UI produces: system -> %{mode, test_files}; load -> %{protocols, scenarios, payloads, methods, warmup, multiplier}; conformance -> %{suite}; download -> %{protocol}"
     end
 
     attribute :last_run_at, :utc_datetime_usec do

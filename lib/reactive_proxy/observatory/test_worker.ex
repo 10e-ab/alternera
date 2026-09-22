@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     * `OBSERVATORY_PAYLOAD` - comma-separated payload sizes: small, medium, large (default: `"small"`)
     * `OBSERVATORY_SCENARIOS` - comma-separated scenario numbers (default: `"1,2,3,4"`)
     * `OBSERVATORY_WARMUP_ROUNDS` - warmup rounds before measuring (default: `"1"`)
+    * `OBSERVATORY_METHODS` - comma-separated HTTP methods: get, post, put, patch, delete (default: `"get"`)
     * `LOAD_TEST_MULTIPLIER` - request count multiplier (default: none)
   """
 
@@ -58,6 +59,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   @default_payloads ["small"]
   @valid_payloads ReactiveProxy.Observatory.payload_sizes()
+  @default_methods ["get"]
+  @valid_methods ReactiveProxy.Observatory.http_methods()
   @default_scenarios "1,2,3,4"
   @default_warmup_rounds "1"
   @default_multiplier nil
@@ -1914,11 +1917,18 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     scenarios = Map.get(args, "scenarios") || configured_scenarios()
     warmup = Map.get(args, "warmup") || configured_warmup_rounds()
     multiplier = Map.get(args, "multiplier") || configured_multiplier()
+    methods = methods_from_args(args)
+
+    Logger.info(
+      "Observatory: load run #{run_id} resolved methods=#{inspect(methods)} " <>
+        "(requested methods=#{inspect(Map.get(args, "methods"))})"
+    )
 
     load_test_opts = %{
       scenarios: scenarios,
       warmup: warmup,
       multiplier: multiplier,
+      methods: methods,
       trigger: parent.trigger,
       schedule_id: parent.schedule_id,
       self_update_ran: parent.self_update_ran,
@@ -2066,6 +2076,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     config = %{
       "warmup" => load_test_opts.warmup,
       "scenarios" => load_test_opts.scenarios,
+      "methods" => load_test_opts.methods,
       "target_snapshot" => target_snapshot(load_test_opts.target),
       "parent_run_id" => Map.get(load_test_opts, :parent_run_id)
     }
@@ -2145,7 +2156,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     args =
       [protocol, "-s", load_test_opts.scenarios, "-w", load_test_opts.warmup] ++
         if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: []) ++
-        if(payload != "small", do: ["-P", payload], else: [])
+        if(payload != "small", do: ["-P", payload], else: []) ++
+        if(load_test_opts.methods != @default_methods,
+          do: ["-M", Enum.join(load_test_opts.methods, ",")],
+          else: []
+        )
 
     # Record time before running so we can reject stale JSON files from earlier runs
     test_started_at = System.os_time(:second)
@@ -2477,6 +2492,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: Observatory.default_protocols/0)
   #   OBSERVATORY_SCENARIOS:     comma-separated scenario numbers  (default: "1,2,3,4")
   #   OBSERVATORY_WARMUP_ROUNDS: warmup rounds before measuring    (default: "1")
+  #   OBSERVATORY_METHODS:       comma-separated HTTP methods       (default: "get")
   #   LOAD_TEST_MULTIPLIER:      request count multiplier           (default: none)
   defp protocols_from_args(args) do
     case Map.get(args, "protocols") do
@@ -2495,6 +2511,39 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
       _ ->
         configured_payload()
+    end
+  end
+
+  # An empty list after filtering (every requested method unknown) falls back
+  # to the default rather than running nothing: the script does the same.
+  defp methods_from_args(args) do
+    methods =
+      case Map.get(args, "methods") do
+        methods when is_list(methods) and methods != [] ->
+          Enum.filter(@valid_methods, &(&1 in methods))
+
+        _ ->
+          configured_methods()
+      end
+
+    if methods == [], do: @default_methods, else: methods
+  end
+
+  defp configured_methods do
+    case System.get_env("OBSERVATORY_METHODS") do
+      nil ->
+        @default_methods
+
+      "" ->
+        @default_methods
+
+      methods ->
+        requested =
+          methods
+          |> String.split(",", trim: true)
+          |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+
+        Enum.filter(@valid_methods, &(&1 in requested))
     end
   end
 

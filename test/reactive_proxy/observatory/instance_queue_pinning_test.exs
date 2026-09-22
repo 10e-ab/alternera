@@ -110,7 +110,7 @@ defmodule ReactiveProxy.Observatory.InstanceQueuePinningTest do
       keys = Observatory.run_config_keys()
 
       for key <-
-            ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol) do
+            ~w(protocols payloads methods warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol) do
         assert key in keys, "#{key} missing from Observatory.run_config_keys/0"
       end
 

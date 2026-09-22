@@ -370,7 +370,9 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp run_request(:load, load_config), do: Map.take(load_config, ["protocols", "payloads"])
+  defp run_request(:load, load_config),
+    do: Map.take(load_config, ["protocols", "payloads", "methods"])
+
   defp run_request(:system, load_config), do: Map.take(load_config, ["test_files"])
   # Conformance and download record their own request in run_protocol/3.
   defp run_request(_type, _load_config), do: %{}

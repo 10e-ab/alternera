@@ -73,6 +73,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @overload_scenario_threshold 5
 
   @valid_payloads ReactiveProxy.Observatory.payload_sizes()
+  @valid_methods ReactiveProxy.Observatory.http_methods()
   @warmup_options ~w(0 1 2 3)
 
   @chart_colors [
@@ -97,6 +98,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "protocol" => "http",
     "scenario" => "1",
     "payload" => "small",
+    "method" => "get",
     "trends_collapsed" => "true",
     "filters_collapsed" => "false",
     "filter_status" => "",
@@ -215,6 +217,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          protocols: ["http"],
          scenarios: [1],
          payloads: ["small"],
+         methods: ["get"],
          trends_collapsed: true,
          system_trend_empty?: true,
          trends_loading?: false,
@@ -227,12 +230,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          load_test_protocols: @load_test_protocols,
          selected_load_protocols: MapSet.new(@load_test_protocols),
          selected_payloads: MapSet.new(["small"]),
+         selected_methods: MapSet.new(["get"]),
          selected_warmup: "1",
          selected_multiplier: System.get_env("LOAD_TEST_MULTIPLIER") || "1",
          show_load_selector: false,
          scenario_labels: @scenario_labels,
          all_scenario_ints: @all_scenario_ints,
          valid_payloads: @valid_payloads,
+         valid_methods: @valid_methods,
          warmup_options: @warmup_options,
          # Live output streaming
          live_output: %{},
@@ -315,6 +320,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         protocols: parsed.protocols,
         scenarios: parsed.scenarios,
         payloads: parsed.payloads,
+        methods: parsed.methods,
         trends_collapsed: parsed.trends_collapsed,
         filters_collapsed: parsed.filters_collapsed,
         show_direct: parsed.show_direct,
@@ -348,7 +354,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     time_range = params["time_range"] || @defaults["time_range"]
     {date_from, date_to} = parse_date_range(params, time_range)
-    {protocols, scenarios_str, scenarios, payloads} = parse_multi_select_params(params)
+    {protocols, scenarios_str, scenarios, payloads, methods} = parse_multi_select_params(params)
 
     toggles = parse_toggle_params(params)
     filters = parse_filter_params(params)
@@ -362,6 +368,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         protocol: serialize_multi_select(protocols, @load_test_protocols),
         scenario: serialize_multi_select(scenarios_str, @valid_scenarios),
         payload: serialize_multi_select(payloads, @valid_payloads),
+        method: serialize_multi_select(methods, @valid_methods),
         trends_collapsed: toggles.trends_collapsed,
         filters_collapsed: toggles.filters_collapsed,
         filter_status: filters["status"],
@@ -381,6 +388,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       protocols: protocols,
       scenarios: scenarios,
       payloads: payloads,
+      methods: methods,
       trends_collapsed: toggles.trends_collapsed,
       filters_collapsed: toggles.filters_collapsed,
       show_direct: toggles.show_direct,
@@ -424,7 +432,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     payloads =
       parse_multi_select(params["payload"] || @defaults["payload"], @valid_payloads)
 
-    {protocols, scenarios_str, Enum.map(scenarios_str, &String.to_integer/1), payloads}
+    methods = parse_multi_select(params["method"] || @defaults["method"], @valid_methods)
+
+    {protocols, scenarios_str, Enum.map(scenarios_str, &String.to_integer/1), payloads, methods}
   end
 
   defp parse_toggle_params(params) do
@@ -475,6 +485,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       parsed.protocols != assigns.protocols or
         parsed.scenarios != assigns.scenarios or
         parsed.payloads != assigns.payloads or
+        parsed.methods != assigns.methods or
         parsed.show_direct != assigns.show_direct
 
     tab_changed = parsed.active_tab != assigns.active_tab
@@ -643,6 +654,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   def handle_event("trigger_load", _, socket) do
     protocols = MapSet.to_list(socket.assigns.selected_load_protocols)
     payloads = MapSet.to_list(socket.assigns.selected_payloads)
+    # In display order, whatever order the pills were toggled in.
+    methods = Enum.filter(@valid_methods, &MapSet.member?(socket.assigns.selected_methods, &1))
 
     cond do
       not socket.assigns.runner_available? ->
@@ -654,6 +667,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       payloads == [] ->
         {:noreply, put_flash(socket, :error, "Select at least one payload size")}
 
+      methods == [] ->
+        {:noreply, put_flash(socket, :error, "Select at least one HTTP method")}
+
       TestRun.has_active_run?(:load) ->
         {:noreply, put_flash(socket, :error, "A load test is already running")}
 
@@ -661,6 +677,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         load_config = %{
           "protocols" => protocols,
           "payloads" => payloads,
+          "methods" => methods,
           "warmup" => socket.assigns.selected_warmup,
           "multiplier" => socket.assigns.selected_multiplier
         }
@@ -1093,7 +1110,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
-  # Load test trigger: payload & warmup selectors
+  # Method trend filter pills
+
+  def handle_event("change_method", %{"method" => "all"}, socket) do
+    all_selected? = length(socket.assigns.methods) == length(@valid_methods)
+    new_str = if all_selected?, do: "none", else: "all"
+    url_params = Map.put(socket.assigns.url_params, "method", new_str)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  def handle_event("change_method", %{"method" => method}, socket) do
+    new_methods = toggle_in_list(socket.assigns.methods, method)
+    str = serialize_multi_select(new_methods, @valid_methods)
+    url_params = Map.put(socket.assigns.url_params, "method", str)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  # Load test trigger: payload, method & warmup selectors
 
   def handle_event("toggle_load_payload", %{"payload" => payload}, socket) do
     if payload in @valid_payloads do
@@ -1107,6 +1140,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         end
 
       {:noreply, assign(socket, selected_payloads: selected)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_load_method", %{"method" => method}, socket) do
+    if method in @valid_methods do
+      selected = socket.assigns.selected_methods
+
+      selected =
+        if MapSet.member?(selected, method) do
+          MapSet.delete(selected, method)
+        else
+          MapSet.put(selected, method)
+        end
+
+      {:noreply, assign(socket, selected_methods: selected)}
     else
       {:noreply, socket}
     end
@@ -1690,7 +1740,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # opened with (defaults, or the schedule being edited) — but only on a
   # type switch: with the type unchanged, a missing key means the user
   # unticked everything, and must stay missing.
-  @schedule_type_option_keys ~w(protocols payloads warmup multiplier suites)
+  @schedule_type_option_keys ~w(protocols payloads methods warmup multiplier suites)
 
   defp carry_type_options_on_type_switch(
          params,
@@ -1714,6 +1764,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "target_id" => socket.assigns.selected_load_target_id || "",
       "protocols" => @load_test_protocols,
       "payloads" => ["small"],
+      "methods" => ["get"],
       "warmup" => "1",
       "multiplier" => "1",
       "suites" => ReactiveProxy.Conformance.suite_ids(),
@@ -1732,6 +1783,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "target_id" => schedule.target_id || "",
       "protocols" => Map.get(options, "protocols") || [],
       "payloads" => Map.get(options, "payloads") || ["small"],
+      "methods" => Map.get(options, "methods") || ["get"],
       "warmup" => to_string(Map.get(options, "warmup") || "1"),
       "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
       "suites" => schedule_suites(schedule),
@@ -1789,6 +1841,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp schedule_options_from_params("load", params) do
     protocols = params["protocols"] |> List.wrap() |> Enum.filter(&(&1 in @load_test_protocols))
     payloads = params["payloads"] |> List.wrap() |> Enum.filter(&(&1 in @valid_payloads))
+    requested_methods = List.wrap(params["methods"])
+    methods = Enum.filter(@valid_methods, &(&1 in requested_methods))
 
     cond do
       protocols == [] ->
@@ -1797,11 +1851,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       payloads == [] ->
         {:error, "Select at least one payload size"}
 
+      methods == [] ->
+        {:error, "Select at least one HTTP method"}
+
       true ->
         {:ok,
          %{
            "protocols" => protocols,
            "payloads" => payloads,
+           "methods" => methods,
            "warmup" => validated_param(params["warmup"], @warmup_options, "1"),
            "multiplier" => normalize_multiplier(params["multiplier"])
          }}
@@ -2187,6 +2245,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           active_targets={@active_targets}
           load_test_protocols={@load_test_protocols}
           valid_payloads={@valid_payloads}
+          valid_methods={@valid_methods}
           warmup_options={@warmup_options}
           conformance_suites={@conformance_suites}
         />
@@ -2305,6 +2364,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       value={mode}
                       label={String.capitalize(mode)}
                       selected={mode in @payloads}
+                    />
+                  <% end %>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-sm text-gray-500">Method:</span>
+                  <.loading_pill
+                    click="change_method"
+                    param="method"
+                    value="all"
+                    label="All"
+                    selected={length(@methods) == length(@valid_methods)}
+                  />
+                  <%= for method <- @valid_methods do %>
+                    <.loading_pill
+                      click="change_method"
+                      param="method"
+                      value={method}
+                      label={String.upcase(method)}
+                      selected={method in @methods}
                     />
                   <% end %>
                 </div>
@@ -3113,6 +3191,28 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       </div>
                     </div>
                     <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                        HTTP Methods
+                      </span>
+                      <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1">
+                        <label
+                          :for={method <- @valid_methods}
+                          class="flex items-center gap-1.5 cursor-pointer text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={MapSet.member?(@selected_methods, method)}
+                            phx-click="toggle_load_method"
+                            phx-value-method={method}
+                            class="rounded border-gray-300 dark:border-gray-600"
+                          />
+                          <span class="text-gray-800 dark:text-gray-200">
+                            {String.upcase(method)}
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
                       <div class="flex items-center justify-between">
                         <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
                           Warmup Rounds
@@ -3154,14 +3254,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       disabled={
                         not @runner_available? or @load_running? or
                           MapSet.size(@selected_load_protocols) == 0 or
-                          MapSet.size(@selected_payloads) == 0
+                          MapSet.size(@selected_payloads) == 0 or
+                          MapSet.size(@selected_methods) == 0
                       }
                       class={[
                         "mt-2 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
                         if(
                           not @runner_available? or @load_running? or
                             MapSet.size(@selected_load_protocols) == 0 or
-                            MapSet.size(@selected_payloads) == 0,
+                            MapSet.size(@selected_payloads) == 0 or
+                            MapSet.size(@selected_methods) == 0,
                           do:
                             "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
                           else: "bg-green-700 text-white hover:bg-green-800"
@@ -3791,6 +3893,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field
             label="Multiplier"
             value={config_value(@run, "multiplier", "1") <> "x"}
+          />
+          <.details_field
+            :if={config_value(@run, "methods", ["get"]) not in [nil, ["get"]]}
+            label="Methods"
+            value={
+              @run
+              |> config_value("methods", ["get"])
+              |> List.wrap()
+              |> Enum.map_join(", ", &String.upcase/1)
+            }
           />
           <.details_field label="Status" value={to_string(@run.status)} />
         </.details_section>
@@ -5043,6 +5155,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   attr :active_targets, :list, required: true
   attr :load_test_protocols, :list, required: true
   attr :valid_payloads, :list, required: true
+  attr :valid_methods, :list, required: true
   attr :warmup_options, :list, required: true
   attr :conformance_suites, :list, required: true
 
@@ -5197,6 +5310,26 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{String.capitalize(payload)}</span>
+                </label>
+              </div>
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                HTTP Methods
+              </span>
+              <div class="flex flex-wrap gap-x-4 gap-y-1">
+                <label
+                  :for={method <- @valid_methods}
+                  class="flex items-center gap-1.5 cursor-pointer text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    name="schedule[methods][]"
+                    value={method}
+                    checked={method in List.wrap(@form[:methods].value || [])}
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="text-gray-800 dark:text-gray-200">{String.upcase(method)}</span>
                 </label>
               </div>
             </div>
@@ -5896,16 +6029,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     protocols = socket.assigns.protocols
     scenarios = socket.assigns.scenarios
     payloads = socket.assigns.payloads
-
-    combos = for p <- protocols, s <- scenarios, pl <- payloads, do: {p, s, pl}
-    multi? = length(combos) > 1
+    methods = socket.assigns.methods
 
     # Batch fetch all needed metrics in a single query
     metric_names =
       ~w(p50_response_time p95_response_time avg_response_time throughput direct_throughput direct_avg_response_time error_rate direct_error_rate proxy_overhead_pct data_throughput_mbps direct_data_throughput_mbps) ++
         Enum.map(@node_cpu_chart_metrics ++ @node_memory_chart_metrics, &elem(&1, 0))
 
-    all_data = load_all_metric_trends(metric_names, scenarios, protocols, payloads, bounds, actor)
+    all_data =
+      load_all_metric_trends(metric_names, scenarios, protocols, payloads, methods, bounds, actor)
+
+    combos = trend_combos(protocols, scenarios, payloads, all_data)
+    multi? = length(combos) > 1
 
     show_direct = socket.assigns.show_direct
 
@@ -6076,13 +6211,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     })
   end
 
-  # Batch-fetch all metric trends in a single query, grouped by {metric_name, scenario, protocol, payload}
-  defp load_all_metric_trends(metric_names, scenarios, protocols, payloads, bounds, actor) do
+  # Batch-fetch all metric trends in a single query, grouped by
+  # {metric_name, scenario, protocol, payload, method_mix}
+  defp load_all_metric_trends(
+         metric_names,
+         scenarios,
+         protocols,
+         payloads,
+         methods,
+         bounds,
+         actor
+       ) do
     query = build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds)
 
     case Ash.read(query, actor: actor) do
       {:ok, metrics} ->
-        group_metrics_into_series(metrics)
+        metrics
+        |> Enum.filter(&(run_methods(&1.test_run) -- methods == []))
+        |> group_metrics_into_series()
 
       {:error, error} ->
         Logger.error("Observatory: failed to load metric trend data: #{inspect(error)}")
@@ -6116,7 +6262,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     metrics
     |> Enum.group_by(fn m ->
       payload = (m.test_run && m.test_run.payload) || "small"
-      {m.metric_name, m.scenario_number, m.test_run && m.test_run.protocol, payload}
+
+      {m.metric_name, m.scenario_number, m.test_run && m.test_run.protocol, payload,
+       method_mix(run_methods(m.test_run))}
     end)
     |> Map.new(fn {key, grouped} ->
       data =
@@ -6129,10 +6277,34 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end)
   end
 
+  # The methods a load run mixed into every request. Runs from before the
+  # method selector existed sent GET only, and carry no `methods` key.
+  defp run_methods(%{config: %{"methods" => [_ | _] = methods}}), do: methods
+  defp run_methods(_run), do: ["get"]
+
+  defp method_mix(methods), do: Enum.join(methods, "+")
+
+  # One chart line per selected protocol x scenario x payload, and per method
+  # mix the matching runs actually used: a GET+POST run is its own line, never
+  # averaged into the GET-only one. A selection with no data still gets its
+  # GET line, so a single selection keeps the single-combo chart layout.
+  defp trend_combos(protocols, scenarios, payloads, all_data) do
+    mixes =
+      all_data
+      |> Map.keys()
+      |> Enum.group_by(fn {_metric, s, p, pl, _mix} -> {p, s, pl} end, &elem(&1, 4))
+
+    for p <- protocols,
+        s <- scenarios,
+        pl <- payloads,
+        mix <- mixes |> Map.get({p, s, pl}, ["get"]) |> Enum.uniq() |> Enum.sort(),
+        do: {p, s, pl, mix}
+  end
+
   defp build_response_time_chart_data([], _multi?, _all_data, _show_direct), do: {[], []}
 
   defp build_response_time_chart_data(
-         [{proto, scenario, payload}],
+         [{proto, scenario, payload, mix}],
          false = _multi?,
          all_data,
          show_direct
@@ -6141,22 +6313,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       [
         %{
           name: "P50",
-          data: Map.get(all_data, {"p50_response_time", scenario, proto, payload}, [])
+          data: Map.get(all_data, {"p50_response_time", scenario, proto, payload, mix}, [])
         },
         %{
           name: "P95",
-          data: Map.get(all_data, {"p95_response_time", scenario, proto, payload}, [])
+          data: Map.get(all_data, {"p95_response_time", scenario, proto, payload, mix}, [])
         },
         %{
           name: "Avg",
-          data: Map.get(all_data, {"avg_response_time", scenario, proto, payload}, [])
+          data: Map.get(all_data, {"avg_response_time", scenario, proto, payload, mix}, [])
         }
       ] ++
         if(show_direct,
           do: [
             %{
               name: "Direct Avg",
-              data: Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload}, [])
+              data:
+                Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload, mix}, [])
             }
           ],
           else: []
@@ -6173,13 +6346,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp build_response_time_chart_data(combos, true = _multi?, all_data, show_direct) do
     series =
       combos
-      |> Enum.flat_map(fn {proto, scenario, payload} ->
-        label = combo_label(proto, scenario, payload)
+      |> Enum.flat_map(fn {proto, scenario, payload, mix} ->
+        label = combo_label(proto, scenario, payload, mix)
 
         [
           %{
             name: "#{label} Avg",
-            data: Map.get(all_data, {"avg_response_time", scenario, proto, payload}, [])
+            data: Map.get(all_data, {"avg_response_time", scenario, proto, payload, mix}, [])
           }
         ] ++
           if(show_direct,
@@ -6187,7 +6360,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               %{
                 name: "#{label} Direct",
                 data:
-                  Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload}, [])
+                  Map.get(
+                    all_data,
+                    {"direct_avg_response_time", scenario, proto, payload, mix},
+                    []
+                  )
               }
             ],
             else: []
@@ -6200,8 +6377,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp build_overhead_chart_data([], _multi?, _all_data), do: {[], []}
 
-  defp build_overhead_chart_data([{proto, scenario, payload}], false = _multi?, all_data) do
-    data = compute_overhead_ms(all_data, proto, scenario, payload)
+  defp build_overhead_chart_data([{proto, scenario, payload, mix}], false = _multi?, all_data) do
+    data = compute_overhead_ms(all_data, proto, scenario, payload, mix)
     series = [%{name: "Overhead", data: data}]
     {series, ["#8B5CF6"]}
   end
@@ -6209,10 +6386,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp build_overhead_chart_data(combos, true = _multi?, all_data) do
     series =
       combos
-      |> Enum.map(fn {proto, scenario, payload} ->
+      |> Enum.map(fn {proto, scenario, payload, mix} ->
         %{
-          name: combo_label(proto, scenario, payload),
-          data: compute_overhead_ms(all_data, proto, scenario, payload)
+          name: combo_label(proto, scenario, payload, mix),
+          data: compute_overhead_ms(all_data, proto, scenario, payload, mix)
         }
       end)
       |> Enum.reject(fn s -> s.data == [] end)
@@ -6221,12 +6398,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   # Compute proxy overhead in ms: avg_response_time - direct_avg_response_time, matched by timestamp
-  defp compute_overhead_ms(all_data, proto, scenario, payload) do
-    proxy_data = Map.get(all_data, {"avg_response_time", scenario, proto, payload}, [])
+  defp compute_overhead_ms(all_data, proto, scenario, payload, mix) do
+    proxy_data = Map.get(all_data, {"avg_response_time", scenario, proto, payload, mix}, [])
 
     direct_map =
       Map.new(
-        Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload}, []),
+        Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload, mix}, []),
         &{&1.x, &1.y}
       )
 
@@ -6296,10 +6473,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # so the line count stays one per combo.
   defp build_node_chart_data([], _multi?, _all_data, _metrics), do: {[], []}
 
-  defp build_node_chart_data([{proto, scenario, payload}], false = _multi?, all_data, metrics) do
+  defp build_node_chart_data(
+         [{proto, scenario, payload, mix}],
+         false = _multi?,
+         all_data,
+         metrics
+       ) do
     series =
       Enum.map(metrics, fn {metric_name, label} ->
-        %{name: label, data: Map.get(all_data, {metric_name, scenario, proto, payload}, [])}
+        %{name: label, data: Map.get(all_data, {metric_name, scenario, proto, payload, mix}, [])}
       end)
 
     {series, Enum.take(["#3B82F6", "#10B981", "#8B5CF6"], length(series))}
@@ -6308,10 +6490,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp build_node_chart_data(combos, true = _multi?, all_data, [{metric_name, _label} | _]) do
     series =
       combos
-      |> Enum.map(fn {proto, scenario, payload} ->
+      |> Enum.map(fn {proto, scenario, payload, mix} ->
         %{
-          name: combo_label(proto, scenario, payload),
-          data: Map.get(all_data, {metric_name, scenario, proto, payload}, [])
+          name: combo_label(proto, scenario, payload, mix),
+          data: Map.get(all_data, {metric_name, scenario, proto, payload, mix}, [])
         }
       end)
       |> Enum.reject(fn s -> s.data == [] end)
@@ -6323,7 +6505,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     do: {[], []}
 
   defp build_paired_chart_data(
-         [{proto, scenario, payload}],
+         [{proto, scenario, payload, mix}],
          false = _multi?,
          all_data,
          primary,
@@ -6331,10 +6513,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          show_direct
        ) do
     series =
-      [%{name: "Proxy", data: Map.get(all_data, {primary, scenario, proto, payload}, [])}] ++
+      [%{name: "Proxy", data: Map.get(all_data, {primary, scenario, proto, payload, mix}, [])}] ++
         if(show_direct,
           do: [
-            %{name: "Direct", data: Map.get(all_data, {secondary, scenario, proto, payload}, [])}
+            %{
+              name: "Direct",
+              data: Map.get(all_data, {secondary, scenario, proto, payload, mix}, [])
+            }
           ],
           else: []
         )
@@ -6346,20 +6531,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp build_paired_chart_data(combos, true = _multi?, all_data, primary, secondary, show_direct) do
     series =
       combos
-      |> Enum.flat_map(fn {proto, scenario, payload} ->
-        label = combo_label(proto, scenario, payload)
+      |> Enum.flat_map(fn {proto, scenario, payload, mix} ->
+        label = combo_label(proto, scenario, payload, mix)
 
         [
           %{
             name: "#{label} Proxy",
-            data: Map.get(all_data, {primary, scenario, proto, payload}, [])
+            data: Map.get(all_data, {primary, scenario, proto, payload, mix}, [])
           }
         ] ++
           if(show_direct,
             do: [
               %{
                 name: "#{label} Direct",
-                data: Map.get(all_data, {secondary, scenario, proto, payload}, [])
+                data: Map.get(all_data, {secondary, scenario, proto, payload, mix}, [])
               }
             ],
             else: []
@@ -6370,14 +6555,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {series, series_colors(length(series))}
   end
 
-  defp combo_label(protocol, scenario_number, payload) do
+  defp combo_label(protocol, scenario_number, payload, mix) do
     label = Map.get(@scenario_labels, scenario_number, "S#{scenario_number}")
 
-    if payload != "small" do
-      "#{protocol}/#{label}/#{payload}"
-    else
-      "#{protocol}/#{label}"
-    end
+    base =
+      if payload != "small" do
+        "#{protocol}/#{label}/#{payload}"
+      else
+        "#{protocol}/#{label}"
+      end
+
+    if mix != "get", do: "#{base}/#{String.upcase(mix)}", else: base
   end
 
   defp series_colors(count) do
@@ -6961,7 +7149,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # `filter_run_id` were both passed to `build_url_params/2` and dropped —
   # the run id visibly so, keeping the untrimmed text of a pasted header
   # value in the URL while the query and the input used the trimmed one.
-  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct)
+  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload method trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -6972,6 +7160,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "protocol" => values.protocol,
       "scenario" => values.scenario,
       "payload" => values.payload,
+      "method" => values.method,
       "trends_collapsed" => to_string(values.trends_collapsed),
       "filters_collapsed" => to_string(values.filters_collapsed),
       "filter_status" => values.filter_status,

@@ -310,7 +310,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       description """
       List available load test configuration options.
 
-      Returns protocols, scenarios, payload sizes, and warmup options.
+      Returns protocols, scenarios, payload sizes, HTTP methods, and warmup options.
       """
 
       run fn _input, _context ->
@@ -321,6 +321,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
              Enum.map(@load_test_scenarios, fn {num, name} -> %{number: num, name: name} end)
              |> Enum.sort_by(& &1.number),
            payloads: @valid_payloads,
+           methods: Observatory.http_methods(),
            warmup_options: @warmup_options
          }}
       end
@@ -333,6 +334,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       Parameters:
       - protocols: list of protocols to test (use list_load_test_options to see available)
       - payloads: list of payload sizes (small, medium, large). Default: ["small"]
+      - methods: HTTP methods mixed into every run (get, post, put, patch, delete). Default: ["get"]. WebSocket protocols ignore it.
       - warmup: warmup rounds before measuring (0-3). Default: "1"
       - multiplier: request count multiplier (e.g. "2.0" doubles requests). Default: "1"
       """
@@ -345,6 +347,11 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       argument :payloads, {:array, :string} do
         description "Payload sizes: small, medium, large"
         default ["small"]
+      end
+
+      argument :methods, {:array, :string} do
+        description "HTTP methods: get, post, put, patch, delete"
+        default ["get"]
       end
 
       argument :warmup, :string do
@@ -376,6 +383,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           if invalid_payloads != [],
             do: throw({:error, "Invalid payloads: #{Enum.join(invalid_payloads, ", ")}"})
 
+          methods = input.arguments[:methods] || ["get"]
+          if methods == [], do: throw({:error, "Select at least one HTTP method"})
+
+          invalid_methods = Enum.reject(methods, &(&1 in Observatory.http_methods()))
+
+          if invalid_methods != [],
+            do: throw({:error, "Invalid methods: #{Enum.join(invalid_methods, ", ")}"})
+
           warmup = input.arguments[:warmup] || "1"
 
           if warmup not in @warmup_options,
@@ -391,6 +406,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
             load_config = %{
               "protocols" => protocols,
               "payloads" => payloads,
+              "methods" => methods,
               "warmup" => warmup,
               "multiplier" => input.arguments[:multiplier] || "1"
             }
