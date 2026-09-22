@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Testing.CompiledMockAssertionsTest do
   the test itself.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Testing.{TestExecutor, TestMatcher, TestsCompiler}

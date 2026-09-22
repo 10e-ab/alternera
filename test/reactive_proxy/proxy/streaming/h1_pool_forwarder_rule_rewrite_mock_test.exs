@@ -9,9 +9,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
   # keyed to `https://erp.local/...` could never fire behind such a rule: the
   # matcher was comparing it against `http://localhost:81xx/...`.
   #
-  # `async: false` so the DataCase sandbox runs in SHARED mode — the forwarder
-  # Task runs in another process and must reach Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  # Async: the forwarder runs in a `Task`, which carries the test's
+  # `$callers` to the private sandbox (Repo + TrafficRepo).
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 
@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
     parent = self()
     ref = make_ref()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       {:ok, sock} = :gen_tcp.accept(listener, 5_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)

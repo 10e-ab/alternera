@@ -46,7 +46,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsTabFilterOracleTest do
             rows <- list_of(certificate_error_gen(), min_length: 6, max_length: 12),
             filters <- certificate_error_filters_gen(),
             window <- http_window_gen(),
-            max_runs: 20
+            max_runs: oracle_max_runs(20)
           ) do
       delete_certificate_errors(tenant)
 

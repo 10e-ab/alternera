@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Testing.MockGlobalIgnoreFieldsTest do
   said "passes now", because THAT recomputes with the global paths applied.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.SettingsCache

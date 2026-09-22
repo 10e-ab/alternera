@@ -7,14 +7,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
   receives `{:translator, ref, event}` messages and asserts on them.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator
 
   setup do
     # The request path reads settings/rules and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
   end
 
   defmodule EchoPlug do
@@ -520,7 +520,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       # frame reset the `after` timer and the exchange stayed alive for the whole
       # drip (unbounded hold of the H1 pool worker).
       drip =
-        spawn(fn ->
+        ReactiveProxy.TestHelpers.spawn_in_tree(fn ->
           Enum.each(1..40, fn _ ->
             H2ToH1Translator.feed_body(handle, <<>>, false)
             Process.sleep(100)
@@ -546,7 +546,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
 
     # One real byte every `every_ms`, `count` times, then END_STREAM.
     defp drip_bytes(handle, every_ms, count) do
-      spawn(fn ->
+      ReactiveProxy.TestHelpers.spawn_in_tree(fn ->
         Enum.each(1..count, fn _ ->
           H2ToH1Translator.feed_body(handle, "a", false)
           Process.sleep(every_ms)
@@ -593,12 +593,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           {"127.0.0.1", port, :http},
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
-          recv_timeout_ms: 400,
+          # 4× the 250ms drip interval, so a sleep overrunning on a loaded
+          # machine does not trip the idle bound (it did at 400ms), while the
+          # 8-byte, 2s drip still outlasts one window: it completes only if
+          # each byte moves the deadline on.
+          recv_timeout_ms: 1_000,
           min_body_rate_bytes_per_sec: 0
         )
 
       ref = handle.ref
-      _drip = drip_bytes(handle, 250, 4)
+      _drip = drip_bytes(handle, 250, 8)
 
       events = wait_for_done(ref, 4_000)
       assert {:exchange_done, 200, _} = List.last(events)
@@ -617,12 +621,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           {"127.0.0.1", port, :http},
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
-          recv_timeout_ms: 400,
+          # 4× the 250ms drip interval, so a sleep overrunning on a loaded
+          # machine does not trip the idle bound (it did at 400ms), while the
+          # 8-byte, 2s drip still outlasts one window: it completes only if
+          # each byte moves the deadline on.
+          recv_timeout_ms: 1_000,
           min_body_rate_bytes_per_sec: 2
         )
 
       ref = handle.ref
-      _drip = drip_bytes(handle, 250, 4)
+      _drip = drip_bytes(handle, 250, 8)
 
       events = wait_for_done(ref, 4_000)
       assert {:exchange_done, 200, _} = List.last(events)

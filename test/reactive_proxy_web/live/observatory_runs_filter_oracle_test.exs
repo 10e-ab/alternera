@@ -24,8 +24,11 @@ defmodule ReactiveProxyWeb.ObservatoryRunsFilterOracleTest do
   run rather than once at the end, and only the predicate admitting a run the
   query excludes is visible — which is the direction that matters.
 
-  Runs are not tenant-scoped and the PubSub topic is global, so this is not
-  async: another test's broadcast would reach this view.
+  `async: false`, and not in the `:observatory` group: the `observatory:runs`
+  topic is global, and a broadcast from any concurrent test (the async
+  TestWorker tests are outside every group) names a run this sandbox cannot
+  read. The page answers that with a full reload, which erases exactly the
+  wrong insert this property is looking for.
   """
 
   use ReactiveProxyWeb.ConnCase, async: false
@@ -67,7 +70,7 @@ defmodule ReactiveProxyWeb.ObservatoryRunsFilterOracleTest do
     check all(
             rows <- list_of(observatory_run_gen(), min_length: 5, max_length: 10),
             {tab, filters} <- observatory_filters_gen(),
-            max_runs: 20
+            max_runs: oracle_max_runs(20)
           ) do
       delete_runs()
 

@@ -10,14 +10,18 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
   request never came: finding F13, 43 of 44 h2spec `generic` cases timing
   out on the forward door. This file pins the handshake half of the fix;
   `H2HolderCodecTest` pins the no-double-ACK half.
+
+  Async: the dispatcher is started with `TestHelpers.spawn_link_in_tree/1`,
+  so it carries the test's `$callers` and reaches the test's private sandbox
+  connections (`checkout_proxy_repos!(shared: false)`).
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
 
   setup do
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
     :ok
   end
 

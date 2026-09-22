@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterOracleTest do
             rows <- list_of(exchange_gen(), min_length: 8, max_length: 15),
             drawn_filters <- http_filters_gen(),
             window <- http_window_gen(),
-            max_runs: 25
+            max_runs: oracle_max_runs(25)
           ) do
       delete_http_exchanges(tenant)
 

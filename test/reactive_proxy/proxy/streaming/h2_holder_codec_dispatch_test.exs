@@ -24,14 +24,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   positively (`refute_receive {:upstream_hit, _}`) rather than inferred from
   a response body that a working upstream could also have produced.
 
-  `async: false` + `@moduletag :use_traffic_repo`: the codec runs in a spawned
-  process and both it and the recording buffers need the shared sandbox owner.
+  Async, with `@moduletag :use_traffic_repo`: `H2TestClient` starts the codec
+  with the test's `$callers`, so the codec and what it starts reach the
+  test's private sandbox connections.
 
   The H2 client lives in `ReactiveProxy.H2TestClient`; this file is its first
   consumer.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

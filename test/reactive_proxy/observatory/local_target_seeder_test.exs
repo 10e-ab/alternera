@@ -4,6 +4,10 @@ defmodule ReactiveProxy.Observatory.LocalTargetSeederTest do
   creation of the local target, tenant resolution by name, one-time import of
   the legacy API-key files, and graceful degradation when either is missing.
   """
+  # async: false — `setup` raises LocalTargetSeeder's log level, which is
+  # global, and the async TestWorker tests seed the same unique "local"
+  # target for legacy runs, so their logs would reach this module's
+  # `capture_log` and their inserts would queue on the name's unique index.
   use ReactiveProxy.DataCase, async: false
 
   import ExUnit.CaptureLog

@@ -8,14 +8,22 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
   is wrapped in `Oban.Testing.with_testing_mode(:manual, ...)` — otherwise the
   execute job (and then PullWorker, with its git calls) would run inline.
   """
-  use ReactiveProxy.DataCase, async: false
+  # async, in the `:observatory` group. The Observatory env keys it changes
+  # are process-scoped (`ScopedEnv.put_test_override/2`), and so is the
+  # feature flag (`Licensing.put_test_override/2`). The group keeps it apart
+  # from the other modules that run PullWorker or watch `observatory:runs`;
+  # `Logger.put_module_level/2` on PullWorker is global, but nothing outside
+  # the group runs PullWorker.
+  use ReactiveProxy.DataCase, async: true, group: :observatory
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   @moduletag :use_oban_repo
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Observatory.Schedule
   alias ReactiveProxy.Observatory.ScheduleWorker
   alias ReactiveProxy.Observatory.Target
+  alias ReactiveProxy.ScopedEnv
 
   @actor ReactiveProxy.SystemActor.new()
 
@@ -26,11 +34,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
 
   setup do
     features = Application.get_env(:reactive_proxy, :features, %{})
-    Application.put_env(:reactive_proxy, :features, Map.put(features, :observatory_enabled, true))
-
-    on_exit(fn ->
-      Application.put_env(:reactive_proxy, :features, features)
-    end)
+    Licensing.put_test_override(:features, Map.put(features, :observatory_enabled, true))
 
     target =
       Target
@@ -175,16 +179,11 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
       schedule = create_schedule(target, %{})
 
       # Compiled-mode skip path keeps PullWorker deterministic (no git)
-      source_root = Application.get_env(:reactive_proxy, :observatory_source_root)
       tmp = Path.join(System.tmp_dir!(), "sw-noop-#{System.unique_integer([:positive])}")
       File.mkdir_p!(tmp)
+      on_exit(fn -> File.rm_rf!(tmp) end)
 
-      on_exit(fn ->
-        Application.put_env(:reactive_proxy, :observatory_source_root, source_root)
-        File.rm_rf!(tmp)
-      end)
-
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp)
+      ScopedEnv.put_test_override(:observatory_source_root, tmp)
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -241,11 +240,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
     test "tick is a no-op when observatory is disabled", %{target: target} do
       features = Application.get_env(:reactive_proxy, :features, %{})
 
-      Application.put_env(
-        :reactive_proxy,
-        :features,
-        Map.put(features, :observatory_enabled, false)
-      )
+      Licensing.put_test_override(:features, Map.put(features, :observatory_enabled, false))
 
       create_schedule(target, %{})
 

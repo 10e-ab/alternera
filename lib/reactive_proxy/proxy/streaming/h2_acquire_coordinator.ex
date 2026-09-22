@@ -185,7 +185,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
   ## ── GenServer callbacks ────────────────────────────────────────────────
 
   @impl true
-  def handle_call({:acquire, {tenant_id, host, port, scheme, opts}}, _from, state) do
+  def handle_call({:acquire, {tenant_id, host, port, scheme, opts}}, {caller, _tag}, state) do
+    # `do_acquire` records the outbound connection from this process, and hands
+    # this process's chain to the holder it starts. The coordinator is shared by
+    # key, so the chain is the current caller's, not its creator's. `$callers`
+    # hand-off for tests: a no-op outside the test build (see
+    # `ReactiveProxy.ScopedEnv`).
+    ReactiveProxy.ScopedEnv.adopt_callers(ReactiveProxy.ScopedEnv.callers_of(caller))
+
     {timer, gen} = arm_idle_timer(state.idle_timer, state.idle_gen)
     state = %{state | idle_timer: timer, idle_gen: gen}
 

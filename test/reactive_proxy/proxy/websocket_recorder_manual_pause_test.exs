@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderManualPauseTest do
   The HTTP path has an equivalent test in
   `test/integration/reverse_proxy_recording_test.exs`.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

@@ -11,12 +11,18 @@ defmodule ReactiveProxy.Observatory.RunSerializationTest do
   A run that has to wait stays `:pending` with its job snoozed. That is the
   state the operator sees as queued, and the janitor must leave it alone.
   """
-  use ReactiveProxy.DataCase, async: false
+  # async, grouped: runs and `oban_jobs` rows sit in this test's private
+  # sandbox, so no other test sees them. What stays shared is the global
+  # `observatory:runs` topic, and the `:observatory` group keeps the modules
+  # that broadcast on it or watch it from running at the same time. A
+  # broadcast from outside the group (the async TestWorker tests) names a run
+  # this sandbox cannot read, which the page answers with a reload of its own
+  # list.
+  use ReactiveProxy.DataCase, async: true, group: :observatory
 
   # Aborts and the stuck-run janitor cancel Oban jobs through the Oban repo,
-  # sandboxed only under this tag. The janitor runs via `perform_job`, which
-  # may execute outside the test process, so the sandbox stays shared
-  # (async: false).
+  # sandboxed only under this tag. `perform_job` runs the worker in the test
+  # process, so a private checkout covers it.
   @moduletag :use_oban_repo
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 

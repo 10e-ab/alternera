@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabFilterOracleTest do
             rows <- list_of(ws_message_gen(session_count), min_length: 8, max_length: 15),
             drawn_filters <- ws_message_filters_gen(),
             window <- http_window_gen(),
-            max_runs: 20
+            max_runs: oracle_max_runs(20)
           ) do
       delete_ws_messages(tenant)
 

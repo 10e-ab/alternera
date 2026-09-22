@@ -10,6 +10,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     4. Response flows back as H2 frames
   """
 
+  # async: false — `setup` stops every holder in the global `H2HolderRegistry`,
+  # which would kill the holders of H2 tests running at the same time.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.Streaming.{

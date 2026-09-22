@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockDelayExchangeTimingTest do
   the client experience", so it must include it.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

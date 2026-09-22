@@ -61,7 +61,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTabFilterOracleTest do
     check all(
             rows <- list_of(rule_execution_gen(length(rules)), min_length: 6, max_length: 12),
             filters <- rule_execution_filters_gen(),
-            max_runs: 20
+            max_runs: oracle_max_runs(20)
           ) do
       delete_rule_executions(tenant)
 

@@ -61,7 +61,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabFilterOracleTest do
     check all(
             rows <- list_of(ws_session_gen(), min_length: 6, max_length: 12),
             filters <- ws_session_filters_gen(),
-            max_runs: 20
+            max_runs: oracle_max_runs(20)
           ) do
       delete_ws_sessions(tenant)
 

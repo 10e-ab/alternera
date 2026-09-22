@@ -12,7 +12,14 @@ defmodule ReactiveProxy.Observatory.InstanceQueuePinningTest do
   `with_testing_mode(:manual, ...)` — otherwise the enqueued worker (and its
   git calls) would execute inline.
   """
-  use ReactiveProxy.DataCase, async: false
+  # async, grouped: runs and `oban_jobs` rows sit in this test's private
+  # sandbox, so no other test sees them. What stays shared is the global
+  # `observatory:runs` topic, and the `:observatory` group keeps the modules
+  # that broadcast on it or watch it from running at the same time. A
+  # broadcast from outside the group (the async TestWorker tests) names a run
+  # this sandbox cannot read, which the page answers with a reload of its own
+  # list.
+  use ReactiveProxy.DataCase, async: true, group: :observatory
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   @moduletag :use_oban_repo

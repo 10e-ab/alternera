@@ -144,6 +144,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
 
   @impl true
   def handle_checkout(:checkout, {caller_pid, _ref}, conn, pool_state) do
+    # This runs in the pool process, which `H1PoolSupervisor` started and which
+    # records a worker's close; it takes on the chain of the caller it is
+    # serving now. `$callers` hand-off for tests: a no-op outside the test build
+    # (see `ReactiveProxy.ScopedEnv`).
+    ReactiveProxy.ScopedEnv.adopt_callers(ReactiveProxy.ScopedEnv.callers_of(caller_pid))
+
     # Refuse to reuse a connection that has been idle longer than the
     # tenant's `http1_idle_timeout_ms`. The `{:active, :once}` close
     # detection (handle_info) only fires on a real FIN/RST — a middlebox /

@@ -337,6 +337,33 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
+  `spawn/1` for a process that runs proxy code on the test's behalf.
+
+  A bare `spawn` starts with no `$callers`, so the test's private sandbox
+  connection and its `ScopedEnv` / `Licensing` overrides do not reach it —
+  a codec or dispatcher started that way reads settings with no connection
+  and records nothing. This carries the caller's chain over, as `Task` does.
+  """
+  def spawn_in_tree(fun) when is_function(fun, 0) do
+    callers = [self() | Process.get(:"$callers", [])]
+
+    spawn(fn ->
+      Process.put(:"$callers", callers)
+      fun.()
+    end)
+  end
+
+  @doc "`spawn_link/1` with the caller's `$callers`; see `spawn_in_tree/1`."
+  def spawn_link_in_tree(fun) when is_function(fun, 0) do
+    callers = [self() | Process.get(:"$callers", [])]
+
+    spawn_link(fn ->
+      Process.put(:"$callers", callers)
+      fun.()
+    end)
+  end
+
+  @doc """
   Takes shared ownership of the sandbox connections a test needs when it drives
   real proxy connections, and releases them on exit.
 
@@ -360,12 +387,22 @@ defmodule ReactiveProxy.TestHelpers do
   a CI-only flake that does not reproduce locally, because it needs the
   previous test's teardown to overlap this test's first Repo read.
 
-  Shared mode is global, so this is for `async: false` tests only. DataCase
-  tests have the equivalent via the `:use_traffic_repo` tag.
+  Shared mode is global, so the default is for `async: false` tests only.
+  DataCase tests have the equivalent via the `:use_traffic_repo` tag.
+
+  `shared: false` takes private ownership instead, for an async test: only
+  the test process and processes listing it in `$callers` (the forwarder a
+  test runs in `Task.async`, and what that spawns) reach the connections. A
+  write from a process outside that tree raises `DBConnection.OwnershipError`
+  and is logged as lost, so a module converts only when every row it asserts
+  on is written inside the tree — check by comparing its logged errors with
+  the shared-mode run.
   """
-  def checkout_proxy_repos! do
+  def checkout_proxy_repos!(opts \\ []) do
+    shared? = Keyword.get(opts, :shared, true)
+
     Enum.each([ReactiveProxy.Repo, ReactiveProxy.TrafficRepo], fn repo ->
-      owner = Sandbox.start_owner!(repo, shared: true)
+      owner = Sandbox.start_owner!(repo, shared: shared?)
       ExUnit.Callbacks.on_exit(fn -> Sandbox.stop_owner(owner) end)
     end)
 

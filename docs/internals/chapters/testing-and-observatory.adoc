@@ -45,6 +45,52 @@ every partitioned-table query until the shared sandbox connection starves.
 `assert_patch` and `assert_redirect` read it, and a suite that went
 broadly async regularly missed the stock 100 ms under scheduling pressure.
 
+ExUnit runs the `async: false` modules one at a time, after every async
+module has finished, so they set the suite's wall time more than its
+size does. `test/suite/serial_modules_test.exs` therefore fails on a serial
+module that does not say why it is serial, in its moduledoc or a comment
+on a line containing `async: false`. The modules that predate the check
+are listed in `test/suite/serial_modules_without_reason.txt`, and the
+same test fails on a listed module that has since turned async, gained a
+reason or gone, so the list only shrinks.
+
+Most serial modules are serial because they `Application.put_env/3` a key
+that concurrent tests read. Code that reads a key through
+`ReactiveProxy.ScopedEnv.get/2` instead lets a test call
+`ScopedEnv.put_test_override/2`, which only the test process and processes
+listing it in `$callers` see; `Licensing.put_test_override/2` does the same
+for `:features` and `:pro`. Both are compiled in only when
+`config/test.exs` sets `:scoped_env_test_overrides` and
+`:licensing_test_overrides`. A module whose remaining shared resource is
+used only by a known set of modules can then run `async: true` with an
+ExUnit `group:`, which keeps the group's members from running at the same
+time as each other; the Observatory modules share `group: :observatory`
+because of the global `observatory:runs` topic.
+
+`$callers` reaches a process only when whatever started it passes the chain
+on, and the proxy's upstream processes are started by supervisors or a bare
+`spawn`: the H1 pool, the H2 acquire coordinator and connection holder, the
+H1→H2 and H2→H1 translators and the WebSocket relay. In the test build each
+of them takes on the chain of the process it is working for, at start and
+again at each pool checkout or stream open, through
+`ScopedEnv.adopt_callers/1`, so an async test's private sandbox connection
+reaches them; everywhere else the calls compile to nothing. A test starts
+its own codec or dispatcher with `TestHelpers.spawn_link_in_tree/1` for the
+same reason, and takes private checkouts with
+`checkout_proxy_repos!(shared: false)`. Two limits remain. A recording
+write that a fire-and-forget task makes after its test has ended finds no
+connection and is logged as lost, where shared mode silently put it into
+whichever test ran next. And a `:telemetry` handler receives every test's
+events, so an async test filters with `TelemetryHelpers`' `only:` option.
+Tests that stop every holder in `H2HolderRegistry` stay serial.
+
+The filter oracles (`*_filter_oracle_test.exs`) compare a list's cold
+query with what its live updates leave on screen, over generated rows and
+filters. Each run mounts the page more than once, so
+`FilterGenerators.oracle_max_runs/1` gives a property its full run count
+only when `CI` is set, as GitHub Actions sets it, and half that, at least
+ten, everywhere else. `ORACLE_MAX_RUNS` overrides both.
+
 Integration tests start real listeners and real upstream servers (the
 helpers in `test/support/` include an echo server, an HTTP/2 test client,
 mTLS fixtures, a reverse-proxy helper and a secure-ingress harness). All

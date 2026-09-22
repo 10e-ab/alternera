@@ -58,7 +58,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
             rows <- list_of(inbound_connection_gen(), min_length: 6, max_length: 12),
             filters <- inbound_connection_filters_gen(),
             window <- http_window_gen(),
-            max_runs: 20
+            max_runs: oracle_max_runs(20)
           ) do
       delete_inbound_connections(tenant)
 

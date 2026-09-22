@@ -16,6 +16,24 @@ defmodule ReactiveProxy.FilterGenerators do
 
   alias ReactiveProxy.Partition.UUIDv7
 
+  @doc """
+  `max_runs` for a filter-oracle property: `ci_runs` on CI (GitHub Actions
+  sets `CI`), half of it, at least ten, everywhere else.
+
+  Every oracle run mounts its LiveView more than once, so the full count is
+  seconds per property. Locally the lower count still catches a filter that
+  drifts on most inputs, and CI keeps the search that finds the rare ones.
+  Not lower than ten: at five, one run in ten had no generated filter match
+  any generated row, which fails the properties' coverage assertion.
+  `ORACLE_MAX_RUNS` overrides both.
+  """
+  def oracle_max_runs(ci_runs) do
+    case System.get_env("ORACLE_MAX_RUNS") do
+      nil -> if System.get_env("CI"), do: ci_runs, else: max(div(ci_runs, 2), 10)
+      runs -> String.to_integer(runs)
+    end
+  end
+
   @methods ~w(GET POST PUT DELETE)
   @hosts ~w(api.example.com erp.local eu1.ingest.example.com cdn.example.net auth.example.org)
   # Path words that also appear in the generated query strings, so that `url`
@@ -142,7 +160,10 @@ defmodule ReactiveProxy.FilterGenerators do
     ])
   end
 
-  defp value_gen("methods"), do: uniq_list_of(member_of(@methods), min_length: 1, max_length: 3)
+  # `max_tries`: drawing 3 unique values from 4 hits 10 duplicates in a row,
+  # StreamData's default give-up, often enough to fail a run now and then.
+  defp value_gen("methods"),
+    do: uniq_list_of(member_of(@methods), min_length: 1, max_length: 3, max_tries: 100)
 
   defp value_gen("url") do
     one_of([
@@ -791,7 +812,10 @@ defmodule ReactiveProxy.FilterGenerators do
   """
   def test_execution_filters_gen do
     gen all(
-          fields <- uniq_list_of(member_of(~w(result type test_name)), max_length: 3),
+          # The whole vocabulary fits in `max_length`, so the last field is a
+          # one-in-three draw; the default 10 tries fail ~2% of fills.
+          fields <-
+            uniq_list_of(member_of(~w(result type test_name)), max_length: 3, max_tries: 100),
           values <-
             fixed_map(Map.new(fields, fn field -> {field, test_execution_value_gen(field)} end))
         ) do

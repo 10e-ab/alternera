@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTerminationTest do
   inbound side, a loopback listener as the upstream) with a REAL tenant so
   the recorder actually writes a row.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
   alias ReactiveProxy.TrafficRepo
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTerminationTest do
   @key "dGhlIHNhbXBsZSBub25jZQ=="
 
   setup do
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
     tenant = ReactiveProxy.TestHelpers.create_tenant(%{})
 
     {proxy_inbound, client} = socket_pair()
@@ -163,7 +163,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTerminationTest do
     parent = self()
     ref = make_ref()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       {:ok, sock} = :gen_tcp.accept(listener, 5_000)
       :ok = :gen_tcp.controlling_process(sock, parent)
       send(parent, {ref, sock})
@@ -255,7 +255,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTerminationTest do
     go_ref = make_ref()
 
     pid =
-      spawn(fn ->
+      ReactiveProxy.TestHelpers.spawn_in_tree(fn ->
         receive do
           {^go_ref, :go} -> :ok
         after

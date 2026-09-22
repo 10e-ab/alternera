@@ -12,12 +12,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTestIdInlineTest do
   # `ReactiveProxy.Testing.TestExecutor.execute/2`) and is answered on the
   # inbound socket directly.
   #
-  # `async: false` so the DataCase sandbox runs in SHARED mode (see
-  # test/support/data_case.ex) — the forwarder Task spawned below runs in a
-  # different process and must reach Repo + TrafficRepo. `:use_traffic_repo`
-  # checks out the TrafficRepo sandbox so the `:mock`-tagged recording write
-  # has an owner.
-  use ReactiveProxy.DataCase, async: false
+  # Async: the forwarder Task spawned below carries the test's `$callers`, so
+  # it reaches the test's private Repo + TrafficRepo checkouts.
+  # `:use_traffic_repo` checks out the TrafficRepo sandbox so the
+  # `:mock`-tagged recording write has an owner.
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

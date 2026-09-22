@@ -5,10 +5,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
   change what the forwarder does with the request it matched, and none of
   them does anything when the `rule_overrides` feature is not licensed.
 
-  `async: false` so the DataCase sandbox runs in SHARED mode — the forwarder
-  Task runs in another process and must reach Repo + TrafficRepo.
+  Async: the forwarder runs in a `Task`, which carries the test's `$callers`
+  to the private sandbox, and the H1 pool and H2 holder it reaches take on
+  that chain (`ReactiveProxy.ScopedEnv.adopt_callers/1`). The feature flag is
+  a process-scoped `Licensing` override, and the telemetry assertions only
+  count this test's tenant.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 
@@ -33,7 +36,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
     parent = self()
     ref = make_ref()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       {:ok, sock} = :gen_tcp.accept(listener, 5_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)
@@ -60,7 +63,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
 
-    pid = spawn_link(fn -> accept_loop(listener, handler, 1) end)
+    pid =
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn -> accept_loop(listener, handler, 1) end)
+
     on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
 
     port
@@ -69,7 +74,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
   defp accept_loop(listener, handler, index) do
     case :gen_tcp.accept(listener, 30_000) do
       {:ok, sock} ->
-        spawn_link(fn -> handler.(sock, index) end)
+        ReactiveProxy.TestHelpers.spawn_link_in_tree(fn -> handler.(sock, index) end)
         accept_loop(listener, handler, index + 1)
 
       _ ->
@@ -277,7 +282,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
         assert {:ok, "200"} = recv_status(client, 5_000)
 
         {_measurements, meta} =
-          TelemetryHelpers.assert_event(ref, @bridge_decided, timeout: 2_000)
+          TelemetryHelpers.assert_event(ref, @bridge_decided,
+            timeout: 2_000,
+            only: %{tenant_id: tenant.id}
+          )
 
         assert meta.outcome == :allowed
         assert meta.setting_source == :auto_engage
@@ -299,7 +307,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
         :ok = :gen_tcp.send(client, get_request(port, "/h1"))
 
         assert {:ok, "200"} = recv_status(client, 5_000)
-        TelemetryHelpers.refute_event(ref, @bridge_decided, timeout: 300)
+
+        TelemetryHelpers.refute_event(ref, @bridge_decided,
+          timeout: 300,
+          only: %{tenant_id: tenant.id}
+        )
 
         assert Task.await(task, 3_000) == :ok
         :gen_tcp.close(client)

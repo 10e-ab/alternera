@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
       the view carries; the persisted row is decompressed by the pipeline.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.Streaming.Recording

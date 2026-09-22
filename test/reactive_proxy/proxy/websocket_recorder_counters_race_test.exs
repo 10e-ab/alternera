@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderCountersRaceTest do
   01a06623-3328-7211-b297-f3762018f941, `not a key that exists in the table`,
   i.e. the row was ABSENT during the bump).
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

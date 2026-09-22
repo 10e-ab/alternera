@@ -7,12 +7,18 @@ defmodule ReactiveProxyWeb.Features.ObservatoryRunsTest do
   Every URL assertion is exact, so a param that leaks through (or one the
   page forgets to write) fails the test.
 
-  Runs are not tenant-scoped and the `observatory:runs` topic is global, so
-  this is not async: another test's runs would show in this list, and its
-  broadcasts would reach this view.
+  Runs are not tenant-scoped and the `observatory:runs` topic is global; see
+  the comment on `use` for why this still runs async.
   """
 
-  use ReactiveProxyWeb.FeatureCase, async: false
+  # async, grouped: runs and `oban_jobs` rows sit in this test's private
+  # sandbox, so no other test sees them. What stays shared is the global
+  # `observatory:runs` topic, and the `:observatory` group keeps the modules
+  # that broadcast on it or watch it from running at the same time. A
+  # broadcast from outside the group (the async TestWorker tests) names a run
+  # this sandbox cannot read, which the page answers with a reload of its own
+  # list.
+  use ReactiveProxyWeb.FeatureCase, async: true, group: :observatory
 
   import ReactiveProxy.TestHelpers
 

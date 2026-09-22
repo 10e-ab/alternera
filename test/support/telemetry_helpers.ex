@@ -25,6 +25,15 @@ defmodule ReactiveProxy.TelemetryHelpers do
 
   `attach/1` registers an `on_exit` detach for every event handler it
   installs, so tests never leak handlers into the next test.
+
+  ## Async tests
+
+  A handler is global: it receives the event from every test running at the
+  same time, not only its own. An async test passes `only:` — a metadata
+  subset such as `%{tenant_id: tenant.id}` — to `assert_event/3`,
+  `refute_event/3` and `collect_events/3`, which then skip any event whose
+  metadata does not match. (`:metadata` is different: it asserts on the
+  event it received.)
   """
 
   import ExUnit.Assertions
@@ -60,17 +69,19 @@ defmodule ReactiveProxy.TelemetryHelpers do
   - `:metadata` - a map of key/value pairs that MUST be present in the
     emitted metadata (subset match, checked after receipt so the failure
     message shows the real payload)
+  - `:only` - a metadata subset; events that do not match are skipped, as
+    another test's would be (see "Async tests")
   """
   def assert_event(ref, event, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     expected_meta = Keyword.get(opts, :metadata, %{})
 
-    receive do
-      {^event, ^ref, measurements, metadata} ->
+    case receive_matching(ref, event, Keyword.get(opts, :only, %{}), deadline(timeout)) do
+      {measurements, metadata} ->
         assert_metadata_subset(event, expected_meta, metadata)
         {measurements, metadata}
-    after
-      timeout ->
+
+      :timeout ->
         flunk("""
         Expected telemetry event #{inspect(event)} within #{timeout}ms, none received.
         Mailbox: #{inspect(drain_mailbox())}
@@ -85,15 +96,16 @@ defmodule ReactiveProxy.TelemetryHelpers do
   def refute_event(ref, event, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, 100)
 
-    receive do
-      {^event, ^ref, measurements, metadata} ->
+    case receive_matching(ref, event, Keyword.get(opts, :only, %{}), deadline(timeout)) do
+      {measurements, metadata} ->
         flunk("""
         Expected NO telemetry event #{inspect(event)}, but received one.
         Measurements: #{inspect(measurements)}
         Metadata: #{inspect(metadata)}
         """)
-    after
-      timeout -> :ok
+
+      :timeout ->
+        :ok
     end
   end
 
@@ -107,22 +119,34 @@ defmodule ReactiveProxy.TelemetryHelpers do
   """
   def collect_events(ref, event, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, 300)
-    deadline = System.monotonic_time(:millisecond) + timeout
-    do_collect(ref, event, deadline, [])
+    do_collect(ref, event, Keyword.get(opts, :only, %{}), deadline(timeout), [])
   end
 
-  defp do_collect(ref, event, deadline, acc) do
-    remaining = deadline - System.monotonic_time(:millisecond)
-
-    if remaining <= 0 do
+  defp do_collect(ref, event, only, deadline, acc) do
+    if System.monotonic_time(:millisecond) >= deadline do
       Enum.reverse(acc)
     else
-      receive do
-        {^event, ^ref, measurements, metadata} ->
-          do_collect(ref, event, deadline, [{measurements, metadata} | acc])
-      after
-        remaining -> Enum.reverse(acc)
+      case receive_matching(ref, event, only, deadline) do
+        {_measurements, _metadata} = hit -> do_collect(ref, event, only, deadline, [hit | acc])
+        :timeout -> Enum.reverse(acc)
       end
+    end
+  end
+
+  defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
+
+  # The next `event` under `ref` whose metadata contains `only`, discarding
+  # the ones that do not, or `:timeout` once `deadline` passes.
+  defp receive_matching(ref, event, only, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^event, ^ref, measurements, metadata} ->
+        if Enum.all?(only, fn {key, value} -> Map.get(metadata, key) == value end),
+          do: {measurements, metadata},
+          else: receive_matching(ref, event, only, deadline)
+    after
+      remaining -> :timeout
     end
   end
 

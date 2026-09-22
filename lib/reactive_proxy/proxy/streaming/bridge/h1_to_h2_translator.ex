@@ -149,6 +149,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     parent = self()
     init_ref = make_ref()
 
+    # A bare `spawn` drops `$callers`; carry the owner's over. `$callers`
+    # hand-off for tests: a no-op outside the test build (see
+    # `ReactiveProxy.ScopedEnv`).
+    callers = ReactiveProxy.ScopedEnv.caller_chain()
+
     # Spawn FIRST so that acquire/open_stream run inside the translator
     # process — H2ConnectionHolder dispatches `{:h2_stream, ref, _}` events
     # to whichever pid called open_stream, so it must be the loop owner.
@@ -162,6 +167,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # crash is caught by `run/1`'s try/rescue and finalized as a clean 502.
     pid =
       spawn(fn ->
+        ReactiveProxy.ScopedEnv.adopt_callers(callers)
+
         # The init phase must ALWAYS answer the parent's handshake: an
         # exception raised inside acquire/open_stream (as opposed to a
         # returned `{:error, _}`) would otherwise kill this unlinked process

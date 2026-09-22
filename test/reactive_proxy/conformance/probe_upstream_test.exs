@@ -330,7 +330,10 @@ defmodule ReactiveProxy.Conformance.ProbeUpstreamTest do
       :ok =
         :gen_tcp.send(socket, "POST / HTTP/1.1\r\nHost: probe\r\nContent-Length: 100\r\n\r\nhi")
 
-      {response, why} = recv_until_stop(socket, "", 3_000)
+      # The origin answers once its 2 s body read runs out, and then closes,
+      # so the wait normally ends at ~2 s on `:closed`. 3 s left one second of
+      # margin, which a loaded machine (parallel test partitions) overran.
+      {response, why} = recv_until_stop(socket, "", 8_000)
       assert status(response) == "HTTP/1.1 200 OK"
       assert header(response, "connection") == "close"
       assert why == :closed

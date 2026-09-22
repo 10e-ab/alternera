@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingTerminationTest do
     * The hot-path telemetry carries `completed?` so the aggregator can keep
       the request count but drop the latency sample.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.TelemetryHelpers
 
@@ -280,14 +280,14 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingTerminationTest do
     test "carries completed?: true for a completed exchange", %{tenant: tenant, ref: ref} do
       Recording.emit(acc_with_head(200), ctx(tenant))
 
-      assert {_measurements, meta} = assert_event(ref, @event)
+      assert {_measurements, meta} = assert_event(ref, @event, only: %{tenant_id: tenant.id})
       assert meta.completed? == true
     end
 
     test "carries completed?: false for a terminated exchange", %{tenant: tenant, ref: ref} do
       Recording.emit(acc(), ctx(tenant, %{termination: {:client_aborted, :inbound_closed}}))
 
-      assert {_measurements, meta} = assert_event(ref, @event)
+      assert {_measurements, meta} = assert_event(ref, @event, only: %{tenant_id: tenant.id})
       assert meta.completed? == false
       assert meta.status_class == :none
     end

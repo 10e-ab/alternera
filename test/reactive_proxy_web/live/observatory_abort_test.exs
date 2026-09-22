@@ -6,7 +6,14 @@ defmodule ReactiveProxyWeb.ObservatoryAbortTest do
   it must not be a submit button inside the filter panel's form (that bug
   cost a session once already).
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  # async, grouped: runs and `oban_jobs` rows sit in this test's private
+  # sandbox, so no other test sees them. What stays shared is the global
+  # `observatory:runs` topic, and the `:observatory` group keeps the modules
+  # that broadcast on it or watch it from running at the same time. A
+  # broadcast from outside the group (the async TestWorker tests) names a run
+  # this sandbox cannot read, which the page answers with a reload of its own
+  # list.
+  use ReactiveProxyWeb.ConnCase, async: true, group: :observatory
 
   # The abort button ends in `RunAbort.abort/3`, which cancels the run's
   # Oban jobs through the Oban repo — sandboxed only under this tag.

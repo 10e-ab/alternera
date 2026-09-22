@@ -14,6 +14,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
   test that only checked the broadcast eventually arrives would still pass with
   the call sitting next to `Recording.emit/2` — which is the bug being fixed.
   """
+  # async: false — `setup` stops every holder in the global `H2HolderRegistry`,
+  # which would kill the holders of H2 tests running at the same time.
+  # It also registers a fixed process name that its upstream plugs send to.
   use ExUnit.Case, async: false
 
   import Bitwise, only: [|||: 2]
