@@ -478,7 +478,11 @@ range. **Refresh** is disabled while the custom dates are invalid.
 New rows arrive live on page 1 when they pass the filters; on a later
 page a banner counts them and offers **Go to Page 1**. **Pause**
 freezes the window and counts arrivals as **N pending**; **Resume**
-reloads.
+reloads. The filters, the time range, the page and the expanded rows
+are kept in the URL, so a reload or a shared link shows the same
+executions; they are the tab's own and do not change the tests list's
+filters. A filter, time range or **Clear** goes back to page 1, and a
+page past the end shows the last one.
 
 | Column       | Meaning                                                                         |
 |--------------|---------------------------------------------------------------------------------|

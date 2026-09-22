@@ -2036,19 +2036,39 @@ defmodule ReactiveProxyWeb.TestsLive do
      )}
   end
 
+  # ScenariosTab republishes its filters and page after every load, as a map
+  # where nil means "back to the default, drop the param". Only a change
+  # patches, and not while the editor is open over another route (the same
+  # rule as `{:row_expansion_changed, _, _}`).
+  def handle_info({:scenarios_tab_params_changed, changes}, socket) do
+    url_params =
+      Enum.reduce(changes, socket.assigns.url_params, fn
+        {key, nil}, acc -> Map.delete(acc, key)
+        {key, value}, acc -> Map.put(acc, key, value)
+      end)
+
+    current_uri = build_current_uri(url_params)
+    uri_changed? = current_uri != socket.assigns.current_uri
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+
+    if uri_changed? and socket.assigns.live_action == :index do
+      {:noreply, push_patch(socket, to: current_uri, replace: true)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   # Handle ExecutionsTab URL param updates
   def handle_info({:executions_tab, {:update_url_params, exec_params}}, socket) do
-    # Merge execution params with existing URL params
+    # Replace every param the tab owns with what it sent: a filter back at its
+    # default, or page 1, is absent from the message and so leaves the URL.
     url_params =
       socket.assigns.url_params
-      |> Map.drop([
-        "tests_result",
-        "tests_type",
-        "tests_exec_name",
-        "time_range",
-        "date_from",
-        "date_to"
-      ])
+      |> Map.drop(ExecutionsTab.url_param_keys())
       |> Map.merge(exec_params)
 
     path = "/tests?" <> SafeParams.encode_query(url_params)

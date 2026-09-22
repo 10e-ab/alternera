@@ -800,7 +800,7 @@ defmodule ReactiveProxy.FilterGenerators do
     # `ExecutionsTab.apply_url_params/2` reads these names, not the form's.
     names = %{
       "result" => "tests_result",
-      "type" => "tests_type",
+      "type" => "tests_exec_type",
       "test_name" => "tests_exec_name"
     }
 

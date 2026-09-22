@@ -28,6 +28,20 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # merges a single key, drops it when empty, and skips identical patches.
   @expanded_param "tests_exec_expanded"
 
+  # URL params carrying the filters and the page. Every name is the tab's own:
+  # the tests list filters on `tests_type`, and this tab once shared it, so
+  # each tab's Type filter narrowed the other after a tab switch. The parent
+  # drops exactly these before merging a change (`@url_param_keys`).
+  @type_param "tests_exec_type"
+  @page_param "tests_exec_page"
+  @url_param_keys ~w(
+    tests_result tests_exec_type tests_exec_name tests_exec_page
+    time_range date_from date_to
+  )
+
+  @doc "The URL params this tab owns, which the parent replaces on every change."
+  def url_param_keys, do: @url_param_keys
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -127,8 +141,13 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
+      |> assign(:current_page, 1)
 
-    socket = if map_size(filter_errors) == 0, do: load_executions(socket), else: socket
+    socket =
+      if map_size(filter_errors) == 0,
+        do: socket |> load_executions() |> notify_url_params_change(),
+        else: socket
+
     {:ok, socket}
   end
 
@@ -166,8 +185,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
           |> assign(:paused_at, assigns[:paused_at])
           |> apply_url_params(assigns[:url_params] || %{})
 
+        requested_page = socket.assigns.current_page
+
         if map_size(socket.assigns.filter_errors) == 0 do
-          load_executions(socket)
+          socket
+          |> load_executions()
+          |> notify_if_page_clamped(requested_page)
         else
           socket
         end
@@ -181,7 +204,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     # Read filters from URL params (using tests_ prefix for consistency)
     filters = %{
       "result" => params["tests_result"] || "all",
-      "type" => params["tests_type"] || "all",
+      "type" => params[@type_param] || "all",
       "test_name" => params["tests_exec_name"] || ""
     }
 
@@ -218,6 +241,26 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     # Read once at init, so the short ids the URL carries are still short here;
     # sync_expanded_rows resolves them against the first page it loads.
     |> assign(:expanded_rows, ExpansionIds.parse(params[@expanded_param]))
+    |> assign(:current_page, parse_page(params[@page_param]))
+  end
+
+  defp parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 1 -> page
+      _ -> 1
+    end
+  end
+
+  defp parse_page(_value), do: 1
+
+  # A page read from the URL may point past the end; `load_executions/1`
+  # shows the last page instead, and the URL is corrected to match.
+  defp notify_if_page_clamped(socket, requested_page) do
+    if socket.assigns.current_page == requested_page do
+      socket
+    else
+      notify_url_params_change(socket)
+    end
   end
 
   defp parse_time_range(nil), do: 60
@@ -254,11 +297,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
     %{}
     |> maybe_put_param("tests_result", filters["result"], "all")
-    |> maybe_put_param("tests_type", filters["type"], "all")
+    |> maybe_put_param(@type_param, filters["type"], "all")
     |> maybe_put_param("tests_exec_name", filters["test_name"], "")
     |> maybe_put_param("time_range", format_time_range(time_range), "60")
     |> maybe_put_param("date_from", socket.assigns.date_from, "")
     |> maybe_put_param("date_to", socket.assigns.date_to, "")
+    |> maybe_put_param(@page_param, to_string(socket.assigns.current_page), "1")
   end
 
   defp format_time_range(:custom), do: "custom"
@@ -296,6 +340,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       # Get total count and paginated results
       {:ok, total_count} = Ash.count(query, actor: current_user, tenant: tenant_id)
       total_pages = max(1, ceil(total_count / per_page))
+
+      # The page can come from the URL, so it may point past the end once
+      # executions aged out of the window or a link was shared; show the last
+      # page rather than none.
+      page = page |> max(1) |> min(total_pages)
       offset = (page - 1) * per_page
 
       {:ok, executions} =
@@ -312,6 +361,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       executions = load_details_for_expanded(socket, executions)
 
       socket
+      |> assign(:current_page, page)
       |> assign(:total_count, total_count)
       |> assign(:displayed_count, length(executions))
       |> assign(:total_pages, total_pages)
@@ -492,6 +542,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
+      |> assign(:current_page, 1)
       |> notify_url_params_change()
 
     socket = if map_size(filter_errors) == 0, do: load_executions(socket), else: socket
@@ -658,6 +709,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       socket
       |> assign(:current_page, page)
       |> load_executions()
+      |> notify_url_params_change()
       # Reset counter when navigating to page 1
       |> then(fn socket ->
         if page == 1 do

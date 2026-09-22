@@ -175,7 +175,7 @@ defmodule ReactiveProxyWeb.ExecutionsUrlParamsTest do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
-        live(conn, "/tests?tests_tab=executions&tests_type=mock&time_range=60")
+        live(conn, "/tests?tests_tab=executions&tests_exec_type=mock&time_range=60")
 
       html = render(view)
       assert html =~ ~r/value="mock"[^>]*selected|selected[^>]*value="mock"/
