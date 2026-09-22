@@ -164,7 +164,8 @@ in the first tenant they belong to.
 The [**Tenants**](app:/admin?admin_tab=tenants) tab lists tenants with
 **Tenant** (sortable), **Status** (**Active** / **Disabled**),
 **Members** and **Created** (sortable), newest first, 20 per page, with
-a search box on the name; click a row to open the tenant's page. The
+a search box on the name; search, sort and page live in the URL, as on
+the Users tab. Click a row to open the tenant's page. The
 member count leaves disabled memberships out, like the tenant page.
 **New Tenant** is described next.
 
