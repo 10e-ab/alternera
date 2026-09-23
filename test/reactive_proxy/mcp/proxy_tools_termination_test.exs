@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Mcp.ProxyToolsTerminationTest do
   terminated — "completed" includes pre-feature rows) and the five fields
   on every result, omitted when NULL.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers
 

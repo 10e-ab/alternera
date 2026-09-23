@@ -332,20 +332,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert summary.streams_total == 1
   end
 
-  # Every SETTINGS ACK the codec sends within `timeout_ms` of silence —
-  # ignoring the non-ACK SETTINGS the budget governor may push at any time.
-  defp recv_control_acks(sock, ps, timeout_ms, acc \\ []) do
-    case :gen_tcp.recv(sock, 0, timeout_ms) do
-      {:ok, bytes} ->
+  # The control ACKs the codec sends ahead of its ACK for a sentinel PING sent
+  # last, sentinel excluded — ignoring the non-ACK SETTINGS the budget governor
+  # may push at any time. Frames are answered in order, so once the sentinel's
+  # ACK is in no earlier ACK can still be on its way.
+  defp control_acks_through_sentinel(sock, ps) do
+    :ok = :gen_tcp.send(sock, encode_frame(0x6, 0x0, 0, "sentinel"))
+    control_acks_through_sentinel(sock, ps, [])
+  end
+
+  defp control_acks_through_sentinel(sock, ps, acc) do
+    case Enum.split_while(acc, &(&1 != {:ping, true, "sentinel"})) do
+      {before, [_sentinel | _]} ->
+        {before, ps}
+
+      {_, []} ->
+        {:ok, bytes} = :gen_tcp.recv(sock, 0, 5_000)
         {:ok, frames, router} = H2FrameRouter.feed(ps.router, bytes)
 
         acks =
           Enum.filter(frames, &(match?({:settings, true, _}, &1) or match?({:ping, true, _}, &1)))
 
-        recv_control_acks(sock, %{ps | router: router}, timeout_ms, acc ++ acks)
-
-      {:error, :timeout} ->
-        {acc, ps}
+        control_acks_through_sentinel(sock, %{ps | router: router}, acc ++ acks)
     end
   end
 
@@ -394,7 +402,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert {:window_update, 0, _} = server_window_update
 
     # The replayed prefix SETTINGS and PING must produce NO ACK.
-    {acks, ps} = recv_control_acks(test_sock, ps, 500)
+    {acks, ps} = control_acks_through_sentinel(test_sock, ps)
 
     assert acks == [],
            "the dispatcher already answered the prefix control frames; codec sent #{inspect(acks)}"
@@ -402,7 +410,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     # Live control frames after the prefix are answered exactly once each.
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x0, 0, <<>>))
     :ok = :gen_tcp.send(test_sock, encode_frame(0x6, 0x0, 0, "liveping"))
-    {acks, _ps} = recv_control_acks(test_sock, ps, 500)
+    {acks, _ps} = control_acks_through_sentinel(test_sock, ps)
     assert acks == [{:settings, true, []}, {:ping, true, "liveping"}]
 
     :gen_tcp.close(test_sock)

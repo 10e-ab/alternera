@@ -229,27 +229,31 @@ defmodule ReactiveProxy.Email.OAuthTokenTest do
 
   describe "transport errors" do
     test "retries on a transport error and succeeds if a later attempt does" do
-      settings = settings()
       test_pid = self()
+      calls = :counters.new(1, [])
 
+      # The stub runs in the OAuthToken GenServer, not here, so the attempt
+      # count lives in a counter both processes can see.
       StubOAuthTokenRequester.stub(fn _url, _params ->
+        :counters.add(calls, 1, 1)
         send(test_pid, :called)
-        {:error, :econnrefused}
+
+        case :counters.get(calls, 1) do
+          1 ->
+            {:error, :econnrefused}
+
+          _ ->
+            StubOAuthTokenRequester.json(%{
+              "access_token" => "tok-after-retry",
+              "expires_in" => 300
+            })
+        end
       end)
 
-      task = Task.async(fn -> OAuthToken.fetch(settings) end)
-
-      # Swap to a succeeding handler after the first attempt is observed —
-      # the retry-with-backoff means the second attempt happens ~1s later.
-      assert_receive :called, 2_000
-
-      StubOAuthTokenRequester.stub(fn _url, _params ->
-        send(test_pid, :called)
-        StubOAuthTokenRequester.json(%{"access_token" => "tok-after-retry", "expires_in" => 300})
-      end)
-
-      assert {:ok, "tok-after-retry"} = Task.await(task, 10_000)
+      assert {:ok, "tok-after-retry"} = OAuthToken.fetch(settings())
       assert_received :called
+      assert_received :called
+      refute_received :called
     end
 
     test "gives up after 3 attempts and reports a transport_error" do

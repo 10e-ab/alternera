@@ -16,7 +16,7 @@ defmodule ReactiveProxyWeb.UserShowSelfEditTest do
   saved. That action carries the same blank/`@`/control-character refusals as
   `:change_email` precisely because it can now be aimed at your own login.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

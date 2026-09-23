@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.UserShowGateTest do
   link valid unconditionally (it used to hide behind the multi_tenant
   feature).
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

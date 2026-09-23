@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Testing.TestsStorageTest do
   activating mocks and then spies within the 60s cache TTL clobbered the mock
   entry with the stale cached map.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Testing.TestsStorage

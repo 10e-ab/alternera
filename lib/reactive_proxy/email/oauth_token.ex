@@ -71,7 +71,13 @@ defmodule ReactiveProxy.Email.OAuthToken do
 
   @refresh_margin_seconds 60
   @max_attempts 3
-  @backoff_ms [1_000, 2_000]
+  # Overridable only so the test suite does not sleep three seconds through
+  # the retry tests; every other env compiles in the default.
+  @backoff_ms Application.compile_env(
+                :reactive_proxy,
+                [__MODULE__, :backoff_ms],
+                [1_000, 2_000]
+              )
   @call_timeout 60_000
   @receive_timeout 15_000
   @default_lifetime_seconds 300

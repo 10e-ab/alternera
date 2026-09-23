@@ -8,7 +8,7 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificatePolicyTest do
   SSL Verification tab's upload, extract-and-save and delete were refused for
   every tenant admin without the bypass.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.UserTenantMembership

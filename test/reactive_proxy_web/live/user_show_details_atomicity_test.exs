@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.UserShowDetailsAtomicityTest do
   tests pull: an over-long timezone is accepted by the form and refused by the
   second action, leaving the first one to be rolled back.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
