@@ -27,9 +27,15 @@ RUN apt-get update && \
     gnupg \
     python3 \
     iputils-ping \
+    nodejs \
+    npm \
     && rm -rf /var/lib/apt/lists/*
 
-# Note: Node.js is not required as the project uses standalone esbuild and tailwind binaries
+# esbuild and tailwind are standalone binaries, but the JS packages they bundle
+# (apexcharts, sortablejs, mermaid) come from npm. `.:/app` mounts the host
+# checkout over the image, so they are installed into the host's
+# assets/node_modules at container start (scripts/docker-entrypoint.sh), not
+# here.
 
 # Docker-outside-of-Docker: let the app exec `docker` against the host's daemon
 # via the bind-mounted socket (docker-compose.yml). Debian's own `docker.io`
