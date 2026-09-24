@@ -3,8 +3,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
 
   # Aliases not needed since we use full module names
 
-  @moduletag :integration
-
   setup do
     tenant =
       ReactiveProxy.Accounts.Tenant
@@ -66,13 +64,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
           connection_count: 200,
           status_codes: %{"200" => 180, "404" => 15, "500" => 5}
         })
-        |> Ash.update!(authorize?: false)
+        |> Ash.update!(authorize?: false, tenant: tenant.id)
 
       assert updated_stats.connection_count == 200
       assert updated_stats.status_codes == %{"200" => 180, "404" => 15, "500" => 5}
 
       # DESTROY
-      updated_stats |> Ash.destroy!(authorize?: false)
+      updated_stats |> Ash.destroy!(authorize?: false, tenant: tenant.id)
 
       # Verify deletion
       assert_raise Ash.Error.Invalid, fn ->
@@ -184,6 +182,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
 
       period_start = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       period_end = period_start |> DateTime.add(1, :hour)
+      # A read of this partitioned table must carry a time bound.
+      since = DateTime.add(period_start, -1, :minute)
 
       # Create stats for tenant1
       stats1 =
@@ -216,7 +216,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
 
       tenant1_stats =
         ReactiveProxy.Proxy.PassthroughStats
-        |> Ash.Query.filter(period_start == ^period_start and stats_type == :https_passthrough)
+        |> Ash.Query.filter(
+          inserted_at >= ^since and period_start == ^period_start and
+            stats_type == :https_passthrough
+        )
         |> Ash.read!(authorize?: false, tenant: tenant1.id)
 
       # Should only find stats1, not stats2
@@ -227,7 +230,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
       # Reading with tenant2 context should not see tenant1's stats
       tenant2_stats =
         ReactiveProxy.Proxy.PassthroughStats
-        |> Ash.Query.filter(period_start == ^period_start and stats_type == :https_passthrough)
+        |> Ash.Query.filter(
+          inserted_at >= ^since and period_start == ^period_start and
+            stats_type == :https_passthrough
+        )
         |> Ash.read!(authorize?: false, tenant: tenant2.id)
 
       # Should only find stats2, not stats1

@@ -1,12 +1,9 @@
 defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
   @moduledoc """
-  Integration test for websocket_messages partition operations.
-
-  Tests that:
-  - Partition creation for websocket_messages works
-  - Insert routes to correct week partition based on timestamp
-  - Drop partition removes data instantly
-  - list_partitions returns message partitions
+  websocket_messages rows created through the resource land in their tenant's week
+  partition, a drop removes them, and a tenant-filtered query is pruned to
+  that tenant's partitions. The Manager lifecycle itself is covered for every
+  table type in `PartitionManagerTableTypesTest`.
   """
 
   # `Manager.create_tenant_partition/1,2` takes ACCESS EXCLUSIVE on the shared
@@ -14,8 +11,6 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
   use ReactiveProxy.DataCase, async: false
-
-  @moduletag :integration
 
   import ReactiveProxy.TestHelpers
 
@@ -42,23 +37,6 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
     {:ok, session} = create_session(tenant)
 
     %{tenant: tenant, session: session, year: year, week: week}
-  end
-
-  describe "partition creation for websocket_messages" do
-    test "creates tenant partition", %{tenant: tenant} do
-      partition_name = Naming.tenant_partition_name(@table_type, tenant.id)
-      assert Manager.partition_exists?(partition_name)
-    end
-
-    test "creates week partition", %{tenant: tenant, year: year, week: week} do
-      partition_name = Naming.week_partition_name(@table_type, tenant.id, year, week)
-      assert Manager.partition_exists?(partition_name)
-    end
-
-    test "partition name uses correct prefix", %{tenant: tenant} do
-      partition_name = Naming.tenant_partition_name(@table_type, tenant.id)
-      assert String.starts_with?(partition_name, "ws_messages_tenant_")
-    end
   end
 
   describe "insert routes to correct week partition based on timestamp" do
@@ -139,22 +117,9 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
       # Message should be gone
       assert get_message_partition(message_id) == nil
     end
-
-    test "dropping partition is idempotent", %{tenant: tenant, year: year, week: week} do
-      # Drop twice should not error
-      :ok = Manager.drop_partition(@table_type, tenant.id, year, week)
-      :ok = Manager.drop_partition(@table_type, tenant.id, year, week)
-    end
   end
 
   describe "list_partitions returns message partitions" do
-    test "lists week partitions for tenant", %{tenant: tenant, year: year, week: week} do
-      {:ok, partitions} = Manager.list_partitions(@table_type, tenant.id)
-
-      # Should have the current week partition
-      assert Enum.any?(partitions, fn p -> p.year == year and p.week == week end)
-    end
-
     test "partition list includes row count", %{tenant: tenant, session: session} do
       # Create some messages
       {:ok, _} = create_message(session)
@@ -180,25 +145,30 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
   end
 
   describe "query by tenant prunes partitions" do
-    test "query with tenant filter uses partition pruning", %{tenant: tenant, session: session} do
+    test "a tenant-filtered query scans that tenant's partitions and no other's", %{
+      tenant: tenant,
+      session: session,
+      year: year,
+      week: week
+    } do
       {:ok, _message} = create_message(session)
+      tenant2 = create_tenant(%{name: "WS Message Partition Test 2"})
+      :ok = Manager.create_tenant_partition(@table_type, tenant2.id)
+      :ok = Manager.create_week_partition(@table_type, tenant2.id, year, week)
 
-      query = """
-      EXPLAIN (FORMAT JSON)
-      SELECT * FROM websocket_messages
-      WHERE tenant_id = $1
-      """
+      {:ok, %{rows: [[plan]]}} =
+        ReactiveProxy.Repo.query(
+          "EXPLAIN (FORMAT JSON) SELECT * FROM websocket_messages WHERE tenant_id = $1",
+          [Ecto.UUID.dump!(tenant.id)]
+        )
 
-      {:ok, %{rows: [[plan_data]]}} =
-        ReactiveProxy.Repo.query(query, [Ecto.UUID.dump!(tenant.id)])
+      plan_text = inspect(plan)
 
-      # plan_data is already decoded by Postgrex
-      plan_text = inspect(plan_data)
+      assert plan_text =~ Naming.tenant_partition_name(@table_type, tenant.id),
+             "the plan does not scan the tenant's own partition: #{plan_text}"
 
-      # Should reference tenant partition
-      assert String.contains?(plan_text, "ws_messages") or
-               String.contains?(plan_text, "Partition"),
-             "Query should use partition pruning"
+      refute plan_text =~ Naming.tenant_partition_name(@table_type, tenant2.id),
+             "the plan was not pruned — it scans another tenant's partition: #{plan_text}"
     end
   end
 

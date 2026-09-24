@@ -14,7 +14,7 @@ against a *live* proxy and are what the Observatory schedules and records.
 | Does this module or resource do what its contract says?
 
 | Integration
-| `test/integration`, tagged `:integration`, excluded by default
+| `test/integration`; the slow listener files are tagged `:integration`
 | Do the codecs, pools, TLS and recording work end to end inside one VM?
 
 | LiveView
@@ -47,13 +47,17 @@ broadly async regularly missed the stock 100 ms under scheduling pressure.
 
 Integration tests start real listeners and real upstream servers (the
 helpers in `test/support/` include an echo server, an HTTP/2 test client,
-mTLS fixtures, a reverse-proxy helper and a secure-ingress harness).
-They are excluded by default and run with `--include integration`.
+mTLS fixtures, a reverse-proxy helper and a secure-ingress harness). All
+of them are hermetic. Most run in the default suite; the secure-ingress,
+reverse-proxy and upstream-mTLS listener files, about 50 s almost all on
+the serial tail, are tagged `:integration`, excluded by default and run
+with `--only integration`. `:network` marks the few tests that reach the
+public internet, which nothing runs by default.
 
 `mix precommit` is the gate before a commit: compile with warnings as
 errors, unlock unused dependencies, format, `credo --strict`, then the
-full suite. CI runs the same suite with `--warnings-as-errors`, then Credo
-and Sobelow. The alias runs under the test environment, which is why the
+full suite. CI runs the same suite with `--warnings-as-errors`, then the
+`:integration` files as a separate step, then Credo and Sobelow. The alias runs under the test environment, which is why the
 formatter's dependencies must be present there too.
 
 === System tests

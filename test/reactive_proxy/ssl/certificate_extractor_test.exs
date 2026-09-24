@@ -3,7 +3,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractorTest do
 
   alias ReactiveProxy.SSL.CertificateExtractor
 
-  @moduletag :integration
+  @moduletag :network
 
   describe "extract_from_host/3" do
     test "successfully extracts certificate from valid host" do

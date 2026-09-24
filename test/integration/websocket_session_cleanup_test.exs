@@ -12,8 +12,6 @@ defmodule ReactiveProxy.Integration.WebSocketSessionCleanupTest do
   # see `Partition.Manager.create_tenant_partition/2`.
   use ReactiveProxy.DataCase, async: false
 
-  @moduletag :integration
-
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Partition.Manager

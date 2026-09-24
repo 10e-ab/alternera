@@ -16,8 +16,6 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
 
   import ExUnit.CaptureLog
 
-  @moduletag :integration
-
   import ReactiveProxy.PartitionTestHelpers, only: [clear_default_partition!: 1]
 
   alias ReactiveProxy.Partition.Manager

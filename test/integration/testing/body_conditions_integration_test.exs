@@ -1,8 +1,6 @@
 defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
   use ReactiveProxy.DataCase, async: true
 
-  @moduletag :integration
-
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.UserTenantMembership

@@ -4,8 +4,6 @@ defmodule ReactiveProxy.Integration.RateLimiting.WebsocketRateLimitIntegrationTe
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.RateLimiting.RateLimitManager
 
-  @moduletag :integration
-
   describe "Scenario 4: WebSocket vs HTTP separate limits" do
     test "HTTP limited but WebSocket continues" do
       {:ok, tenant} =

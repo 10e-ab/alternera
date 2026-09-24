@@ -5,167 +5,17 @@ defmodule ReactiveProxy.Integration.ConnectionPartitionTest do
   Tests that:
   - Inbound/outbound connections route to correct tenant partitions
   - Connections land in correct week sub-partitions
-  - Partition manager operations work for connection table types
-  - Cleanup worker correctly identifies connection retention
+  - Default-partition row counts include the connection tables
+
+  The Manager lifecycle for these tables is covered with every other table
+  type in `PartitionManagerTableTypesTest`.
   """
 
   use ReactiveProxy.DataCase, async: false
 
-  @moduletag :integration
-
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.{Manager, Naming}
   alias ReactiveProxy.Repo
-
-  @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
-  @year 2099
-  @week 48
-
-  # --- Partition Manager Operations ---
-
-  describe "create_tenant_partition/2 for connections" do
-    test "creates tenant partition for inbound_connections" do
-      if parent_table_exists?(:inbound_connections) do
-        assert :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-
-        partition_name = Naming.tenant_partition_name(:inbound_connections, @tenant_id)
-        assert Manager.partition_exists?(partition_name)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-
-    test "creates tenant partition for outbound_connections" do
-      if parent_table_exists?(:outbound_connections) do
-        assert :ok = Manager.create_tenant_partition(:outbound_connections, @tenant_id)
-
-        partition_name = Naming.tenant_partition_name(:outbound_connections, @tenant_id)
-        assert Manager.partition_exists?(partition_name)
-
-        cleanup_partition(:outbound_connections, @tenant_id)
-      end
-    end
-
-    test "is idempotent for connection partitions" do
-      if parent_table_exists?(:inbound_connections) do
-        assert :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-        assert :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-  end
-
-  describe "create_week_partition/4 for connections" do
-    test "creates week partition for inbound_connections" do
-      if parent_table_exists?(:inbound_connections) do
-        :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-        assert :ok = Manager.create_week_partition(:inbound_connections, @tenant_id, @year, @week)
-
-        partition_name =
-          Naming.week_partition_name(:inbound_connections, @tenant_id, @year, @week)
-
-        assert Manager.partition_exists?(partition_name)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-
-    test "creates week partition for outbound_connections" do
-      if parent_table_exists?(:outbound_connections) do
-        :ok = Manager.create_tenant_partition(:outbound_connections, @tenant_id)
-
-        assert :ok =
-                 Manager.create_week_partition(:outbound_connections, @tenant_id, @year, @week)
-
-        partition_name =
-          Naming.week_partition_name(:outbound_connections, @tenant_id, @year, @week)
-
-        assert Manager.partition_exists?(partition_name)
-
-        cleanup_partition(:outbound_connections, @tenant_id)
-      end
-    end
-  end
-
-  describe "drop_partition/4 for connections" do
-    test "drops week partition for inbound_connections" do
-      if parent_table_exists?(:inbound_connections) do
-        :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-        :ok = Manager.create_week_partition(:inbound_connections, @tenant_id, @year, @week)
-
-        partition_name =
-          Naming.week_partition_name(:inbound_connections, @tenant_id, @year, @week)
-
-        assert Manager.partition_exists?(partition_name)
-
-        assert :ok = Manager.drop_partition(:inbound_connections, @tenant_id, @year, @week)
-        refute Manager.partition_exists?(partition_name)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-
-    test "is idempotent - no error when partition doesn't exist" do
-      assert :ok = Manager.drop_partition(:inbound_connections, @tenant_id, @year, 99)
-    end
-  end
-
-  describe "list_partitions/2 for connections" do
-    test "lists week partitions for inbound_connections" do
-      if parent_table_exists?(:inbound_connections) do
-        :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-        :ok = Manager.create_week_partition(:inbound_connections, @tenant_id, @year, @week)
-        :ok = Manager.create_week_partition(:inbound_connections, @tenant_id, @year, @week - 1)
-
-        {:ok, partitions} = Manager.list_partitions(:inbound_connections, @tenant_id)
-
-        assert length(partitions) >= 2
-
-        Enum.each(partitions, fn p ->
-          assert is_integer(p.year)
-          assert is_integer(p.week)
-          assert is_integer(p.row_count)
-        end)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-  end
-
-  describe "get_expired_partitions/3 for connections" do
-    test "returns expired partitions for inbound_connections" do
-      if parent_table_exists?(:inbound_connections) do
-        :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-        :ok = Manager.create_week_partition(:inbound_connections, @tenant_id, 2020, 1)
-
-        {:ok, expired} = Manager.get_expired_partitions(:inbound_connections, @tenant_id, 4)
-
-        assert Enum.any?(expired, fn p -> p.year == 2020 and p.week == 1 end)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-  end
-
-  describe "ensure_future_partitions/3 for connections" do
-    test "creates partitions for upcoming weeks" do
-      if parent_table_exists?(:inbound_connections) do
-        :ok = Manager.create_tenant_partition(:inbound_connections, @tenant_id)
-
-        assert :ok = Manager.ensure_future_partitions(:inbound_connections, @tenant_id, 2)
-
-        {:ok, partitions} = Manager.list_partitions(:inbound_connections, @tenant_id)
-        {current_year, current_week} = Naming.current_week()
-
-        assert Enum.any?(partitions, fn p ->
-                 p.year == current_year and p.week == current_week
-               end)
-
-        cleanup_partition(:inbound_connections, @tenant_id)
-      end
-    end
-  end
 
   # --- Data Routing ---
 
@@ -338,46 +188,5 @@ defmodule ReactiveProxy.Integration.ConnectionPartitionTest do
       {:ok, %{rows: [[partition]]}} -> partition
       _ -> nil
     end
-  end
-
-  defp parent_table_exists?(table_type) do
-    parent_table = Naming.parent_table(table_type)
-
-    sql = """
-    SELECT EXISTS (
-      SELECT 1 FROM pg_partitioned_table pt
-      JOIN pg_class c ON pt.partrelid = c.oid
-      WHERE c.relname = $1
-    )
-    """
-
-    case ReactiveProxy.Repo.query(sql, [parent_table]) do
-      {:ok, %{rows: [[true]]}} -> true
-      _ -> false
-    end
-  rescue
-    _ -> false
-  end
-
-  defp cleanup_partition(table_type, tenant_id) do
-    case Manager.list_partitions(table_type, tenant_id) do
-      {:ok, partitions} ->
-        Enum.each(partitions, fn %{year: y, week: w} ->
-          Manager.drop_partition(table_type, tenant_id, y, w)
-        end)
-
-      _ ->
-        :ok
-    end
-
-    # Drop default partition
-    default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
-    ReactiveProxy.Repo.query("DROP TABLE IF EXISTS #{default_name}")
-
-    # Drop tenant partition
-    tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
-    ReactiveProxy.Repo.query("DROP TABLE IF EXISTS #{tenant_partition}")
-  rescue
-    _ -> :ok
   end
 end
