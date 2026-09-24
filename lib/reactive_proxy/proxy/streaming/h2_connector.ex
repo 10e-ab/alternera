@@ -349,16 +349,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   # When the server's alert and its close race our preface write, the send
   # (or a read) can come back :closed with the alert still unread in the TLS
   # connection — which one wins depends on scheduling, so a loaded node saw a
-  # bare :closed where an idle one saw `certificate_required`. A zero-timeout
-  # recv returns the stored alert, the same harvest
-  # `H1Connection.classify_stream_error/2` does; anything else leaves the
-  # reason as it was.
-  defp harvest_tls_alert(reason, socket, :https)
-       when reason in [:closed, :einval, {:recv_error, :closed}] do
-    case :ssl.recv(socket, 0, 0) do
-      {:error, {:tls_alert, _} = alert} -> alert
-      _other -> reason
-    end
+  # bare :closed where an idle one saw `certificate_required`. Anything but a
+  # stored alert leaves the reason as it was.
+  defp harvest_tls_alert(reason, socket, :https) when reason in [:closed, :einval] do
+    H1Connection.stored_tls_alert(socket) || reason
   end
 
   defp harvest_tls_alert(reason, _socket, _scheme), do: reason

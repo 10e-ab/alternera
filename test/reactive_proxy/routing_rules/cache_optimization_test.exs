@@ -274,4 +274,43 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       end)
     end
   end
+
+  describe "compiled host patterns" do
+    test "a rule returned by apply_rules carries its compiled host pattern", %{tenant: tenant} do
+      # The matcher's fast path relies on `compile_rule/1` attaching the
+      # compiled `*.example.com` regex to the rules the engine hands out; a
+      # hand-built rule map in the matcher's own tests cannot catch it going
+      # missing.
+      {:ok, _rule} =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Wildcard Rule",
+            host_pattern: "*.example.com",
+            priority: 100,
+            enabled: true,
+            tenant_id: tenant.id
+          },
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      request = %{
+        host: "api.example.com",
+        method: "GET",
+        path: "/test",
+        url: "https://api.example.com/test",
+        headers: %{},
+        query_string: ""
+      }
+
+      {:ok, _, [applied]} =
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
+
+      assert %Regex{} = applied.compiled_pattern
+      assert Regex.match?(applied.compiled_pattern, "api.example.com")
+      refute Regex.match?(applied.compiled_pattern, "api.example.org")
+    end
+  end
 end
