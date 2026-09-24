@@ -157,26 +157,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       assert html =~ "api.example.com"
     end
 
-    test "test results show matched or not matched status", %{conn: conn, rule: rule} do
-      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
-
-      # Open the test dialog
-      open_test_dialog(view, rule.id)
-
-      # Run the test
-      view
-      |> element("button[phx-click=\"run_test\"]")
-      |> render_click()
-
-      html = render(view)
-
-      # Should show test results with status
-      assert html =~ "Test Results"
-      # The result section should exist - check for various possible states
-      assert html =~ "matched" or html =~ "Matched" or html =~ "applied" or
-               html =~ "did not match" or html =~ "transformations"
-    end
-
     test "a request matching the rule renders the matched status", %{conn: conn, rule: rule} do
       {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 

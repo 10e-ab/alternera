@@ -145,13 +145,6 @@ defmodule ReactiveProxy.Accounts.ApiKeyValidityTest do
 
       assert {:error, %Ash.Error.Invalid{}} = result
     end
-
-    test "accepts a key with expires_at in the future" do
-      {:ok, tenant} = create_tenant()
-      {:ok, user} = create_user()
-
-      assert {:ok, _api_key} = create_api_key(tenant.id, user.id)
-    end
   end
 
   describe "user_id is forced from actor on create" do

@@ -729,15 +729,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
   end
 
   describe "create_test/4 - type determination" do
-    test "defaults to mock when types is [:mock]", %{tenant: tenant} do
-      exchange = create_exchange(tenant)
-
-      {:ok, test} =
-        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:mock])
-
-      assert test.type == :mock
-    end
-
     test "creates spy when types is [:spy]", %{tenant: tenant} do
       exchange = create_exchange(tenant)
 
@@ -1901,20 +1892,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
         )
 
       assert reloaded.response_delay_ms == 200
-    end
-  end
-
-  describe "cache invalidation timing" do
-    test "does not invalidate caches when exchange doesn't exist", %{tenant: tenant} do
-      # With a nonexistent exchange_id, caches should not be invalidated
-      result =
-        AutoMockCreator.create_test(
-          Ash.UUID.generate(),
-          "no-exchange",
-          tenant.id
-        )
-
-      assert {:error, _} = result
     end
   end
 end

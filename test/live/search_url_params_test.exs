@@ -2,7 +2,6 @@ defmodule ReactiveProxyWeb.SearchUrlParamsTest do
   @moduledoc """
   Tests that filter parameters are preserved in the URL and restored on:
   - Page reload (handle_params with URL params)
-  - Tab switch between simple and advanced search
   - Validation: missing dates in custom range show errors
   - Collapsed filter bar: default dates and validation
   """
@@ -101,27 +100,6 @@ defmodule ReactiveProxyWeb.SearchUrlParamsTest do
 
       html = render(view)
       assert html =~ valid_id
-    end
-  end
-
-  # ---------------------------------------------------------------------------
-  # Search tab preservation
-  # ---------------------------------------------------------------------------
-
-  describe "search tab preservation" do
-    test "simple search tab is default", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-      {:ok, _view, html} = live(conn, "/search")
-
-      # Simple search tab should be visible
-      assert html =~ "simple" or html =~ "Simple"
-    end
-
-    test "advanced search tab is restored on page reload", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-      {:ok, _view, html} = live(conn, "/search?search_tab=advanced")
-
-      assert html =~ "advanced" or html =~ "Advanced"
     end
   end
 

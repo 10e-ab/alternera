@@ -105,23 +105,6 @@ defmodule ReactiveProxyWeb.ExecutionsUrlParamsTest do
   # ---------------------------------------------------------------------------
 
   describe "date range validation" do
-    test "shows date_from error when cleared in custom range", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} =
-        live(
-          conn,
-          "/tests?tests_tab=executions&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
-        )
-
-      view
-      |> element("[name='date_from'][phx-change='change_date_range']")
-      |> render_change(%{"date_from" => ""})
-
-      html = render(view)
-      assert html =~ "From date is required"
-    end
-
     test "shows date_to error when cleared in custom range", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 

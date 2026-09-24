@@ -8,6 +8,13 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetectorTest do
       assert ConnectionProtocolDetector.identify_protocol(http2_preface) == :http2_cleartext
     end
 
+    test "preface plus extra bytes still classifies as :http2_cleartext" do
+      http2_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+      assert ConnectionProtocolDetector.identify_protocol(http2_preface <> <<0::72>>) ==
+               :http2_cleartext
+    end
+
     test "detects HTTP/1.1 from GET request" do
       http1_request = "GET /path HTTP/1.1\r\nHost: example.com\r\n\r\n"
       assert ConnectionProtocolDetector.identify_protocol(http1_request) == :http1

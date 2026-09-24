@@ -28,16 +28,6 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
     :ok
   end
 
-  describe "dispatch entry point" do
-    test "exposes a public dispatcher that consults PathSelector and branches on the result" do
-      # Contract: an internal-or-public function chooses between the streaming
-      # forward path and the existing GenServer path. The function name in the
-      # contract is `dispatch_streaming_or_handle/3`. Until it lands,
-      # function_exported?/3 returns false.
-      assert function_exported?(Http2Handler, :dispatch_streaming_or_handle, 3)
-    end
-  end
-
   # Two `@tag :pending` flunk-placeholders previously stood here for the
   # byte-faithful and parse-reserialize dispatch scenarios. Both are now
   # covered end-to-end (byte-faithful H2 by the streaming holder + its

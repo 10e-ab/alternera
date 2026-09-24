@@ -508,20 +508,6 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     end
   end
 
-  describe "error handling" do
-    test "handles network errors gracefully", %{conn: conn, admin_user: admin_user} do
-      conn = log_in_user(conn, admin_user)
-
-      {:ok, view, _html} = live(conn, "/admin")
-
-      # The LiveView should handle database errors gracefully
-      # This would be tested with mocking in a real scenario
-      html = render(view)
-      assert html =~ "Admin"
-      refute html =~ "error"
-    end
-  end
-
   # Helper functions are provided by ReactiveProxy.TestHelpers
 
   # Both admin tables render through LiveView streams, whose rows carry

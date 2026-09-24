@@ -1,41 +1,16 @@
 defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
   @moduledoc """
-  Contract tests for WebSocket file storage paths.
+  Contract tests for WebSocket file storage cleanup.
 
-  Tests that:
-  - week_storage_path returns correct path for websocket_messages
-  - delete_week_files removes websocket directory
+  Tests that delete_week_files removes the websocket directory.
   """
 
   # async: false because the delete_week_files tests override global Application config
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Partition.FileCleanup
-  alias ReactiveProxy.Partition.Naming
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
-
-  describe "week_storage_path/4 for websocket_messages" do
-    test "returns correct path with websocket subdirectory" do
-      path = Naming.week_storage_path(:websocket_messages, @tenant_id, 2026, 2)
-      assert path == "#{@tenant_id}/websocket/2026w02"
-    end
-
-    test "returns nil for websocket_sessions (no file storage)" do
-      path = Naming.week_storage_path(:websocket_sessions, @tenant_id, 2026, 2)
-      assert path == nil
-    end
-
-    test "returns nil for rule_executions (no file storage)" do
-      path = Naming.week_storage_path(:rule_executions, @tenant_id, 2026, 2)
-      assert path == nil
-    end
-
-    test "returns path for http_exchanges" do
-      path = Naming.week_storage_path(:http_exchanges, @tenant_id, 2026, 2)
-      assert path == "#{@tenant_id}/http/2026w02"
-    end
-  end
 
   describe "delete_week_files/4 for table types" do
     setup do

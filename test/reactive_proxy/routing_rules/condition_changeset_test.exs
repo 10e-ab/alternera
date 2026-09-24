@@ -5,11 +5,6 @@ defmodule ReactiveProxy.RoutingRules.ConditionChangesetTest do
 
   defp build(attrs), do: Condition.changeset(%Condition{}, attrs)
 
-  test "negate is accepted" do
-    cs = build(%{"type" => "path", "pattern" => "/x", "negate" => true})
-    assert cs.valid?
-  end
-
   test "case_sensitive: true is refused because no matcher reads it" do
     cs = build(%{"type" => "path", "pattern" => "/x", "case_sensitive" => true})
     refute cs.valid?

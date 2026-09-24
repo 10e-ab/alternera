@@ -179,6 +179,54 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
            ]
   end
 
+  describe "REACTIVE-PROXY-TEST-SEQ on a mock" do
+    test "is copied into request_headers when present", %{tenant: tenant} = ctx do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-SEQ" => "5"}
+        })
+
+      create_from_monitor(ctx, "create_mock", exchange)
+
+      assert created_test(tenant).request_headers["REACTIVE-PROXY-TEST-SEQ"] == "5"
+    end
+
+    test "is not added to request_headers when absent", %{tenant: tenant} = ctx do
+      exchange = create_exchange(tenant)
+
+      create_from_monitor(ctx, "create_mock", exchange)
+
+      mock = created_test(tenant)
+      refute Map.has_key?(mock.request_headers || %{}, "REACTIVE-PROXY-TEST-SEQ")
+    end
+
+    test "becomes an equals condition when present", %{tenant: tenant} = ctx do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-SEQ" => "3"}
+        })
+
+      create_from_monitor(ctx, "create_mock", exchange)
+
+      assert Enum.any?(Map.values(created_test(tenant).conditions), fn c ->
+               c["type"] == "header" and
+                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["operator"] == "equals" and
+                 c["value"] == "3"
+             end)
+    end
+
+    test "adds no condition when absent", %{tenant: tenant} = ctx do
+      exchange = create_exchange(tenant)
+
+      create_from_monitor(ctx, "create_mock", exchange)
+
+      refute Enum.any?(Map.values(created_test(tenant).conditions), fn c ->
+               c["type"] == "header" and c["field"] == "REACTIVE-PROXY-TEST-SEQ"
+             end)
+    end
+  end
+
   test "a probe gets no test id", %{tenant: tenant} = ctx do
     exchange = create_exchange(tenant)
 

@@ -250,16 +250,6 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseHeaderAssertionTest do
   end
 
   describe "metadata functions" do
-    test "type_label/0 returns human-readable label" do
-      assert ResponseHeaderAssertion.type_label() == "Response Header"
-    end
-
-    test "type_description/0 returns description" do
-      description = ResponseHeaderAssertion.type_description()
-      assert is_binary(description)
-      assert String.length(description) > 0
-    end
-
     test "supported_operators/0 returns list of operators" do
       operators = ResponseHeaderAssertion.supported_operators()
       assert is_list(operators)

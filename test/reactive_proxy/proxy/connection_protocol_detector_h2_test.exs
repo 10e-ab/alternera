@@ -5,21 +5,6 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetectorH2Test do
 
   @preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
-  describe "H2PrefaceDetector wiring (existing behavior preserved)" do
-    test "the full 24-byte preface classifies as :http2_cleartext (regression baseline)" do
-      assert ConnectionProtocolDetector.identify_protocol(@preface) == :http2_cleartext
-    end
-
-    test "preface plus extra bytes still classifies as :http2_cleartext" do
-      assert ConnectionProtocolDetector.identify_protocol(@preface <> <<0::72>>) ==
-               :http2_cleartext
-    end
-
-    test "an HTTP/1.1 method letter classifies as :http1" do
-      assert ConnectionProtocolDetector.identify_protocol("GET / HTTP/1.1\r\n\r\n") == :http1
-    end
-  end
-
   describe "partial input handling (H2PrefaceDetector integration, T043)" do
     test "a 1-byte 'P' MUST NOT be classified as :http1 prematurely" do
       # Partial preface bytes classify as :need_more_bytes so the caller

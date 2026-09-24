@@ -124,18 +124,6 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
     end
   end
 
-  describe "error handling" do
-    test "handles database errors gracefully", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-
-      {:ok, _view, html} = live(conn, "/settings")
-
-      # View should load even if some data fails
-      assert html =~ "Settings"
-      refute html =~ "error"
-    end
-  end
-
   describe "API keys tab pagination" do
     # The control used to be gated in the template on a hardcoded
     # `total_count > 10`; it is now driven by the page count the shared

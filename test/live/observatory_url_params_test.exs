@@ -150,26 +150,4 @@ defmodule ReactiveProxyWeb.ObservatoryUrlParamsTest do
       refute html =~ "To date is required"
     end
   end
-
-  # ---------------------------------------------------------------------------
-  # Tab preservation
-  # ---------------------------------------------------------------------------
-
-  describe "tab preservation" do
-    test "load tab is default", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-
-      {:ok, _view, html} = live(conn, "/observatory")
-
-      assert html =~ "load" or html =~ "Load"
-    end
-
-    test "system tab is restored on page reload", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-
-      {:ok, _view, html} = live(conn, "/observatory?tab=system")
-
-      assert html =~ "system" or html =~ "System"
-    end
-  end
 end

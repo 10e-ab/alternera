@@ -4,12 +4,11 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
   (`Notification` rows with `tenant_id: nil`, e.g. secure-ingress endpoint
   certificate expiry), reached at `/admin?admin_tab=notifications`.
 
-  Three things are worth pinning here beyond "the tab renders":
+  The authorization boundary is `ReactiveProxyWeb.AdminLive.mount/3`, shared
+  with every other admin tab, so its refusals are covered once in
+  `ReactiveProxyWeb.AdminLiveTest`. Two things are worth pinning here beyond
+  "the tab renders":
 
-    * the authorization boundary is `ReactiveProxyWeb.AdminLive.mount/3`
-      (super admin AND the `:super_admin_bypass` feature), shared with every
-      other admin tab — so the refusal tests assert on the mount redirect,
-      which is what the LiveView actually produces;
     * the `admin_tab` round trip: the tab must be reachable by deep link and
       by clicking the tab bar, which push_patches `admin_tab` into the URL; and
     * the list is scoped to `is_nil(tenant_id)`. An untenanted read of this
@@ -75,37 +74,7 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
         is_super_admin: true
       })
 
-    # create_user/1 already creates the membership when current_tenant_id is
-    # given — adding one explicitly trips the unique user/tenant index.
-    member =
-      create_user(%{
-        email: "installation-notifications-member-#{unique_id}@test.com",
-        name: "Member #{unique_id}",
-        current_tenant_id: tenant.id
-      })
-
-    {:ok, tenant: tenant, super_admin: super_admin, member: member}
-  end
-
-  describe "access control (AdminLive's mount is the boundary)" do
-    test "a super admin reaches the tab", %{conn: conn, super_admin: super_admin} do
-      conn = log_in_user(conn, super_admin)
-
-      assert {:ok, view, _html} = live(conn, @path)
-      assert has_element?(view, "#installation-notifications")
-    end
-
-    test "a non-super-admin is refused", %{conn: conn, member: member} do
-      conn = log_in_user(conn, member)
-
-      assert {:error, {:redirect, %{to: "/", flash: flash}}} = live(conn, @path)
-      assert flash["error"] =~ "super admin"
-    end
-
-    test "an anonymous visitor is sent to sign in", %{conn: conn} do
-      assert {:error, {:redirect, %{to: path}}} = live(conn, @path)
-      assert path =~ "/sign-in"
-    end
+    {:ok, tenant: tenant, super_admin: super_admin}
   end
 
   describe "tab selection" do

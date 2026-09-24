@@ -42,11 +42,6 @@ defmodule ReactiveProxy.Contract.RetentionSettingsTest do
       Application.put_env(:reactive_proxy, :retention, min_weeks: 2)
       assert Defaults.retention_min() == 2
     end
-
-    test "handles integer values correctly" do
-      Application.put_env(:reactive_proxy, :retention, min_weeks: 5)
-      assert Defaults.retention_min() == 5
-    end
   end
 
   describe "retention_max/0" do
@@ -58,11 +53,6 @@ defmodule ReactiveProxy.Contract.RetentionSettingsTest do
       Application.put_env(:reactive_proxy, :retention, max_weeks: 52)
       assert Defaults.retention_max() == 52
     end
-
-    test "handles integer values correctly" do
-      Application.put_env(:reactive_proxy, :retention, max_weeks: 24)
-      assert Defaults.retention_max() == 24
-    end
   end
 
   describe "retention_default/0" do
@@ -73,34 +63,6 @@ defmodule ReactiveProxy.Contract.RetentionSettingsTest do
     test "reads :default_weeks from Application config" do
       Application.put_env(:reactive_proxy, :retention, default_weeks: 8)
       assert Defaults.retention_default() == 8
-    end
-
-    test "handles integer values correctly" do
-      Application.put_env(:reactive_proxy, :retention, default_weeks: 6)
-      assert Defaults.retention_default() == 6
-    end
-  end
-
-  describe "configuration validation" do
-    test "all retention functions return positive integers" do
-      assert is_integer(Defaults.retention_min())
-      # 0 is valid: it means "keep forever" (automatic retention disabled).
-      assert Defaults.retention_min() >= 0
-
-      assert is_integer(Defaults.retention_max())
-      assert Defaults.retention_max() > 0
-
-      assert is_integer(Defaults.retention_default())
-      assert Defaults.retention_default() > 0
-    end
-
-    test "default value is between min and max" do
-      min = Defaults.retention_min()
-      max = Defaults.retention_max()
-      default = Defaults.retention_default()
-
-      assert default >= min, "default (#{default}) should be >= min (#{min})"
-      assert default <= max, "default (#{default}) should be <= max (#{max})"
     end
   end
 end

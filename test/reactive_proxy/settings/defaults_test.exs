@@ -106,30 +106,10 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       refute masked_response =~ "rt-5"
     end
 
-    test "redact_headers/0 returns list (default empty)" do
-      headers = Defaults.redact_headers()
-      assert is_list(headers)
-    end
-
-    test "redact_query_params/0 returns list (default empty)" do
-      params = Defaults.redact_query_params()
-      assert is_list(params)
-    end
-
-    test "redact_body_patterns/0 returns list (default empty)" do
-      patterns = Defaults.redact_body_patterns()
-      assert is_list(patterns)
-    end
-
     test "ignored_hosts/0 returns list with certificate pinning domains" do
       hosts = Defaults.ignored_hosts()
       assert is_list(hosts)
       assert hosts != []
-    end
-
-    test "ssl_skip_verification_hostnames/0 returns list (default empty)" do
-      hostnames = Defaults.ssl_skip_verification_hostnames()
-      assert is_list(hostnames)
     end
 
     test "recording_mode/0 returns atom (default :record_all)" do

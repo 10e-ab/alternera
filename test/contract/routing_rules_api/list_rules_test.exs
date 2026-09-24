@@ -74,18 +74,6 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.ListRulesTest do
       assert length(json["data"]) == 2
     end
 
-    test "returns all results without pagination", %{conn: conn, tenant_id: tenant_id} do
-      # Create 5 rules (enough to verify no pagination limit)
-      for i <- 1..5 do
-        insert_routing_rule(%{tenant_id: tenant_id, name: "Rule #{i}", priority: i})
-      end
-
-      conn = get(conn, "/api/tenants/#{tenant_id}/routing-rules")
-
-      assert json = json_response(conn, 200)
-      assert length(json["data"]) == 5
-    end
-
     test "does not return rules from other tenants", %{conn: conn, tenant_id: tenant_id} do
       other_tenant_id = ReactiveProxy.TestHelpers.create_tenant().id
 

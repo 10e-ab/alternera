@@ -103,54 +103,39 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp table_exists?(table_name) do
-    case ReactiveProxy.Repo.query(
-           "SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = $1",
-           [table_name]
-         ) do
-      {:ok, %{num_rows: n}} when n > 0 -> true
-      _ -> false
-    end
-  end
-
   describe "tree view expand with update candidates" do
     test "expanding a test with all change types does not crash", %{
       conn: conn,
       user: user,
       tenant: tenant
     } do
-      if table_exists?("test_update_candidates") do
-        test_record = create_mock_test(tenant, %{update_available: true})
-        exchange = create_exchange(tenant)
+      test_record = create_mock_test(tenant, %{update_available: true})
+      exchange = create_exchange(tenant)
 
-        _candidate =
-          create_update_candidate(tenant, test_record, exchange, %{
-            response_diff: ~s({"key": "new_value"}),
-            headers_diff: %{
-              "x-request-id" => %{
-                "change" => "changed",
-                "old" => "abc",
-                "new" => "def"
-              }
-            },
-            status_code_changed: true
-          })
+      _candidate =
+        create_update_candidate(tenant, test_record, exchange, %{
+          response_diff: ~s({"key": "new_value"}),
+          headers_diff: %{
+            "x-request-id" => %{
+              "change" => "changed",
+              "old" => "abc",
+              "new" => "def"
+            }
+          },
+          status_code_changed: true
+        })
 
-        conn = log_in_user(conn, user)
-        {:ok, view, _html} = live(conn, "/tests")
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests")
 
-        # Tree view is the default — expand the test node
-        html =
-          view
-          |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
-          |> render_click()
+      # Tree view is the default — expand the test node
+      html =
+        view
+        |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
+        |> render_click()
 
-        # Should render without crashing
-        assert html =~ test_record.name
-      else
-        IO.puts("Skipping: test_update_candidates table not found")
-        :ok
-      end
+      # Should render without crashing
+      assert html =~ test_record.name
     end
 
     test "expanding a test with body-only changes does not crash", %{
@@ -158,30 +143,25 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
       user: user,
       tenant: tenant
     } do
-      if table_exists?("test_update_candidates") do
-        test_record = create_mock_test(tenant, %{update_available: true})
-        exchange = create_exchange(tenant)
+      test_record = create_mock_test(tenant, %{update_available: true})
+      exchange = create_exchange(tenant)
 
-        _candidate =
-          create_update_candidate(tenant, test_record, exchange, %{
-            response_diff: ~s({"changed": "field"}),
-            headers_diff: %{},
-            status_code_changed: false
-          })
+      _candidate =
+        create_update_candidate(tenant, test_record, exchange, %{
+          response_diff: ~s({"changed": "field"}),
+          headers_diff: %{},
+          status_code_changed: false
+        })
 
-        conn = log_in_user(conn, user)
-        {:ok, view, _html} = live(conn, "/tests")
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests")
 
-        html =
-          view
-          |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
-          |> render_click()
+      html =
+        view
+        |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
+        |> render_click()
 
-        assert html =~ test_record.name
-      else
-        IO.puts("Skipping: test_update_candidates table not found")
-        :ok
-      end
+      assert html =~ test_record.name
     end
 
     test "expanding a test with no changes does not crash", %{
@@ -189,30 +169,25 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
       user: user,
       tenant: tenant
     } do
-      if table_exists?("test_update_candidates") do
-        test_record = create_mock_test(tenant, %{update_available: true})
-        exchange = create_exchange(tenant)
+      test_record = create_mock_test(tenant, %{update_available: true})
+      exchange = create_exchange(tenant)
 
-        _candidate =
-          create_update_candidate(tenant, test_record, exchange, %{
-            response_diff: nil,
-            headers_diff: %{},
-            status_code_changed: false
-          })
+      _candidate =
+        create_update_candidate(tenant, test_record, exchange, %{
+          response_diff: nil,
+          headers_diff: %{},
+          status_code_changed: false
+        })
 
-        conn = log_in_user(conn, user)
-        {:ok, view, _html} = live(conn, "/tests")
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests")
 
-        html =
-          view
-          |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
-          |> render_click()
+      html =
+        view
+        |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
+        |> render_click()
 
-        assert html =~ test_record.name
-      else
-        IO.puts("Skipping: test_update_candidates table not found")
-        :ok
-      end
+      assert html =~ test_record.name
     end
   end
 
@@ -222,42 +197,37 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
       user: user,
       tenant: tenant
     } do
-      if table_exists?("test_update_candidates") do
-        test_record = create_mock_test(tenant, %{update_available: true})
-        exchange = create_exchange(tenant)
+      test_record = create_mock_test(tenant, %{update_available: true})
+      exchange = create_exchange(tenant)
 
-        _candidate =
-          create_update_candidate(tenant, test_record, exchange, %{
-            response_diff: ~s({"key": "new_value"}),
-            headers_diff: %{
-              "x-request-id" => %{
-                "change" => "changed",
-                "old" => "abc",
-                "new" => "def"
-              }
-            },
-            status_code_changed: true
-          })
+      _candidate =
+        create_update_candidate(tenant, test_record, exchange, %{
+          response_diff: ~s({"key": "new_value"}),
+          headers_diff: %{
+            "x-request-id" => %{
+              "change" => "changed",
+              "old" => "abc",
+              "new" => "def"
+            }
+          },
+          status_code_changed: true
+        })
 
-        conn = log_in_user(conn, user)
-        {:ok, view, _html} = live(conn, "/tests")
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests")
 
-        # Switch to table view
+      # Switch to table view
+      view
+      |> element(~s([phx-click="switch_view"][phx-value-mode="table"]))
+      |> render_click()
+
+      # Expand the row
+      html =
         view
-        |> element(~s([phx-click="switch_view"][phx-value-mode="table"]))
+        |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
         |> render_click()
 
-        # Expand the row
-        html =
-          view
-          |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
-          |> render_click()
-
-        assert html =~ test_record.name
-      else
-        IO.puts("Skipping: test_update_candidates table not found")
-        :ok
-      end
+      assert html =~ test_record.name
     end
 
     test "expanding a test with body-only changes does not crash", %{
@@ -265,34 +235,29 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
       user: user,
       tenant: tenant
     } do
-      if table_exists?("test_update_candidates") do
-        test_record = create_mock_test(tenant, %{update_available: true})
-        exchange = create_exchange(tenant)
+      test_record = create_mock_test(tenant, %{update_available: true})
+      exchange = create_exchange(tenant)
 
-        _candidate =
-          create_update_candidate(tenant, test_record, exchange, %{
-            response_diff: ~s({"changed": "field"}),
-            headers_diff: %{},
-            status_code_changed: false
-          })
+      _candidate =
+        create_update_candidate(tenant, test_record, exchange, %{
+          response_diff: ~s({"changed": "field"}),
+          headers_diff: %{},
+          status_code_changed: false
+        })
 
-        conn = log_in_user(conn, user)
-        {:ok, view, _html} = live(conn, "/tests")
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests")
 
+      view
+      |> element(~s([phx-click="switch_view"][phx-value-mode="table"]))
+      |> render_click()
+
+      html =
         view
-        |> element(~s([phx-click="switch_view"][phx-value-mode="table"]))
+        |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
         |> render_click()
 
-        html =
-          view
-          |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
-          |> render_click()
-
-        assert html =~ test_record.name
-      else
-        IO.puts("Skipping: test_update_candidates table not found")
-        :ok
-      end
+      assert html =~ test_record.name
     end
 
     test "expanding a test with no changes does not crash", %{
@@ -300,34 +265,29 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
       user: user,
       tenant: tenant
     } do
-      if table_exists?("test_update_candidates") do
-        test_record = create_mock_test(tenant, %{update_available: true})
-        exchange = create_exchange(tenant)
+      test_record = create_mock_test(tenant, %{update_available: true})
+      exchange = create_exchange(tenant)
 
-        _candidate =
-          create_update_candidate(tenant, test_record, exchange, %{
-            response_diff: nil,
-            headers_diff: %{},
-            status_code_changed: false
-          })
+      _candidate =
+        create_update_candidate(tenant, test_record, exchange, %{
+          response_diff: nil,
+          headers_diff: %{},
+          status_code_changed: false
+        })
 
-        conn = log_in_user(conn, user)
-        {:ok, view, _html} = live(conn, "/tests")
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tests")
 
+      view
+      |> element(~s([phx-click="switch_view"][phx-value-mode="table"]))
+      |> render_click()
+
+      html =
         view
-        |> element(~s([phx-click="switch_view"][phx-value-mode="table"]))
+        |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
         |> render_click()
 
-        html =
-          view
-          |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
-          |> render_click()
-
-        assert html =~ test_record.name
-      else
-        IO.puts("Skipping: test_update_candidates table not found")
-        :ok
-      end
+      assert html =~ test_record.name
     end
   end
 end

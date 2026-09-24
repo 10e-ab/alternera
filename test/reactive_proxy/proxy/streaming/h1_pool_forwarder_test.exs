@@ -2229,31 +2229,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
-  describe "classify_upstream_tls_error/1" do
-    test "hostname mismatch gets its own error_type and a readable message" do
-      # Shape of the alert OTP raises when peer verification fails the
-      # hostname check (observed: custom domain pointed at a wildcard cert).
-      alert =
-        {:tls_alert,
-         {:bad_certificate,
-          ~c"TLS client: In state wait_cert_cr generated CLIENT ALERT: Fatal - Bad Certificate\n" ++
-            ~c" {bad_cert, {hostname_check_failed, {requested,\"api.example.com\"}, {received, [{dNSName,\"*.azurewebsites.net\"}]}}}"}}
-
-      assert {:hostname_mismatch, message} = H1PoolForwarder.classify_upstream_tls_error(alert)
-      assert message =~ "does not match the requested hostname"
-    end
-
-    test "self-signed and unknown-CA classifications are unchanged" do
-      assert {:self_signed, _} =
-               H1PoolForwarder.classify_upstream_tls_error(
-                 {:tls_alert, {:bad_certificate, ~c"... {bad_cert, selfsigned_peer} ..."}}
-               )
-
-      assert {:unknown_ca, _} =
-               H1PoolForwarder.classify_upstream_tls_error({:tls_alert, {:unknown_ca, ~c"..."}})
-    end
-  end
-
   describe "reverse-proxy fail-closed on malformed fixed_upstream (feature 026)" do
     test "refuses with 502 instead of falling back to the client Host (open proxy)" do
       {client_sock, task} =

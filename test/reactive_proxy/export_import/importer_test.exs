@@ -42,13 +42,6 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert Enum.any?(errors, &String.contains?(&1, "Unsupported"))
     end
 
-    test "handles non-map YAML gracefully", %{tenant: tenant} do
-      # YamlElixir parses scalar YAML as strings, not maps
-      # Our importer should handle this without crashing
-      assert {:ok, preview} = Importer.validate("just a string", tenant.id)
-      assert preview.summary.tests.create == 0
-    end
-
     test "detects existing test as update", %{tenant: tenant, user: user} do
       {:ok, _test} = create_test_resource(tenant, user, %{name: "Existing Test"})
 

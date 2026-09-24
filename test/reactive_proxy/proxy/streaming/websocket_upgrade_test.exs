@@ -17,13 +17,6 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
 
-  describe "module surface" do
-    test "exports upgrade_and_relay/2" do
-      assert Code.ensure_loaded?(WebSocketUpgrade)
-      assert function_exported?(WebSocketUpgrade, :upgrade_and_relay, 2)
-    end
-  end
-
   describe "successful 101 handshake" do
     setup :ws_loopback
 

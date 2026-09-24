@@ -348,16 +348,8 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => spy.id}}
 
-      result = TestStalenessChecker.perform(job)
-
-      case result do
-        :ok ->
-          :ok
-
-        {:ok, %{candidates_created: count}} ->
-          # Spy tests should not generate candidates
-          assert count == 0
-      end
+      # Spy tests should not generate candidates
+      assert {:ok, %{candidates_created: 0}} = TestStalenessChecker.perform(job)
     end
   end
 
@@ -905,39 +897,6 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
   end
 
   describe "staleness detection with candidates" do
-    test "creates update candidate when exchange has different response", %{tenant: tenant} do
-      mock =
-        create_mock_test(tenant, %{
-          response_text_body: ~s({"name":"Alice","version":1})
-        })
-
-      # Manually set updated_at to old time so the exchange is "newer"
-      Test.update(mock, %{last_staleness_check_at: nil},
-        tenant: tenant.id,
-        actor: ReactiveProxy.SystemActor.new()
-      )
-
-      # Create exchange with different response
-      create_exchange(tenant, %{
-        response_text_body: ~s({"name":"Bob","version":2}),
-        requested_at: DateTime.utc_now()
-      })
-
-      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
-
-      result = TestStalenessChecker.perform(job)
-
-      case result do
-        :ok ->
-          # Licensing blocked - acceptable in test
-          :ok
-
-        {:ok, %{candidates_created: count}} ->
-          # May or may not create candidates depending on similarity matching
-          assert is_integer(count)
-      end
-    end
-
     test "does not create candidate when responses are identical", %{tenant: tenant} do
       body = ~s({"name":"Alice"})
 
@@ -951,15 +910,7 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
 
-      result = TestStalenessChecker.perform(job)
-
-      case result do
-        :ok ->
-          :ok
-
-        {:ok, %{candidates_created: count}} ->
-          assert count == 0
-      end
+      assert {:ok, %{candidates_created: 0}} = TestStalenessChecker.perform(job)
     end
 
     test "deduplicates candidates with identical diffs from multiple exchanges", %{
@@ -988,18 +939,10 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
 
-      result = TestStalenessChecker.perform(job)
+      assert {:ok, %{candidates_created: count}} = TestStalenessChecker.perform(job)
 
-      case result do
-        :ok ->
-          # Licensing blocked - acceptable in test
-          :ok
-
-        {:ok, %{candidates_created: count}} ->
-          # Should only create 1 candidate, not 5, since all diffs are identical
-          assert count == 1,
-                 "Expected 1 candidate (deduped), got #{count}"
-      end
+      # Should only create 1 candidate, not 5, since all diffs are identical
+      assert count == 1, "Expected 1 candidate (deduped), got #{count}"
     end
 
     test "one run never creates more candidates than the sample size (regression)", %{
@@ -1149,18 +1092,10 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
 
-      result = TestStalenessChecker.perform(job)
+      assert {:ok, %{candidates_created: count}} = TestStalenessChecker.perform(job)
 
-      case result do
-        :ok ->
-          # Licensing blocked - acceptable in test
-          :ok
-
-        {:ok, %{candidates_created: count}} ->
-          # Should create 2 candidates since the diffs are different
-          assert count == 2,
-                 "Expected 2 candidates (distinct diffs), got #{count}"
-      end
+      # Should create 2 candidates since the diffs are different
+      assert count == 2, "Expected 2 candidates (distinct diffs), got #{count}"
     end
   end
 end
