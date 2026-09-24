@@ -454,19 +454,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # URL/header-only mock dispatch so that header-mutation rules
     # apply to the *pre-TestExecutor* headers — matching H2's
     # `dispatch_new_stream/4` ordering (T010 before T009). On
-    # `{:rule_mock, _}` the rule itself synthesizes a response;
-    # on `{:transformed, parsed}` the mutated headers are
-    # threaded into both mock dispatch and upstream forwarding.
-    case run_rule_engine(state, parsed) do
-      {:rule_mock, mock_response} ->
-        # Rule-defined mock: serve directly, bypass TestExecutor.
-        {:served, decision, state} = serve_url_header_mock(state, parsed, mock_response)
-        incr_counter(state, @ctr_requests, 1)
-        if decision == :keep_alive, do: loop(state), else: :ok
-
-      {rule_outcome, parsed} when rule_outcome in [:transformed, :unchanged] ->
-        dispatch_after_rules(apply_request_overrides(state, parsed), parsed)
-    end
+    # `{:transformed, parsed}` the mutated headers are threaded into
+    # both mock dispatch and upstream forwarding.
+    {_rule_outcome, parsed} = run_rule_engine(state, parsed)
+    dispatch_after_rules(apply_request_overrides(state, parsed), parsed)
   end
 
   # Per-request configuration overrides from the matched routing rules
@@ -1505,14 +1496,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # are appended in rule-definition order.
   #
   # Returns one of:
-  #   {:rule_mock, mock_response}  — rule fired a mock; skip TestExecutor
   #   {:transformed, parsed}       — rules mutated parsed.headers +
   #                                   parsed.headers_block; proceed
   #   {:unchanged, parsed}         — no mutation; proceed with original
-  #
-  # Note: H2 has no early_response shape from apply_with_decision/2 —
-  # verified against RoutingRuleEngine.apply_with_decision/2 spec at
-  # lib/reactive_proxy/proxy/routing_rule_engine.ex:165.
 
   defp run_rule_engine(%{tenant_id: nil}, parsed), do: {:unchanged, parsed}
 
@@ -1532,10 +1518,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id, rule_opts) do
-      {:mock, mock_response} ->
-        emit_rule_applied_telemetry(state, parsed, :mock)
-        {:rule_mock, mock_response}
-
       {:transformed, mutated_req, applied} ->
         emit_rule_applied_telemetry(state, parsed, :transformed, length(applied))
 
@@ -2105,7 +2087,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp spy_test_info_from_result(_), do: nil
 
-  defp emit_rule_applied_telemetry(state, parsed, outcome, rule_count \\ 1) do
+  defp emit_rule_applied_telemetry(state, parsed, outcome, rule_count) do
     :telemetry.execute(
       [:reactive_proxy, :streaming, :h1_pool_forwarder, :rule_applied],
       %{system_time: System.system_time(), rule_count: rule_count},

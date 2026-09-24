@@ -20,10 +20,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   require Logger
 
-  # HTTP/2 Frame Types (RFC 7540) — only the SETTINGS frame is needed
-  # for the dispatch path (it builds an inbound SETTINGS frame in
-  # `build_settings_frame/1`); all other frame types are interpreted by
-  # `Streaming.H2FrameRouter` / `Streaming.H2HpackCodecPair`.
   # Upper bound on bytes buffered while peeking for the first HEADERS frame.
   # Guards against a client that streams endless non-HEADERS frames without ever
   # opening a stream (the per-read recv timeout doesn't bound total growth).
@@ -35,68 +31,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # the replayed prefix, so nothing here is state the codec inherits.
   @rfc_default_connection_window 65_535
   @h2_max_window 2_147_483_647
-
-  @frame_type_settings 0x04
-
-  # Settings parameters used when constructing our SETTINGS frame.
-  @settings_enable_push 0x02
-  @settings_max_concurrent_streams 0x03
-  @settings_initial_window_size 0x04
-  @settings_max_frame_size 0x05
-
-  # Conservative initial max_concurrent_streams for HTTP/2 connections that
-  # still go through this module's dispatch (e.g. h2c upgrade fast-path
-  # test helpers that read SETTINGS off the wire). The streaming holder
-  # codec manages its own per-stream settings post-handoff.
-  @http2_initial_max_concurrent_streams_default 10
-
-  defp initial_max_concurrent_streams do
-    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
-
-    Keyword.get(
-      inbound_config,
-      :http2_initial_max_concurrent_streams,
-      @http2_initial_max_concurrent_streams_default
-    )
-  end
-
-  @doc """
-  Builds an HTTP/2 SETTINGS frame.
-
-  When `max_concurrent_streams` is nil (default), uses the conservative
-  initial value from config. When a value is provided, uses that directly.
-
-  Still used by the `Streaming.H2cUpgrade` and `Streaming.H2HolderCodec`
-  paths and by inbound-settings unit tests; the legacy GenServer that
-  used to consume this frame is gone.
-  """
-  def build_settings_frame(max_concurrent_streams \\ nil) do
-    settings = %{
-      max_concurrent_streams: max_concurrent_streams || initial_max_concurrent_streams(),
-      initial_window_size: 65_535,
-      max_frame_size: 16_384
-    }
-
-    settings_payload =
-      [
-        # Disable server push (we're a proxy)
-        <<@settings_enable_push::16, 0::32>>,
-        # Max concurrent streams
-        <<@settings_max_concurrent_streams::16, settings.max_concurrent_streams::32>>,
-        # Initial window size
-        <<@settings_initial_window_size::16, settings.initial_window_size::32>>,
-        # Max frame size
-        <<@settings_max_frame_size::16, settings.max_frame_size::32>>
-      ]
-      |> IO.iodata_to_binary()
-
-    build_frame(@frame_type_settings, 0x00, 0, settings_payload)
-  end
-
-  defp build_frame(type, flags, stream_id, payload) do
-    length = byte_size(payload)
-    <<length::24, type::8, flags::8, stream_id::32, payload::binary>>
-  end
 
   @doc """
   Dispatches an HTTP/2 connection through the streaming holder path

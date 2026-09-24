@@ -3,8 +3,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   Detects the protocol being used by a client connection by examining the first bytes.
   Supports HTTP/1.1, HTTP/2 cleartext (h2c with prior knowledge), and TLS connections.
 
-  This is different from ProtocolDetector which examines HTTP headers.
-  This module examines the raw bytes to determine the wire protocol.
+  It examines the raw bytes to determine the wire protocol.
   """
 
   require Logger
