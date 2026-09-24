@@ -476,6 +476,10 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
 
   ## Test email failures: token, secret, or SMTP
 
+  defp test_failure_message(:smtp_relay_missing, _auth) do
+    "Test email not sent: no SMTP server is configured. Enter the server and save."
+  end
+
   defp test_failure_message(:smtp_password_missing, _auth) do
     "Test email not sent: a username is set but no SMTP password is stored. " <>
       "Enter the password and save."
