@@ -159,9 +159,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
     assert exchange.upstream_protocol == "HTTP/2"
 
     :gen_tcp.close(test_sock)
+    down = Process.monitor(codec_pid)
     assert_receive {:codec_done, {:ok, summary}}, 5_000
     assert summary.streams_total == 1
-    refute Process.alive?(codec_pid)
+
+    # The codec sends `:codec_done` from inside the process, so it is still
+    # alive for a moment afterwards: wait for the exit rather than reading
+    # `Process.alive?/1` in the gap (it read `true` on a loaded machine).
+    assert_receive {:DOWN, ^down, :process, ^codec_pid, _reason}, 5_000
   end
 
   test "the H1-bridged arm broadcasts its pending row too" do

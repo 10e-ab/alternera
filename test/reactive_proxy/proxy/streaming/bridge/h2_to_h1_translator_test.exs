@@ -71,8 +71,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
   # then return immediately. Returning on the terminal event — rather than
   # waiting for the mailbox to fall idle for the full `timeout_ms` — is what
   # keeps happy-path assertions from paying a needless multi-second wait; the
-  # timeout only bounds how long we block for a terminal event that never comes.
-  defp wait_for_done(ref, timeout_ms \\ 2_000) do
+  # timeout only bounds how long we block for a terminal event that never comes
+  # — so it is generous: a happy path pays nothing for it, while 2s was short
+  # enough that a parallel run occasionally returned a list with no response
+  # in it at all.
+  defp wait_for_done(ref, timeout_ms \\ 8_000) do
     wait_for_done_loop(ref, [], timeout_ms)
   end
 

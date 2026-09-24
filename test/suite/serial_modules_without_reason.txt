@@ -94,8 +94,6 @@
        test/reactive_proxy/proxy/streaming/h1_connection_gate_test.exs:ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest
        test/reactive_proxy/proxy/streaming/h1_connection_pool_test.exs:ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest
        test/reactive_proxy/proxy/streaming/h1_nimble_worker_async_init_test.exs:ReactiveProxy.Proxy.Streaming.H1NimbleWorkerAsyncInitTest
-       test/reactive_proxy/proxy/streaming/h1_pool_forwarder_termination_test.exs:ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest
-       test/reactive_proxy/proxy/streaming/h1_pool_forwarder_test.exs:ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest
        test/reactive_proxy/proxy/streaming/h1_pool_sweeper_test.exs:ReactiveProxy.Proxy.Streaming.H1PoolSweeperTest
        test/reactive_proxy/proxy/streaming/h1_request_body_assertion_test.exs:ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest
        test/reactive_proxy/proxy/streaming/h2_acquire_test.exs:ReactiveProxy.Proxy.Streaming.H2AcquireTest
@@ -106,7 +104,6 @@
        test/reactive_proxy/proxy/streaming/h2_request_body_assertion_test.exs:ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest
        test/reactive_proxy/proxy/streaming/recorder_body_spillover_test.exs:ReactiveProxy.Proxy.Streaming.RecorderBodySpilloverTest
        test/reactive_proxy/proxy/streaming/recorder_integration_test.exs:ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest
-       test/reactive_proxy/proxy/streaming/recording_pending_broadcast_test.exs:ReactiveProxy.Proxy.Streaming.RecordingPendingBroadcastTest
        test/reactive_proxy/proxy/streaming/recording_response_decompression_test.exs:ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest
        test/reactive_proxy/proxy/streaming/recording_telemetry_test.exs:ReactiveProxy.Proxy.Streaming.RecordingTelemetryTest
        test/reactive_proxy/proxy/traffic_query_tenant_interval_test.exs:ReactiveProxy.Proxy.TrafficQueryTenantIntervalTest

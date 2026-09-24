@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   setup do
     # The request path reads settings/rules and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
   end
 
   # ── helpers ────────────────────────────────────────────────────────────
@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     parent = self()
 
     pid =
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         upstream_loop(listener, response_bytes, sticky?, parent)
       end)
 
@@ -37,7 +37,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     case :gen_tcp.accept(listener, 5_000) do
       {:ok, sock} ->
         send(parent, :upstream_accepted)
-        spawn_link(fn -> serve_one(sock, response_bytes, sticky?) end)
+
+        ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
+          serve_one(sock, response_bytes, sticky?)
+        end)
+
         upstream_loop(listener, response_bytes, sticky?, parent)
 
       _ ->
@@ -128,7 +132,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     parent = self()
     ref = make_ref()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       {:ok, sock} = :gen_tcp.accept(listener, 5_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)
@@ -227,7 +231,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     parent = self()
     ref = make_ref()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       {:ok, sock} = :gen_tcp.accept(listener, 2_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)
@@ -1022,7 +1026,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, upstream_port} = :inet.port(listener)
       parent = self()
 
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
         {:ok, req} = :gen_tcp.recv(sock, 0, 5_000)
         [line | _] = String.split(req, "\r\n")
@@ -1068,7 +1072,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, upstream_port} = :inet.port(listener)
 
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
         {:ok, head} = read_until_request_end(sock)
         send(parent, {:upstream_saw_head, head})
@@ -1113,7 +1117,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, upstream_port} = :inet.port(listener)
 
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
         {:ok, head} = read_until_request_end(sock)
         send(parent, {:upstream_saw_head, head})
@@ -1249,7 +1253,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, upstream_port} = :inet.port(listener)
 
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
         {:ok, head} = read_until_request_end(sock)
         send(parent, {:upstream_saw_head, head})
@@ -1311,7 +1315,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, upstream_port} = :inet.port(listener)
 
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
         chunked_upstream_loop(sock, parent, <<>>, 2)
       end)
@@ -1504,7 +1508,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       Task.await(task, 3_000)
 
       assert_received {:tlm, [:reactive_proxy, :streaming, :h1_pool, :request, :start],
-                       start_meas, start_meta}
+                       start_meas, %{tenant_id: ^tenant} = start_meta}
 
       assert is_integer(start_meas.system_time)
       assert start_meta.tenant_id == tenant
@@ -1514,7 +1518,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert start_meta.scheme == :http
 
       assert_received {:tlm, [:reactive_proxy, :streaming, :h1_pool, :request, :stop], stop_meas,
-                       stop_meta}
+                       %{tenant_id: ^tenant} = stop_meta}
 
       assert is_integer(stop_meas.duration_us) and stop_meas.duration_us > 0
       assert stop_meta.status == 201
@@ -1681,7 +1685,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, port} = :inet.port(listener)
       parent = self()
 
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
         :gen_tcp.close(listener)
 
@@ -1863,8 +1867,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       # :disabled refuses the BRIDGE — it must not refuse traffic that
       # never needed the bridge. Pre-fix every H1 request for a :disabled
       # tenant got 403 + close before the H1→H1 pool path even ran.
-      Application.put_env(:reactive_proxy, :streaming_bridge_h1_to_h2, :disabled)
-      on_exit(fn -> Application.delete_env(:reactive_proxy, :streaming_bridge_h1_to_h2) end)
+      ReactiveProxy.ScopedEnv.put_test_override(:streaming_bridge_h1_to_h2, :disabled)
 
       {upstream_port, _} =
         start_upstream_server(
@@ -1951,7 +1954,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   describe "H1→H2 drain — inbound request-body rate floor (BodyRateFloor)" do
     # One real byte every `every_ms`, `count` times, on the client socket.
     defp drip_client(client, every_ms, count) do
-      spawn(fn ->
+      ReactiveProxy.TestHelpers.spawn_in_tree(fn ->
         Enum.each(1..count, fn _ ->
           :gen_tcp.send(client, "a")
           Process.sleep(every_ms)

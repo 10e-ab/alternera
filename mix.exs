@@ -183,6 +183,10 @@ defmodule ReactiveProxy.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "ash.setup --quiet", "test"],
+      # The same suite as N parallel BEAMs, one database each — ~60s against
+      # ~95s, because the `async: false` modules no longer queue behind one
+      # another. Takes `mix test` arguments; `--help` documents the knobs.
+      "test.parallel": ["cmd ./scripts/run_parallel_tests.sh"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy", "esbuild docs"],
       "assets.deploy": [
