@@ -68,6 +68,20 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
     view
   end
 
+  test "the Free edition has no License tab", %{conn: conn} do
+    force_free_mode()
+    Licensing.put_test_override(:pro_edition, false)
+
+    {:ok, view, _html} = live(conn, "/admin")
+    refute has_element?(view, "[data-tab-item][phx-value-tab=license]")
+    assert has_element?(view, "[data-tab-item][phx-value-tab=users]")
+
+    # A direct link lands on the default tab rather than on an empty page.
+    {:ok, view, _html} = live(conn, @license_path)
+    refute has_element?(view, @license_tab)
+    assert has_element?(view, "#admin-users-table")
+  end
+
   test "the tab is reachable from the tab bar", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/admin")
     refute has_element?(view, @license_tab)

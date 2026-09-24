@@ -81,11 +81,12 @@ shows an empty page, and an unknown id shows "Unknown tab".
 ## Settings groups
 
 The [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
-starts with the installation's
-[License card](admin-users-and-tenants.md#the-licence-key) — editable only by
-a super admin, read-only for everyone else — and three buttons: **Export
-All** (tests, rules and settings as a ZIP), **Export Settings** and
-**Import** ([export and import](import-export.md#exporting)). Below
+starts with three buttons: **Export All** (tests, rules and settings as
+a ZIP), **Export Settings** and **Import**
+([export and import](import-export.md#exporting)). On a licensable
+installation the installation's
+[License card](admin-users-and-tenants.md#the-licence-key) sits above
+them, editable only by a super admin and read-only for everyone else. Below
 them each card edits one slice of the settings with its own **Edit**
 button; a save writes only that card's fields and toasts "Settings
 updated successfully". Only one card is open at a time, **Cancel** or

@@ -34,7 +34,7 @@
       <:tab id="users" label="Users" />
       <:tab id="tenants" label="Tenants" />
       <:tab id="notifications" label="Notifications" />
-      <:tab id="license" label="License" />
+      <:tab :if={@pro_edition} id="license" label="License" />
       <:tab :if={@system_tab?} id="system" label="System" />
     </.reactive_tabs>
   </div>
@@ -80,8 +80,9 @@
     />
   <% end %>
 
-  <%!-- License Tab: the installation's key, shared with every tenant's Configuration tab --%>
-  <%= if @active_tab == "license" do %>
+  <%!-- License Tab: the installation's key, shared with every tenant's Configuration
+       tab. Not in the Free edition, which holds no key. --%>
+  <%= if @active_tab == "license" and @pro_edition do %>
     <div id="license-tab">
       <div class="flex justify-end mb-2">
         <.help_link topic={:admin_license} />

@@ -80,8 +80,16 @@ config :spark,
   ]
 
 config :reactive_proxy,
-  # Set to true only with a valid ReactiveProxy PRO license.
-  # See https://reactiveproxy.io/licensing
+  # Whether this installation may hold a licence at all. `true` shows the
+  # licence-key form, the admin panel's License tab and the gated parts of
+  # the user guide; a verified key then turns features on. `false` is the
+  # Free edition: no key form, the gated sections of the guide hidden, and
+  # a key already stored in the database ignored. A release sets it with
+  # REACTIVE_PROXY_PRO=true (config/runtime.exs); dev and test set it here.
+  pro_edition: false,
+  # Licensed through configuration, without a key: every feature on. Only
+  # dev.exs and test.exs set it; no environment variable does, and it needs
+  # `pro_edition` to count.
   pro: false,
   ecto_repos: [ReactiveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],

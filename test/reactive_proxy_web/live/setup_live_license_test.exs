@@ -44,6 +44,25 @@ defmodule ReactiveProxyWeb.SetupLiveLicenseTest do
     |> Ash.read_one(authorize?: false)
   end
 
+  test "the Free edition asks for no key and claims as before", %{conn: conn, admin: admin} do
+    Licensing.put_test_override(:pro_edition, false)
+    {:ok, view, html} = live(conn, "/setup")
+
+    refute has_element?(view, "#setup_form_license_key")
+    refute html =~ "Optional. Paste it now or later on the tenant page."
+    assert has_element?(view, "#setup_form_username[value='admin'][readonly]")
+
+    view
+    |> form("#setup-form", setup_form: %{password: @password, password_confirmation: @password})
+    |> render_submit()
+
+    flash = assert_redirect(view, "/sign-in")
+    assert flash["info"] == "Password set — sign in with your new password"
+    assert {:ok, nil} = Store.fetch_key()
+    assert {:ok, %User{setup_pending: false} = signed_in} = sign_in("admin", @password)
+    assert signed_in.id == admin.id
+  end
+
   test "the key is optional and says so", %{conn: conn} do
     {:ok, view, html} = live(conn, "/setup")
 

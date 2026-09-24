@@ -2,8 +2,20 @@ defmodule ReactiveProxy.Licensing do
   @moduledoc """
   Central licensing module for ReactiveProxy plan checks.
 
-  Whether an installation is licensed comes from two sources, either of which
-  is enough:
+  Everything below sits behind one switch, `config :reactive_proxy,
+  :pro_edition` (`REACTIVE_PROXY_PRO=true` in a release, `true` in dev and
+  test). It says whether this installation may hold a licence at all and
+  licenses nothing by itself: `pro_edition?/0`. When it is off the
+  installation is the Free edition: `pro?/0` is `false`, `license/0` is
+  `nil` and `status/0` reports `:none` whatever the database holds,
+  `install_key/1` is refused, `Licensing.Loader` never reads the store
+  (it logs once at boot if a key is stored there), and the web layer hides
+  the licence-key form, the admin panel's License tab and the gated
+  sections of the user guide. An explicit `:features` override still
+  applies, and the free features are on in both editions.
+
+  In the licensable edition, whether an installation is licensed comes from
+  two sources, either of which is enough:
 
   * A licence key, entered in the web UI (first-run setup, the tenant page's
     Configuration tab, or the admin panel's License tab) and stored in the
@@ -117,6 +129,15 @@ defmodule ReactiveProxy.Licensing do
   @spec pubsub_topic() :: String.t()
   def pubsub_topic, do: @pubsub_topic
 
+  @doc """
+  Whether this installation may hold a licence: `config :reactive_proxy,
+  :pro_edition`, set by `REACTIVE_PROXY_PRO=true` in a release. `false` is
+  the Free edition, in which every other function here behaves as if no key
+  existed. It never licenses anything on its own.
+  """
+  @spec pro_edition?() :: boolean()
+  def pro_edition?, do: pro_edition_config()
+
   # The ONE place a feature gets a sentence: the generated `reference-licensing`
   # page of the user guide and the "Pro" badge read it. Prose says "gate" or
   # "licensing", never "Pro".
@@ -178,13 +199,17 @@ defmodule ReactiveProxy.Licensing do
   Verifies `key`, stores it, applies it on this node and announces it to the
   others. A key that does not verify is refused before anything is written,
   so the stored key is always one that verified at the time it was saved.
+  The Free edition refuses every key with `:free_edition`, since nothing
+  would read it.
   """
   @spec install_key(String.t()) ::
-          {:ok, License.t()} | {:error, License.parse_error() | {:store, term()}}
+          {:ok, License.t()}
+          | {:error, License.parse_error() | :free_edition | {:store, term()}}
   def install_key(key) when is_binary(key) do
     key = String.trim(key)
 
-    with {:ok, license} <- verify(key),
+    with true <- pro_edition?() || {:error, :free_edition},
+         {:ok, license} <- verify(key),
          :ok <- store(Store.put_key(key)) do
       activate(key)
       broadcast_change()
@@ -207,14 +232,29 @@ defmodule ReactiveProxy.Licensing do
   boot, on a timer, and whenever another node announces a change. A store
   failure keeps whatever this node already holds, since a transient database
   error is no reason to drop licensed features; the error is returned so the
-  loader can decide to retry. `Store` has already logged it.
+  loader can decide to retry. `Store` has already logged it. The Free
+  edition does not read the store at all.
   """
   @spec reload() :: :ok | {:error, term()}
   def reload do
-    case Store.fetch_key() do
-      {:ok, key} -> activate(key)
-      {:error, reason} -> {:error, reason}
+    if pro_edition?() do
+      case Store.fetch_key() do
+        {:ok, key} -> activate(key)
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      :ok
     end
+  end
+
+  @doc """
+  Whether the store holds a key, read once without applying it. The Free
+  edition's loader uses it to say at boot that a stored key is being
+  ignored; a store failure counts as no key (`Store` has logged it).
+  """
+  @spec key_stored?() :: boolean()
+  def key_stored? do
+    match?({:ok, key} when is_binary(key), Store.fetch_key())
   end
 
   @doc """
@@ -272,10 +312,13 @@ defmodule ReactiveProxy.Licensing do
     Phoenix.PubSub.broadcast(ReactiveProxy.PubSub, @pubsub_topic, {:license_changed, node()})
   end
 
-  @doc "The verified licence, or `nil` when none is configured or it did not verify."
+  @doc """
+  The verified licence, or `nil` when none is configured, it did not verify,
+  or this is the Free edition.
+  """
   @spec license() :: License.t() | nil
   def license do
-    case :persistent_term.get(@license_key, :none) do
+    case pro_edition?() && :persistent_term.get(@license_key, :none) do
       {:ok, license} -> license
       _ -> nil
     end
@@ -287,11 +330,15 @@ defmodule ReactiveProxy.Licensing do
 
   @spec status(Date.t()) :: status()
   def status(today) do
-    case :persistent_term.get(@license_key, :none) do
+    # The Free edition reports no key whatever the store holds; `:configured`
+    # is not reachable there either, since `pro?/0` ignores the flag.
+    stored = if pro_edition?(), do: :persistent_term.get(@license_key, :none), else: :none
+
+    case stored do
       :none ->
-        # No key, but the `:pro` configuration may license everything anyway;
-        # the UI must not call that "Free mode".
-        state = if pro_config(), do: :configured, else: :none
+        # No key, but the `:pro` configuration may license everything anyway
+        # (in the licensable edition only); the UI must not call that "Free mode".
+        state = if pro_edition?() and pro_config(), do: :configured, else: :none
         %{state: state, license: nil, reason: nil, days_left: nil, grace_days_left: nil}
 
       {:invalid, reason} ->
@@ -309,14 +356,15 @@ defmodule ReactiveProxy.Licensing do
   end
 
   @doc """
-  Returns `true` if the current installation has a PRO license: either the
-  compile-time `:pro` flag or a verified, unexpired key that licenses every
-  feature. A key restricted to a feature list does not make the installation
-  PRO; it enables those features through `feature_enabled?/1`.
+  Returns `true` if the current installation has a PRO license: the
+  licensable edition (`pro_edition?/0`) with either the `:pro` flag or a
+  verified, unexpired key that licenses every feature. A key restricted to a
+  feature list does not make the installation PRO; it enables those features
+  through `feature_enabled?/1`. The Free edition is never PRO.
   """
   @spec pro?() :: boolean()
   def pro? do
-    pro_config() or full_license_active?()
+    pro_edition?() and (pro_config() or full_license_active?())
   end
 
   @doc "Human-readable form of a `status/0` reason, for logs and the admin panel."
@@ -326,6 +374,9 @@ defmodule ReactiveProxy.Licensing do
   def describe_error(:too_short), do: "is too short to hold a signature"
   def describe_error(:bad_signature), do: "signature does not match the ReactiveProxy signing key"
   def describe_error({:bad_payload, detail}), do: "payload is malformed: #{detail}"
+
+  def describe_error(:free_edition),
+    do: "cannot be installed: this is the Free edition (REACTIVE_PROXY_PRO is not true)"
 
   def describe_error({:store, reason}),
     do: "could not be saved: #{ReactiveProxy.ErrorMessage.human(reason)}"
@@ -525,6 +576,7 @@ defmodule ReactiveProxy.Licensing do
   if @test_overrides do
     @features_pdict_key :reactive_proxy_features_override
     @pro_pdict_key :reactive_proxy_pro_override
+    @pro_edition_pdict_key :reactive_proxy_pro_edition_override
 
     @doc """
     Test-only. Scopes a licensing override to the calling process and to every
@@ -535,12 +587,13 @@ defmodule ReactiveProxy.Licensing do
 
         Licensing.put_test_override(:features, %{reverse_proxy: true})
         Licensing.put_test_override(:pro, false)
+        Licensing.put_test_override(:pro_edition, false)
 
     No teardown is needed: the override lives in the test process's dictionary
     and dies with it. Only compiled when
     `config :reactive_proxy, :licensing_test_overrides, true` (config/test.exs).
     """
-    @spec put_test_override(:features | :pro, map() | boolean()) :: :ok
+    @spec put_test_override(:features | :pro | :pro_edition, map() | boolean()) :: :ok
     def put_test_override(:features, features) when is_map(features) or is_list(features) do
       Process.put(@features_pdict_key, features)
       :ok
@@ -551,13 +604,19 @@ defmodule ReactiveProxy.Licensing do
       :ok
     end
 
+    def put_test_override(:pro_edition, value) when is_boolean(value) do
+      Process.put(@pro_edition_pdict_key, value)
+      :ok
+    end
+
     @doc """
     Test-only. Drops an override placed by `put_test_override/2`, restoring the
     global application-env value for the calling process.
     """
-    @spec delete_test_override(:features | :pro) :: :ok
+    @spec delete_test_override(:features | :pro | :pro_edition) :: :ok
     def delete_test_override(:features), do: drop(@features_pdict_key)
     def delete_test_override(:pro), do: drop(@pro_pdict_key)
+    def delete_test_override(:pro_edition), do: drop(@pro_edition_pdict_key)
 
     defp drop(key) do
       Process.delete(key)
@@ -575,6 +634,13 @@ defmodule ReactiveProxy.Licensing do
       case test_override(@pro_pdict_key) do
         {:ok, value} -> value
         nil -> Application.get_env(:reactive_proxy, :pro, false)
+      end
+    end
+
+    defp pro_edition_config do
+      case test_override(@pro_edition_pdict_key) do
+        {:ok, value} -> value
+        nil -> Application.get_env(:reactive_proxy, :pro_edition, false)
       end
     end
 
@@ -604,18 +670,19 @@ defmodule ReactiveProxy.Licensing do
       end
     end
   else
-    @spec put_test_override(:features | :pro, map() | boolean()) :: no_return()
+    @spec put_test_override(:features | :pro | :pro_edition, map() | boolean()) :: no_return()
     def put_test_override(_kind, _value) do
       raise "Licensing test overrides are only available when :licensing_test_overrides is set"
     end
 
-    @spec delete_test_override(:features | :pro) :: no_return()
+    @spec delete_test_override(:features | :pro | :pro_edition) :: no_return()
     def delete_test_override(_kind) do
       raise "Licensing test overrides are only available when :licensing_test_overrides is set"
     end
 
     defp features_config, do: Application.get_env(:reactive_proxy, :features, %{})
     defp pro_config, do: Application.get_env(:reactive_proxy, :pro, false)
+    defp pro_edition_config, do: Application.get_env(:reactive_proxy, :pro_edition, false)
     defp public_key, do: @production_public_key
   end
 end

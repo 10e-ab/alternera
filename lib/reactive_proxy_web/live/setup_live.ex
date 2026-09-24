@@ -37,6 +37,7 @@ defmodule ReactiveProxyWeb.SetupLive do
          |> assign(:error_message, nil)
          |> assign(:seeded_email, to_string(admin.email))
          |> assign(:client_ip, client_ip(socket))
+         |> assign(:pro_edition, Licensing.pro_edition?())
          |> assign_license_check("")}
 
       _claimed_or_error ->
@@ -230,7 +231,9 @@ defmodule ReactiveProxyWeb.SetupLive do
             <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">First-run setup</h2>
 
             <form id="setup-form" phx-change="validate" phx-submit="submit" class="space-y-4">
-              <div class="mb-4">
+              <%!-- The Free edition holds no key: no field, and a key in the
+                   params would be refused by Licensing.install_key/1. --%>
+              <div :if={@pro_edition} class="mb-4">
                 <label
                   for="setup_form_license_key"
                   class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-2"

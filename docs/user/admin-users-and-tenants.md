@@ -126,7 +126,7 @@ literal username `admin`, whatever the account's email says; with it,
 the email — though `admin` keeps working until that email is changed
 away from the seeded one, so licensing an installation set up without a
 key does not move the login out from under you (see
-[licensing an installation](#licensing-an-installation)).
+[licensing an installation](admin-users-and-tenants.md#licensing-an-installation)).
 
 The password of the super admin can always be reset from the server
 console, whether or not the web reset works:
@@ -385,13 +385,19 @@ keys are likewise per tenant, under the tenant's
 
 ## The licence key
 
-The [**License**](app:/admin?admin_tab=license) tab holds the
-installation's key. Most of the proxy works without one — see
+Whether an installation can hold a licence key at all is decided when
+it is started. Started with `REACTIVE_PROXY_PRO=true` it is licensable:
+the Admin Panel has a **License** tab, the tenant's Configuration tab
+carries a licence card, and this guide describes the gated features.
+Started without the variable it is the Free edition: there is nowhere to
+enter a key, a key already in the database is ignored, and this guide
+leaves the gated pages and sections out. The variable licenses nothing
+by itself; only a key does. Most of the proxy works without one — see
 [Licensed features](reference-licensing.md) for what a key turns on —
 and an installation with no key runs in free mode rather than in a
 crippled one.
 
-### Licensing an installation
+### Licensing an installation [pro]
 
 1. Sign in as the installation's admin — on a fresh installation the
    setup page takes the key directly
@@ -421,7 +427,7 @@ crippled one.
    password reset is mailed to `admin@example.com`, which is nobody's
    mailbox.
 
-### Installing, verifying and removing a key
+### Installing, verifying and removing a key [pro]
 
 Paste the key (they begin `RPL1-`) into **License key** and press
 **Verify** to check it without saving — "This key verifies. It is not
@@ -447,7 +453,7 @@ through its configuration rather than a key, in which case the badge
 reads **Licensed by configuration** and the card says every feature is
 on without one.
 
-### Licence states
+### Licence states [pro]
 
 Once a key is installed the card shows its **Licensee**, **Key id**,
 **Issued**, **Expires** (with the days left) and **Scope** — **All

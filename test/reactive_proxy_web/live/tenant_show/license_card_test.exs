@@ -85,6 +85,17 @@ defmodule ReactiveProxyWeb.TenantShow.LicenseCardTest do
     assert {:ok, ^key} = Store.fetch_key()
   end
 
+  test "the Free edition has no card, and the settings still render", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    Licensing.put_test_override(:pro_edition, false)
+    {:ok, view, _html} = live(conn, settings_path(tenant))
+
+    refute has_element?(view, "#license-card")
+    assert has_element?(view, "[data-section='pool_tuning']")
+  end
+
   test "the card is not on the other tabs", %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=certificates")
     refute has_element?(view, "#license-card")

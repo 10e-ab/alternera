@@ -598,13 +598,31 @@ tick writes it into the snapshot at its current value; the loader is the
 snapshot's single writer, keeping the `persistent_term` update cost off
 the connection paths that read it.
 
-`pro?()` is true on either of two grounds. The compile-time flag
-`config :reactive_proxy, :pro` is `false` in `config.exs` and `true` in
-the dev and test configs; no environment variable sets it in a release.
-The other ground is a licence key, and there is no environment variable
-for that either: the key is entered in the UI (the first-run setup page,
-the tenant page's Configuration tab, or the admin panel's License tab)
-and kept in the single-row `installation_settings` table
+Everything below is behind one switch, `config :reactive_proxy,
+:pro_edition`: `false` in `config.exs`, `true` in the dev and test
+configs, and in a release set by `REACTIVE_PROXY_PRO=true` in
+`runtime.exs`. It says whether the installation may hold a licence at
+all and licenses nothing by itself (`Licensing.pro_edition?/0`). With it
+off — the Free edition — `pro?()` is `false`, `license/0` is `nil` and
+`status/1` reports `:none` whatever the database holds, `install_key/1`
+refuses every key with `:free_edition`, and the loader never reads the
+store beyond one boot-time check that logs a warning if a key is stored
+there. The web layer follows the same predicate: the tenant page's
+Configuration tab renders no licence card, the admin panel has no
+License tab (a direct `?admin_tab=license` lands on the default tab, as
+`?admin_tab=system` does without `:multi_user`), the first-run setup page
+asks for no key, and the user guide is shown without its gated sections
+(<<web-application>>). The free features and an explicit `:features`
+override apply in both editions.
+
+In the licensable edition `pro?()` is true on either of two grounds. The
+compile-time flag `config :reactive_proxy, :pro` is `false` in
+`config.exs` and `true` in the dev and test configs; no environment
+variable sets it in a release. The other ground is a licence key, and
+there is no environment variable for that either: the key is entered in
+the UI (the first-run setup page, the tenant page's Configuration tab, or
+the admin panel's License tab) and kept in the single-row
+`installation_settings` table
 (`Accounts.InstallationSettings`, behind `Licensing.Store`). A key is
 `RPL1-` followed by the base64url encoding of a JSON payload and a
 64-byte Ed25519 signature over the payload bytes; `Licensing.License.parse/2`
@@ -652,10 +670,11 @@ instead, on the same expiry rule. Because the check is live, saving a key
 or letting one expire changes the licensed surfaces without a restart,
 while the supervisor children that read the boot snapshot (the reverse
 proxy, metrics collection) follow at the next restart. `Licensing.status/1`
-is what the licence card and the expiry worker read: `:none` for no key,
-`:configured` for no key on an installation whose `:pro` configuration
-licenses everything, `:invalid` for a stored key that fails to verify,
-otherwise the key's `License.state/2`.
+is what the licence card and the expiry worker read: `:none` for no key
+(and always in the Free edition), `:configured` for no key on an
+installation whose `:pro` configuration licenses everything, `:invalid`
+for a stored key that fails to verify, otherwise the key's
+`License.state/2`.
 `Workers.LicenseExpiryChecker` turns the key's standing into one
 installation-scoped notification of category `:license` (see
 <<background-jobs>>).

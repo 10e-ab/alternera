@@ -39,7 +39,10 @@ Tables and state created here, in order:
   ahead of Oban, reads it (retrying for up to 30 seconds while the
   database is not ready), verifies it and then calls
   `Licensing.snapshot_features_at_boot/0`, which freezes licensing
-  decisions once per node. Supervisor `init/1` callbacks run again on
+  decisions once per node. In the Free edition (`REACTIVE_PROXY_PRO` not
+  `true`) the loader reads the store once only to warn about a key it
+  will ignore, schedules no reload, and takes the snapshot from the free
+  features and the `:features` overrides. Supervisor `init/1` callbacks run again on
   every restart, and none of them may block on a live licensing check, so
   they read this snapshot instead. Every child that consults it starts
   after the loader; the reverse-proxy supervisor, appended to the list

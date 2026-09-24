@@ -189,8 +189,10 @@
     <% "settings" -> %>
       <div class="space-y-6">
         <%!-- The installation's licence, not the tenant's: this tab is where a
-              Free-mode admin lands, and where the expiry notification links. --%>
+              Free-mode admin lands, and where the expiry notification links.
+              The Free edition holds no key, so it has no card. --%>
         <ReactiveProxyWeb.Components.LicenseCard.license_card
+          :if={@pro_edition}
           status={@license_status}
           pro={@license_pro}
           key={@license_key}

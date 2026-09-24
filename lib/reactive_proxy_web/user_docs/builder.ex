@@ -96,7 +96,8 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
     ctx = %{source: source}
     {rendered, {toc, _mermaid_count}} = walk(ast, {[], 0}, ctx)
-    toc = Enum.reverse(toc)
+    toc = toc |> Enum.reverse() |> gate_nested()
+    gated_ids = for {_level, id, _text, true} <- toc, into: MapSet.new(), do: id
 
     %Page{
       slug: slug,
@@ -108,9 +109,80 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
       licensed: licensed,
       generated: generated,
       html: Html.to_html(rendered),
+      free_html: free_html(rendered, gated_ids, licensed),
       toc: toc,
       sections: search_entries(slug, meta["title"], ast)
     }
+  end
+
+  # ── gated sections ───────────────────────────────────────────────────
+
+  # A `[pro]` heading gates everything up to the next heading of the same
+  # or a higher level, so an h3 under a gated h2 is gated too although it
+  # carries no marker of its own. Both the toc and the search entries are
+  # built in document order, so one pass with the open gate's level does it.
+  defp gate_nested(entries) do
+    {entries, _gate} =
+      Enum.map_reduce(entries, nil, fn {level, id, text, marked?}, gate ->
+        gate = if gate && level <= gate, do: nil, else: gate
+        gate = if marked?, do: level, else: gate
+        {{level, id, text, gate != nil}, gate}
+      end)
+
+    entries
+  end
+
+  # The Free edition's rendering: the top-level nodes minus every gated
+  # heading and the nodes that follow it up to the next heading that is not
+  # gated. Headings are top-level nodes in Markdown, so this is a flat
+  # pass. A page that is gated as a whole is never shown there, and a page
+  # without a gated section renders the same in both editions.
+  defp free_html(rendered, gated_ids, nil = _licensed) do
+    if MapSet.size(gated_ids) == 0 do
+      nil
+    else
+      {kept, _hidden?} =
+        Enum.reduce(rendered, {[], false}, fn
+          {tag, [{"id", id} | _], _, _} = node, {kept, _hidden?} when tag in ~w(h2 h3) ->
+            if MapSet.member?(gated_ids, id), do: {kept, true}, else: {[node | kept], false}
+
+          _node, {kept, true} ->
+            {kept, true}
+
+          node, {kept, false} ->
+            {[node | kept], false}
+        end)
+
+      kept |> Enum.reverse() |> Html.to_html()
+    end
+  end
+
+  defp free_html(_rendered, _gated_ids, _licensed), do: nil
+
+  @doc """
+  Unlinks, in the page's Free-edition rendering, every link whose target
+  the Free edition hides: `gated_hrefs` are `/docs/slug#anchor` links into
+  gated sections of any page, `gated_slugs` the pages gated as a whole.
+  The link's text stays. Called from `ReactiveProxyWeb.UserDocs` once
+  every page is built, since the targets span the whole guide. A page with
+  no such link keeps `free_html` as it was.
+  """
+  @spec unlink_gated(Page.t(), [String.t()], [String.t()]) :: Page.t()
+  def unlink_gated(%Page{licensed: licensed} = page, _slugs, _hrefs) when not is_nil(licensed),
+    do: page
+
+  def unlink_gated(%Page{} = page, [], []), do: page
+
+  def unlink_gated(%Page{} = page, gated_slugs, gated_hrefs) do
+    targets =
+      Enum.map(gated_slugs, &(Regex.escape("/docs/#{&1}") <> ~S|(?:#[^"]*)?|)) ++
+        Enum.map(gated_hrefs, &Regex.escape/1)
+
+    pattern = ~r|<a href="(?:#{Enum.join(targets, "|")})"[^>]*>(.*?)</a>|s
+    html = page.free_html || page.html
+    unlinked = Regex.replace(pattern, html, "\\1")
+
+    if unlinked == page.html, do: page, else: %{page | free_html: unlinked}
   end
 
   # ── front matter ─────────────────────────────────────────────────────
@@ -451,10 +523,14 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   defp search_entries(slug, title, ast) do
     first = %{slug: slug, anchor: nil, title: title, heading: nil, text: [], pro?: false}
 
-    {current, done} =
-      Enum.reduce(ast, {first, []}, fn
-        {tag, _atts, children, _meta}, {current, done} when tag in ~w(h2 h3) ->
-          {_children, text, pro?} = strip_pro_marker(children)
+    {current, done, _gate} =
+      Enum.reduce(ast, {first, [], nil}, fn
+        {tag, _atts, children, _meta}, {current, done, gate} when tag in ~w(h2 h3) ->
+          {_children, text, marked?} = strip_pro_marker(children)
+          level = if tag == "h2", do: 2, else: 3
+          # Same rule as gate_nested/1: an h3 under a gated h2 is gated.
+          gate = if gate && level <= gate, do: nil, else: gate
+          gate = if marked?, do: level, else: gate
 
           entry = %{
             slug: slug,
@@ -462,13 +538,13 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
             title: title,
             heading: text,
             text: [],
-            pro?: pro?
+            pro?: gate != nil
           }
 
-          {entry, [current | done]}
+          {entry, [current | done], gate}
 
-        node, {current, done} ->
-          {%{current | text: [plain_text(node) | current.text]}, done}
+        node, {current, done, gate} ->
+          {%{current | text: [plain_text(node) | current.text]}, done, gate}
       end)
 
     [current | done]
