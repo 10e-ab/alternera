@@ -20,6 +20,11 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
   `Workers.LicenseExpiryChecker` links its notifications to
   `/admin?admin_tab=license` and `/tenants/:id?tenants_tab=settings`, so both
   tab ids are part of that contract.
+
+  The card exists only in the licensable edition: `refresh_license_status/1`
+  also assigns `pro_edition`, and both hosts render nothing of it — no
+  card, no License tab — when that is false, since the Free edition holds
+  no key and `Licensing.install_key/1` would refuse one anyway.
   """
 
   use ReactiveProxyWeb, :html
@@ -54,6 +59,7 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
     socket
     |> assign(:license_status, Licensing.status())
     |> assign(:license_pro, Licensing.pro?())
+    |> assign(:pro_edition, Licensing.pro_edition?())
   end
 
   @doc """

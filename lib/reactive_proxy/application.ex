@@ -44,8 +44,6 @@ defmodule ReactiveProxy.Application do
     # the boot instead of being discovered by the first request that needed it.
     ClientIp.configure!(Application.get_env(:reactive_proxy, :web_trusted_proxies))
 
-    warn_if_pro_env_set()
-
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with
     # it or scopes a sweep to it.
@@ -483,19 +481,6 @@ defmodule ReactiveProxy.Application do
       :application.set_env(:ssl, :debug, true)
       :application.set_env(:ssl, :log_level, :debug)
       IO.puts("SSL low-level debugging enabled")
-    end
-  end
-
-  # Licensing moved from this variable to a key entered in the UI. A
-  # deployment still setting it would otherwise boot in Free mode with
-  # nothing in the log to say why.
-  defp warn_if_pro_env_set do
-    if System.get_env("REACTIVE_PROXY_PRO") do
-      Logger.warning(
-        "REACTIVE_PROXY_PRO is set but no longer read. Licensing now uses a key " <>
-          "entered on the tenant page's Configuration tab and stored in the database; " <>
-          "the variable can be removed."
-      )
     end
   end
 end

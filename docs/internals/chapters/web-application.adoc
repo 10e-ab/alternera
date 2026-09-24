@@ -21,7 +21,7 @@ about the patterns the pages share, not a tour of each page.
 | Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
 | Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
-| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key and, with the `multi_user` feature, the System tab (`Admin.SystemTab`: outbound email over `ReactiveProxy.SystemSettings`).
+| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and, with the `multi_user` feature, the System tab (`Admin.SystemTab`: outbound email over `ReactiveProxy.SystemSettings`).
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===
@@ -186,7 +186,8 @@ release carries the rendered HTML and needs neither the Markdown nor the
 renderers. The builder enforces the page format: the eight section names,
 a `verified:` release marker on every written page, `licensed:` naming a
 `ReactiveProxy.Licensing` feature, a ` [pro]` heading suffix that renders
-the badge and is dropped from the heading id, a mermaid block limited to
+the badge and is dropped from the heading id (an `h3` under a marked `h2`
+is gated with it), a mermaid block limited to
 the diagram types the docs bundle is budgeted for
 (`scripts/check_docs_bundle_size.sh`), and no images at all: an `![…]`
 fails the compile. Instead of screenshots the prose links to the screen it
@@ -201,7 +202,20 @@ the `{tenant}` placeholder, because the HTML is a compile-time literal:
 `DocsLive.resolve_app_links/3` replaces it with the reader's current
 tenant when the page is shown, drops the anchor and keeps its text for a
 reader with no tenant, and, when the tenant came from `?tenant_id=`, adds
-that parameter to every app link's query as the navbar does. The builder
+that parameter to every app link's query as the navbar does. Each page
+also carries a second, Free-edition rendering (`Page.free_html`, `nil`
+when identical): the builder drops every gated section — the marked
+heading and the nodes after it up to the next heading that is not gated
+— and, once every page is built, `Builder.unlink_gated/3` strips the
+`<a>` around any link into a gated section of any page or to a page gated
+as a whole, keeping its text. `UserDocs.edition/0` is `:free` unless
+`Licensing.pro_edition?/0`; `DocsLive` takes it at mount and then shows
+`Page.html/2` and `Page.toc/2` for it, lists `UserDocs.sections/1`, which
+leaves the `licensed:` pages out, searches `UserDocs.search_index/1`,
+whose Free variant is a second compile-time literal without the gated
+entries, and sends a direct link to a left-out page back to `/docs` with
+a flash. The badge itself needs no edition check, since the Free
+rendering has nothing to badge. The builder
 knows nothing about the router (calling it from a module compiled this
 early would risk a compile cycle);
 `test/reactive_proxy_web/user_docs_app_links_test.exs` resolves every app
@@ -219,8 +233,8 @@ and heading and fails compilation when either is missing, and
 `UserDocs.Coverage` lists every page, tab and settings group with its topic
 so a test can compare it against the router, the `<:tab>` literals and the
 settings groups. Search scores the compile-time index in
-`UserDocs.Search`; the command palette gets one entry per page from a
-visually hidden list in `Layouts.app`, because the palette's scanner skips
-its own element. Mermaid renders in the browser from a second esbuild
+`UserDocs.Search`; the command palette gets one entry per page the
+edition shows from a visually hidden list in `Layouts.app`, because the
+palette's scanner skips its own element. Mermaid renders in the browser from a second esbuild
 entry (`assets/js/docs.js`, ESM with code splitting) that the
 `MermaidDiagram` hook loads as a module only on pages with a diagram.

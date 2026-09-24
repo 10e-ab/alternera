@@ -444,9 +444,14 @@ defmodule ReactiveProxyWeb.Layouts do
   # page's visible links (offsetParent != null) and skips its own element,
   # so the list lives in the layout, laid out but clipped away (sr-only), and
   # is hidden from assistive tech and the tab order — it exists only for the
-  # scanner. Static per build: UserDocs is compiled.
+  # scanner. Static per build and edition: UserDocs is compiled, and the
+  # Free edition leaves out the pages it does not show.
   defp docs_palette_entries(assigns) do
-    assigns = assign(assigns, :pages, ReactiveProxyWeb.UserDocs.all())
+    pages =
+      ReactiveProxyWeb.UserDocs.sections(ReactiveProxyWeb.UserDocs.edition())
+      |> Enum.flat_map(fn {_section, pages} -> pages end)
+
+    assigns = assign(assigns, :pages, pages)
 
     ~H"""
     <ul

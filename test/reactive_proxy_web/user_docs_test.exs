@@ -239,11 +239,13 @@ defmodule ReactiveProxyWeb.UserDocsTest do
 
     test "a `[pro]` heading marker becomes a badge and leaves the id and toc text clean",
          %{tmp_dir: dir} do
-      page = build(dir, "pro", "## Scheduled scenarios [pro]\n\nText.\n\n### Plain\n")
+      page = build(dir, "pro", "## Scheduled scenarios [pro]\n\nText.\n\n### Plain\n\n## Next\n")
 
+      # The h3 under the marked h2 is gated with it; the next h2 is not.
       assert page.toc == [
                {2, "scheduled-scenarios", "Scheduled scenarios", true},
-               {3, "plain", "Plain", false}
+               {3, "plain", "Plain", true},
+               {2, "next", "Next", false}
              ]
 
       assert page.html =~
@@ -279,7 +281,7 @@ defmodule ReactiveProxyWeb.UserDocsTest do
         codetoken()
         ```
 
-        ### Beta
+        ## Beta
 
         Deep text.
         """)
@@ -308,6 +310,183 @@ defmodule ReactiveProxyWeb.UserDocsTest do
                "snake_case--co",
                "ünïcode-ok"
              ]
+    end
+  end
+
+  describe "gated sections" do
+    @gated """
+    Intro.
+
+    ## Alpha [pro]
+
+    Alpha text.
+
+    ### Inner
+
+    Inner text.
+
+    ## Beta
+
+    Beta text.
+
+    ### Deep [pro]
+
+    Deep text.
+
+    ### Plain
+
+    Plain text.
+    """
+
+    test "a marker gates the heading and every heading nested under it", %{tmp_dir: dir} do
+      page = build(dir, "gated", @gated)
+
+      assert page.toc == [
+               {2, "alpha", "Alpha", true},
+               {3, "inner", "Inner", true},
+               {2, "beta", "Beta", false},
+               {3, "deep", "Deep", true},
+               {3, "plain", "Plain", false}
+             ]
+
+      assert Enum.map(page.sections, &{&1.anchor, &1.pro?}) == [
+               {nil, false},
+               {"alpha", true},
+               {"inner", true},
+               {"beta", false},
+               {"deep", true},
+               {"plain", false}
+             ]
+
+      assert Page.toc(page, :pro) == page.toc
+      assert Enum.map(Page.toc(page, :free), &elem(&1, 1)) == ["beta", "plain"]
+      assert Enum.map(Page.sections(page, :free), & &1.anchor) == [nil, "beta", "plain"]
+    end
+
+    test "the Free rendering drops the gated sections and keeps the rest", %{tmp_dir: dir} do
+      page = build(dir, "gated", @gated)
+      free = Page.html(page, :free)
+
+      assert Page.html(page, :pro) == page.html
+      assert free == page.free_html
+      refute is_nil(free)
+
+      for kept <- ["Intro.", ~s(<h2 id="beta">), "Beta text.", ~s(<h3 id="plain">), "Plain text."] do
+        assert free =~ kept
+        assert page.html =~ kept
+      end
+
+      for dropped <- [
+            ~s(id="alpha"),
+            "Alpha text.",
+            ~s(id="inner"),
+            "Inner text.",
+            ~s(id="deep"),
+            "Deep text."
+          ] do
+        refute free =~ dropped
+        assert page.html =~ dropped
+      end
+
+      refute free =~ "docs-pro-badge"
+      assert page.html =~ "docs-pro-badge"
+    end
+
+    test "a page without a gated section has one rendering", %{tmp_dir: dir} do
+      page = build(dir, "plain", "## One\n\nText.\n\n### Two\n\nMore.\n")
+      assert page.free_html == nil
+      assert Page.html(page, :free) == page.html
+      assert Page.toc(page, :free) == page.toc
+    end
+
+    test "a page gated as a whole is not part of the Free edition", %{tmp_dir: dir} do
+      page = build(dir, "whole", @gated, licensed: "reverse_proxy")
+      assert page.free_html == nil
+      refute Page.visible?(page, :free)
+      assert Page.visible?(page, :pro)
+      assert Page.sections(page, :free) == []
+      assert Builder.unlink_gated(page, ["x"], ["/docs/y#z"]) == page
+    end
+
+    test "unlink_gated/3 unlinks links into gated targets and keeps the others",
+         %{tmp_dir: dir} do
+      page =
+        build(dir, "linker", """
+        See [gated part](other.md#gated), [open part](other.md#open),
+        [gone page](gone.md) and [gone part](gone.md#part), plus
+        [the app](app:/monitor) and [outside](https://example.com/).
+
+        ## Here [pro]
+
+        Own gated text.
+        """)
+
+      assert Builder.unlink_gated(page, [], []) == page
+
+      unlinked = Builder.unlink_gated(page, ["gone"], ["/docs/other#gated"])
+      free = Page.html(unlinked, :free)
+
+      refute free =~ ~s(href="/docs/other#gated")
+      refute free =~ ~s(href="/docs/gone")
+      assert free =~ "See gated part, "
+      assert free =~ "gone page and gone part, plus"
+      assert free =~ ~s(<a href="/docs/other#open">open part</a>)
+      assert free =~ ~s(<a href="/monitor")
+      assert free =~ ~s(<a href="https://example.com/">outside</a>)
+      refute free =~ "Own gated text."
+
+      # The full rendering is untouched.
+      assert unlinked.html == page.html
+      assert unlinked.html =~ ~s(<a href="/docs/other#gated">gated part</a>)
+    end
+  end
+
+  describe "the compiled guide by edition" do
+    test "edition/0 follows the licensing switch" do
+      assert UserDocs.edition() == :pro
+      ReactiveProxy.Licensing.put_test_override(:pro_edition, false)
+      assert UserDocs.edition() == :free
+    end
+
+    test "the Free edition leaves out the gated pages, sections, headings and links" do
+      gated_slugs = for page <- UserDocs.all(), page.licensed != nil, do: page.slug
+      assert gated_slugs != []
+
+      gated_hrefs =
+        for page <- UserDocs.all(),
+            page.licensed == nil,
+            {_level, id, _text, true} <- page.toc,
+            do: "/docs/#{page.slug}##{id}"
+
+      assert gated_hrefs != []
+
+      free_pages = Enum.flat_map(UserDocs.sections(:free), fn {_section, pages} -> pages end)
+      assert Enum.map(free_pages, & &1.slug) == Enum.map(UserDocs.all(), & &1.slug) -- gated_slugs
+      assert UserDocs.first(:free) == UserDocs.first(:pro)
+
+      for page <- free_pages do
+        free = Page.html(page, :free)
+        refute free =~ "docs-pro-badge", "#{page.slug} shows a badge in the Free edition"
+        refute Enum.any?(Page.toc(page, :free), &elem(&1, 3))
+        refute Enum.any?(Page.sections(page, :free), & &1.pro?)
+
+        for href <- gated_hrefs ++ Enum.map(gated_slugs, &"/docs/#{&1}") do
+          refute free =~ ~s(href="#{href}), "#{page.slug} links to #{href} in the Free edition"
+        end
+      end
+
+      # The full edition keeps every link, so the unlinking is what removed them.
+      assert Enum.any?(UserDocs.all(), fn page ->
+               Enum.any?(gated_hrefs, &String.contains?(page.html, ~s(href="#{&1}")))
+             end)
+
+      assert Enum.all?(
+               UserDocs.search_index(:free),
+               &(not &1.pro? and &1.slug not in gated_slugs)
+             )
+
+      assert Enum.any?(UserDocs.search_index(:pro), & &1.pro?)
+      assert length(UserDocs.search_index(:free)) < length(UserDocs.search_index(:pro))
     end
   end
 

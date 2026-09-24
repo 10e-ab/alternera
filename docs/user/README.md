@@ -34,8 +34,13 @@ mechanism and reasons, no marketing.
   it before tagging a release and re-read what it names.
 - `licensed` names a `ReactiveProxy.Licensing` feature and renders the
   badge in the page header. For a gated *section*, end its heading with
-  ` [pro]` — the badge renders, the marker is dropped from the id. Prose
-  says "gate", "gated" or "licensing"; only the badge says Pro.
+  ` [pro]` — the badge renders, the marker is dropped from the id, and an
+  `###` under a marked `##` is gated with it. Prose says "gate", "gated"
+  or "licensing"; only the badge says Pro. The Free edition
+  (`REACTIVE_PROXY_PRO` not `true`) leaves gated content out: a `licensed`
+  page is not listed or served, a gated section is dropped from its page,
+  and a link into either from free prose is shown as plain text. Write
+  the sentence around such a link so it still reads without it.
 - Headings get GitHub's ids (lowercase, punctuation dropped, spaces to
   hyphens, runs not collapsed). Link across pages with
   `[text](other-page.md#heading-id)`; both GitHub and the app resolve it.

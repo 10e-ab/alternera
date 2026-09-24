@@ -15,6 +15,13 @@ defmodule ReactiveProxyWeb.DocsLive do
   and a tenant chosen for this browser tab (`?tenant_id=`) is carried into
   every app link so the target opens on the same tenant, as the navbar
   does.
+
+  Which rendering a reader gets is `UserDocs.edition/0`, taken at mount:
+  the Free edition (`REACTIVE_PROXY_PRO` not `true`) shows the pages
+  without their gated sections, leaves the gated pages out of the
+  navigation and the search, and sends a direct link to one back to
+  `/docs` with a flash. The edition is a boot-time setting, so nothing here
+  re-reads it.
   """
   use ReactiveProxyWeb, :live_view
 
@@ -22,16 +29,19 @@ defmodule ReactiveProxyWeb.DocsLive do
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxyWeb.UserDocs
-  alias ReactiveProxyWeb.UserDocs.{Builder, Search}
+  alias ReactiveProxyWeb.UserDocs.{Builder, Page, Search}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
   def mount(_params, _session, socket) do
+    edition = UserDocs.edition()
+
     {:ok,
      socket
      |> assign(:current_scope, socket.assigns[:current_user])
-     |> assign(:sections, UserDocs.sections())
+     |> assign(:edition, edition)
+     |> assign(:sections, UserDocs.sections(edition))
      |> assign(:page, nil)
      |> assign(:app_version, UserDocs.app_version())
      |> assign(:query, "")
@@ -41,12 +51,26 @@ defmodule ReactiveProxyWeb.DocsLive do
 
   @impl true
   def handle_params(%{"slug" => slug} = params, _url, socket) do
+    edition = socket.assigns.edition
+
     case UserDocs.fetch(slug) do
       {:ok, page} ->
-        {:noreply,
-         socket
-         |> show_page(page, ~p"/docs/#{page.slug}")
-         |> run_search(params["q"])}
+        if Page.visible?(page, edition) do
+          {:noreply,
+           socket
+           |> show_page(page, ~p"/docs/#{page.slug}")
+           |> run_search(params["q"])}
+        else
+          Logger.info("Documentation page #{inspect(slug)} is not part of the Free edition")
+
+          {:noreply,
+           socket
+           |> put_flash(
+             :error,
+             "The page #{inspect(page.title)} describes a feature this edition does not include"
+           )
+           |> push_navigate(to: ~p"/docs")}
+        end
 
       :error ->
         Logger.warning("Documentation page not found: #{inspect(slug)}")
@@ -59,7 +83,7 @@ defmodule ReactiveProxyWeb.DocsLive do
   end
 
   def handle_params(params, _url, socket) do
-    case UserDocs.first() do
+    case UserDocs.first(socket.assigns.edition) do
       # Only possible with an empty docs/user/; the template shows an empty state.
       nil ->
         {:noreply, assign(socket, page: nil, page_title: "Docs")}
@@ -79,7 +103,7 @@ defmodule ReactiveProxyWeb.DocsLive do
 
   # Enter in the search box opens the first result.
   def handle_event("open_first", %{"q" => query}, socket) do
-    case Search.search(query, limit: 1) do
+    case Search.search(query, limit: 1, index: search_index(socket)) do
       [first | _] -> {:noreply, push_navigate(socket, to: result_path(first))}
       [] -> {:noreply, run_search(socket, query)}
     end
@@ -93,21 +117,27 @@ defmodule ReactiveProxyWeb.DocsLive do
     results =
       case query do
         "" -> nil
-        query -> Search.search(query)
+        query -> Search.search(query, index: search_index(socket))
       end
 
     assign(socket, query: query, results: results)
   end
+
+  # A compile-time literal either way; the Free edition's leaves out what
+  # that edition does not show.
+  defp search_index(socket), do: UserDocs.search_index(socket.assigns.edition)
 
   defp show_page(socket, page, path) do
     tenant_id =
       socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
 
     from_url? = socket.assigns[:tenant_from_url] == true
+    edition = socket.assigns.edition
 
     socket
     |> assign(:page, page)
-    |> assign(:page_html, resolve_app_links(page.html, tenant_id, from_url?))
+    |> assign(:page_html, resolve_app_links(Page.html(page, edition), tenant_id, from_url?))
+    |> assign(:toc, Page.toc(page, edition))
     |> assign(:page_title, page.title)
     |> assign(:feature_enabled, page.licensed == nil or Licensing.feature_enabled?(page.licensed))
     |> assign(:current_uri, path)

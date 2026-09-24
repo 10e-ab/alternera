@@ -220,11 +220,18 @@ config :reactive_proxy,
 # cannot happen here.
 config :reactive_proxy, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
 
-# Licensing has no environment variable. The licence key is entered in the
-# web UI (first-run setup, or the tenant page's Configuration tab) and stored
-# in the database; `ReactiveProxy.Licensing.Loader` verifies it after the
-# Repo starts. The compile-time `:pro` flag in dev.exs/test.exs is the only
-# other way to be licensed, and no release reads it from the environment.
+# REACTIVE_PROXY_PRO=true makes this the licensable edition: the licence-key
+# form, the admin panel's License tab and the gated parts of the user guide
+# are shown, and a key entered in the web UI (first-run setup, the tenant
+# page's Configuration tab or the License tab) and stored in the database is
+# what turns features on; `ReactiveProxy.Licensing.Loader` verifies it after
+# the Repo starts. The variable licenses nothing by itself. Unset, or any
+# other value, is the Free edition: no key form, the gated sections of the
+# guide hidden, and a stored key ignored. No environment variable carries a
+# key, and the `:pro` flag (licensed without a key) is dev/test only.
+if env = System.get_env("REACTIVE_PROXY_PRO") do
+  config :reactive_proxy, pro_edition: env == "true"
+end
 
 # SSRF connect allowlist — hosts exempt from the loopback/private-address block
 # on upstream/CONNECT dials. Empty by default in a release (config.exs), which

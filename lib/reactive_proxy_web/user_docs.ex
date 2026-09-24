@@ -41,6 +41,12 @@ defmodule ReactiveProxyWeb.UserDocs do
     * `h2`/`h3` headings get GitHub-style ids and are collected into
       `page.toc`. A heading ending in ` [pro]` describes a gated section: it
       renders a badge, and the marker is dropped from the id and the toc.
+      The Free edition (`edition/0`) does not show gated sections at all:
+      each page carries a second rendering without them, with links into a
+      gated section of any page, or to a page gated as a whole (`licensed`),
+      unlinked to their text; see `ReactiveProxyWeb.UserDocs.Page`. A
+      `licensed` page is left out of the Free edition's navigation, search
+      and routes altogether.
     * A link to `other-page.md#heading` is rewritten to `/docs/other-page#heading`.
     * A link to `app:/monitor?monitor_tab=http` points into the application:
       it is rewritten to `/monitor?monitor_tab=http`, navigated live
@@ -58,6 +64,7 @@ defmodule ReactiveProxyWeb.UserDocs do
       (`search_index/0`), queried by `ReactiveProxyWeb.UserDocs.Search`.
   """
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page}
 
   @docs_dir Path.expand("../../docs/user", __DIR__)
@@ -87,20 +94,41 @@ defmodule ReactiveProxyWeb.UserDocs do
 
   @section_order Builder.section_names() |> Enum.with_index() |> Map.new()
 
-  @pages (Enum.map(@paths, &Builder.build_page/1) ++
+  @built (Enum.map(@paths, &Builder.build_page/1) ++
             Enum.map(@generators, fn {slug, mod} ->
               Builder.build_page_from_string(slug, mod.markdown())
             end))
          |> Enum.sort_by(&{Map.fetch!(@section_order, &1.section), &1.order, &1.title})
-  @slugs Enum.map(@pages, & &1.slug)
+  @slugs Enum.map(@built, & &1.slug)
 
   duplicates = @slugs -- Enum.uniq(@slugs)
   if duplicates != [], do: raise(ArgumentError, "duplicate doc slugs: #{inspect(duplicates)}")
 
+  # What the Free edition hides, guide-wide, so a link to it from any page
+  # can be unlinked in that page's Free-edition rendering.
+  @gated_slugs for page <- @built, page.licensed != nil, do: page.slug
+  @gated_hrefs for page <- @built,
+                   page.licensed == nil,
+                   {_level, id, _text, true} <- page.toc,
+                   do: "/docs/#{page.slug}##{id}"
+  @pages Enum.map(@built, &Builder.unlink_gated(&1, @gated_slugs, @gated_hrefs))
+
   @stylesheet Builder.stylesheet(@light_style, @dark_style)
   @search_index Enum.flat_map(@pages, & &1.sections)
+  @free_search_index Enum.flat_map(@pages, &Page.sections(&1, :free))
 
   # ── read (runtime) ───────────────────────────────────────────────────
+
+  @doc """
+  Which rendering of the guide this installation shows: `:pro` in the
+  licensable edition (`ReactiveProxy.Licensing.pro_edition?/0`), where every
+  page and section is shown and the gated ones carry a badge, and `:free`
+  otherwise, where the gated sections and pages are left out. Independent
+  of whether a licence is installed: a licensable installation without a key
+  still reads about what a key would turn on.
+  """
+  @spec edition() :: Page.edition()
+  def edition, do: if(Licensing.pro_edition?(), do: :pro, else: :free)
 
   @doc "Every page, ordered by section, then `order`, then title."
   @spec all() :: [Page.t()]
@@ -110,15 +138,19 @@ defmodule ReactiveProxyWeb.UserDocs do
   @spec section_names() :: [String.t()]
   def section_names, do: Builder.section_names()
 
-  @doc "Pages grouped by section, in reading order (empty sections omitted)."
-  @spec sections() :: [{String.t(), [Page.t()]}]
-  def sections do
+  @doc """
+  Pages grouped by section, in reading order (empty sections omitted). With
+  an `edition`, only the pages that edition shows.
+  """
+  @spec sections(Page.edition()) :: [{String.t(), [Page.t()]}]
+  def sections(edition \\ :pro) do
     @pages
+    |> Enum.filter(&Page.visible?(&1, edition))
     |> Enum.group_by(& &1.section)
     |> Enum.sort_by(fn {section, _pages} -> Map.fetch!(@section_order, section) end)
   end
 
-  @doc "Looks a page up by slug."
+  @doc "Looks a page up by slug, whichever edition would show it."
   @spec fetch(String.t()) :: {:ok, Page.t()} | :error
   def fetch(slug) do
     case Enum.find(@pages, &(&1.slug == slug)) do
@@ -128,17 +160,22 @@ defmodule ReactiveProxyWeb.UserDocs do
   end
 
   @doc "The first page in reading order; where `/docs` lands."
-  @spec first() :: Page.t() | nil
-  def first do
-    case sections() do
+  @spec first(Page.edition()) :: Page.t() | nil
+  def first(edition \\ :pro) do
+    case sections(edition) do
       [{_section, [page | _]} | _] -> page
       [] -> nil
     end
   end
 
-  @doc "One entry per page and per heading, for `ReactiveProxyWeb.UserDocs.Search`."
-  @spec search_index() :: [Page.search_entry()]
-  def search_index, do: @search_index
+  @doc """
+  One entry per page and per heading, for `ReactiveProxyWeb.UserDocs.Search`.
+  The Free edition's index leaves out the gated sections and pages.
+  """
+  @spec search_index(Page.edition()) :: [Page.search_entry()]
+  def search_index(edition \\ :pro)
+  def search_index(:pro), do: @search_index
+  def search_index(:free), do: @free_search_index
 
   @doc "The release this build is: `version:` in `mix.exs`."
   @spec app_version() :: String.t()

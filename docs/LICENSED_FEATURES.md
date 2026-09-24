@@ -42,7 +42,12 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
   expires) is reported by `Workers.LicenseExpiryChecker` as a notification and
   leaves the installation in Free mode. `pro?/0` is `true` when the compile-time
   `:pro` flag is set (dev/test only; no environment variable sets it) or when a
-  full key (no `features` list) is within its expiry plus a 14-day grace period.
+  full key (no `features` list) is within its expiry plus a 14-day grace period
+  — and only in the licensable edition: `config :reactive_proxy, :pro_edition`
+  (`REACTIVE_PROXY_PRO=true` in a release) says whether the installation may
+  hold a licence at all. Without it `pro?/0` is `false`, a stored key is ignored
+  (one warning at boot), `install_key/1` is refused, and the key form, the admin
+  panel's License tab and the gated sections of the user guide are hidden.
   A key with a `features` list enables only those, through `feature_enabled?/1`,
   without making the installation PRO. Features that are supervisor children
   (the reverse proxy, metrics collection) read the boot snapshot and start on

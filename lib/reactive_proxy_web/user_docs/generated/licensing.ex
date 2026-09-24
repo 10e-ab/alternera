@@ -33,9 +33,13 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Licensing do
 
       Of the features that are listed, only the ones marked free are on
       without a licence; a licence turns on the rest, and an installation
-      can override any single flag in its configuration. The pages of this
-      guide mark gated content with a badge, which means the feature is
-      listed here with "no" in the free-tier column.
+      can override any single flag in its configuration. Whether an
+      installation can hold a licence at all is decided when it is
+      started: with `REACTIVE_PROXY_PRO=true` it is licensable, and the
+      pages of this guide mark gated content with a badge, which means the
+      feature is listed here with "no" in the free-tier column. Without
+      it, the installation is the Free edition: it takes no licence key,
+      and this guide leaves the gated pages and sections out.
 
       ## Features
 

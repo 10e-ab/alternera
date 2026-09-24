@@ -8,7 +8,9 @@ config :reactive_proxy,
   # them so the SSRF guard on the streaming/CONNECT connect paths doesn't block
   # them (mirrors config/dev.exs).
   ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
-  # Enable PRO features in test so super admin bypasses work
+  # The licensable edition, licensed through configuration, so super admin
+  # bypasses work. Tests scope either flag with `Licensing.put_test_override/2`.
+  pro_edition: true,
   pro: true,
   # Enable test mode for testing features
   test_mode_enabled: true,

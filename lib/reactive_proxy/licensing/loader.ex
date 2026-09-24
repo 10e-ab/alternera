@@ -23,6 +23,11 @@ defmodule ReactiveProxy.Licensing.Loader do
   where clustering exists. A change announced by this node is ignored, since
   `install_key/1` and `remove_key/0` already applied it locally. A key that
   has not changed costs one indexed row read per interval and no log line.
+
+  In the Free edition (`Licensing.pro_edition?/0` false) none of that
+  happens: the store is read once at boot only to warn if a key is stored
+  there, no reload is scheduled, and the boot feature snapshot is taken
+  from the free features and the `:features` overrides.
   """
 
   use GenServer
@@ -46,16 +51,22 @@ defmodule ReactiveProxy.Licensing.Loader do
 
   @impl true
   def init(_opts) do
-    :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, Licensing.pubsub_topic())
-    loaded? = load_at_boot(@boot_backoffs_ms)
+    if Licensing.pro_edition?() do
+      :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, Licensing.pubsub_topic())
+      loaded? = load_at_boot(@boot_backoffs_ms)
 
-    # Taken once per node. A restart of this process must not retake it:
-    # the snapshot exists so that supervisor children see one licensing
-    # verdict for the life of the node.
-    unless Licensing.boot_snapshot_taken?(), do: Licensing.snapshot_features_at_boot()
+      # Taken once per node. A restart of this process must not retake it:
+      # the snapshot exists so that supervisor children see one licensing
+      # verdict for the life of the node.
+      unless Licensing.boot_snapshot_taken?(), do: Licensing.snapshot_features_at_boot()
 
-    schedule_reload()
-    {:ok, %{booted_without_key: not loaded?}}
+      schedule_reload()
+      {:ok, %{booted_without_key: not loaded?}}
+    else
+      warn_if_key_stored()
+      unless Licensing.boot_snapshot_taken?(), do: Licensing.snapshot_features_at_boot()
+      {:ok, %{booted_without_key: false}}
+    end
   end
 
   @impl true
@@ -107,6 +118,17 @@ defmodule ReactiveProxy.Licensing.Loader do
             Process.sleep(wait)
             load_at_boot(rest)
         end
+    end
+  end
+
+  # One read, no retry: the key is not going to be used, so a database that
+  # is not ready yet is not worth waiting for here.
+  defp warn_if_key_stored do
+    if Licensing.key_stored?() do
+      Logger.warning(
+        "A license key is stored but this is the Free edition (REACTIVE_PROXY_PRO is not " <>
+          "true); the key is ignored and licensed features stay off"
+      )
     end
   end
 

@@ -238,6 +238,81 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
     end
   end
 
+  describe "the Free edition" do
+    setup %{conn: conn, user: user} do
+      ReactiveProxy.Licensing.put_test_override(:pro_edition, false)
+      {:ok, conn: log_in_user(conn, user)}
+    end
+
+    # The guide's one page gated as a whole, and one gated section that
+    # other pages link to; both are checked to exist so the test cannot
+    # pass vacuously if the docs are reorganised.
+    @gated_page "reverse-proxy"
+    @gated_href "/docs/tenant-settings#rate-limits"
+
+    test "the nav and the palette leave out the gated pages", %{conn: conn} do
+      assert {:ok, %{licensed: licensed}} = UserDocs.fetch(@gated_page)
+      refute is_nil(licensed)
+
+      {:ok, view, _html} = live(conn, "/docs")
+      refute has_element?(view, "#docs-nav-#{@gated_page}")
+      assert has_element?(view, "#docs-nav-getting-started")
+      refute has_element?(view, "#docs-palette-entries a[href='/docs/#{@gated_page}']")
+      assert has_element?(view, "#docs-palette-entries a[href='/docs/getting-started']")
+    end
+
+    test "a direct link to a gated page goes back to /docs with a flash", %{conn: conn} do
+      assert {:error, {:live_redirect, %{to: "/docs", flash: flash}}} =
+               live(conn, "/docs/#{@gated_page}")
+
+      assert Phoenix.Flash.get(flash, :error) =~ "this edition does not include"
+    end
+
+    test "a page shows neither its gated sections nor a badge", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/docs/tenant-settings")
+
+      refute has_element?(view, "#docs-content h2#rate-limits")
+      refute has_element?(view, "#docs-content .docs-pro-badge")
+      refute has_element?(view, "#docs-toc a[href='#rate-limits']")
+      assert has_element?(view, "#docs-content h2#basic")
+      assert has_element?(view, "#docs-toc a[href='#basic']")
+    end
+
+    test "a link into a gated section is plain text", %{conn: conn} do
+      # The recording page links to the rate-limits section of tenant-settings.
+      assert {:ok, recording} = UserDocs.fetch("recording")
+      assert recording.html =~ ~s(href="#{@gated_href}")
+
+      {:ok, view, _html} = live(conn, "/docs/recording")
+      refute has_element?(view, "#docs-content a[href='#{@gated_href}']")
+      assert view |> element("#docs-content") |> render() =~ "Rate Limiting"
+    end
+
+    test "search leaves out the gated sections and pages", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/docs?q=rate limit")
+
+      assert has_element?(view, "#docs-search-results a")
+      refute has_element?(view, "#docs-search-results a[href='#{@gated_href}']")
+      refute has_element?(view, "#docs-search-results a[href^='/docs/#{@gated_page}']")
+      refute has_element?(view, "#docs-search-results .docs-pro-badge")
+
+      {:ok, view, _html} = live(conn, "/docs?q=reverse proxy")
+      refute has_element?(view, "#docs-search-results a[href^='/docs/#{@gated_page}']")
+    end
+
+    test "the licensable edition shows the same page in full", %{conn: conn} do
+      ReactiveProxy.Licensing.put_test_override(:pro_edition, true)
+      {:ok, view, _html} = live(conn, "/docs/tenant-settings")
+
+      assert has_element?(view, "#docs-content h2#rate-limits .docs-pro-badge")
+      assert has_element?(view, "#docs-toc a[href='#rate-limits']")
+      assert has_element?(view, "#docs-nav-#{@gated_page}")
+
+      {:ok, view, _html} = live(conn, "/docs/recording")
+      assert has_element?(view, "#docs-content a[href='#{@gated_href}']")
+    end
+  end
+
   describe "command palette" do
     setup %{conn: conn, user: user}, do: {:ok, conn: log_in_user(conn, user)}
 

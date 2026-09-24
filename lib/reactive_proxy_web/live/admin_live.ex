@@ -113,6 +113,7 @@ defmodule ReactiveProxyWeb.AdminLive do
         params
         |> Map.get("admin_tab", socket.assigns.active_tab)
         |> permitted_tab(system_tab?)
+        |> permitted_edition_tab(ReactiveProxy.Licensing.pro_edition?())
 
       user_search = Map.get(params, "user", "")
       tenant_search = Map.get(params, "tenant", "")
@@ -375,6 +376,10 @@ defmodule ReactiveProxyWeb.AdminLive do
   # rather than on an empty page.
   defp permitted_tab("system", false), do: @default_tab
   defp permitted_tab(tab, _system_tab?), do: tab
+
+  # Likewise ?admin_tab=license in the Free edition, which has no key to show.
+  defp permitted_edition_tab("license", false), do: @default_tab
+  defp permitted_edition_tab(tab, _pro_edition?), do: tab
 
   defp build_admin_uri(params) do
     # This page IS the list, so landing here forgets the remembered detail page
