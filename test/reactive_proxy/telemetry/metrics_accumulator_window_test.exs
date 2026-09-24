@@ -101,12 +101,19 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorWindowTest do
       # equal rounds every round's fair share is 1/rounds. The old
       # drain-and-remerge collapsed the early rounds to a small fraction of
       # that; one reservoir over the whole run does not.
+      #
+      # Every sample goes to ONE shard. `sample/3` picks the calling scheduler's
+      # shard, and under load the test process migrates between schedulers: a
+      # shard written only in the early rounds is never replaced into again,
+      # so it hands back a full shard of round 0 and the window reads as ~45%
+      # round 0. The reservoir behaviour under test is per shard.
       rounds = 40
+      shard = MetricsAccumulator.shard()
       shard_cap = div(MetricsAccumulator.sample_cap(), :erlang.system_info(:schedulers))
       per_round = shard_cap
 
       for round <- 0..(rounds - 1) do
-        for _ <- 1..per_round, do: MetricsAccumulator.sample("tenant-w", :latency, round)
+        for _ <- 1..per_round, do: MetricsAccumulator.sample("tenant-w", :latency, round, shard)
         latencies()
       end
 
