@@ -246,6 +246,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       {:error, error} ->
         Logger.error("Failed to check for existing hourly aggregate: #{inspect(error)}")
     end
+    |> log_write_failure("hourly", tenant_id, host)
   end
 
   defp create_daily_aggregate(tenant_id, day_start, stats_type, host, stats) do
@@ -301,7 +302,21 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       {:error, error} ->
         Logger.error("Failed to check for existing daily aggregate: #{inspect(error)}")
     end
+    |> log_write_failure("daily", tenant_id, host)
   end
+
+  # The create/update results above are otherwise dropped on the floor, which
+  # is how a PassthroughStats.update that could never succeed went unnoticed.
+  defp log_write_failure({:error, error}, level, tenant_id, host) do
+    Logger.error(
+      "Failed to write #{level} passthrough aggregate for tenant #{tenant_id}, " <>
+        "host #{inspect(host)}: #{inspect(error)}"
+    )
+
+    {:error, error}
+  end
+
+  defp log_write_failure(result, _level, _tenant_id, _host), do: result
 
   defp aggregate_stats(stats) do
     Enum.reduce(
