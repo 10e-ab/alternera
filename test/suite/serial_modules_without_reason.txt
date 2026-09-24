@@ -2,12 +2,10 @@
 # not yet say why they are serial. Remove a line when its module turns
 # `async: true` or states its reason on a line containing `async: false`.
 # Never add one: a new serial module states its reason instead.
-       test/contract/partition_manager_table_types_test.exs:ReactiveProxy.Contract.PartitionManagerTableTypesTest
        test/contract/partition_manager_test.exs:ReactiveProxy.Contract.PartitionManagerDropTenantTest
        test/contract/partition_manager_test.exs:ReactiveProxy.Contract.PartitionManagerTest
        test/contract/retention_settings_test.exs:ReactiveProxy.Contract.RetentionSettingsTest
        test/contract/tenant_retention_weeks_test.exs:ReactiveProxy.Contract.TenantRetentionWeeksTest
-       test/contract/tenants_api/delete_test.exs:ReactiveProxy.Contract.TenantsApi.DeleteTest
        test/integration/connection_partition_test.exs:ReactiveProxy.Integration.ConnectionPartitionTest
        test/integration/data_cleanup_test.exs:ReactiveProxy.Integration.DataCleanupTest
        test/integration/h2_alpn_negative_cache_test.exs:ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest
@@ -35,36 +33,19 @@
        test/integration/websocket_message_partition_test.exs:ReactiveProxy.Integration.WebSocketMessagePartitionTest
        test/integration/websocket_session_cleanup_test.exs:ReactiveProxy.Integration.WebSocketSessionCleanupTest
        test/integration/websocket_session_partition_test.exs:ReactiveProxy.Integration.WebSocketSessionPartitionTest
-       test/live/banner_acknowledge_title_test.exs:ReactiveProxyWeb.BannerAcknowledgeTitleTest
-       test/live/banner_cap_test.exs:ReactiveProxyWeb.BannerCapTest
        test/live/installation_banner_test.exs:ReactiveProxyWeb.InstallationBannerTest
        test/live/notifications_order_test.exs:ReactiveProxyWeb.NotificationsOrderTest
        test/live/notifications_pending_count_test.exs:ReactiveProxyWeb.NotificationsPendingCountTest
        test/live/tenant_show_live_storage_access_test.exs:ReactiveProxyWeb.TenantShowLiveStorageAccessTest
        test/reactive_proxy_web/components/tenant_switcher_query_count_test.exs:ReactiveProxyWeb.Components.TenantSwitcherQueryCountTest
-       test/reactive_proxy_web/controllers/system_controller_tenant_gate_test.exs:ReactiveProxyWeb.SystemControllerTenantGateTest
        test/reactive_proxy_web/controllers/system_controller_test.exs:ReactiveProxyWeb.SystemControllerTest
        test/reactive_proxy_web/controllers/test_controller_test.exs:ReactiveProxyWeb.TestControllerTest
        test/reactive_proxy_web/controllers/test_identities_test.exs:ReactiveProxyWeb.TestIdentitiesTest
        test/reactive_proxy_web/controllers/webhook_controller_test.exs:ReactiveProxyWeb.WebhookControllerTest
-       test/reactive_proxy_web/disabled_tenant_access_test.exs:ReactiveProxyWeb.DisabledTenantAccessTest
        test/reactive_proxy_web/features/search_sort_restricted_test.exs:ReactiveProxyWeb.Features.SearchSortRestrictedTest
        test/reactive_proxy_web/live_user_auth_unknown_tenant_test.exs:ReactiveProxyWeb.LiveUserAuthUnknownTenantTest
-       test/reactive_proxy_web/live/admin_tenants_member_count_test.exs:ReactiveProxyWeb.AdminTenantsMemberCountTest
-       test/reactive_proxy_web/live/admin_tenants_partition_interval_gate_test.exs:ReactiveProxyWeb.AdminTenantsPartitionIntervalGateTest
-       test/reactive_proxy_web/live/admin_users_new_user_gate_test.exs:ReactiveProxyWeb.AdminUsersNewUserGateTest
        test/reactive_proxy_web/live/search_advanced_chunked_test.exs:ReactiveProxyWeb.SearchAdvancedChunkedTest
        test/reactive_proxy_web/live/search_chunk_boundary_test.exs:ReactiveProxyWeb.SearchChunkBoundaryTest
-       test/reactive_proxy_web/live/subset_key_sign_in_test.exs:ReactiveProxyWeb.SubsetKeySignInTest
-       test/reactive_proxy_web/live/tenant_show/delete_tenant_test.exs:ReactiveProxyWeb.TenantShow.DeleteTenantTest
-       test/reactive_proxy_web/live/tenant_show/disable_tenant_confirm_test.exs:ReactiveProxyWeb.TenantShow.DisableTenantConfirmTest
-       test/reactive_proxy_web/live/tenant_show/disable_tenant_test.exs:ReactiveProxyWeb.TenantShow.DisableTenantTest
-       test/reactive_proxy_web/live/tests_live_execution_stream_test.exs:ReactiveProxyWeb.TestsLiveExecutionStreamTest
-       test/reactive_proxy_web/live/user_show_details_atomicity_test.exs:ReactiveProxyWeb.UserShowDetailsAtomicityTest
-       test/reactive_proxy_web/live/user_show_gate_test.exs:ReactiveProxyWeb.UserShowGateTest
-       test/reactive_proxy_web/live/user_show_password_reset_test.exs:ReactiveProxyWeb.UserShowPasswordResetTest
-       test/reactive_proxy_web/live/user_show_role_label_test.exs:ReactiveProxyWeb.UserShowRoleLabelTest
-       test/reactive_proxy_web/live/user_show_self_edit_test.exs:ReactiveProxyWeb.UserShowSelfEditTest
        test/reactive_proxy/accounts/api_key_cache_invalidation_test.exs:ReactiveProxy.Accounts.ApiKeyCacheInvalidationTest
        test/reactive_proxy/accounts/proxy_user_destroy_guard_test.exs:ReactiveProxy.Accounts.ProxyUserDestroyGuardTest
        test/reactive_proxy/accounts/tenant_deletion_test.exs:ReactiveProxy.Accounts.TenantDeletionTest
@@ -75,7 +56,6 @@
        test/reactive_proxy/download/maven_runner_argv_test.exs:ReactiveProxy.Download.MavenRunnerArgvTest
        test/reactive_proxy/licensing_test.exs:ReactiveProxy.LicensingTest
        test/reactive_proxy/mcp/proxy_tools_body_masking_test.exs:ReactiveProxy.Mcp.ProxyToolsBodyMaskingTest
-       test/reactive_proxy/mcp/proxy_tools_termination_test.exs:ReactiveProxy.Mcp.ProxyToolsTerminationTest
        test/reactive_proxy/policies/super_admin_check_test.exs:ReactiveProxy.Policies.SuperAdminCheckTest
        test/reactive_proxy/proxy/connection_admission_monitor_test.exs:ReactiveProxy.Proxy.ConnectionAdmissionMonitorTest
        test/reactive_proxy/proxy/connection_reaper_test.exs:ReactiveProxy.Proxy.ConnectionReaperTest
@@ -90,7 +70,6 @@
        test/reactive_proxy/proxy/streaming/bridge/bridging_h1_to_h2_e2e_test.exs:ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest
        test/reactive_proxy/proxy/streaming/bridge/bridging_h2_to_h1_e2e_test.exs:ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest
        test/reactive_proxy/proxy/streaming/bridge/h1_to_h2_bridge_termination_test.exs:ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest
-       test/reactive_proxy/proxy/streaming/forwarder_test.exs:ReactiveProxy.Proxy.Streaming.ForwarderTest
        test/reactive_proxy/proxy/streaming/h1_connection_gate_test.exs:ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest
        test/reactive_proxy/proxy/streaming/h1_connection_pool_test.exs:ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest
        test/reactive_proxy/proxy/streaming/h1_nimble_worker_async_init_test.exs:ReactiveProxy.Proxy.Streaming.H1NimbleWorkerAsyncInitTest
@@ -102,18 +81,14 @@
        test/reactive_proxy/proxy/streaming/h2_holder_codec_termination_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecTerminationTest
        test/reactive_proxy/proxy/streaming/h2_holder_codec_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecTest
        test/reactive_proxy/proxy/streaming/h2_request_body_assertion_test.exs:ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest
-       test/reactive_proxy/proxy/streaming/recorder_body_spillover_test.exs:ReactiveProxy.Proxy.Streaming.RecorderBodySpilloverTest
        test/reactive_proxy/proxy/streaming/recorder_integration_test.exs:ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest
        test/reactive_proxy/proxy/streaming/recording_response_decompression_test.exs:ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest
        test/reactive_proxy/proxy/streaming/recording_telemetry_test.exs:ReactiveProxy.Proxy.Streaming.RecordingTelemetryTest
-       test/reactive_proxy/proxy/traffic_query_tenant_interval_test.exs:ReactiveProxy.Proxy.TrafficQueryTenantIntervalTest
        test/reactive_proxy/proxy/websocket_recorder_untracked_session_test.exs:ReactiveProxy.Proxy.WebSocketRecorderUntrackedSessionTest
        test/reactive_proxy/reverse_proxy/reverse_proxy_telemetry_test.exs:ReactiveProxy.ReverseProxy.ReverseProxyTelemetryTest
        test/reactive_proxy/routing_rules/engine_skips_rule_fetch_test.exs:ReactiveProxy.RoutingRules.EngineSkipsRuleFetchTest
        test/reactive_proxy/seeds_test.exs:ReactiveProxy.SeedsTest
-       test/reactive_proxy/ssl/ca_notifications_test.exs:ReactiveProxy.SSL.CaNotificationsTest
        test/reactive_proxy/ssl/tenant_ca_key_migration_test.exs:ReactiveProxy.SSL.TenantCaKeyMigrationTest
-       test/reactive_proxy/ssl/upstream_ca_certificate_policy_test.exs:ReactiveProxy.SSL.UpstreamCaCertificatePolicyTest
        test/reactive_proxy/stream_buffer_freshness_test.exs:ReactiveProxy.StreamBufferFreshnessTest
        test/reactive_proxy/telemetry/performance_metrics_termination_test.exs:ReactiveProxy.Telemetry.PerformanceMetricsTerminationTest
        test/reactive_proxy/telemetry/recording_buffer_depth_test.exs:ReactiveProxy.Telemetry.RecordingBufferDepthTest
@@ -131,12 +106,10 @@
        test/reactive_proxy/testing/runtime_enabled_state_survives_restart_test.exs:ReactiveProxy.Testing.RuntimeEnabledStateSurvivesRestartTest
        test/reactive_proxy/testing/spy_execution_broadcast_test.exs:ReactiveProxy.Testing.SpyExecutionBroadcastTest
        test/reactive_proxy/testing/static_version_ignores_runtime_toggle_test.exs:ReactiveProxy.Testing.StaticVersionIgnoresRuntimeToggleTest
-       test/reactive_proxy/testing/tests_storage_test.exs:ReactiveProxy.Testing.TestsStorageTest
        test/reactive_proxy/workers/api_key_expiry_checker_test.exs:ReactiveProxy.Workers.ApiKeyExpiryCheckerTest
        test/reactive_proxy/workers/health_check_worker_test.exs:ReactiveProxy.Workers.HealthCheckWorkerTest
        test/reactive_proxy/workers/license_expiry_checker_test.exs:ReactiveProxy.Workers.LicenseExpiryCheckerTest
        test/unit/logging/file_log_format_test.exs:ReactiveProxy.Logging.FileLogFormatTest
-       test/unit/mcp/tenant_tools_test.exs:ReactiveProxy.Mcp.TenantToolsTest
        test/unit/monitoring/health_check_test.exs:ReactiveProxy.Monitoring.HealthCheckTest
        test/unit/monitoring/system_notifications_test.exs:ReactiveProxy.Monitoring.SystemNotificationsTest
        test/unit/proxy/socket_monitor_test.exs:ReactiveProxy.Proxy.SocketMonitorTest

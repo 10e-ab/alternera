@@ -6,6 +6,8 @@ defmodule ReactiveProxy.Proxy.RecordingTasksTest do
   blocks until it stops (and gives up rather than hanging).
   """
 
+  # async: false — asserts on the node-wide RecordingTasks in-flight counter,
+  # which any concurrently recording test would move.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.RecordingTasks

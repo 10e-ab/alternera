@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Integration.PartitionManagerTableTypesTest do
   Not async: `create_tenant_partition/2` takes ACCESS EXCLUSIVE on the shared
   parent table and the sandbox transaction holds it for the rest of the test.
   """
+  # async: false — create_tenant_partition/2 takes ACCESS EXCLUSIVE on the
+  # shared parent table for the rest of the sandbox transaction.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]

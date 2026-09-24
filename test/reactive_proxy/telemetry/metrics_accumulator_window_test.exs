@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorWindowTest do
   p95 over a minute of drifting latency came out 25-35% wrong.
   """
 
+  # async: false — clears and drains the global MetricsAccumulator table.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Telemetry.MetricsAccumulator
