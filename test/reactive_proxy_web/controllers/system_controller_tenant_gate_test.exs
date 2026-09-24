@@ -10,7 +10,7 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
   checked `id || tenant_id` could be satisfied by an `id` the action never
   reads, while the action operated on the `tenant_id` beside it.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
 

@@ -110,6 +110,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
 
     update :update do
       primary? true
+      # Every accepted field is a plain value, so Ash would run this as an
+      # atomic query update — and that query carries RequireTimeRange's
+      # before_action hook, which rules atomic out ("no matching bulk
+      # strategy"). Updating the record itself needs no read at all.
+      require_atomic? false
 
       accept [
         :connection_count,

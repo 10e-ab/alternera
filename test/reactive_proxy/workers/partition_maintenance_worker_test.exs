@@ -11,8 +11,6 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
 
   use ReactiveProxy.DataCase, async: false
 
-  @moduletag :integration
-
   setup do
     # The test env disables logging (`level: :none`); enable warnings so the
     # stranded-row diagnostics can be asserted with capture_log. This module
@@ -203,6 +201,9 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     # first worker's row and silently mark it as a conflict. As a result,
     # PartitionCleanupWorker never enqueued via cron — for months — and
     # retention cleanup never ran.
+
+    # The inserts go to oban_jobs through ObanRepo, sandboxed only under this tag.
+    @describetag :use_oban_repo
 
     test "PartitionMaintenanceWorker insert is not blocked by an existing DataCleanupWorker job" do
       Oban.Testing.with_testing_mode(:manual, fn ->

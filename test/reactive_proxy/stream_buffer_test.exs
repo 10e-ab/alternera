@@ -455,16 +455,18 @@ defmodule ReactiveProxy.StreamBufferTest do
       # Start a separate process
       {:ok, subscriber} = Task.start(fn -> Process.sleep(:infinity) end)
 
+      server = GenServer.whereis(StreamBuffer.server_name())
+
       StreamBuffer.subscribe([:http_exchanges], subscriber)
+      assert {:process, subscriber} in elem(Process.info(server, :monitors), 1)
+
       StreamBuffer.unsubscribe(subscriber)
+      # unsubscribe/1 is a cast; a synchronous call orders it before the check
+      :sys.get_state(server)
 
-      # Kill the process - should not trigger :DOWN handler
+      refute {:process, subscriber} in elem(Process.info(server, :monitors), 1)
+
       Process.exit(subscriber, :kill)
-      # Flush any pending :DOWN messages through the StreamBuffer GenServer to verify no crash
-      :sys.get_state(StreamBuffer.server_name())
-
-      # If monitor not removed, would see duplicate cleanup attempts
-      # This test mainly verifies no crash occurs
     end
 
     test "emits telemetry event" do

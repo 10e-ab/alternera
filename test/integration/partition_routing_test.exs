@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
   Tests that:
   - New exchange goes to correct tenant partition
   - Exchange lands in correct week partition
-  - Query by tenant prunes partitions
+  - A tenant filter and an id range each prune the partitions they cannot match
   """
 
   # `Manager.create_tenant_partition/1,2` takes ACCESS EXCLUSIVE on the shared
@@ -14,11 +14,10 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
   # see `Partition.Manager.create_tenant_partition/2`.
   use ReactiveProxy.DataCase, async: false
 
-  @moduletag :integration
-
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
 
   setup do
@@ -120,63 +119,62 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
     end
   end
 
-  describe "query by tenant prunes partitions" do
-    test "query with tenant filter only scans tenant's partitions", %{tenant: tenant} do
-      # Create exchange
-      {:ok, _exchange} = create_exchange(tenant)
+  describe "queries are pruned to the partitions they can match" do
+    # Plan text names every leaf partition the query would scan, so a pruned
+    # plan is one that does NOT name the partition it should have skipped.
 
-      # Query with tenant filter
-      query = """
-      EXPLAIN (FORMAT JSON)
-      SELECT * FROM http_exchanges
-      WHERE tenant_id = $1
-      """
-
-      {:ok, %{rows: [[plan]]}} = ReactiveProxy.Repo.query(query, [Ecto.UUID.dump!(tenant.id)])
-
-      # Verify partition pruning is happening
-      # plan is already decoded from JSON by PostgreSQL
-      plan_text = inspect(plan)
-
-      # Should reference tenant partition, not full table scan
-      assert String.contains?(plan_text, "http_exchanges_tenant") or
-               String.contains?(plan_text, "Partition"),
-             "Query should use partition pruning"
-    end
-
-    test "query with tenant and date range prunes to specific partitions", %{
+    test "a tenant filter skips other tenants' partitions", %{
       tenant: tenant,
       year: year,
       week: week
     } do
       {:ok, _exchange} = create_exchange(tenant)
 
-      # Get week start and end dates
-      week_start = week_start_date(year, week)
-      week_end = Date.add(week_start, 6)
+      other =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{
+          name: "Routing Test Other #{System.unique_integer([:positive])}"
+        })
+        |> Ash.create!(authorize?: false)
 
-      query = """
-      EXPLAIN (FORMAT JSON)
-      SELECT * FROM http_exchanges
-      WHERE tenant_id = $1
-        AND requested_at >= $2
-        AND requested_at < $3
-      """
+      :ok = Manager.create_tenant_partition(other.id)
+      :ok = Manager.create_week_partition(other.id, year, week)
 
-      {:ok, %{rows: [[plan]]}} =
-        ReactiveProxy.Repo.query(query, [
-          Ecto.UUID.dump!(tenant.id),
-          DateTime.new!(week_start, ~T[00:00:00], "Etc/UTC"),
-          DateTime.new!(week_end, ~T[23:59:59], "Etc/UTC")
+      plan =
+        explain("SELECT * FROM http_exchanges WHERE tenant_id = $1", [
+          Ecto.UUID.dump!(tenant.id)
         ])
 
-      # plan is already decoded from JSON by PostgreSQL
-      plan_text = inspect(plan)
-
-      # Should show partition pruning is active
-      assert String.contains?(plan_text, "http_exchanges") or
-               String.contains?(plan_text, "Partition")
+      assert plan =~ Naming.tenant_partition_name(tenant.id)
+      refute plan =~ Naming.tenant_partition_name(other.id)
     end
+
+    test "an id range skips the tenant's other weeks", %{tenant: tenant, year: year, week: week} do
+      {:ok, _exchange} = create_exchange(tenant)
+      :ok = Manager.create_week_partition(tenant.id, 2020, 1)
+
+      # The partition key is the UUIDv7 id, so a time window is an id range.
+      week_start = DateTime.new!(week_start_date(year, week), ~T[00:00:00], "Etc/UTC")
+      week_end = DateTime.add(week_start, 7, :day)
+
+      plan =
+        explain(
+          "SELECT * FROM http_exchanges WHERE tenant_id = $1 AND id >= $2 AND id < $3",
+          [
+            Ecto.UUID.dump!(tenant.id),
+            Ecto.UUID.dump!(UUIDv7.from_datetime(week_start)),
+            Ecto.UUID.dump!(UUIDv7.from_datetime(week_end))
+          ]
+        )
+
+      assert plan =~ Naming.week_partition_name(tenant.id, year, week)
+      refute plan =~ Naming.week_partition_name(tenant.id, 2020, 1)
+    end
+  end
+
+  defp explain(sql, params) do
+    {:ok, %{rows: [[plan]]}} = ReactiveProxy.Repo.query("EXPLAIN (FORMAT JSON) " <> sql, params)
+    inspect(plan)
   end
 
   # Helper functions

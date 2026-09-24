@@ -206,7 +206,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
       |> filter(aggregation_level == :hour)
-      |> Ash.Query.select([:id])
 
     case Ash.read_one(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
@@ -237,8 +236,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         )
 
       {:ok, existing} ->
-        # Update existing aggregate
-        PassthroughStats.update(existing, aggregated,
+        # Minute rows for this hour that arrived after it was first rolled up:
+        # fold them INTO the existing aggregate. Writing `aggregated` alone
+        # replaced the hour's totals with the late batch's, and the rows behind
+        # the earlier totals are already deleted.
+        PassthroughStats.update(existing, aggregate_stats([existing | stats]),
           tenant: tenant_id,
           actor: ReactiveProxy.SystemActor.new()
         )
@@ -246,6 +248,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       {:error, error} ->
         Logger.error("Failed to check for existing hourly aggregate: #{inspect(error)}")
     end
+    |> log_write_failure("hourly", tenant_id, host)
   end
 
   defp create_daily_aggregate(tenant_id, day_start, stats_type, host, stats) do
@@ -263,7 +266,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
       |> filter(aggregation_level == :day)
-      |> Ash.Query.select([:id])
 
     case Ash.read_one(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
@@ -293,7 +295,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         )
 
       {:ok, existing} ->
-        PassthroughStats.update(existing, aggregated,
+        # As for the hourly aggregate: add to it, never replace it.
+        PassthroughStats.update(existing, aggregate_stats([existing | stats]),
           tenant: tenant_id,
           actor: ReactiveProxy.SystemActor.new()
         )
@@ -301,7 +304,21 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       {:error, error} ->
         Logger.error("Failed to check for existing daily aggregate: #{inspect(error)}")
     end
+    |> log_write_failure("daily", tenant_id, host)
   end
+
+  # The create/update results above are otherwise dropped on the floor, which
+  # is how a PassthroughStats.update that could never succeed went unnoticed.
+  defp log_write_failure({:error, error}, level, tenant_id, host) do
+    Logger.error(
+      "Failed to write #{level} passthrough aggregate for tenant #{tenant_id}, " <>
+        "host #{inspect(host)}: #{inspect(error)}"
+    )
+
+    {:error, error}
+  end
+
+  defp log_write_failure(result, _level, _tenant_id, _host), do: result
 
   defp aggregate_stats(stats) do
     Enum.reduce(

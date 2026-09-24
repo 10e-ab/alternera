@@ -2152,15 +2152,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       "Observatory: running load test for protocol #{protocol}/#{payload}, run #{run.id}"
     )
 
-    # Build command args from configurable options
-    args =
-      [protocol, "-s", load_test_opts.scenarios, "-w", load_test_opts.warmup] ++
-        if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: []) ++
-        if(payload != "small", do: ["-P", payload], else: []) ++
-        if(load_test_opts.methods != @default_methods,
-          do: ["-M", Enum.join(load_test_opts.methods, ",")],
-          else: []
-        )
+    args = load_test_args(protocol, payload, load_test_opts)
 
     # Record time before running so we can reject stale JSON files from earlier runs
     test_started_at = System.os_time(:second)
@@ -2196,18 +2188,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       "Observatory: parsed #{length(parsed_metrics)} metrics from #{protocol} load test output"
     )
 
-    Enum.each(parsed_metrics, fn metric ->
-      case PerformanceMetric.create(
-             Map.merge(metric, %{test_run_id: run.id}),
-             actor: actor
-           ) do
-        {:ok, _} ->
-          :ok
-
-        {:error, error} ->
-          Logger.error("Failed to create performance metric: #{inspect(error)}")
-      end
-    end)
+    persist_performance_metrics(parsed_metrics, run.id, actor)
 
     # Capture server-side telemetry snapshot AFTER this protocol's load test.
     # The caller snapshots metrics BEFORE starting, so we compute the delta
@@ -2237,6 +2218,30 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     broadcast_run_completed(run.id)
 
     if status == :passed, do: :ok, else: :error
+  end
+
+  # `load_test/run_load_test.sh` arguments from the run's configurable options;
+  # each optional flag is passed only when it differs from the script default.
+  defp load_test_args(protocol, payload, load_test_opts) do
+    [protocol, "-s", load_test_opts.scenarios, "-w", load_test_opts.warmup] ++
+      if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: []) ++
+      if(payload != "small", do: ["-P", payload], else: []) ++
+      if(load_test_opts.methods != @default_methods,
+        do: ["-M", Enum.join(load_test_opts.methods, ",")],
+        else: []
+      )
+  end
+
+  defp persist_performance_metrics(parsed_metrics, run_id, actor) do
+    Enum.each(parsed_metrics, fn metric ->
+      case PerformanceMetric.create(Map.merge(metric, %{test_run_id: run_id}), actor: actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error("Failed to create performance metric: #{inspect(error)}")
+      end
+    end)
   end
 
   # Feature 033 retired the server-side per-protocol OVERHEAD metrics

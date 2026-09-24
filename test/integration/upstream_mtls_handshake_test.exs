@@ -133,7 +133,9 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
     assert {:error, reason} = get_through_pool(ctx.tenant.id, srv.port, fp)
     assert_classified_rejection(reason, fp)
 
-    assert [{:handshake_error, _}] = srv.events.()
+    # The server records its side of the handshake after ours has already
+    # failed, so the event can trail the client's classification.
+    TestHelpers.assert_eventually(fn -> assert [{:handshake_error, _}] = srv.events.() end)
   end
 
   test "(c) rejecting upstream: every attempt fails identically and immediately — no pooled zombie, no retry churn",
@@ -153,8 +155,14 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
     # Exactly one server-side handshake per attempt: a classified
     # rejection must NOT trigger the pool's fresh-worker retry
     # (deterministic failure churn), and no connection may linger.
-    events = srv.events.()
-    assert length(events) == 3
+    # The last attempt's server-side event can trail its client-side failure.
+    events =
+      TestHelpers.assert_eventually(fn ->
+        events = srv.events.()
+        assert length(events) == 3
+        events
+      end)
+
     assert Enum.all?(events, &match?({:handshake_error, _}, &1))
   end
 

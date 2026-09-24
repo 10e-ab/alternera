@@ -391,19 +391,20 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       create_reverse_site!(ctx.tenant, hostname: slow_host, upstream_port: slow_upstream.port)
 
       ConnectionTracker.init_table()
-      before = tracked_conn_ids()
 
       {:ok, client} = open_http_client(ctx.http_port)
+      {:ok, client_addr} = :inet.sockname(client.socket)
       :ok = send_raw(client, build_h1_request("GET", "/slow", [{"Host", slow_host}]))
 
       # The response is still pending at the upstream, so the handler is
-      # inside the codec — exactly where a shutdown would find it.
+      # inside the codec — exactly where a shutdown would find it. The table
+      # is VM-wide, so pick this client's row by the accepted socket's peer
+      # rather than counting rows other tests may have left in it.
       row =
         assert_eventually(fn ->
-          new_rows = Enum.reject(tracked_rows(), fn {id, _, _, _, _} -> id in before end)
-
-          assert [row] = new_rows,
-                 "expected exactly one new tracked connection, got #{inspect(new_rows)}"
+          assert [row] = Enum.filter(tracked_rows(), &accepted_from?(&1, client_addr)),
+                 "expected one tracked connection for #{inspect(client_addr)}, " <>
+                   "got #{inspect(tracked_rows())}"
 
           row
         end)
@@ -417,7 +418,11 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
     end
 
     defp tracked_rows, do: :ets.tab2list(:proxy_connections)
-    defp tracked_conn_ids, do: MapSet.new(tracked_rows(), fn {id, _, _, _, _} -> id end)
+
+    defp accepted_from?({_id, _pid, _last, _kind, {:sync_socket, socket, :gen_tcp}}, addr),
+      do: :inet.peername(socket) == {:ok, addr}
+
+    defp accepted_from?(_row, _addr), do: false
   end
 
   describe "upstream failure surfaces" do

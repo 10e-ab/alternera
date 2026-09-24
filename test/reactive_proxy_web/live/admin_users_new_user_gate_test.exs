@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.AdminUsersNewUserGateTest do
   refuses it and the failure read as a permissions problem. The button now
   follows the multi_user feature.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

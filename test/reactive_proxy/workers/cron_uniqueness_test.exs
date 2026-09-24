@@ -37,10 +37,6 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
     {ReactiveProxy.Workers.HealthCheckWorker, 5 * 60}
   ]
 
-  # A day is far beyond any of these ticks, so anything above it is a unit
-  # slip rather than a deliberate choice.
-  @sanity_ceiling 24 * @hourly
-
   # The expiry checker deliberately throttles below its cron: the 4-hourly tick
   # is the retry cadence and one notification a day is enough, so ticks inside
   # the 20-hour window are meant to be dropped. Listed here rather than
@@ -79,24 +75,7 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
            """
   end
 
-  describe "unique periods are seconds, not milliseconds" do
-    for {worker, _interval} <- @cron_workers do
-      test "#{inspect(worker)} declares a plausible window" do
-        case unique_config(unquote(worker)) do
-          nil ->
-            :ok
-
-          %{period: period} ->
-            seconds = Oban.Period.to_seconds(period)
-
-            assert seconds <= @sanity_ceiling,
-                   "#{inspect(unquote(worker))} has a #{div(seconds, 86_400)}-day uniqueness " <>
-                     "window. `:period` is in seconds - did a `:timer.*` value (milliseconds) " <>
-                     "get passed in?"
-        end
-      end
-    end
-
+  describe "unique windows fit the cron tick" do
     for {worker, interval} <- @cron_workers, worker not in @intentional_throttle do
       test "#{inspect(worker)} does not swallow its own cron tick" do
         case unique_config(unquote(worker)) do

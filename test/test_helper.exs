@@ -1,8 +1,9 @@
-# Exclude integration tests by default
-# Run with: mix test --include integration
+# :integration marks the slow in-process listener tests (secure ingress,
+# reverse proxy); they are hermetic, just slow, and CI runs them as a separate
+# step: mix test --only integration (see test/integration/README.md).
+# :network tests reach the public internet; nothing runs them by default.
 # For end-to-end tests against a live proxy, use the system suite:
 #   ./system_test/run_system_test.sh system_test/proxy_flow_test.exs
-# :network tests make real network calls and are slow
 #
 # assert_receive_timeout also governs Phoenix.LiveViewTest's assert_patch/1 and
 # assert_redirect/1, which read it rather than carrying their own default. All

@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.TenantShow.DisableTenantConfirmTest do
   says what it does: refuse traffic and move parked members, a move Enable
   Tenant does not undo.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

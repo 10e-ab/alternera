@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.BannerCapTest do
   handful of expiring certificates pushed the page below the fold. It now
   shows three and an overflow line counting the rest.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

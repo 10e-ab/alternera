@@ -403,16 +403,6 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
   end
 
   describe "metadata functions" do
-    test "type_label/0 returns human-readable label" do
-      assert ResponseBodyAssertion.type_label() == "Response Body"
-    end
-
-    test "type_description/0 returns description" do
-      description = ResponseBodyAssertion.type_description()
-      assert is_binary(description)
-      assert String.length(description) > 0
-    end
-
     test "supported_operators/0 returns list of operators" do
       operators = ResponseBodyAssertion.supported_operators()
       assert is_list(operators)

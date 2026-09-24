@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
   tenant switcher, refused as a `?tenant_id=` URL context, and never picked as
   a user's default tenant.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

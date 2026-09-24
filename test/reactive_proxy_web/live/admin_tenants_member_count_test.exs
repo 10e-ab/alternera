@@ -3,7 +3,7 @@ defmodule ReactiveProxyWeb.AdminTenantsMemberCountTest do
   The Tenants tab counted every membership row, disabled ones included,
   while the tenant page and the resource aggregate count enabled members.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

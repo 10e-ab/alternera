@@ -5,7 +5,7 @@ defmodule ReactiveProxy.SSL.CaNotificationsTest do
   resolved — kept as history, not destroyed — when one is active, revived on a
   recurrence, and left alone once acknowledged. Idempotent.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   require Ash.Query

@@ -1,6 +1,5 @@
 defmodule ReactiveProxy.Integration.RoutingRules.WildcardMatchingTest do
   use ReactiveProxy.DataCase, async: true
-  @moduletag :integration
   import ReactiveProxy.RoutingRuleFactory
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 

@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.TenantShow.DisableTenantTest do
   API keys and proxy users keep their own enabled state and Enable Tenant
   restores exactly what was there before.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

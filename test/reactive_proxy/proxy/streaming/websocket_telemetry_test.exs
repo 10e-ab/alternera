@@ -26,8 +26,6 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketTelemetryTest do
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
 
-  @moduletag :integration
-
   @upgrade_stop [:reactive_proxy, :streaming, :websocket, :upgrade, :stop]
   @upgrade_failed [:reactive_proxy, :streaming, :websocket, :upgrade, :failed]
   @session_start [:reactive_proxy, :streaming, :websocket, :session, :start]

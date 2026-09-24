@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.ObservatoryAbortTest do
   it must not be a submit button inside the filter panel's form (that bug
   cost a session once already).
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   # The abort button ends in `RunAbort.abort/3`, which cancels the run's
   # Oban jobs through the Oban repo — sandboxed only under this tag.

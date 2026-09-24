@@ -147,16 +147,6 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseTimeAssertionTest do
   end
 
   describe "metadata functions" do
-    test "type_label/0 returns human-readable label" do
-      assert ResponseTimeAssertion.type_label() == "Response Time"
-    end
-
-    test "type_description/0 returns description" do
-      description = ResponseTimeAssertion.type_description()
-      assert is_binary(description)
-      assert String.length(description) > 0
-    end
-
     test "supported_operators/0 returns list of operators" do
       operators = ResponseTimeAssertion.supported_operators()
       assert is_list(operators)

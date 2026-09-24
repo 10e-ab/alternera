@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingPendingBroadcastTest do
 
   `Recording.emit_pending/2` restores the broadcast on the streaming path.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers
 
@@ -133,29 +133,25 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingPendingBroadcastTest do
     Recording.emit_pending(acc, ctx)
     Recording.emit_pending(acc, ctx)
 
-    ids =
-      stream
-      |> await_all_pending()
-      |> Enum.map(& &1.id)
-      |> Enum.uniq()
+    ids = t |> pending_ids_through_sentinel(stream) |> Enum.uniq()
 
     assert ids == [acc.record_id]
   end
 
   describe "gating" do
-    test "skips without a tenant", %{stream: stream} do
+    test "skips without a tenant", %{tenant: t, stream: stream} do
       assert :ok = Recording.emit_pending(acc(), %{tenant_id: nil})
-      refute_receive {:stream_batch, ^stream, _}, 500
+      assert pending_ids_through_sentinel(t, stream) == []
     end
 
     test "skips when the accumulator has no id yet", %{tenant: t, stream: stream} do
       assert :ok = Recording.emit_pending(acc(record_id: nil), %{tenant_id: t.id})
-      refute_receive {:stream_batch, ^stream, _}, 500
+      assert pending_ids_through_sentinel(t, stream) == []
     end
 
     test "skips a replay that opted out of recording", %{tenant: t, stream: stream} do
       assert :ok = Recording.emit_pending(acc(), %{tenant_id: t.id, record_exchange: false})
-      refute_receive {:stream_batch, ^stream, _}, 500
+      assert pending_ids_through_sentinel(t, stream) == []
     end
 
     test "skips while recording is manually paused", %{tenant: t, stream: stream} do
@@ -163,7 +159,10 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingPendingBroadcastTest do
       on_exit(fn -> RateLimitChecker.manual_resume(t.id, :http) end)
 
       assert :ok = Recording.emit_pending(acc(), %{tenant_id: t.id})
-      refute_receive {:stream_batch, ^stream, _}, 500
+
+      # The sentinel has to get through, so it goes out after the resume.
+      RateLimitChecker.manual_resume(t.id, :http)
+      assert pending_ids_through_sentinel(t, stream) == []
     end
 
     test "does not consume rate-limit budget", %{tenant: t} do
@@ -177,24 +176,29 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingPendingBroadcastTest do
     end
   end
 
-  defp await_all_pending(stream) do
+  # The ids of every pending broadcast on `stream` up to a sentinel one emitted
+  # last, sentinel excluded. The buffer keeps order, so once the sentinel is in
+  # everything emitted before it has been delivered too — a gated emit is
+  # proven absent without waiting out a silence window.
+  defp pending_ids_through_sentinel(t, stream) do
+    sentinel = acc()
+    Recording.emit_pending(sentinel, %{tenant_id: t.id, client_ip: "127.0.0.1"})
+    collect_until(stream, sentinel.record_id, [])
+  end
+
+  defp collect_until(stream, sentinel_id, ids) do
     assert_receive {:stream_batch, ^stream, batch}, 2_000
 
-    pending =
-      Enum.flat_map(batch.messages, fn
-        {:new_request, req} -> [req]
-        _ -> []
-      end)
+    ids =
+      ids ++
+        Enum.flat_map(batch.messages, fn
+          {:new_request, req} -> [req.id]
+          _ -> []
+        end)
 
-    receive do
-      {:stream_batch, ^stream, more} ->
-        pending ++
-          Enum.flat_map(more.messages, fn
-            {:new_request, req} -> [req]
-            _ -> []
-          end)
-    after
-      500 -> pending
+    case Enum.split_while(ids, &(&1 != sentinel_id)) do
+      {before, [_sentinel | _]} -> before
+      {_, []} -> collect_until(stream, sentinel_id, ids)
     end
   end
 end

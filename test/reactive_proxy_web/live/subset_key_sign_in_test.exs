@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.SubsetKeySignInTest do
   sign-in page kept its single `admin` username. Sign-in, the setup page and
   password resets now follow the multi_user feature itself.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

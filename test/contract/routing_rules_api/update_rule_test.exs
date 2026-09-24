@@ -159,26 +159,5 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.UpdateRuleTest do
 
       assert json_response(conn, 404)
     end
-
-    test "successful update returns updated data", %{conn: conn, tenant_id: tenant_id, rule: rule} do
-      params = %{
-        "data" => %{
-          "type" => "routing_rule",
-          "attributes" => %{
-            "enabled" => false
-          }
-        }
-      }
-
-      conn =
-        conn
-        |> put_req_header("content-type", "application/vnd.api+json")
-        |> patch("/api/tenants/#{tenant_id}/routing-rules/#{rule.id}", params)
-
-      json = json_response(conn, 200)
-
-      assert json["data"]["attributes"]["enabled"] == false
-      assert json["data"]["attributes"]["name"] == "Original Rule"
-    end
   end
 end

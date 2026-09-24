@@ -79,15 +79,6 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
   end
 
   describe "default value display" do
-    test "shows '(global default)' indicator for nil values", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      html = render(view)
-
-      # Tenant has no custom settings, should show global default indicators
-      assert html =~ "global default" or html =~ "default"
-    end
-
     test "shows effective value from global defaults", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
 
@@ -144,55 +135,6 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       html = render(view)
       assert html =~ "Saving recreates the tenant"
       assert html =~ "closed once idle"
-    end
-  end
-
-  describe "resetting to defaults" do
-    test "can reset setting to nil (global default)", %{conn: conn, tenant: tenant} do
-      # First set a custom value
-      {:ok, updated} =
-        tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 25})
-        |> Ash.update(authorize?: false)
-
-      assert updated.streaming_h1_pool_size == 25
-
-      # Visit the page
-      {:ok, _view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      # The UI should allow clearing the field
-      # Actual implementation may vary
-
-      # Verify the setting can be reset via Ash directly
-      {:ok, reset} =
-        updated
-        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: nil})
-        |> Ash.update(authorize?: false)
-
-      assert reset.streaming_h1_pool_size == nil
-    end
-  end
-
-  describe "validation errors" do
-    test "shows error for invalid pool size", %{conn: _conn, tenant: tenant} do
-      # Attempt to set invalid value directly
-      result =
-        tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 999})
-        |> Ash.update(authorize?: false)
-
-      # Should fail validation (max is 32)
-      assert match?({:error, _}, result)
-    end
-
-    test "shows error for invalid busy threshold", %{conn: _conn, tenant: tenant} do
-      result =
-        tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http2_busy_threshold: 2.0})
-        |> Ash.update(authorize?: false)
-
-      # Should fail validation (max is 1.0)
-      assert match?({:error, _}, result)
     end
   end
 

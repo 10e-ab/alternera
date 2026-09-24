@@ -143,10 +143,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2UploadBackpressureE2ETest do
     end
   end
 
-  defp apply_credit_until_quiet(up) do
-    case apply_credit(up, 1_000) do
-      ^up -> up
-      credited -> apply_credit_until_quiet(credited)
+  # Apply WINDOW_UPDATEs until `done?` holds, or until 1s passes with none
+  # arriving — returning as soon as the credit is in rather than waiting out
+  # a quiet period on every run.
+  defp apply_credit_until(up, done?) do
+    if done?.(up) do
+      up
+    else
+      case apply_credit(up, 1_000) do
+        ^up -> up
+        credited -> apply_credit_until(credited, done?)
+      end
     end
   end
 
@@ -187,7 +194,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2UploadBackpressureE2ETest do
     assert_receive {:upstream_read, ^sent}, 15_000
 
     # Everything written, so (up to the threshold again) everything credited.
-    up = apply_credit_until_quiet(up)
+    up = apply_credit_until(up, &(stream_window(&1) > @stream_window - 65_535))
     assert stream_window(up) > @stream_window - 65_535
   end
 end

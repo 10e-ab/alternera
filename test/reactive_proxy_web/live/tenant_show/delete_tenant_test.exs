@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.TenantShow.DeleteTenantTest do
   @moduledoc "The admin 'Delete Tenant' button surfaces the blocker list and deletes when clear."
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

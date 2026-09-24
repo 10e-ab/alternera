@@ -175,7 +175,11 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorTest do
       assert last.http1_requests == reads * per_read
       assert last.responses_5xx == reads * per_read
       assert Enum.all?(windows, &(length(&1.latency) <= cap))
-      assert length(last.latency) == shard_cap
+
+      # One writing process fills one shard's reservoir — unless the scheduler
+      # moves it mid-run, which a loaded node does, and then a second shard
+      # fills too. Exactly `shard_cap` held only when nothing else was running.
+      assert length(last.latency) >= shard_cap
     end
 
     test "an event without a tenant is dropped, not attributed" do

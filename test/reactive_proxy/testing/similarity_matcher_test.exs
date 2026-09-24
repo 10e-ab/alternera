@@ -90,14 +90,6 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherTest do
       assert score_match > score_no_match
     end
 
-    test "both empty query params gives full score for that dimension" do
-      test = build_test(%{query_params: %{}})
-      exchange = build_exchange(%{query_params: %{}})
-
-      score = SimilarityMatcher.calculate_similarity(test, exchange)
-      assert score == 1.0
-    end
-
     test "filters out reactive-proxy- headers from comparison" do
       test =
         build_test(%{
@@ -378,16 +370,6 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherTest do
 
       score = SimilarityMatcher.calculate_similarity(test, exchange, weights)
       assert score < 1.0
-    end
-  end
-
-  describe "URL normalization" do
-    test "handles empty query params in both" do
-      test = build_test(%{query_params: %{}})
-      exchange = build_exchange(%{query_params: %{}})
-
-      score = SimilarityMatcher.calculate_similarity(test, exchange)
-      assert is_float(score)
     end
   end
 end

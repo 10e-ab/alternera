@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.UserShowRoleLabelTest do
   `String.capitalize`, so it read `Tenant_admin` where every other page says
   Administrator.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

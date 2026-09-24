@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Mcp.TenantToolsTest do
   @moduledoc "MCP delete_tenant inherits the Tenant :destroy rules."
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.TenantDeletionFixtures

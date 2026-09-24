@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Contract.TenantsApi.DeleteTest do
   @moduledoc "DELETE /api/json/tenants/:id — same rules as the UI and MCP."
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.TenantDeletionFixtures

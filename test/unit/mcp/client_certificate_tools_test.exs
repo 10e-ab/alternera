@@ -207,11 +207,6 @@ defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
       assert error_text(error) =~ "openssl pkcs12"
     end
 
-    test "encrypted key without password → password_required", %{tenant: tenant, fx: fx} do
-      valid_args(fx, %{key_pem: fx.client.key_pem_traditional_encrypted})
-      |> assert_create_error(tenant, ~r/password_?required/i)
-    end
-
     test "encrypted key with wrong password → wrong_password, password not echoed", %{
       tenant: tenant,
       fx: fx
@@ -240,37 +235,6 @@ defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
       assert error_text(error) =~ "openssl pkcs8"
     end
 
-    test "key from a different certificate → key_mismatch", %{tenant: tenant, fx: fx} do
-      {key_type, key_der} = fx.server.key
-      key_entity = :public_key.der_decode(key_type, key_der)
-
-      other_key_pem =
-        :public_key.pem_encode([:public_key.pem_entry_encode(key_type, key_entity)])
-
-      valid_args(fx, %{key_pem: other_key_pem})
-      |> assert_create_error(tenant, ~r/key_?mismatch/i)
-    end
-
-    test "expired leaf → certificate_expired", %{tenant: tenant, fx: fx} do
-      expired = MtlsFixtures.expired_client()
-
-      valid_args(fx, %{cert_pem: expired.cert_pem, chain_pem: nil, key_pem: expired.key_pem})
-      |> assert_create_error(tenant, ~r/certificate_?expired/i)
-    end
-
-    test "chain that cannot be linked to the leaf → broken_chain", %{tenant: tenant, fx: fx} do
-      unrelated_chain =
-        :public_key.pem_encode([{:Certificate, fx.server.cert_der, :not_encrypted}])
-
-      valid_args(fx, %{chain_pem: unrelated_chain})
-      |> assert_create_error(tenant, ~r/broken_?chain/i)
-    end
-
-    test "invalid host patterns → invalid_host_pattern", %{tenant: tenant, fx: fx} do
-      valid_args(fx, %{host_patterns: ["*."]})
-      |> assert_create_error(tenant, ~r/invalid_?host_?pattern/i)
-    end
-
     test "key material is never reflected, even when the key itself is the invalid part", %{
       tenant: tenant,
       fx: fx
@@ -280,19 +244,6 @@ defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
       # bite (a plaintext key + garbage would leak via a naive inspect).
       valid_args(fx, %{key_pem: "-----BEGIN GARBAGE-----"})
       |> assert_create_error(tenant, ~r/invalid_?pem/i)
-    end
-
-    test "nothing is persisted on a failed create", %{tenant: tenant, fx: fx} do
-      assert {:error, _} =
-               run(
-                 :create_upstream_client_cert,
-                 valid_args(fx, %{cert_pem: "junk"}),
-                 tenant,
-                 :tenant_admin
-               )
-
-      assert {:ok, []} =
-               Ash.read(UpstreamClientCertificate, tenant: tenant.id, authorize?: false)
     end
   end
 

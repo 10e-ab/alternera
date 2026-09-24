@@ -103,6 +103,8 @@ jobs:
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
     - name: Run tests
       run: runuser -u ci -- mix test --warnings-as-errors
+    - name: Run integration tests
+      run: runuser -u ci -- mix test --only integration
     - name: Credo
       id: credo
       if: always() && !cancelled()

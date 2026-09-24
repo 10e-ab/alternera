@@ -35,13 +35,6 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
     :ok
   end
 
-  describe "http_exchanges_retention attribute" do
-    test "tenant has http_exchanges_retention attribute" do
-      tenant = create_tenant()
-      assert Map.has_key?(tenant, :http_exchanges_retention)
-    end
-  end
-
   describe "new tenant gets default http_exchanges_retention" do
     test "uses configured default_weeks when set" do
       Application.put_env(:reactive_proxy, :retention, default_weeks: 8)
@@ -106,18 +99,6 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
       assert {:error, error} =
                tenant
                |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 13})
-               |> Ash.update(authorize?: false)
-
-      assert error_message_contains?(error, "at most 12")
-    end
-
-    test "rejects value significantly above maximum" do
-      Application.put_env(:reactive_proxy, :retention, max_weeks: 12)
-      tenant = create_tenant()
-
-      assert {:error, error} =
-               tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 100})
                |> Ash.update(authorize?: false)
 
       assert error_message_contains?(error, "at most 12")

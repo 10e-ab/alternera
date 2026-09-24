@@ -9,25 +9,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
 
   alias ReactiveProxy.Proxy.Streaming.PathSelector
 
-  @telemetry_event [:reactive_proxy, :path_selector, :decision]
-
-  setup do
-    test_pid = self()
-    handler_id = {__MODULE__, make_ref()}
-
-    :telemetry.attach(
-      handler_id,
-      @telemetry_event,
-      fn event, measurements, metadata, _ ->
-        send(test_pid, {:telemetry, event, measurements, metadata})
-      end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(handler_id) end)
-    :ok
-  end
-
   describe "PathSelector dispatch decisions" do
     test "HTTP/1.1 plain selects streaming forward" do
       assert {:streaming_forward, :h1} = PathSelector.select(:http1, nil, [])
@@ -43,28 +24,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
       # prior-knowledge H2 is a streaming decision, not :parse_reserialize.
       assert {:streaming_forward, :h2_cleartext} =
                PathSelector.select(:http2_prior_knowledge, nil, [])
-    end
-  end
-
-  describe "HttpProxyServer wiring" do
-    @tag :integration
-    test "streaming decision is emitted by PathSelector for plain HTTP/1.1" do
-      # Post-T107 every H1 decision is served by the H1 streaming pool path
-      # (`H1PoolForwarder`); this asserts only the PathSelector decision label
-      # via the telemetry event. End-to-end wiring is covered by system tests.
-      PathSelector.select(:http1, nil, [])
-      assert_receive {:telemetry, @telemetry_event, _, %{decision: :streaming}}
-    end
-
-    @tag :integration
-    test "legacy decision is emitted for the one remaining deferral (h2c upgrade)" do
-      # Post-T076 every real protocol maps to streaming — `:http2` is not a
-      # legacy protocol label at all (it hits the unknown-protocol default
-      # and correctly selects streaming). The only decision that still
-      # defers to parse-reserialize is the h2c UPGRADE, so that is what the
-      # legacy telemetry label is asserted on.
-      assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
-      assert_receive {:telemetry, @telemetry_event, _, %{decision: :legacy}}
     end
   end
 

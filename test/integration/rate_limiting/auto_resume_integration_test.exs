@@ -6,8 +6,6 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.RateLimiting.RateLimitManager
 
-  @moduletag :integration
-
   describe "Scenario 5: Auto-resuming recording" do
     test "system automatically resumes when window resets" do
       server = RateLimitManager.server_name()

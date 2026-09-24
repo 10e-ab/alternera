@@ -368,14 +368,10 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
   end
 
   describe "scheduling" do
-    test "declares its unique period in seconds, under the cron interval" do
-      period = get_in(ApiKeyExpiryChecker.__opts__(), [:unique, :period])
-      states = get_in(ApiKeyExpiryChecker.__opts__(), [:unique, :states])
-
-      # The cron fires every 4 hours. A period above that (or a :timer.* value,
-      # which is milliseconds) would dedupe real runs away.
-      assert period <= 4 * 3600
-      assert states == :incomplete
+    test "dedupes only against incomplete runs" do
+      # Deduping on completed jobs would swallow the next cron tick; only an
+      # overlapping run should be refused.
+      assert get_in(ApiKeyExpiryChecker.__opts__(), [:unique, :states]) == :incomplete
     end
   end
 

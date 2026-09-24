@@ -13,11 +13,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
       {:ok, []}
     end
 
-    test "creates ETS table on init" do
-      # This will fail initially as implementation doesn't exist
-      assert :ets.whereis(:passthrough_stats) != :undefined
-    end
-
     test "ETS keys include tenant_id as first element" do
       tenant_id = Ecto.UUID.generate()
 
@@ -133,5 +128,52 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
     # 3. A test-specific function that allows custom timestamps
     # The cleanup_old_entries/0 function works in production based on period_minute
     # derived from the current time when records are created.
+  end
+
+  describe "public API" do
+    test "get_current_stats/1 returns stats for specific tenant" do
+      tenant_id = Ecto.UUID.generate()
+
+      # First record some data
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "test.com",
+        bytes_sent: 100,
+        bytes_received: 200
+      })
+
+      # GenServer.call guarantees the preceding cast has been processed first (mailbox ordering)
+      stats = PassthroughStatsCollector.get_current_stats(tenant_id)
+
+      assert is_map(stats)
+      assert Map.has_key?(stats, :intentional)
+      assert Map.has_key?(stats, :fallback)
+      assert Map.has_key?(stats, :http)
+    end
+
+    # A paused monitor freezes the host list at the pause anchor; the summary
+    # cards above it read from here and have to be cut off at the same instant,
+    # or the tab shows totals that include traffic the table below excludes.
+    test "get_stats_for_time_range/3 ends the window at :until" do
+      tenant_id = Ecto.UUID.generate()
+
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "example.com",
+        bytes_sent: 1024,
+        bytes_received: 2048
+      })
+
+      # Anchored an hour ago: traffic recorded just now falls outside the window
+      frozen =
+        PassthroughStatsCollector.get_stats_for_time_range(tenant_id, 60,
+          until: DateTime.add(DateTime.utc_now(), -1, :hour)
+        )
+
+      live = PassthroughStatsCollector.get_stats_for_time_range(tenant_id, 60)
+
+      assert live.intentional.connections > 0
+      assert frozen.intentional.connections == 0
+    end
   end
 end

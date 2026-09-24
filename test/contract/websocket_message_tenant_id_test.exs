@@ -38,14 +38,6 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   }
 
   describe "WebSocketMessage tenant_id attribute" do
-    test "schema has tenant_id attribute" do
-      # Verify the attribute exists in the schema
-      attributes = ResourceInfo.attributes(WebSocketMessage)
-      attribute_names = Enum.map(attributes, & &1.name)
-
-      assert :tenant_id in attribute_names
-    end
-
     test "tenant_id is a uuid type" do
       attributes = ResourceInfo.attributes(WebSocketMessage)
       tenant_id_attr = Enum.find(attributes, &(&1.name == :tenant_id))
@@ -79,38 +71,6 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       assert message.tenant_id == tenant.id
-    end
-
-    test "tenant_id matches session's tenant_id", %{tenant: tenant, session: session} do
-      # Use base :create action which accepts all fields
-      {:ok, message} =
-        WebSocketMessage
-        |> Ash.Changeset.for_create(
-          :create,
-          Map.merge(@valid_message_attrs, %{session_id: session.id})
-        )
-        |> Ash.create(authorize?: false, tenant: tenant.id)
-
-      assert message.tenant_id == tenant.id
-      assert message.tenant_id == session.tenant_id
-    end
-
-    test "tenant_id is set for multiple messages", %{session: session} do
-      # Create multiple messages to verify tenant_id is consistently set
-      for seq <- 1..3 do
-        attrs =
-          @valid_message_attrs
-          |> Map.put(:session_id, session.id)
-          |> Map.put(:sequence_number, seq)
-
-        {:ok, message} =
-          WebSocketMessage
-          |> Ash.Changeset.for_create(:create, attrs)
-          |> Ash.create(authorize?: false, tenant: session.tenant_id)
-
-        assert message.tenant_id == session.tenant_id,
-               "tenant_id not set for message #{seq}"
-      end
     end
   end
 

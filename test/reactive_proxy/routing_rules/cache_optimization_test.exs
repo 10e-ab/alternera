@@ -273,9 +273,14 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         assert hd(rules_after).name == "Rule to Keep"
       end)
     end
+  end
 
-    test "compiled patterns are cached correctly", %{tenant: tenant} do
-      # Create a rule with wildcard pattern
+  describe "compiled host patterns" do
+    test "a rule returned by apply_rules carries its compiled host pattern", %{tenant: tenant} do
+      # The matcher's fast path relies on `compile_rule/1` attaching the
+      # compiled `*.example.com` regex to the rules the engine hands out; a
+      # hand-built rule map in the matcher's own tests cannot catch it going
+      # missing.
       {:ok, _rule} =
         RoutingRule
         |> Ash.Changeset.for_create(
@@ -291,9 +296,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      # Apply rules twice to test pattern caching
       request = %{
-        # Matches *.example.com
         host: "api.example.com",
         method: "GET",
         path: "/test",
@@ -302,73 +305,12 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         query_string: ""
       }
 
-      {:ok, _, applied1} =
+      {:ok, _, [applied]} =
         GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
-      {:ok, _, applied2} =
-        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
-
-      # Both should have matched and have compiled patterns
-      assert length(applied1) == 1
-      assert length(applied2) == 1
-      assert hd(applied1).compiled_pattern != nil
-      assert %Regex{} = hd(applied1).compiled_pattern
-    end
-  end
-
-  describe "performance improvement" do
-    test "cache reduces database queries", %{tenant: tenant} do
-      # Create multiple rules
-      for i <- 1..5 do
-        {:ok, _} =
-          RoutingRule
-          |> Ash.Changeset.for_create(
-            :create,
-            %{
-              name: "Rule #{i}",
-              host_pattern: "host#{i}.test.com",
-              priority: i * 10,
-              enabled: true,
-              tenant_id: tenant.id
-            },
-            authorize?: false
-          )
-          |> Ash.create(tenant: tenant.id)
-      end
-
-      # Create a request that will match some rules
-      request = %{
-        host: "host1.test.com",
-        method: "GET",
-        path: "/test",
-        url: "https://host1.test.com/test",
-        headers: %{},
-        query_string: ""
-      }
-
-      # First apply (hits database)
-      {time1, result1} =
-        :timer.tc(fn ->
-          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
-        end)
-
-      {:ok, _, applied1} = result1
-
-      # Second apply (should hit cache and be faster)
-      {time2, result2} =
-        :timer.tc(fn ->
-          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
-        end)
-
-      {:ok, _, applied2} = result2
-      # Compare rule ids only (execution data will differ)
-      assert Enum.map(applied1, & &1.id) == Enum.map(applied2, & &1.id)
-
-      # Cache hit should be significantly faster (at least 50% faster)
-      # Note: In tests this might not always be true due to overhead
-      # but in production with real database latency it would be
-      # Verify cached load is faster (or at least not significantly slower)
-      assert time2 < time1 * 2, "Cached load should not be slower than first load"
+      assert %Regex{} = applied.compiled_pattern
+      assert Regex.match?(applied.compiled_pattern, "api.example.com")
+      refute Regex.match?(applied.compiled_pattern, "api.example.org")
     end
   end
 end

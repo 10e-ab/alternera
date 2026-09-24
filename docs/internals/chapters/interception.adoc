@@ -127,11 +127,9 @@ single condition. Otherwise `RuleEvaluator` evaluates the tenant's rules
 through the compiled module when one is active for the version the request
 is pinned to, or through the interpreter, and returns one of two
 decisions: unchanged, or transformed with the list of rules that fired.
-The engine's `apply_with_decision/3` also declares a third, `{:mock, _}`,
-and both codecs carry a branch that serves it without consulting
-`TestExecutor`, but no transformation type produces a `mock_response`, so
-nothing reaches it today; answering without an upstream is what mocks are
-for. The request carries bookkeeping either way, the evaluation mode and
+A rule never answers a request itself; no transformation type produces a
+response, and answering without an upstream is what mocks are for. The
+request carries bookkeeping either way, the evaluation mode and
 time, and the compiled version, so the recorder can state which engine
 ran even when nothing matched. Which rules fired is written to the
 partitioned `rule_executions` table after the exchange is recorded, but

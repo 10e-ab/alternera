@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.AdminTenantsPartitionIntervalGateTest do
   the advanced_retention feature and cannot be changed later. The field now
   follows the feature; without it a note says traffic is partitioned weekly.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

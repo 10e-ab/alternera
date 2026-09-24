@@ -7,8 +7,6 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
 
-  @moduletag :integration
-
   setup do
     tenant =
       create_tenant(%{

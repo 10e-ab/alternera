@@ -204,16 +204,6 @@ defmodule ReactiveProxy.Testing.Assertions.StatusCodeAssertionTest do
   end
 
   describe "metadata functions" do
-    test "type_label/0 returns human-readable label" do
-      assert StatusCodeAssertion.type_label() == "Status Code"
-    end
-
-    test "type_description/0 returns description" do
-      description = StatusCodeAssertion.type_description()
-      assert is_binary(description)
-      assert String.length(description) > 0
-    end
-
     test "supported_operators/0 returns list of operators" do
       operators = StatusCodeAssertion.supported_operators()
       assert is_list(operators)

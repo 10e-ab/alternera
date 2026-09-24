@@ -44,15 +44,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecInboundSendTimeoutTest do
     # Every PING costs the codec a 17-byte ACK. The client never reads them,
     # so the socket buffers fill and the codec's write blocks.
     pings = :binary.copy(H2TestClient.encode_frame(0x6, 0, 0, <<0::64>>), 2_000)
-    :ok = :inet.setopts(conn.sock, send_timeout: 200)
 
-    # Once the codec is blocked it stops reading too, so the flood's own send
-    # times out. The flooder then just holds the socket open: closing it would
-    # end the codec through `:tcp_closed` and prove nothing.
+    # The flood's sends block rather than time out. Once the codec is blocked
+    # it stops reading, and the flooder simply stays blocked, holding the
+    # socket open: closing it would end the codec through `:tcp_closed` and
+    # prove nothing. A send timeout here used to stop the flood whenever the
+    # codec was merely SLOW to read (a loaded machine) — the codec then drained
+    # what was buffered, never filled the ACK path, never blocked, and the test
+    # waited out the codec's 10 s idle timeout instead.
     flood = fn flood ->
       case :gen_tcp.send(conn.sock, pings) do
         :ok -> flood.(flood)
-        {:error, _} -> Process.sleep(:infinity)
+        {:error, _closed} -> Process.sleep(:infinity)
       end
     end
 

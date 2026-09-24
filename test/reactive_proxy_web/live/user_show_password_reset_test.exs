@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.UserShowPasswordResetTest do
   forgot-password endpoint must not reveal whether an address exists), so the
   admin page checks the licence itself instead of toasting "email sent".
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

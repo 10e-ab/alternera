@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.RecordCacheTest do
-  # async: false — RecordCache uses a single shared, named ETS table. Tests use
-  # unique keys to avoid colliding, but the table is process-global.
-  use ExUnit.Case, async: false
+  # RecordCache is one shared, named ETS table; every test works under a key of
+  # its own, so concurrent tests never see each other's entries.
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.RecordCache
 

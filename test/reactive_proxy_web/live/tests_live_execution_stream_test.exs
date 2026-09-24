@@ -1,5 +1,5 @@
 defmodule ReactiveProxyWeb.TestsLiveExecutionStreamTest do
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 

@@ -24,7 +24,6 @@ defmodule ReactiveProxy.ReverseProxy.ReverseProxyTelemetryTest do
   import ReactiveProxy.ReverseProxyTestHelpers
   import ReactiveProxy.TelemetryHelpers
 
-  @moduletag :integration
   @moduletag :reverse_proxy
 
   @accept [:reactive_proxy, :reverse_proxy, :accept]

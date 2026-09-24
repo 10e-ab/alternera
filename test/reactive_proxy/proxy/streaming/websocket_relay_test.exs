@@ -23,16 +23,6 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
 
-  describe "module surface" do
-    test "module exists and exports relay/3" do
-      assert Code.ensure_loaded?(WebSocketRelay),
-             "Streaming.WebSocketRelay module not yet implemented (T041)"
-
-      assert function_exported?(WebSocketRelay, :relay, 3),
-             "Streaming.WebSocketRelay.relay/3 must be exported once T041 lands"
-    end
-  end
-
   describe "byte equality both directions" do
     setup :sockets
 

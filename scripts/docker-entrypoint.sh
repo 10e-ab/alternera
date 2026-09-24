@@ -10,6 +10,16 @@ git config --global --add safe.directory /app
 # drift in air-gapped / network-restricted environments.
 mix deps.get --check-locked || mix deps.get
 
+# Same for the JS packages esbuild bundles. assets/node_modules lives in the
+# bind-mounted host checkout, so nothing else installs it; a package added to
+# package.json otherwise fails the watcher with `Could not resolve "<pkg>"`.
+# npm writes node_modules/.package-lock.json on every install, so a lockfile
+# newer than it (or a missing one) means an install is due.
+if [ ! -f assets/node_modules/.package-lock.json ] ||
+   [ assets/package-lock.json -nt assets/node_modules/.package-lock.json ]; then
+  npm ci --prefix assets
+fi
+
 mix ecto.migrate
 mix run priv/repo/seeds.exs
 

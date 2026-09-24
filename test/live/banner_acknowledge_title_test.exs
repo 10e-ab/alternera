@@ -3,7 +3,7 @@ defmodule ReactiveProxyWeb.BannerAcknowledgeTitleTest do
   The banner's X was titled "Dismiss notification" but acknowledges the row
   for every user. The tooltip now says what it does.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

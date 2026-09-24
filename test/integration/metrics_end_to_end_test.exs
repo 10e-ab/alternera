@@ -26,7 +26,8 @@ defmodule ReactiveProxy.Integration.MetricsEndToEndTest do
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
 
-  @moduletag :integration
+  require Ash.Query
+
   # Real traffic means the recorder's Task-spawned writes go through
   # TrafficRepo; without this they fail sandbox ownership and fill the run
   # with "row lost" noise that has nothing to do with what is under test.
@@ -44,6 +45,18 @@ defmodule ReactiveProxy.Integration.MetricsEndToEndTest do
     on_exit(&PerformanceMetrics.disable/0)
 
     %{tenant: create_tenant(%{})}
+  end
+
+  # The snapshot table is partitioned, so the read needs a time bound; the
+  # rows this test flushes are all from the last minute.
+  defp latest_snapshot(tenant_id) do
+    since = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+    PerformanceMetricSnapshot
+    |> Ash.Query.filter(snapshot_at >= ^since)
+    |> Ash.Query.sort(snapshot_at: :asc)
+    |> Ash.read!(authorize?: false, tenant: tenant_id)
+    |> List.last()
   end
 
   test "H1 + H2 + WebSocket traffic lands in the tenant row and the system row", %{
@@ -86,10 +99,7 @@ defmodule ReactiveProxy.Integration.MetricsEndToEndTest do
     assert {:ok, tenant_rows} = PerformanceMetrics.flush_to_db()
     assert tenant_rows >= 1
 
-    row =
-      PerformanceMetricSnapshot
-      |> Ash.read!(authorize?: false, tenant: tenant.id)
-      |> List.last()
+    row = latest_snapshot(tenant.id)
 
     # Traffic: the two H1 requests are certain; the H2 one depends on whether
     # the bridge dial succeeded in this environment, so assert the floor.
@@ -157,10 +167,7 @@ defmodule ReactiveProxy.Integration.MetricsEndToEndTest do
     age_window(2_000)
     assert {:ok, _} = PerformanceMetrics.flush_to_db()
 
-    row =
-      PerformanceMetricSnapshot
-      |> Ash.read!(authorize?: false, tenant: tenant.id)
-      |> List.last()
+    row = latest_snapshot(tenant.id)
 
     aggregated =
       PerformanceMetrics.get_metrics_for_tenant(tenant.id,

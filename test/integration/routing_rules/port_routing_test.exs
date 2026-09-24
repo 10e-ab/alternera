@@ -3,8 +3,6 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
   import ReactiveProxy.RoutingRuleFactory
   import ReactiveProxy.TestHelpers, only: [assert_eventually: 1, create_tenant: 0]
 
-  @moduletag :integration
-
   alias ReactiveProxy.Partition.{Manager, Naming}
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRules

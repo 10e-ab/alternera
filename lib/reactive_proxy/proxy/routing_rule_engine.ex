@@ -162,15 +162,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     - `{:transformed, transformed_request, applied_rules}` — rules
       mutated the request. `applied_rules` is the list of rules that
       fired (used by the recorder to populate `applied_rule_ids`).
-    - `{:mock, mock_response}` — a mock rule fired.
+
+  A rule never answers a request itself — no transformation produces a
+  response; serving without an upstream is what mocks are for.
   """
   @spec apply_with_decision(map, term, keyword()) ::
-          {:unchanged, map, [map]} | {:transformed, map, [map]} | {:mock, term}
+          {:unchanged, map, [map]} | {:transformed, map, [map]}
   def apply_with_decision(request, tenant_id, opts \\ []) do
     case apply_rules(request, tenant_id, opts) do
-      {:ok, %{mock_response: mock} = _transformed, _applied} when not is_nil(mock) ->
-        {:mock, mock}
-
       {:ok, transformed, applied_rules}
       when applied_rules == [] ->
         {:unchanged, transformed, []}

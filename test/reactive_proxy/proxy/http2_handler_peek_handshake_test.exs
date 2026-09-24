@@ -68,6 +68,34 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
     end
   end
 
+  # Every frame the peer sends up to its ACK of a sentinel PING, sentinel
+  # excluded. The peek answers frames in the order it reads them, so once the
+  # ACK is here nothing sent before the PING can still be pending — the answer
+  # is complete without waiting out a silence timeout.
+  @sentinel "sentinel"
+  defp sentinel_ping, do: encode_frame(0x6, 0x0, 0, @sentinel)
+
+  defp recv_through_sentinel(sock, timeout_ms) do
+    recv_through_sentinel(sock, timeout_ms, H2FrameRouter.new(), [])
+  end
+
+  defp recv_through_sentinel(sock, timeout_ms, router, acc) do
+    case Enum.split_while(acc, &(&1 != {:ping, true, @sentinel})) do
+      {before, [_ack | _]} ->
+        before
+
+      {_, []} ->
+        case :gen_tcp.recv(sock, 0, timeout_ms) do
+          {:ok, bytes} ->
+            {:ok, frames, router} = H2FrameRouter.feed(router, bytes)
+            recv_through_sentinel(sock, timeout_ms, router, acc ++ frames)
+
+          {:error, reason} when reason in [:timeout, :closed] ->
+            flunk("no ACK for the sentinel PING; got #{inspect(acc)}")
+        end
+    end
+  end
+
   # Runs the dispatcher the way the plain h2c listener does
   # (`HttpProxyServer.handle_http2_connection/4`): preface already validated,
   # no tenant, everything after the preface in `:remaining_data`.
@@ -107,11 +135,11 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
     # The listener hands the dispatcher whatever followed the preface in the
     # first read; h2spec writes preface + SETTINGS in one go.
     client_settings = encode_frame(0x4, 0x0, 0, <<>>)
-    _pid = start_dispatcher(server, client_settings)
+    _pid = start_dispatcher(server, client_settings <> sentinel_ping())
 
     # Server preface: SETTINGS, its WINDOW_UPDATE lift — and now the ACK.
     # No HEADERS has been sent and none will be.
-    frames = recv_frames(client, 1_000)
+    frames = recv_through_sentinel(client, 5_000)
 
     assert [{:settings, false, _}, {:window_update, 0, _} | rest] = frames,
            "expected the server preface first, got #{inspect(frames)}"
@@ -122,8 +150,10 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
 
     # A second SETTINGS mid-peek (h2spec's 6.5.x cases do this before any
     # stream) is ACKed the same way.
-    :ok = :gen_tcp.send(client, encode_frame(0x4, 0x0, 0, <<0x3::16, 100::32>>))
-    assert [{:settings, true, []}] == recv_frames(client, 1_000)
+    :ok =
+      :gen_tcp.send(client, encode_frame(0x4, 0x0, 0, <<0x3::16, 100::32>>) <> sentinel_ping())
+
+    assert [{:settings, true, []}] == recv_through_sentinel(client, 5_000)
 
     # ACK the server's SETTINGS — acknowledging ours is already done, so the
     # handshake completes from the client's point of view; it would now send
@@ -140,17 +170,20 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
     Process.flag(:trap_exit, true)
 
     # Nothing after the preface in the first read this time.
-    _pid = start_dispatcher(server, <<>>)
+    _pid = start_dispatcher(server, sentinel_ping())
 
-    assert [{:settings, false, _}, {:window_update, 0, _}] = recv_frames(client, 1_000)
+    assert [{:settings, false, _}, {:window_update, 0, _}] =
+             recv_through_sentinel(client, 5_000)
 
     :ok =
       :gen_tcp.send(
         client,
-        encode_frame(0x4, 0x0, 0, <<>>) <> encode_frame(0x6, 0x0, 0, "h2spec!!")
+        encode_frame(0x4, 0x0, 0, <<>>) <>
+          encode_frame(0x6, 0x0, 0, "h2spec!!") <> sentinel_ping()
       )
 
-    assert [{:settings, true, []}, {:ping, true, "h2spec!!"}] == recv_frames(client, 1_000)
+    assert [{:settings, true, []}, {:ping, true, "h2spec!!"}] ==
+             recv_through_sentinel(client, 5_000)
 
     :gen_tcp.close(client)
     assert_receive {:dispatcher_done, {:error, {:recv_for_headers, :closed}}}, 5_000
@@ -293,6 +326,15 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
       {client, frames}
     end
 
+    # For a frame the peek must NOT refuse: the connection stays open, so read
+    # up to a sentinel PING sent behind it instead of waiting for silence.
+    defp peek_passthrough_frames(remaining_data) do
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+      _pid = start_dispatcher(server, remaining_data <> sentinel_ping())
+      {client, recv_through_sentinel(client, 5_000)}
+    end
+
     defp assert_goaway(frames, code, label) do
       assert Enum.any?(frames, &match?({:goaway, _, ^code, _}, &1)),
              "#{label}: expected GOAWAY(#{code}), got #{inspect(frames)}"
@@ -338,7 +380,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
       # The counter is a CHECK, not a refusal machine: a legal credit must not
       # be answered at all, and the peek must go on waiting for HEADERS.
       wu = encode_frame(0x8, 0x0, 0, <<0::1, 1_000::31>>)
-      {client, frames} = peek_refusal_frames(wu)
+      {client, frames} = peek_passthrough_frames(wu)
 
       refute Enum.any?(frames, &match?({:goaway, _, _, _}, &1)),
              "a legal WINDOW_UPDATE must not be refused; got #{inspect(frames)}"
@@ -393,7 +435,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
       # nothing we act on — and refusing it would break every client that
       # still sends one ahead of its first request.
       priority = encode_frame(0x2, 0x0, 1, <<0::1, 3::31, 15::8>>)
-      {client, frames} = peek_refusal_frames(priority)
+      {client, frames} = peek_passthrough_frames(priority)
 
       refute Enum.any?(frames, &match?({:goaway, _, _, _}, &1)),
              "a legal PRIORITY must not be refused; got #{inspect(frames)}"

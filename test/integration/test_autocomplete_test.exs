@@ -10,8 +10,6 @@ defmodule ReactiveProxy.Integration.TestAutocompleteTest do
 
   use ReactiveProxy.DataCase, async: true
 
-  @moduletag :integration
-
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing.ExchangeSnapshot

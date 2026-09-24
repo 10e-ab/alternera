@@ -23,9 +23,11 @@ defmodule ReactiveProxy.Observatory.RunSerializationTest do
   @moduletag :use_oban_repo
 
   import Ecto.Query
+  import ExUnit.CaptureLog
 
   alias ReactiveProxy.Observatory.RunAbort
   alias ReactiveProxy.Observatory.StuckRunCleanupWorker
+  alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
 
@@ -79,13 +81,42 @@ defmodule ReactiveProxy.Observatory.RunSerializationTest do
 
     test "with nothing else running the gate lets the run through" do
       # It proceeds past the gate and fails on its own prerequisites, which is
-      # the point: it was not held back.
-      run = create_run(:download, :pending)
+      # the point: it was not held back. The run names a target with no API
+      # key so that failure is immediate; left to the seeded local target it
+      # polled the developer's live server on :4000 with the checkout's real
+      # key — and waited out the whole health window when none was running.
+      {:ok, target} =
+        Target
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "keyless-#{System.unique_integer([:positive])}",
+            proxy_host: "127.0.0.1",
+            phoenix_host: "127.0.0.1"
+          },
+          actor: @actor
+        )
+        |> Ash.create()
 
-      refute match?(
-               {:snooze, _},
-               perform_job(TestWorker, %{"run_id" => run.id, "test_type" => "download"})
-             )
+      run =
+        TestRun.create!(
+          %{
+            type: :download,
+            protocol: "http1",
+            trigger: :manual,
+            git_sha: "abc",
+            git_branch: "main",
+            target_id: target.id
+          },
+          actor: @actor
+        )
+
+      {result, _log} =
+        with_log(fn ->
+          perform_job(TestWorker, %{"run_id" => run.id, "test_type" => "download"})
+        end)
+
+      refute match?({:snooze, _}, result)
     end
   end
 

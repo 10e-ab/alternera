@@ -950,15 +950,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # tail — the client's wait would vanish from the row.
     arrival = {DateTime.utc_now(), System.monotonic_time(:microsecond)}
 
-    # T010: routing-rule engine first. The engine may mutate headers,
-    # synthesize a mock, or pass through. On mutation we continue with
-    # the rewritten headers (used both for TestExecutor matching and
-    # for upstream forwarding). On mock we serve directly.
+    # T010: routing-rule engine first. The engine may mutate headers or
+    # pass through. On mutation we continue with the rewritten headers
+    # (used both for TestExecutor matching and for upstream forwarding).
     case run_rule_engine(state, decoded) do
-      {:mock, mock, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
-        serve_mock_stream(state, sid, decoded, response_to_mock_payload(mock), end_stream?)
-
       {:transformed, new_decoded, rule_meta} ->
         state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
@@ -1560,9 +1555,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          ) do
       {:unchanged, tracked, applied} ->
         {:unchanged, build_rule_meta(tracked, applied)}
-
-      {:mock, mock} ->
-        {:mock, mock, empty_rule_meta()}
 
       {:transformed, mutated_req, applied} ->
         {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
@@ -2264,7 +2256,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # `TestExecutor.create_response/1` returns a `%Response{}`; serve_mock_stream
-  # expects the rule-mock payload shape (`%{status:, headers:, body:}`). Bridge.
+  # takes the plain payload shape (`%{status:, headers:, body:}`). Bridge.
   defp response_to_mock_payload(%ReactiveProxy.Proxy.Response{
          status: status,
          headers: headers,
@@ -2272,8 +2264,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
        }) do
     %{status: status, headers: headers, body: body || <<>>}
   end
-
-  defp response_to_mock_payload(other), do: other
 
   defp pseudo_value(pseudo, name) do
     Enum.find_value(pseudo, fn
@@ -2349,7 +2339,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          request_headers,
          mock_payload,
          inbound_end_stream?,
-         mock_test_meta \\ nil
+         mock_test_meta
        ) do
     %{status: status, headers: mock_headers, body: body} =
       Map.merge(%{headers: %{}, body: <<>>}, mock_payload)

@@ -15,8 +15,6 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
   # see `Partition.Manager.create_tenant_partition/2`.
   use ReactiveProxy.DataCase, async: false
 
-  @moduletag :integration
-
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Partition.FileCleanup

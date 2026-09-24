@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.TrafficQueryTenantIntervalTest do
   green suite if the tests only ever exercise the fallback. Hence a real
   tenant per interval here.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
 

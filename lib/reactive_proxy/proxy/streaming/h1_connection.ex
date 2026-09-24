@@ -1258,9 +1258,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # only turn into a generic failure or, worse, a timeout).
   defp classify_stream_error(reason, %__MODULE__{transport: :tls} = conn)
        when reason in [:closed, :einval] do
-    case :ssl.recv(conn.socket, 0, 0) do
-      {:error, {:tls_alert, _} = alert} -> classify_client_auth_alert(alert, conn) || reason
-      _other -> reason
+    case stored_tls_alert(conn.socket) do
+      {:tls_alert, _} = alert -> classify_client_auth_alert(alert, conn) || reason
+      nil -> reason
     end
   end
 
@@ -1269,6 +1269,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   end
 
   defp classify_stream_error(reason, _conn), do: reason
+
+  @doc """
+  The fatal alert a TLS socket has stored but nobody has read yet, or `nil`.
+
+  After the peer's alert and close race our own write, `send` (or a read)
+  returns a bare `:closed` while the TLS process still holds the alert's
+  reason; a zero-timeout `recv` hands it over. Shared with `H2Connector`,
+  which hits the same race in its preface/SETTINGS exchange.
+  """
+  @spec stored_tls_alert(:ssl.sslsocket()) :: {:tls_alert, term()} | nil
+  def stored_tls_alert(socket) do
+    case :ssl.recv(socket, 0, 0) do
+      {:error, {:tls_alert, _} = alert} -> alert
+      _other -> nil
+    end
+  end
 
   defp classify_client_auth_alert({:tls_alert, {:certificate_required, _}} = alert, conn) do
     case identity_fp(conn) do
