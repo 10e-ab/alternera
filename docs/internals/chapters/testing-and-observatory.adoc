@@ -92,6 +92,35 @@ for a single run. Each BEAM sizes its pools from its own scheduler count,
 so the script holds the schedulers down to keep all four inside the
 server's `max_connections`, which a dev server shares.
 
+For one change, `mix test.changed` runs the test files that reference
+what changed instead of the suite: a Monitor tab edit runs the files
+that visit the Monitor page in about half a minute, a change to a pure
+module its own test file in a few seconds. It maps the files changed
+between the merge base of a git ref (`HEAD`, or `--base origin/main`)
+and the working tree to their modules through the compiler's manifest,
+walks their dependents for `--hops` hops (default 1, so a component
+tested through its parent LiveView is reached) without adding or
+crossing a hub (a module with `--hub` or more dependents, default 30:
+`Router`, `Endpoint`, `Repo`, `Settings`), and selects every test file
+that references a module in that set. A test file references a module
+by name, or by navigating to a path the router maps to it, since a
+LiveView test calls `live(conn, "/monitor")` rather than naming the
+LiveView. Which modules a file names is recorded by the task itself
+through a compiler tracer each time it runs the file
+(`Mix.Tasks.Test.Changed.Refs`, `compile.test_changed` next to Mix's
+manifests), keyed by the file's content, so an edited test file runs
+regardless until recorded again; a file never recorded falls back to
+Mix's `--stale` manifest while it is no newer than that manifest, and
+runs regardless otherwise. `mix test --stale` itself walks the same
+graph without either bound and selects 83% of the suite from any web
+module, because `Router` is one hop from every LiveView and every
+ConnCase test references it; given file arguments or a partition it
+also prunes its manifest to those files, so the task refuses to pass
+`--stale` or `--partitions` through. `--list` prints the selection;
+anything else is passed to `mix test`. It is a heuristic: a config
+change, or a test that reaches the change only through a hub, is not
+selected, and CI runs the whole suite.
+
 The filter oracles (`*_filter_oracle_test.exs`) compare a list's cold
 query with what its live updates leave on screen, over generated rows and
 filters. Each run mounts the page more than once, so
@@ -121,9 +150,10 @@ timeline task mid-query, and in an async test every task shares the
 test's one sandbox connection, which the kill breaks.
 
 `mix precommit` is the gate before a commit: compile with warnings as
-errors, unlock unused dependencies, format, `credo --strict`, then the
-full suite. CI runs the same suite with `--warnings-as-errors`, then the
-`:integration` files as a separate step, then Credo and Sobelow. The alias runs under the test environment, which is why the
+errors, unlock unused dependencies, format, `credo --strict`, then
+`mix test.changed` for the uncommitted changes. CI runs the whole suite
+with `--warnings-as-errors`, then the `:integration` files as a separate
+step, then Credo and Sobelow. The alias runs under the test environment, which is why the
 formatter's dependencies must be present there too.
 
 === System tests

@@ -83,6 +83,7 @@ This means:
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
+- Use `mix test.changed` (`--list` to preview, `--base origin/main` for the whole branch) to run the tests that reference what changed; it takes seconds where the suite takes minutes. `mix precommit` runs it too; CI runs the full suite.
 
 ### Recompiling after code changes
 
