@@ -15,6 +15,7 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
 
   import ExUnit.Assertions, only: [flunk: 1]
 
+  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.ProxyClientCertificate
@@ -24,9 +25,18 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   @doc """
   Start the forward-proxy listener on an ephemeral port. Returns
   `%{port: port}`. Stopped automatically via `start_supervised!`.
+
+  Also empties the `AuthRateLimiter`, now and on exit. Every harness client
+  connects from 127.0.0.1, and every refusal an earlier test provoked is a
+  failure recorded against that one address — enough of them and this
+  test's credential-less request is answered 429 instead of the 407 it
+  asserts. Which test hits that depended on the order the seed picked.
   """
   def start_forward_proxy!(opts \\ []) do
     accept_workers = Keyword.get(opts, :accept_workers, 2)
+
+    AuthRateLimiter.clear_all()
+    ExUnit.Callbacks.on_exit(&AuthRateLimiter.clear_all/0)
 
     _pid =
       ExUnit.Callbacks.start_supervised!(
