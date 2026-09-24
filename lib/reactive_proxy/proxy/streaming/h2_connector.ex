@@ -178,6 +178,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
            tcp_connect_us}
 
         {:error, reason} ->
+          # Before the close: a bare :closed may hide the alert that caused it.
+          reason = harvest_tls_alert(reason, socket, scheme)
+
           # Close the connected socket on any post-connect handshake failure
           # (preface/SETTINGS exchange) so a failed preface doesn't leak the FD.
           # verify_alpn_h2 also self-closes on its own failures; a second close
@@ -342,6 +345,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
         {:error, {:tls_verification_failed, reason}}
     end
   end
+
+  # When the server's alert and its close race our preface write, the send
+  # (or a read) can come back :closed with the alert still unread in the TLS
+  # connection — which one wins depends on scheduling, so a loaded node saw a
+  # bare :closed where an idle one saw `certificate_required`. A zero-timeout
+  # recv returns the stored alert, the same harvest
+  # `H1Connection.classify_stream_error/2` does; anything else leaves the
+  # reason as it was.
+  defp harvest_tls_alert(reason, socket, :https)
+       when reason in [:closed, :einval, {:recv_error, :closed}] do
+    case :ssl.recv(socket, 0, 0) do
+      {:error, {:tls_alert, _} = alert} -> alert
+      _other -> reason
+    end
+  end
+
+  defp harvest_tls_alert(reason, _socket, _scheme), do: reason
 
   # Feature 028: attributable classification of client-certificate
   # rejection (FR-012). TLS 1.2 (and eager 1.3 stacks) reject at
