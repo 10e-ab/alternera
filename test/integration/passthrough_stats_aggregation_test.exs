@@ -42,6 +42,26 @@ defmodule ReactiveProxy.Integration.PassthroughStatsAggregationTest do
     assert [] = read_level(tenant, :minute)
   end
 
+  test "a second run for the same hour adds to the hourly aggregate", %{tenant: tenant} do
+    # Minute rows for an hour can arrive after that hour was first rolled up.
+    # The second run finds the existing hourly row and updates it — the branch
+    # that failed on every call until PassthroughStats.update stopped trying
+    # an atomic update.
+    hour_start =
+      DateTime.utc_now()
+      |> DateTime.add(-30, :hour)
+      |> Map.merge(%{minute: 0, second: 0, microsecond: {0, 6}})
+
+    {:ok, first} = create_minute_stat(tenant, DateTime.add(hour_start, 5, :minute))
+    assert :ok = PassthroughStatsAggregator.run()
+
+    {:ok, second} = create_minute_stat(tenant, DateTime.add(hour_start, 20, :minute))
+    assert :ok = PassthroughStatsAggregator.run()
+
+    assert [hourly] = read_level(tenant, :hour)
+    assert hourly.request_count == first.request_count + second.request_count
+  end
+
   defp create_minute_stat(tenant, period_start) do
     PassthroughStats.create(
       %{

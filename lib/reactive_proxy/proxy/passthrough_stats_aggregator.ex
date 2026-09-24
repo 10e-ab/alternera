@@ -206,7 +206,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
       |> filter(aggregation_level == :hour)
-      |> Ash.Query.select([:id])
 
     case Ash.read_one(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
@@ -237,8 +236,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         )
 
       {:ok, existing} ->
-        # Update existing aggregate
-        PassthroughStats.update(existing, aggregated,
+        # Minute rows for this hour that arrived after it was first rolled up:
+        # fold them INTO the existing aggregate. Writing `aggregated` alone
+        # replaced the hour's totals with the late batch's, and the rows behind
+        # the earlier totals are already deleted.
+        PassthroughStats.update(existing, aggregate_stats([existing | stats]),
           tenant: tenant_id,
           actor: ReactiveProxy.SystemActor.new()
         )
@@ -264,7 +266,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
       |> filter(aggregation_level == :day)
-      |> Ash.Query.select([:id])
 
     case Ash.read_one(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
@@ -294,7 +295,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         )
 
       {:ok, existing} ->
-        PassthroughStats.update(existing, aggregated,
+        # As for the hourly aggregate: add to it, never replace it.
+        PassthroughStats.update(existing, aggregate_stats([existing | stats]),
           tenant: tenant_id,
           actor: ReactiveProxy.SystemActor.new()
         )
