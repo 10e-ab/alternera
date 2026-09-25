@@ -176,12 +176,11 @@ takes header names, query parameter names and body regex patterns, one
 per line, with the installation's defaults as placeholders and a **Load
 Defaults** button that fills the three boxes from them; the switch
 **Allow filtering on masked data** is stored but nothing reads it in
-this build. Masking applies to what the monitor and search display, with
-two limits the card's own note spells out: a body stored on disk (above
-the installation's inline threshold,
-`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is shown as a 1 KB preview
-that is not masked, and WebSocket payloads are masked before they are
-stored rather than at display time.
+this build, so a search matches masked values as stored. Masking applies
+to what the monitor and search display, with one limit the card's own
+note spells out: a body stored on disk (above the installation's inline
+threshold, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is shown as a
+1 KB preview that is not masked.
 
 **Data Redaction Settings** has the same three lists behind **Enable
 permanent data redaction**. While the switch is off the lists are

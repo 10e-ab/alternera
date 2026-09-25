@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Mcp.QueryGuards
   alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Partition.UUIDv7
@@ -1089,7 +1090,9 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       direction: m.direction,
       message_type: m.message_type,
       payload_size: m.payload_size,
-      payload_preview: m.payload_preview,
+      # Display-time masking, as the messages tab applies it — the stored
+      # preview is redacted, never masked.
+      payload_preview: DataMasker.mask_body(m.payload_preview, m.tenant_id),
       is_masked: m.is_masked,
       is_compressed: m.is_compressed,
       sequence_number: m.sequence_number,

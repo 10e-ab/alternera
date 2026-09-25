@@ -5,6 +5,7 @@ defmodule ReactiveProxy.DataMasker do
 
   require Logger
 
+  alias ReactiveProxy.BodyPatterns
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Settings
 
@@ -136,9 +137,13 @@ defmodule ReactiveProxy.DataMasker do
   This prevents searching on sensitive values by removing them entirely from search text.
   """
   def mask_body_with_empty_strings(body, patterns) when is_binary(body) and is_list(patterns) do
-    Enum.reduce(patterns, body, fn pattern, acc_body ->
-      apply_regex_pattern_with_empty_replacement(acc_body, pattern)
-    end)
+    # SECURITY: a bad mask pattern means the value stays searchable.
+    BodyPatterns.substitute(
+      body,
+      patterns,
+      "",
+      "[DataMasker] Mask regex failed to compile; body left unmasked for search."
+    )
   end
 
   def mask_body_with_empty_strings(body, _patterns), do: body
@@ -155,9 +160,14 @@ defmodule ReactiveProxy.DataMasker do
       "{\\"password\\": \\"**********\\", \\"username\\": \\"john\\"}"
   """
   def mask_body_with_patterns(body, patterns) when is_binary(body) and is_list(patterns) do
-    Enum.reduce(patterns, body, fn pattern, acc_body ->
-      apply_regex_pattern(acc_body, pattern)
-    end)
+    # SECURITY: a bad mask pattern means the body is shown UNMASKED for that
+    # pattern; the engine logs it so operators can fix the pattern.
+    BodyPatterns.substitute(
+      body,
+      patterns,
+      @mask_value,
+      "[DataMasker] Mask regex failed to compile; body shown UNMASKED."
+    )
   end
 
   def mask_body_with_patterns(body, _patterns), do: body
@@ -177,107 +187,14 @@ defmodule ReactiveProxy.DataMasker do
   """
   def body_contains_masked_data_with_patterns?(body, patterns)
       when is_binary(body) and is_list(patterns) do
-    Enum.any?(patterns, fn pattern ->
-      case compile_regex_pattern(pattern) do
-        {:ok, regex} ->
-          Regex.match?(regex, body)
-
-        {:error, reason} ->
-          Logger.warning(
-            "[DataMasker] Mask regex failed to compile; contains-masked-data check " <>
-              "skipped for pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
-          )
-
-          false
-      end
-    end)
+    BodyPatterns.any_match?(
+      body,
+      patterns,
+      "[DataMasker] Mask regex failed to compile; contains-masked-data check skipped."
+    )
   end
 
   def body_contains_masked_data_with_patterns?(_body, _patterns), do: false
-
-  # Private helper functions for regex operations
-
-  defp apply_regex_pattern(body, pattern) when is_binary(body) and is_binary(pattern) do
-    case compile_regex_pattern(pattern) do
-      {:ok, regex} ->
-        Regex.replace(regex, body, fn match ->
-          # Try to preserve the structure by only replacing the value part
-          # This works for patterns like "key=value" or "key": "value"
-          cond do
-            # Handle key=value format (URL encoded)
-            String.contains?(match, "=") ->
-              [key, _value] = String.split(match, "=", parts: 2)
-              "#{key}=#{@mask_value}"
-
-            # Handle JSON format "key": "value"
-            String.contains?(match, ":") ->
-              case String.split(match, ":", parts: 2) do
-                [key, _value] -> "#{String.trim(key)}: \"#{@mask_value}\""
-                _ -> @mask_value
-              end
-
-            # Default case - replace entire match
-            true ->
-              @mask_value
-          end
-        end)
-
-      {:error, reason} ->
-        # SECURITY: a bad mask pattern means the body is stored UNMASKED.
-        # Never let this fail silently — surface it so operators can fix the pattern.
-        Logger.warning(
-          "[DataMasker] Mask regex failed to compile; body stored UNMASKED. " <>
-            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
-        )
-
-        body
-    end
-  end
-
-  defp apply_regex_pattern(body, _pattern), do: body
-
-  # Replace sensitive data with empty strings for search filtering
-  defp apply_regex_pattern_with_empty_replacement(body, pattern)
-       when is_binary(body) and is_binary(pattern) do
-    case compile_regex_pattern(pattern) do
-      {:ok, regex} ->
-        Regex.replace(regex, body, fn match ->
-          # Replace with empty strings, preserving structure when possible
-          cond do
-            # Handle key=value format (URL encoded) - keep key but empty value
-            String.contains?(match, "=") ->
-              [key, _value] = String.split(match, "=", parts: 2)
-              "#{key}="
-
-            # Handle JSON format "key": "value" - keep key but empty value
-            String.contains?(match, ":") ->
-              case String.split(match, ":", parts: 2) do
-                [key, _value] -> "#{String.trim(key)}: \"\""
-                _ -> ""
-              end
-
-            # Default case - replace entire match with empty string
-            true ->
-              ""
-          end
-        end)
-
-      {:error, reason} ->
-        # SECURITY: a bad mask pattern means sensitive values stay searchable.
-        Logger.warning(
-          "[DataMasker] Mask regex failed to compile; body left unmasked for search. " <>
-            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
-        )
-
-        body
-    end
-  end
-
-  defp apply_regex_pattern_with_empty_replacement(body, _pattern), do: body
-
-  defp compile_regex_pattern(pattern) when is_binary(pattern) do
-    Regex.compile(pattern)
-  end
 
   @doc """
   Conditionally mask headers for search/filter operations based on settings.

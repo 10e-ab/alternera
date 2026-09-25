@@ -329,13 +329,15 @@ tenant admins: masked headers, masked query parameters and body
 patterns) are replaced by the mask token when displayed, in red
 monospace so a masked value is recognisable as one. Masking changes only
 what is shown: the exchange is stored in full, and anyone with access to
-the data can still read the original values. **Allow filtering on masked
-data** decides whether a search may still match the hidden values. Use
-masking to keep tokens and personal data out of screenshots and off
+the data can still read the original values, and a search matches the
+stored values, masked or not: **Allow filtering on masked data** is
+stored but not yet read (see [tenant settings](tenant-settings.md#masking)).
+Use masking to keep tokens and personal data out of screenshots and off
 shared screens.
 
-WebSocket message payloads are the exception: they are masked before they
-are written, so the stored payload is already the masked form.
+WebSocket message payloads are masked the same way, when they are shown
+on the [**WebSocket Messages**](app:/monitor?monitor_tab=websocket_messages)
+tab; the stored payload is the full one.
 
 ## Redaction
 
@@ -350,7 +352,8 @@ Body redaction has one limit: a body spilled to a file and larger than
 32 MiB is stored exactly as the upstream sent it, because it is never
 held in memory as a whole. A secret that must never reach disk should be
 kept out of recording by scope — ignore the host, or switch the tenant to
-**Record Selected**. Redaction does not apply to WebSocket payloads.
+**Record Selected**. A text WebSocket message is redacted in full before
+it is stored, whatever its size; a binary message is stored as sent.
 
 Continue with [the other monitor tabs](monitor-tabs.md) or
 [writing rules](writing-rules.md).

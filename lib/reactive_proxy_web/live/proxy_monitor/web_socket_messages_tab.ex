@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
@@ -612,7 +613,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       if socket.assigns.ws_messages_page == 1 do
         # Check if message passes current filters
         if message_passes_filters?(message, socket.assigns.ws_message_filters, window) do
-          message = cache_session_url(message)
+          message = prepare_row(message, socket.assigns.tenant_id)
 
           per_page = socket.assigns[:ws_messages_per_page] || @page_size
 
@@ -1059,8 +1060,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> stream(:ws_messages_stream, [], reset: true)
       |> sync_expanded_rows([])
     else
-      # Cache session URLs on each message for resilient display
-      messages = Enum.map(messages, &cache_session_url/1)
+      # Cache session URLs on each message for resilient display, and mask
+      # the payload for this tenant.
+      messages = Enum.map(messages, &prepare_row(&1, tenant_id))
 
       # Enrich any already-expanded messages and clean stale expanded IDs.
       # The enriched rows also repopulate expanded_message_cache — collapse
@@ -1417,6 +1419,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
+  # Everything a row needs before it is streamed: the session URL cached on
+  # the map, and the payload masked for display. Masking happens here and in
+  # `fetch_message_payload/2`, never in storage — the recorder redacts, the
+  # tab masks (docs/internals/chapters/recording.adoc, "Masking").
+  defp prepare_row(message, tenant_id) do
+    message
+    |> cache_session_url()
+    |> mask_payload_for_display(tenant_id)
+  end
+
+  # Applies the tenant's mask_body_patterns to the text forms of the payload.
+  # `payload_binary` is left alone, as `DataMasker.mask_record_body/1` leaves
+  # HTTP binary bodies alone.
+  defp mask_payload_for_display(message, tenant_id) do
+    Enum.reduce([:payload_preview, :payload_text], message, fn key, acc ->
+      case Map.get(acc, key) do
+        text when is_binary(text) -> Map.put(acc, key, DataMasker.mask_body(text, tenant_id))
+        _ -> acc
+      end
+    end)
+  end
+
   # Cache session URL directly on the message map so it survives stream re-renders.
   # Falls back gracefully if session is not loaded.
   defp cache_session_url(message) do
@@ -1444,7 +1468,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
                tenant: tenant_id
              ) do
           {:ok, loaded_message} ->
-            cached = cache_session_url(loaded_message)
+            cached = prepare_row(loaded_message, tenant_id)
 
             socket
             |> update(:expanded_message_cache, &Map.put(&1, message_id, cached))
@@ -1504,7 +1528,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         socket
         |> stream_insert(
           :ws_messages_stream,
-          message |> cache_session_url() |> Map.put(:expanded, false)
+          message |> prepare_row(tenant_id) |> Map.put(:expanded, false)
         )
         |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
 
@@ -1561,7 +1585,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
              actor: current_user,
              tenant: tenant_id
            ) do
-      {:ok, loaded_message |> cache_session_url() |> Map.put(:expanded, true)}
+      {:ok, loaded_message |> prepare_row(tenant_id) |> Map.put(:expanded, true)}
     else
       {:error, error} ->
         Logger.warning(
@@ -1583,9 +1607,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {:ok, message} ->
         payload =
           cond do
-            message.payload_text -> message.payload_text
+            message.payload_text -> DataMasker.mask_body(message.payload_text, tenant_id)
             message.payload_binary -> Base.encode64(message.payload_binary)
-            true -> message.payload_preview || ""
+            true -> DataMasker.mask_body(message.payload_preview || "", tenant_id)
           end
 
         {:ok, payload}

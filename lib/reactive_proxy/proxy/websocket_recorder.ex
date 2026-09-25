@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
   alias ReactiveProxy.Proxy.WebSocketSession
@@ -756,6 +757,13 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     # Generate a unique message ID for file storage (before we create the DB record)
     message_id = Uniq.UUID.uuid7()
 
+    # Redact once, before the preview and the stored form are cut from the
+    # payload, so neither carries a value the tenant's redact_body_patterns
+    # remove. Redaction is the only write-time substitution: masking is a
+    # display filter, applied when the payload is shown (the messages tab,
+    # the MCP search tool), never here.
+    payload = redact_payload(payload, session.tenant_id)
+
     {payload_attrs, storage_truncated?} =
       store_payload(payload, session.tenant_id, session.upstream_url, message_id)
 
@@ -1182,19 +1190,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp generate_preview(_), do: nil
 
-  # Store payload based on size, settings, and masking requirements
+  # Text frames get the tenant's redact_body_patterns applied, the same call
+  # the HTTP recorder makes on a decompressed body. A binary frame is left
+  # alone: the patterns are written for text and a regex over arbitrary bytes
+  # can only corrupt them.
+  defp redact_payload(payload, tenant_id) when is_binary(payload) do
+    if String.printable?(payload) do
+      DataRedactor.redact_body(payload, tenant_id)
+    else
+      payload
+    end
+  end
+
+  defp redact_payload(payload, _tenant_id), do: payload
+
+  # Store payload based on size and settings.
   # For large payloads from domains in save_large_payload_to_file_domains, stores to file.
   # Otherwise, stores inline (truncating if necessary).
   defp store_payload(payload, tenant_id, upstream_url, message_id) when is_binary(payload) do
     payload_size = byte_size(payload)
-
-    # Apply masking first if configured
-    masked_payload =
-      if String.printable?(payload) do
-        ReactiveProxy.DataMasker.mask_body(payload, tenant_id)
-      else
-        payload
-      end
 
     cond do
       # Payload too large - truncate and store inline (0 = no limit).
@@ -1203,26 +1217,26 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       (limit = max_body_size(tenant_id)) > 0 and payload_size > limit ->
         # Clamp to min(payload_size, inline_threshold) to avoid ArgumentError
         # when max_body_size < inline_threshold (e.g. tenant sets 32KB limit, threshold is 64KB)
-        truncate_size = min(byte_size(masked_payload), inline_threshold())
+        truncate_size = min(payload_size, inline_threshold())
 
         Logger.warning(
           "[WebSocketRecorder] Payload #{payload_size} bytes exceeds limit #{limit}; storing truncated to #{truncate_size} bytes"
         )
 
-        truncated = binary_part(masked_payload, 0, truncate_size)
+        truncated = binary_part(payload, 0, truncate_size)
         store_inline(truncated, true)
 
       # Small payloads: store inline
       payload_size < inline_threshold() ->
-        store_inline(masked_payload, false)
+        store_inline(payload, false)
 
       # Large payloads: check if domain should use file storage
       should_store_to_file?(upstream_url, tenant_id) ->
-        store_to_file(masked_payload, tenant_id, upstream_url, message_id, payload_size)
+        store_to_file(payload, tenant_id, upstream_url, message_id, payload_size)
 
       # Large payload from non-listed domain - truncate to inline threshold
       true ->
-        truncated = binary_part(masked_payload, 0, inline_threshold())
+        truncated = binary_part(payload, 0, inline_threshold())
         store_inline(truncated, true)
     end
   end
