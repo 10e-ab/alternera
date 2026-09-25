@@ -17,7 +17,11 @@ defmodule ReactiveProxy.Proxy.RecordingTasksTest do
 
     # Other processes on the node record too, so assertions are on the DELTA
     # from whatever was running when the test started, never on an absolute.
+    # A writer left over from an earlier module is drained first: counted in
+    # the baseline, it would finish during the test and every delta would be
+    # one short (seen on CI as `in_flight() == baseline` failing with 0 == 1).
     on_exit(fn -> RecordingTasks.await_drain(2_000) end)
+    RecordingTasks.await_drain(2_000)
 
     {:ok, baseline: RecordingTasks.in_flight()}
   end
