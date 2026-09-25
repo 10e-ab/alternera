@@ -2,21 +2,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @moduledoc """
   LiveComponent for the Metrics tab in the Proxy Monitor.
 
-  Six sections, in the order an operator asks the questions (FR-013):
+  Seven sections, in the order an operator asks the questions (FR-013):
 
     1. **Traffic** — how much? (aggregated)
-    2. **Speed** — how fast? (aggregated)
-    3. **Front doors** — is ingress healthy? (aggregated + this node's live window)
-    4. **Outbound** — are upstream connections healthy? (aggregated counters +
+    2. **Hosts** — how much, to whom? (recorded connections, per host)
+    3. **Speed** — how fast? (aggregated)
+    4. **Front doors** — is ingress healthy? (aggregated + this node's live window)
+    5. **Outbound** — are upstream connections healthy? (aggregated counters +
        node-local live pool/budget/memory reads)
-    5. **WebSocket** — is relaying healthy? (aggregated)
-    6. **Recording** — is the pipeline keeping up? (aggregated + live)
+    6. **WebSocket** — is relaying healthy? (aggregated)
+    7. **Recording** — is the pipeline keeping up? (aggregated + live)
 
-  Every section carries a **source badge** (FR-016a). Two kinds exist and they
-  are not interchangeable:
+  Every section carries a **source badge** (FR-016a). Three kinds exist and
+  they are not interchangeable:
 
     * `:aggregated` — read back from the per-minute snapshot tables, so it
       spans every instance sharing this database and lags by up to one flush;
+    * `:recorded` — a `GROUP BY` over the recorded connection tables
+      (`HostTrafficSummary`), so it also spans every instance, but it is
+      keyed by the recorder's instance id rather than a node name and cannot
+      follow the node picker;
     * `:live` — a point-in-time read of THIS node (pool registries,
       `StreamBudget`, `MemoryPressure`, the current in-memory metric window).
 
@@ -34,6 +39,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   require Logger
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.HostTrafficSummary
   alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.PoolStats
@@ -64,6 +70,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @sort_param "pools_sort"
   @sort_dir_param "pools_sort_dir"
   @page_param "pools_page"
+
+  # The Hosts table's search, sort and page, under a prefix of its own for the
+  # same reason. Default sort is total bytes, busiest host first.
+  @summary_host_param "summary_host"
+  @summary_sort_param "summary_sort"
+  @summary_sort_dir_param "summary_sort_dir"
+  @summary_page_param "summary_page"
+  @summary_sort_fields ~w(host connections bytes_sent bytes_received bytes_total)a
+  @summary_default_sort_field :bytes_total
+  @summary_default_sort_direction :desc
 
   # Snapshots land once a minute, so re-reading the range aggregate faster
   # than that only burns database round trips. Between reloads the live
@@ -228,6 +244,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:pools_per_page, @default_per_page)
      |> assign(:sort_field, @default_sort_field)
      |> assign(:sort_direction, @default_sort_direction)
+     # Per-host summary (recorded connections, all instances). `loaded?` is
+     # false until the first read answers, so the section can tell "still
+     # reading" from "nothing recorded".
+     |> assign(:host_summary, [])
+     |> assign(:host_summary_loaded?, false)
+     |> assign(:summary_search, "")
+     |> assign(:summary_page, 1)
+     |> assign(:summary_sort_field, @summary_default_sort_field)
+     |> assign(:summary_sort_direction, @summary_default_sort_direction)
      |> assign(:last_refresh, System.system_time(:second))
      |> assign(:paused_at, nil)
      # Time range filter
@@ -458,6 +483,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:sort_field, parse_sort_field(assigns[:initial_pools_sort]))
       |> assign(:sort_direction, parse_sort_direction(assigns[:initial_pools_sort_dir]))
       |> assign(:pools_page, SafeParams.to_page(assigns[:initial_pools_page]))
+      |> assign(:summary_search, assigns[:initial_summary_host] || "")
+      |> assign(:summary_sort_field, parse_summary_sort_field(assigns[:initial_summary_sort]))
+      |> assign(
+        :summary_sort_direction,
+        parse_summary_sort_direction(assigns[:initial_summary_sort_dir])
+      )
+      |> assign(:summary_page, SafeParams.to_page(assigns[:initial_summary_page]))
       |> load_pool_data()
       |> load_metrics()
       |> load_timeline_data()
@@ -477,6 +509,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     case validate_atom(value || "", @valid_sort_directions) do
       {:ok, direction} -> direction
       :error -> @default_sort_direction
+    end
+  end
+
+  defp parse_summary_sort_field(value) do
+    case validate_atom(value || "", @summary_sort_fields) do
+      {:ok, field} -> field
+      :error -> @summary_default_sort_field
+    end
+  end
+
+  defp parse_summary_sort_direction(value) do
+    case validate_atom(value || "", @valid_sort_directions) do
+      {:ok, direction} -> direction
+      :error -> @summary_default_sort_direction
     end
   end
 
@@ -628,6 +674,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     |> assign(:system_metrics, system)
     |> assign(:perf_reload_after, System.monotonic_time(:second) + @perf_reload_interval_s)
     |> assign(:last_refresh, System.system_time(:second))
+    |> load_host_summary(from, to)
+  end
+
+  # Three GROUP BYs over the connection tables, off the render path: the
+  # section keeps its last rows until the new ones land, and a failed read
+  # keeps them too — a host that moved bytes must not vanish because one
+  # reload failed.
+  defp load_host_summary(socket, from, to) do
+    tenant_id = socket.assigns.tenant_id
+
+    if tenant_id && connected?(socket) do
+      start_async(socket, :load_host_summary, fn ->
+        HostTrafficSummary.for_tenant(tenant_id, from, to)
+      end)
+    else
+      socket
+    end
   end
 
   defp maybe_reload_aggregates(socket) do
@@ -760,6 +823,50 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
+  # The Hosts table: same shape as the pools table above, under its own URL
+  # prefix. A search or a sort sends it back to page 1.
+  def handle_event("search_summary_hosts", %{"summary_host" => search}, socket) do
+    socket =
+      socket
+      |> assign(:summary_search, search)
+      |> assign(:summary_page, 1)
+      |> sync_summary_page()
+
+    notify_parent({:url_params_changed, %{@summary_host_param => search}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_summary_page", %{"page" => page}, socket) do
+    {:noreply,
+     socket
+     |> assign(:summary_page, SafeParams.to_page(page))
+     |> sync_summary_page()}
+  end
+
+  def handle_event("sort_summary", %{"field" => field, "direction" => direction}, socket) do
+    with {:ok, field_atom} <- validate_atom(field, @summary_sort_fields),
+         {:ok, dir_atom} <- validate_atom(direction, @valid_sort_directions) do
+      socket =
+        socket
+        |> assign(:summary_sort_field, field_atom)
+        |> assign(:summary_sort_direction, dir_atom)
+        |> assign(:summary_page, 1)
+        |> sync_summary_page()
+
+      notify_parent({:url_params_changed, summary_sort_params(field_atom, dir_atom)})
+
+      {:noreply, socket}
+    else
+      :error ->
+        Logger.warning(
+          "Ignoring host summary sort on #{inspect(field)} #{inspect(direction)}: not a sortable column"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
     timezone = socket.assigns.timezone
 
@@ -883,6 +990,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   @impl true
+  def handle_async(:load_host_summary, {:ok, {:ok, rows}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:host_summary, rows)
+     |> assign(:host_summary_loaded?, true)
+     |> sync_summary_page()}
+  end
+
+  def handle_async(:load_host_summary, {:ok, {:error, _reason}}, socket) do
+    # Already logged by HostTrafficSummary with the failing read named.
+    {:noreply, assign(socket, :host_summary_loaded?, true)}
+  end
+
+  def handle_async(:load_host_summary, {:exit, reason}, socket) do
+    Logger.error("Host summary load crashed: #{inspect(reason)}")
+    {:noreply, assign(socket, :host_summary_loaded?, true)}
+  end
+
   def handle_async(:load_timeline, {:ok, {:ok, result}}, socket) do
     %{graph_type: graph_type, buckets: buckets, from: from, to: to} = result
     total_count = length(buckets)
@@ -1053,6 +1178,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   defp pools_sort_params(field, direction),
     do: %{@sort_param => Atom.to_string(field), @sort_dir_param => Atom.to_string(direction)}
+
+  defp summary_sort_params(@summary_default_sort_field, @summary_default_sort_direction),
+    do: %{@summary_sort_param => "", @summary_sort_dir_param => ""}
+
+  defp summary_sort_params(field, direction),
+    do: %{
+      @summary_sort_param => Atom.to_string(field),
+      @summary_sort_dir_param => Atom.to_string(direction)
+    }
+
+  # As `sync_pools_page/1`, for the Hosts table: the rows change on every
+  # reload of the range, so the page is clamped to what there is and
+  # republished through the plain-merge path.
+  defp sync_summary_page(socket) do
+    total_count =
+      socket.assigns.host_summary
+      |> filtered_pools(socket.assigns.summary_search)
+      |> length()
+
+    page =
+      min(socket.assigns.summary_page, total_pages(total_count, socket.assigns.pools_per_page))
+
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed, %{@summary_page_param => if(page > 1, do: to_string(page), else: "")}}}
+    )
+
+    assign(socket, :summary_page, page)
+  end
 
   # Clamps the page to the rows there are and publishes it. The rows are
   # node-local live state that changes on every 5s tick, so a page from the
@@ -1231,6 +1386,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
   def format_bytes(_), do: "-"
 
+  @doc "Label for a protocol chip in the Hosts table."
+  def protocol_label(:http1), do: "HTTP/1.1"
+  def protocol_label(:http2), do: "HTTP/2"
+  def protocol_label(:websocket), do: "WebSocket"
+  def protocol_label(:passthrough), do: "Passthrough"
+  def protocol_label(:tls), do: "TLS"
+
+  @doc "Filters, sorts and pages the Hosts rows for one render."
+  def summary_page(rows, search, sort_field, sort_direction, page, per_page) do
+    sorted =
+      rows
+      |> filtered_pools(search)
+      |> sorted_pools(sort_field, sort_direction)
+
+    total_count = length(sorted)
+
+    %{
+      rows: paginated_pools(sorted, page, per_page),
+      total_count: total_count,
+      total_pages: total_pages(total_count, per_page)
+    }
+  end
+
   @doc "A sampled percentage, or a dash when nothing was sampled."
   def format_percent(value) when is_number(value), do: "#{Float.round(value / 1, 1)} %"
   def format_percent(_), do: "-"
@@ -1291,7 +1469,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # Reusable presentation pieces
   # ------------------------------------------------------------------
 
-  attr :source, :atom, required: true, values: [:aggregated, :live]
+  attr :source, :atom, required: true, values: [:aggregated, :recorded, :live]
 
   attr :node, :string,
     default: nil,
@@ -1325,6 +1503,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
     >
       <.icon name="hero-circle-stack" class="w-3 h-3" /> aggregated
+    </span>
+    <span
+      :if={@source == :recorded && !@excluded}
+      data-source="recorded"
+      title="Read from the recorded connection tables, shared by every instance using this database. Bytes are counted when a connection closes."
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+    >
+      <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances
+    </span>
+    <span
+      :if={@source == :recorded && @excluded}
+      data-source="recorded"
+      data-recorded-excluded
+      title="Read from the recorded connection tables. Rows carry the recorder's instance id, which need not be a node name, so the node filter does not apply to them."
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+    >
+      <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances — not filtered
     </span>
     <span
       :if={@source == :live && !@excluded}

@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   """
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
+  import ReactiveProxy.ListFixtures
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Partition.UUIDv7
@@ -2046,6 +2047,133 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       # But its numbers must not be appended to a chart that is showing a
       # different machine.
       refute_push_event(view, "timeline:append", %{graph_type: "beam_memory"})
+    end
+  end
+
+  # ── Hosts: per-host summary of recorded connections ───────────────────
+
+  describe "hosts summary" do
+    test "lists one row per host with connections, bytes each way and protocols", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_outbound_connection(tenant, %{
+        host: "api.example.test",
+        pool_type: :streaming_h2_holder,
+        bytes_sent: 2_048,
+        bytes_received: 1_048_576
+      })
+
+      create_outbound_connection(tenant, %{host: "api.example.test", bytes_sent: 1_024})
+
+      create_inbound_connection(tenant, %{
+        connection_type: :passthrough,
+        target_host: "vault.example.test",
+        bytes_sent: 512,
+        bytes_received: 256
+      })
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert has_element?(view, "#metrics-section-hosts [data-source='recorded']")
+      assert has_element?(view, "#hosts-summary-table")
+
+      api = element(view, "#hosts-summary-table [data-row-id='api.example.test']") |> render()
+      assert api =~ "api.example.test"
+      # Two connections; 3 KB sent to the host, 1 MB back from it.
+      assert api =~ ">2<" or api =~ "2\n"
+      assert api =~ "3.0 KB"
+      assert api =~ "1.0 MB"
+      assert api =~ "data-protocol=\"http1\""
+      assert api =~ "data-protocol=\"http2\""
+      assert api =~ "data-protocol=\"tls\""
+
+      # The tunnel's bytes face the client on the row and are read swapped.
+      vault = element(view, "#hosts-summary-table [data-row-id='vault.example.test']") |> render()
+      assert vault =~ "256 B"
+      assert vault =~ "512 B"
+      assert vault =~ "data-protocol=\"passthrough\""
+      refute vault =~ "data-protocol=\"tls\""
+    end
+
+    test "with nothing recorded the section says so instead of drawing an empty table", %{
+      conn: conn
+    } do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert element(view, "#metrics-section-hosts") |> render() =~
+               "No connections have been recorded in this window."
+
+      refute has_element?(view, "#hosts-summary-table")
+    end
+
+    test "the search narrows the rows and lands in the URL", %{conn: conn, tenant: tenant} do
+      create_outbound_connection(tenant, %{host: "api.example.test"})
+      create_outbound_connection(tenant, %{host: "cdn.example.test"})
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> form("#metrics-summary-search-form")
+      |> render_change(%{"summary_host" => "cdn"})
+
+      assert has_element?(view, "#hosts-summary-table [data-row-id='cdn.example.test']")
+      refute has_element?(view, "#hosts-summary-table [data-row-id='api.example.test']")
+      assert_patch(view) =~ "summary_host=cdn"
+    end
+
+    test "the search and sort are read back from the URL", %{conn: conn, tenant: tenant} do
+      create_outbound_connection(tenant, %{host: "api.example.test", bytes_sent: 10})
+      create_outbound_connection(tenant, %{host: "zzz.example.test", bytes_sent: 1})
+
+      PerformanceMetrics.enable()
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/monitor?monitor_tab=metrics&summary_host=example&summary_sort=host&summary_sort_dir=asc"
+        )
+
+      render_async(view)
+
+      assert has_element?(view, "#metrics-summary-search-form input[value='example']")
+
+      hosts =
+        view
+        |> element("#hosts-summary-table")
+        |> render()
+        |> then(&Regex.scan(~r/id="([a-z]+\.example\.test)"/, &1))
+        |> Enum.map(fn [_, host] -> host end)
+
+      assert hosts == ["api.example.test", "zzz.example.test"]
+    end
+
+    test "under a filter naming another node the section says it is not filtered", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_outbound_connection(tenant, %{host: "api.example.test"})
+      seed_system_snapshot(%{node: "node-a@127.0.0.1", secure_handshakes: 1})
+      seed_system_snapshot(%{node: "node-b@127.0.0.1", secure_handshakes: 1})
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      refute has_element?(view, "#metrics-section-hosts [data-recorded-excluded]")
+
+      view
+      |> element("#metrics-node-form")
+      |> render_change(%{"node" => "node-b@127.0.0.1"})
+
+      render_async(view)
+
+      assert has_element?(view, "#metrics-section-hosts [data-recorded-excluded]")
+      assert has_element?(view, "#metrics-section-hosts [data-recorded-scope-note]")
+      # The rows stay: the table covers every instance and says so.
+      assert has_element?(view, "#hosts-summary-table [data-row-id='api.example.test']")
     end
   end
 end

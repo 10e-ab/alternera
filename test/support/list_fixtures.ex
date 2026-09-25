@@ -128,6 +128,7 @@ defmodule ReactiveProxy.ListFixtures do
     # it after the action's changes have run.
     {status, attrs} = Map.pop(attrs, :status)
     {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+    {bytes, attrs} = pop_bytes(attrs)
 
     attrs =
       Map.merge(
@@ -149,6 +150,7 @@ defmodule ReactiveProxy.ListFixtures do
     |> Ash.Changeset.for_create(:create, attrs)
     |> force_attribute(:status, status)
     |> force_attribute(:disconnected_at, disconnected_at)
+    |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
 
@@ -156,6 +158,21 @@ defmodule ReactiveProxy.ListFixtures do
 
   defp force_attribute(changeset, key, value),
     do: Ash.Changeset.force_change_attribute(changeset, key, value)
+
+  # `bytes_sent` / `bytes_received` belong to the close action on every
+  # connection-shaped resource, not to the create, so a test that wants a row
+  # with traffic on it has them forced on after the create's changes ran.
+  defp pop_bytes(attrs) do
+    {sent, attrs} = Map.pop(attrs, :bytes_sent)
+    {received, attrs} = Map.pop(attrs, :bytes_received)
+    {{sent, received}, attrs}
+  end
+
+  defp force_bytes(changeset, {sent, received}) do
+    changeset
+    |> force_attribute(:bytes_sent, sent)
+    |> force_attribute(:bytes_received, received)
+  end
 
   @doc """
   Inserts one WebSocket message belonging to `session`.
@@ -256,6 +273,7 @@ defmodule ReactiveProxy.ListFixtures do
     attrs = Map.new(attrs)
     {close_reason, attrs} = Map.pop(attrs, :close_reason)
     {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+    {bytes, attrs} = pop_bytes(attrs)
 
     attrs =
       Map.merge(
@@ -276,6 +294,7 @@ defmodule ReactiveProxy.ListFixtures do
     |> Ash.Changeset.for_create(:create, attrs)
     |> force_attribute(:close_reason, close_reason)
     |> force_attribute(:disconnected_at, disconnected_at)
+    |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
 
@@ -336,6 +355,7 @@ defmodule ReactiveProxy.ListFixtures do
     attrs = Map.new(attrs)
     {close_reason, attrs} = Map.pop(attrs, :close_reason)
     {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+    {bytes, attrs} = pop_bytes(attrs)
 
     attrs =
       Map.merge(
@@ -354,6 +374,7 @@ defmodule ReactiveProxy.ListFixtures do
     |> Ash.Changeset.for_create(:create, attrs)
     |> force_attribute(:close_reason, close_reason)
     |> force_attribute(:disconnected_at, disconnected_at)
+    |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end
 

@@ -88,7 +88,7 @@ repositories"). Do them right after the visibility flip.
 ## Proxy/Backend
 
 ### Features
-- [ ] Add summary view to metrics. The idea is that we should show a summary per host/domain. Number of bytes sent/received. Number of connection. Protocols used
+- [x] Add summary view to metrics. The idea is that we should show a summary per host/domain. Number of bytes sent/received. Number of connection. Protocols used
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 
 ## Code Quality & Refactoring

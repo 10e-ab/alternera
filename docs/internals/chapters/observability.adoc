@@ -146,7 +146,16 @@ minimum of free memory and stream budget (a total is true of no node), and
 the maximum of percentages. A page-wide node picker narrows both the
 timeline and the aggregated tiles; the live sections, which read
 node-local ETS and registries, cannot follow it and say so with a badge
-naming their node. No ceiling is ever charted against a reading: a
+naming their node. The tab's Hosts table is a third kind of source:
+`Proxy.HostTrafficSummary` runs three `GROUP BY host` reads over
+`outbound_connections`, the passthrough rows of `inbound_connections` and
+`websocket_sessions` for the window, swapping the byte columns of the two
+tables that face the client so every row reads from the proxy's side
+facing the host, and merges them per host in memory. A connection is in
+the window when it was alive during it, the Connections tab's definition.
+The rows carry `InstanceIdentity.id/0` rather than a node name, so this
+table cannot follow the node picker either and is badged "not filtered"
+under one. No ceiling is ever charted against a reading: a
 million-process limit next to nine hundred processes flattens every line.
 
 === Health
