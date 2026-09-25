@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingRateLimitedPassthroughTest do
   recording pause skips the row too but is not a rate limit and is not
   counted.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.PassthroughStatsCollector

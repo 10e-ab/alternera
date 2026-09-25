@@ -33,7 +33,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
         auto_pause_on_expand: false
       })
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, request_id: Ecto.UUID.generate()}
+    {
+      :ok,
+      # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time
+      # range is a bound on the id itself, so a v4 id sorts outside the window
+      # and the row is never inserted.
+      conn: log_in_user(conn, user), tenant: tenant, request_id: Uniq.UUID.uuid7()
+    }
   end
 
   defp send_batch(view, messages) do

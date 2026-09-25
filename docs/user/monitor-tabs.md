@@ -19,7 +19,14 @@ every query; text filters apply 300 ms after you stop typing and accept
 timed out" notice; and expanded rows, filters and the pause state live in
 the page URL so a link reproduces the view. Switching to a tab reloads it
 from the URL, so a filter typed but not yet applied is gone. The
-tenant's **Max Scan Rows** cap (see [filtering
+WebSocket Sessions, WebSocket Messages, Connections, Passthrough and SSL
+Errors tabs, and the Metrics tab's **Pools by Host** table, keep the page
+number in the URL as well: a reload or a shared link lands on the same
+page; a filter, sort or time range change, **Clear**, and opening the
+tab from another one (a connection's traffic buttons, **View Messages**)
+start over on page 1; and a page past the end shows the last page
+instead. Each tab's filters have URL keys of their own, so a filter set
+on one tab never narrows another. The tenant's **Max Scan Rows** cap (see [filtering
 exchanges](recording.md#filtering-exchanges)) applies to the WebSocket
 and SSL Errors tabs whenever a filter is active, not to Connections or
 Passthrough. Auto-pause on expanding a row applies to the HTTP and
@@ -119,7 +126,8 @@ sub-tabs. **Inbound** lists connections from clients to the proxy;
 **Outbound** lists connections from the proxy to upstreams.
 The sub-tab buttons sit in the filter panel's header and stay there
 whether the panel is expanded or collapsed. Expanded rows are remembered
-per sub-tab.
+per sub-tab; the page is not, and switching sub-tab starts the other list
+on page 1. A filter both sub-tabs offer carries over when you switch.
 The **Connection Statistics** panel shows **Active** connections (green,
 amber above 100, red above 1000), **Requests**, **Data Transferred** and
 **Avg Handshake** (TLS negotiation time; a dash without TLS rows) for
@@ -210,9 +218,10 @@ wide window, **Fallbacks** (the host's fallback share, yellow, amber
 from 5 % and red from 10 %). **Last Accessed**, **Host** and
 **Connections** sort the table, most connections first by default, and
 it pages 20 hosts at a time with numbered pages and "Showing X to Y of Z
-hosts". Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a
-host seen with several types matches any of them) and **Reason** (**Rate
-Limited**, **Normal**); **Clear** is enabled by Host or Type only.
+hosts". The sort is kept in the URL with the filters and the page.
+Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a host
+seen with several types matches any of them) and **Reason** (**Rate
+Limited**, **Normal**); **Clear** is enabled by any of them.
 
 ### Recording a passthrough host again
 
@@ -248,8 +257,9 @@ certificates](connecting-clients.md#client-certificates)); anything else
 is **Unknown**.
 
 Filters: **Host**, **Error Message**, **Inbound Conn ID** (a full id) and
-**Direction** (**All**, **Upstream** or **Client**). On this tab the
-filter panel's collapsed state is not kept in the URL.
+**Direction** (**All**, **Upstream** or **Client**). They apply as you
+type, without the 300 ms wait. On this tab the filter panel's collapsed
+state is not kept in the URL.
 
 An expanded row shows **Error Details** (the **Error ID** with a copy
 button, **Occurred At**, the copyable host and port, the **Full Error
@@ -362,7 +372,8 @@ The cards, top to bottom:
   exist.
 - **Pool Statistics** and **Pools by Host** — live pool readings from
   the node that served the page; Pools by Host searches, sorts and pages
-  10 hosts at a time.
+  10 hosts at a time, and keeps the search, the sort and the page in the
+  URL.
 - **Current Pool Configuration** — the tenant's pool settings as
   configured, not a live reading.
 - **WebSocket** — sessions opened and closed, upgrade failures and

@@ -109,6 +109,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     # WebSocket session looked idle to the stale sweep and was hard-killed
     # 300s after the connection registered.
     con_id = Logger.metadata()[:con_id]
+    # The direction processes record frames; a bare `spawn_link` drops
+    # `$callers`. A no-op outside the test build (see `ReactiveProxy.ScopedEnv`).
+    callers = ReactiveProxy.ScopedEnv.caller_chain()
 
     # The seed bytes are fed INSIDE the direction process: the recorder is
     # this process's from here on, and a permessage-deflate recorder opens a
@@ -116,6 +119,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     c2u_pid =
       spawn_link(fn ->
         Logger.metadata(con_id: con_id)
+        ReactiveProxy.ScopedEnv.adopt_callers(callers)
         recorder = feed_recorder(c2u_recorder, seeds.c2u)
         run_direction(inbound, upstream, :c2u, parent, recorder)
       end)
@@ -123,6 +127,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     u2c_pid =
       spawn_link(fn ->
         Logger.metadata(con_id: con_id)
+        ReactiveProxy.ScopedEnv.adopt_callers(callers)
         recorder = feed_recorder(u2c_recorder, seeds.u2c)
         run_direction(upstream, inbound, :u2c, parent, recorder)
       end)

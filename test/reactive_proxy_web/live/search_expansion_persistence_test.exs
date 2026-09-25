@@ -436,7 +436,9 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
   # The deep-link search runs in an async task; poll until its results land.
   # Matches the row marker, not a bare id — the id also appears in the Exchange
   # ID filter input, which would make a bare match succeed with zero results.
-  defp assert_row_rendered(view, exchange_id, tries \\ 50) do
+  # 250 × 20 ms: the row arrives from a search Task, which under a loaded
+  # full-suite run has taken longer than the 1 s this used to allow.
+  defp assert_row_rendered(view, exchange_id, tries \\ 250) do
     if row_present?(render(view), exchange_id) do
       :ok
     else

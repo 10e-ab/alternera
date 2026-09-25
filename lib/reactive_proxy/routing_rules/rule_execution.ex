@@ -76,18 +76,39 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       prepare build(sort: [id: :desc])
     end
 
-    read :recent_executions_minutes do
+    # The window arrives as UUIDv7 id bounds rather than a number of minutes.
+    # A relative lookback and an absolute custom range are the same thing once
+    # resolved, and only the caller knows which the user picked — expressing
+    # it as minutes here meant a custom range lost where it sat and became a
+    # lookback ending now.
+    read :executions_in_window do
       argument :tenant_id, :uuid, allow_nil?: false
-      argument :minutes, :integer, default: 5
+      argument :from_id, :string, allow_nil?: true
+      argument :to_id, :string, allow_nil?: true
 
       filter expr(tenant_id == ^arg(:tenant_id))
 
       prepare fn query, _context ->
-        minutes = Ash.Query.get_argument(query, :minutes)
-        cutoff = DateTime.add(DateTime.utc_now(), -minutes, :minute)
-        cutoff_id = UUIDv7.from_datetime(cutoff)
-        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
+        query
+        |> then(fn q ->
+          case Ash.Query.get_argument(q, :from_id) do
+            nil -> q
+            from_id -> Ash.Query.do_filter(q, id: [greater_than_or_equal: from_id])
+          end
+        end)
+        |> then(fn q ->
+          case Ash.Query.get_argument(q, :to_id) do
+            nil -> q
+            to_id -> Ash.Query.do_filter(q, id: [less_than_or_equal: to_id])
+          end
+        end)
       end
+
+      # Both bounds are optional, so a caller that names neither would ask for
+      # an unbounded scan of a partitioned table. `RequireTimeRange` refuses
+      # that outright; this supplies the tenant's default window instead, the
+      # same one the other named reads here fall back to.
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
 
       prepare build(sort: [id: :desc], limit: 500)
     end

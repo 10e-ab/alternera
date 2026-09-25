@@ -49,6 +49,21 @@ defmodule ReactiveProxy.Partition.UUIDv7 do
   end
 
   @doc """
+  The current instant on the clock row ids are minted from.
+
+  Ash's `uuid_v7_primary_key` takes its timestamp from Ecto's monotonic
+  generator, which reads `System.system_time/1` — Erlang system time.
+  `DateTime.utc_now/0` reads `System.os_time/1`, and the two part while the
+  OS slews its clock: Erlang system time follows a correction gradually, so
+  for a while it runs tens of milliseconds ahead. An `upper_bound/1` of
+  `DateTime.utc_now()` then falls below the id of a row recorded a moment
+  earlier, and a live list drops the row that a reload shows. A bound that
+  has to admit the newest rows starts from this instead.
+  """
+  @spec now() :: DateTime.t()
+  def now, do: DateTime.from_unix!(System.system_time(:microsecond), :microsecond)
+
+  @doc """
   Converts a UUIDv7 upper bound string for a DateTime.
 
   Uses all-ones in the random bits, creating the maximum possible UUID

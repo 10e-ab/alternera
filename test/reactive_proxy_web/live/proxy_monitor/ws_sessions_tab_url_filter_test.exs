@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabUrlFilterTest do
       create_session(tenant, @query_only_url, "query-only-session")
       create_session(tenant, @path_url, "path-session")
 
-      {:ok, _view, html} = live(conn, @tab <> "&url=token")
+      {:ok, _view, html} = live(conn, @tab <> "&ws_url=token")
 
       assert html =~ "pathmatch.example.test"
       refute html =~ "queryonly.example.test"
@@ -84,7 +84,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabUrlFilterTest do
       create_session(tenant, @query_only_url, "query-only-session")
       create_session(tenant, @path_url, "path-session")
 
-      {:ok, _view, html} = live(conn, @tab <> "&url=socket")
+      {:ok, _view, html} = live(conn, @tab <> "&ws_url=socket")
 
       assert html =~ "pathmatch.example.test"
       assert html =~ "queryonly.example.test"
@@ -101,7 +101,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabUrlFilterTest do
 
       # Only the path match survives — a stats query still reading the query
       # string would count all four and contradict the single listed row.
-      {:ok, _view, filtered} = live(conn, @tab <> "&url=token")
+      {:ok, _view, filtered} = live(conn, @tab <> "&ws_url=token")
       assert total_sessions(filtered) == 1
     end
   end
@@ -126,7 +126,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabUrlFilterTest do
       conn: conn,
       tenant: tenant
     } do
-      {:ok, view, _html} = live(conn, @tab <> "&url=token")
+      {:ok, view, _html} = live(conn, @tab <> "&ws_url=token")
 
       broadcast_session(view, tenant, @query_only_url, "live-query-only")
 
@@ -134,7 +134,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabUrlFilterTest do
     end
 
     test "a live session matching on its path is shown", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, @tab <> "&url=token")
+      {:ok, view, _html} = live(conn, @tab <> "&ws_url=token")
 
       broadcast_session(view, tenant, @path_url, "live-path")
 

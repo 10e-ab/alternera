@@ -106,6 +106,9 @@ defmodule ReactiveProxy.RoutingRuleFactory do
     %{
       routing_rule_id: attrs[:routing_rule_id] || Ecto.UUID.generate(),
       tenant_id: attrs[:tenant_id] || Ecto.UUID.generate(),
+      # Without this an `exchange_id` passed by a caller was silently dropped,
+      # and every execution was recorded without one.
+      exchange_id: attrs[:exchange_id],
       request_id: attrs[:request_id] || "req-#{System.unique_integer([:positive])}",
       method: attrs[:method] || "GET",
       original_url: attrs[:original_url] || "http://test.example.com/path",

@@ -106,17 +106,7 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
         }
       }
   """
-  def fixtures do
-    case :persistent_term.get(@pt_key, nil) do
-      nil ->
-        built = build()
-        :persistent_term.put(@pt_key, built)
-        built
-
-      cached ->
-        cached
-    end
-  end
+  def fixtures, do: build_once(@pt_key, &build/0)
 
   @doc """
   An already-EXPIRED client cert + key (PEM), for `certificate_expired`
@@ -386,14 +376,27 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
 
   ## ── fixture construction ────────────────────────────────────────────
 
-  defp lazy_cached(name, build_fun) do
-    key = {__MODULE__, name}
+  defp lazy_cached(name, build_fun), do: build_once({__MODULE__, name}, build_fun)
 
+  # Builds `key` once per run. The build takes long enough (RSA key
+  # generation) that two async tests asking at once used to both build, and
+  # the second `put` replaced the set the first test had already stored
+  # certificates from — the test then compared them against the other set.
+  # So the build runs under a lock, and whoever gets it second finds it done.
+  defp build_once(key, build_fun) do
     case :persistent_term.get(key, nil) do
       nil ->
-        built = build_fun.()
-        :persistent_term.put(key, built)
-        built
+        :global.trans({key, self()}, fn ->
+          case :persistent_term.get(key, nil) do
+            nil ->
+              built = build_fun.()
+              :persistent_term.put(key, built)
+              built
+
+            cached ->
+              cached
+          end
+        end)
 
       cached ->
         cached

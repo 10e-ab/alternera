@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2UploadBackpressureE2ETest do
   the holder does. The CONNECTION credit is given on receipt, so the client's
   other streams are not stalled behind this upload.
   """
+  # async: false — stops every holder in H2HolderRegistry in setup.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.H2TestClient

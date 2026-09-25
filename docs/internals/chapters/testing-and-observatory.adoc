@@ -45,6 +45,89 @@ every partitioned-table query until the shared sandbox connection starves.
 `assert_patch` and `assert_redirect` read it, and a suite that went
 broadly async regularly missed the stock 100 ms under scheduling pressure.
 
+ExUnit runs the `async: false` modules one at a time, after every async
+module has finished, so they set the suite's wall time more than its
+size does. `test/suite/serial_modules_test.exs` therefore fails on a serial
+module that does not say why it is serial, in its moduledoc or a comment
+on a line containing `async: false`. The modules that predate the check
+are listed in `test/suite/serial_modules_without_reason.txt`, and the
+same test fails on a listed module that has since turned async, gained a
+reason or gone, so the list only shrinks.
+
+Most serial modules are serial because they `Application.put_env/3` a key
+that concurrent tests read. Code that reads a key through
+`ReactiveProxy.ScopedEnv.get/2` instead lets a test call
+`ScopedEnv.put_test_override/2`, which only the test process and processes
+listing it in `$callers` see; `Licensing.put_test_override/2` does the same
+for `:features` and `:pro`. Both are compiled in only when
+`config/test.exs` sets `:scoped_env_test_overrides` and
+`:licensing_test_overrides`. A module whose remaining shared resource is
+used only by a known set of modules can then run `async: true` with an
+ExUnit `group:`, which keeps the group's members from running at the same
+time as each other; the Observatory modules share `group: :observatory`
+because of the global `observatory:runs` topic.
+
+`$callers` reaches a process only when whatever started it passes the chain
+on, and the proxy's upstream processes are started by supervisors or a bare
+`spawn`: the H1 pool, the H2 acquire coordinator and connection holder, the
+H1→H2 and H2→H1 translators and the WebSocket relay. In the test build each
+of them takes on the chain of the process it is working for, at start and
+again at each pool checkout or stream open, through
+`ScopedEnv.adopt_callers/1`, so an async test's private sandbox connection
+reaches them; everywhere else the calls compile to nothing. A test starts
+its own codec or dispatcher with `TestHelpers.spawn_link_in_tree/1` for the
+same reason, and takes private checkouts with
+`checkout_proxy_repos!(shared: false)`. Two limits remain. A recording
+write that a fire-and-forget task makes after its test has ended finds no
+connection and is logged as lost, where shared mode silently put it into
+whichever test ran next. And a `:telemetry` handler receives every test's
+events, so an async test filters with `TelemetryHelpers`' `only:` option.
+Tests that stop every holder in `H2HolderRegistry` stay serial.
+
+What is left of the serial phase is split by `mix test.parallel`
+(`scripts/run_parallel_tests.sh`), which runs the suite as four BEAMs with
+a database each — `config/test.exs` appends `MIX_TEST_PARTITION` to every
+repo's name — and one line of output per partition. About 60s against 95s
+for a single run. Each BEAM sizes its pools from its own scheduler count,
+so the script holds the schedulers down to keep all four inside the
+server's `max_connections`, which a dev server shares.
+
+For one change, `mix test.changed` runs the test files that reference
+what changed instead of the suite: a Monitor tab edit runs the files
+that visit the Monitor page in about half a minute, a change to a pure
+module its own test file in a few seconds. It maps the files changed
+between the merge base of a git ref (`HEAD`, or `--base origin/main`)
+and the working tree to their modules through the compiler's manifest,
+walks their dependents for `--hops` hops (default 1, so a component
+tested through its parent LiveView is reached) without adding or
+crossing a hub (a module with `--hub` or more dependents, default 30:
+`Router`, `Endpoint`, `Repo`, `Settings`), and selects every test file
+that references a module in that set. A test file references a module
+by name, or by navigating to a path the router maps to it, since a
+LiveView test calls `live(conn, "/monitor")` rather than naming the
+LiveView. Which modules a file names is recorded by the task itself
+through a compiler tracer each time it runs the file
+(`Mix.Tasks.Test.Changed.Refs`, `compile.test_changed` next to Mix's
+manifests), keyed by the file's content, so an edited test file runs
+regardless until recorded again; a file never recorded falls back to
+Mix's `--stale` manifest while it is no newer than that manifest, and
+runs regardless otherwise. `mix test --stale` itself walks the same
+graph without either bound and selects 83% of the suite from any web
+module, because `Router` is one hop from every LiveView and every
+ConnCase test references it; given file arguments or a partition it
+also prunes its manifest to those files, so the task refuses to pass
+`--stale` or `--partitions` through. `--list` prints the selection;
+anything else is passed to `mix test`. It is a heuristic: a config
+change, or a test that reaches the change only through a hub, is not
+selected, and CI runs the whole suite.
+
+The filter oracles (`*_filter_oracle_test.exs`) compare a list's cold
+query with what its live updates leave on screen, over generated rows and
+filters. Each run mounts the page more than once, so
+`FilterGenerators.oracle_max_runs/1` gives a property its full run count
+only when `CI` is set, as GitHub Actions sets it, and half that, at least
+ten, everywhere else. `ORACLE_MAX_RUNS` overrides both.
+
 Integration tests start real listeners and real upstream servers (the
 helpers in `test/support/` include an echo server, an HTTP/2 test client,
 mTLS fixtures, a reverse-proxy helper and a secure-ingress harness). All
@@ -54,10 +137,23 @@ the serial tail, are tagged `:integration`, excluded by default and run
 with `--only integration`. `:network` marks the few tests that reach the
 public internet, which nothing runs by default.
 
+Feature tests under `test/reactive_proxy_web/features/` drive the list
+pages through `PhoenixTest` the way a user does: a field found by its
+label, a button by its text, and the rows and URL read back.
+`ReactiveProxyWeb.FeatureCase` sets them up. Its `assert_url/3` renders
+the view and takes the last pending patch before asserting on the path,
+because a component's request to its parent to patch arrives after the
+action has returned, and PhoenixTest records only the first of several
+patches one action causes. A Search test waits for the page to go idle
+before it starts another search: the new search terminates the previous
+timeline task mid-query, and in an async test every task shares the
+test's one sandbox connection, which the kill breaks.
+
 `mix precommit` is the gate before a commit: compile with warnings as
-errors, unlock unused dependencies, format, `credo --strict`, then the
-full suite. CI runs the same suite with `--warnings-as-errors`, then the
-`:integration` files as a separate step, then Credo and Sobelow. The alias runs under the test environment, which is why the
+errors, unlock unused dependencies, format, `credo --strict`, then
+`mix test.changed` for the uncommitted changes. CI runs the whole suite
+with `--warnings-as-errors`, then the `:integration` files as a separate
+step, then Credo and Sobelow. The alias runs under the test environment, which is why the
 formatter's dependencies must be present there too.
 
 === System tests

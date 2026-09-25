@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingTruncationMarkerTest do
        from a 64 KB prefix replays it as a complete 200.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.Streaming.Recording

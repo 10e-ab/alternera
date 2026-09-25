@@ -13,6 +13,13 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @page_size 20
 
+  # The headers that sort. `AdminLive` reads `user_sort_by` back from the URL
+  # against the same list.
+  @sort_fields ~w(email name inserted_at last_signed_in_at)a
+
+  @doc "The fields the table sorts by, as atoms."
+  def sort_fields, do: @sort_fields
+
   @impl true
   def mount(socket) do
     {:ok, assign(socket, :initialized, false)}
@@ -61,7 +68,8 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       })
       |> assign(:user_error, nil)
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
-      |> assign(:current_page, 1)
+      |> assign(:current_page, assigns[:user_page] || 1)
+      |> assign(:url_page, assigns[:user_page] || 1)
       |> assign(:per_page, @page_size)
       |> assign(:total_count, 0)
       |> assign(:total_pages, 1)
@@ -69,23 +77,23 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     end
   end
 
+  # The parent re-renders the tab on every patch; only a change to what the
+  # URL says about this table reloads it.
   defp maybe_update_from_params(socket, assigns) do
-    search_changed = assigns[:user_search] != socket.assigns.user_search
-    sort_field_changed = assigns[:user_sort_field] != socket.assigns.user_sort_field
-    sort_dir_changed = assigns[:user_sort_direction] != socket.assigns.user_sort_direction
+    incoming = %{
+      user_search: assigns[:user_search] || socket.assigns.user_search,
+      user_sort_field: assigns[:user_sort_field] || socket.assigns.user_sort_field,
+      user_sort_direction: assigns[:user_sort_direction] || socket.assigns.user_sort_direction,
+      url_page: assigns[:user_page] || 1
+    }
 
-    if search_changed || sort_field_changed || sort_dir_changed do
+    if incoming == Map.take(socket.assigns, Map.keys(incoming)) do
       socket
-      |> assign(:user_search, assigns[:user_search] || socket.assigns.user_search)
-      |> assign(:user_sort_field, assigns[:user_sort_field] || socket.assigns.user_sort_field)
-      |> assign(
-        :user_sort_direction,
-        assigns[:user_sort_direction] || socket.assigns.user_sort_direction
-      )
-      |> assign(:current_page, 1)
-      |> load_users()
     else
       socket
+      |> assign(incoming)
+      |> assign(:current_page, incoming.url_page)
+      |> load_users()
     end
   end
 
@@ -114,15 +122,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @impl true
   def handle_event("clear_user_filters", _params, socket) do
-    send(self(), {:update_user_search, ""})
-
-    socket =
-      socket
-      |> assign(:user_search, "")
-      |> assign(:current_page, 1)
-      |> load_users()
-
-    {:noreply, socket}
+    do_search_users("", socket)
   end
 
   # One event for previous/next/goto, like every other paginated table. The
@@ -134,6 +134,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       socket
       |> assign(:current_page, Pagination.parse_page(page))
       |> load_users()
+      |> notify_page_changed()
 
     {:noreply, socket}
   end
@@ -147,8 +148,27 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @impl true
   def handle_event("sort_users", %{"field" => field, "direction" => direction}, socket) do
-    send(self(), {:update_user_sort, field, direction})
-    {:noreply, socket}
+    case parse_sort(field, direction) do
+      {:ok, sort_field, sort_direction} ->
+        send(self(), {:update_user_sort, field, direction})
+
+        # Sorted here rather than on the round trip through the URL, so the
+        # patch that follows finds the table already in this state and does
+        # not read it a second time.
+        socket =
+          socket
+          |> assign(:user_sort_field, sort_field)
+          |> assign(:user_sort_direction, sort_direction)
+          |> assign(:current_page, 1)
+          |> assign(:url_page, 1)
+          |> load_users()
+
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning("Ignoring user sort on #{inspect(field)} #{inspect(direction)}")
+        {:noreply, socket}
+    end
   end
 
   @impl true
@@ -209,17 +229,36 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   # Private helpers
 
   defp do_search_users(query, socket) do
-    # Notify parent to update URL
+    # The parent writes the search to the URL and drops the page with it.
     send(self(), {:update_user_search, query})
 
     socket =
       socket
       |> assign(:user_search, query)
       |> assign(:current_page, 1)
+      |> assign(:url_page, 1)
       |> load_users()
 
     {:noreply, socket}
   end
+
+  # The page lives in the URL like the search and the sort, so a reload or a
+  # shared link lands on it. Read back after `load_users/1` has clamped it;
+  # page 1 is the default and leaves the URL.
+  defp notify_page_changed(socket) do
+    page = socket.assigns.current_page
+    send(self(), {:update_user_page, page})
+    assign(socket, :url_page, page)
+  end
+
+  defp parse_sort(field, direction) when direction in ["asc", "desc"] do
+    case Enum.find(@sort_fields, &(Atom.to_string(&1) == field)) do
+      nil -> :error
+      sort_field -> {:ok, sort_field, String.to_existing_atom(direction)}
+    end
+  end
+
+  defp parse_sort(_field, _direction), do: :error
 
   defp load_users(socket) do
     sort_field = socket.assigns.user_sort_field

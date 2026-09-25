@@ -7,6 +7,8 @@ defmodule ReactiveProxy.Proxy.RecordingDrainBarrierTest do
   again. The ordering assertion here is the guard.
   """
 
+  # async: false — drives the node-wide RecordingTasks counter and the real
+  # barrier process, which other recording tests would count against.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.RecordingAndCleanupSupervisor

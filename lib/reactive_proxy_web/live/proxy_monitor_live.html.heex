@@ -94,6 +94,7 @@
       auto_pause_enabled={@auto_pause_enabled}
       details_collapsed_groups={@details_collapsed_groups}
       initial_expanded={Map.get(@url_params, "http_expanded", "")}
+      initial_page={Map.get(@url_params, "http_page")}
     />
 
     <%!-- Passthrough Statistics (only for passthrough tab) --%>
@@ -109,9 +110,12 @@
       recording_mode={@recording_mode}
       stats_collapsed={@stats_collapsed}
       filters_collapsed={@filters_collapsed}
-      initial_host_filter={Map.get(@url_params, "host", "")}
-      initial_protocol_filter={Map.get(@url_params, "protocol", "")}
-      initial_reason_filter={Map.get(@url_params, "reason", "")}
+      initial_host_filter={Map.get(@url_params, "pt_host", "")}
+      initial_protocol_filter={Map.get(@url_params, "pt_type", "")}
+      initial_reason_filter={Map.get(@url_params, "pt_reason", "")}
+      initial_sort_by={Map.get(@url_params, "pt_sort")}
+      initial_sort_order={Map.get(@url_params, "pt_sort_dir")}
+      initial_page={Map.get(@url_params, "pt_page")}
       initial_time_range={@time_range}
       initial_date_from={@date_from}
       initial_date_to={@date_to}
@@ -124,6 +128,7 @@
     <.live_component
       :if={@active_tab == "metrics" and @performance_metrics_enabled}
       module={ReactiveProxyWeb.ProxyMonitor.MetricsTab}
+      tab_visit={@tab_visit}
       id="metrics-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
@@ -136,6 +141,10 @@
       paused_at={@paused_at}
       initial_timeline_graph={@metric_timeline_graph}
       initial_timeline_node={@metric_timeline_node}
+      initial_pools_host={Map.get(@url_params, "pools_host", "")}
+      initial_pools_sort={Map.get(@url_params, "pools_sort")}
+      initial_pools_sort_dir={Map.get(@url_params, "pools_sort_dir")}
+      initial_pools_page={Map.get(@url_params, "pools_page")}
     />
 
     <%!-- WebSocket Sessions Tab --%>
@@ -160,6 +169,7 @@
       initial_paused={@paused}
       paused_at={@paused_at}
       initial_expanded={Map.get(@url_params, "websocket_expanded", "")}
+      initial_page={Map.get(@url_params, "ws_page")}
       pending_updates={@pending_updates}
     />
 
@@ -180,6 +190,7 @@
       initial_paused={@paused}
       paused_at={@paused_at}
       initial_expanded={Map.get(@url_params, "websocket_messages_expanded", "")}
+      initial_page={Map.get(@url_params, "ws_messages_page")}
       pending_updates={@pending_updates}
       auto_pause_enabled={@auto_pause_enabled}
       auto_paused={@auto_paused}
@@ -209,6 +220,7 @@
       initial_paused={@paused}
       paused_at={@paused_at}
       initial_expanded={Map.get(@url_params, "ssl_errors_expanded", "")}
+      initial_page={Map.get(@url_params, "errors_page")}
       pending_updates={@pending_updates}
     />
 
@@ -232,12 +244,13 @@
       initial_subtab={Map.get(@url_params, "connection_subtab", "inbound")}
       conn_type={Map.get(@url_params, "conn_type", "")}
       pool_type={Map.get(@url_params, "pool_type", "")}
-      host={Map.get(@url_params, "host", "")}
-      status={Map.get(@url_params, "status", "")}
+      host={Map.get(@url_params, "conn_host", "")}
+      status={Map.get(@url_params, "conn_status", "")}
       close_reason={Map.get(@url_params, "close_reason", "")}
       proxy_user={Map.get(@url_params, "proxy_user", "")}
       initial_expanded={Map.get(@url_params, "connections_expanded", "")}
       initial_expanded_outbound={Map.get(@url_params, "connections_out_expanded", "")}
+      initial_page={Map.get(@url_params, "conn_page")}
       pending_updates={@pending_updates}
     />
   </div>

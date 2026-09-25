@@ -105,6 +105,7 @@ defmodule ReactiveProxy.Email do
   Other possible error shapes (all logged, in every case with secrets
   redacted from the log line):
 
+    * `{:error, :smtp_relay_missing}` — no SMTP relay (host) is configured.
     * `{:error, :smtp_password_missing}` — `:auth` is `:password` and a
       `:username` is set, but no password is stored.
     * `{:error, :oauth_client_secret_missing}` — `:auth` is
@@ -347,14 +348,35 @@ defmodule ReactiveProxy.Email do
   defp tls_option_key(true), do: :sockopts
   defp tls_option_key(false), do: :tls_options
 
-  defp tls_verification_options(relay) do
-    [
-      verify: :verify_peer,
-      cacerts: :public_key.cacerts_get(),
-      server_name_indication: String.to_charlist(relay),
-      depth: 99,
-      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
-    ]
+  defp tls_verification_options(relay) when is_binary(relay) and relay != "" do
+    case os_trust_store(relay) do
+      {:ok, cacerts} ->
+        [
+          verify: :verify_peer,
+          cacerts: cacerts,
+          server_name_indication: String.to_charlist(relay),
+          depth: 99,
+          customize_hostname_check: [
+            match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+          ]
+        ]
+
+      :error ->
+        nil
+    end
+  end
+
+  # No relay to verify against, and nothing to say: `deliver_via_mailer/2`
+  # refuses the send by name. Silent so a configured-mailer installation,
+  # which never uses this config, logs nothing.
+  defp tls_verification_options(_relay), do: nil
+
+  # The rescue covers the trust-store read ALONE. It used to wrap the whole
+  # option list, so any error in building it — a `nil` relay reaching
+  # `String.to_charlist/1` — was reported as a missing trust store and
+  # quietly turned verification off.
+  defp os_trust_store(relay) do
+    {:ok, :public_key.cacerts_get()}
   rescue
     error ->
       Logger.error(
@@ -362,7 +384,7 @@ defmodule ReactiveProxy.Email do
           "(#{inspect(error)}); connecting to #{relay} WITHOUT certificate verification"
       )
 
-      nil
+      :error
   end
 
   ## ── mailer dispatch (with test seams — see moduledoc) ─────────────────
@@ -376,9 +398,17 @@ defmodule ReactiveProxy.Email do
   end
 
   defp deliver_via_mailer(email, config) do
-    case Application.get_env(:reactive_proxy, :email_deliverer) do
-      nil -> Mailer.deliver(email, config)
-      module -> module.deliver(email, config)
+    # Without a relay there is nowhere to send. gen_smtp would fail on its
+    # own, but only after the config build asked for TLS options for a host
+    # of `nil`, whose crash the trust-store rescue reported as a certificate
+    # problem; this names the real setting instead.
+    if blank?(config[:relay]) do
+      {:error, :smtp_relay_missing}
+    else
+      case Application.get_env(:reactive_proxy, :email_deliverer) do
+        nil -> Mailer.deliver(email, config)
+        module -> module.deliver(email, config)
+      end
     end
   end
 

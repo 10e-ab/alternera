@@ -625,7 +625,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # via the :registry_key opt. This way the registered pid is the
         # holder's, not the caller's.
         holder_opts =
-          Keyword.put(holder_opts, :registry_key, holder_key(tenant_id, host, port, scheme, opts))
+          holder_opts
+          |> Keyword.put(:registry_key, holder_key(tenant_id, host, port, scheme, opts))
+          # The holder is started by `H2HolderSupervisor`, which has no
+          # `$callers`; pass this process's on. `$callers` hand-off for tests: a
+          # no-op outside the test build (see `ReactiveProxy.ScopedEnv`).
+          |> Keyword.put(:callers, ReactiveProxy.ScopedEnv.caller_chain())
 
         case H2HolderSupervisor.start_holder(holder_opts) do
           {:ok, holder} ->
@@ -923,6 +928,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # pool recreation) — otherwise callers stall until their recv timeouts.
     Process.flag(:trap_exit, true)
 
+    ReactiveProxy.ScopedEnv.adopt_callers(Keyword.get(opts, :callers, []))
+
     defer_activate = Keyword.get(opts, :defer_activate, false)
     transport = socket_transport(upstream_socket)
 
@@ -1083,6 +1090,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   @impl true
   def handle_call({:open_stream, caller, headers, end_stream?, ack_sends?}, _from, state) do
+    # A holder is shared by key and outlives the acquire that started it, so it
+    # takes on the chain of the stream it is now serving. `$callers` hand-off
+    # for tests: a no-op outside the test build (see `ReactiveProxy.ScopedEnv`).
+    ReactiveProxy.ScopedEnv.adopt_callers(ReactiveProxy.ScopedEnv.callers_of(caller))
+
     cond do
       state.draining? ->
         {:reply, {:error, :goaway}, state}

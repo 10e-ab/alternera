@@ -43,7 +43,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
     exchange =
       Map.merge(
         %{
-          id: Ecto.UUID.generate(),
+          # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time
+          # range is a bound on the id itself, so a v4 id sorts outside the window
+          # and the row is never inserted.
+          id: Uniq.UUID.uuid7(),
           method: "GET",
           url: url,
           status_code: 200,
@@ -207,7 +210,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
       {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
 
       request = %{
-        id: Ecto.UUID.generate(),
+        # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time
+        # range is a bound on the id itself, so a v4 id sorts outside the window
+        # and the row is never inserted.
+        id: Uniq.UUID.uuid7(),
         method: "GET",
         url: @other_url,
         requested_at: DateTime.utc_now(),

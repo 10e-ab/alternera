@@ -5,29 +5,31 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
   otherwise the worker logs, skips straight to TestWorker, and records
   `self_update_ran: false` on the run.
   """
-  use ReactiveProxy.DataCase, async: false
+  # async, in the `:observatory` group. The Observatory env keys it changes
+  # are process-scoped (`ScopedEnv.put_test_override/2`), and so is the
+  # feature flag (`Licensing.put_test_override/2`). The group keeps it apart
+  # from the other modules that run PullWorker or watch `observatory:runs`;
+  # `Logger.put_module_level/2` on PullWorker is global, but nothing outside
+  # the group runs PullWorker.
+  use ReactiveProxy.DataCase, async: true, group: :observatory
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   @moduletag :use_oban_repo
 
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
+  alias ReactiveProxy.ScopedEnv
 
   @actor ReactiveProxy.SystemActor.new()
 
   setup do
     features = Application.get_env(:reactive_proxy, :features, %{})
-    Application.put_env(:reactive_proxy, :features, Map.put(features, :observatory_enabled, true))
-    source_root = Application.get_env(:reactive_proxy, :observatory_source_root)
-
-    on_exit(fn ->
-      Application.put_env(:reactive_proxy, :features, features)
-      Application.put_env(:reactive_proxy, :observatory_source_root, source_root)
-    end)
+    Licensing.put_test_override(:features, Map.put(features, :observatory_enabled, true))
 
     target =
       Target
@@ -78,15 +80,10 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
       root = tmp_root()
       File.mkdir_p!(Path.join(root, ".git"))
 
-      runner_root = Application.get_env(:reactive_proxy, :observatory_runner_root)
       manifest_dir = tmp_root()
       File.write!(Path.join(manifest_dir, "RUNNER_MANIFEST"), "runner_version=1\nmix_env=dev\n")
 
-      on_exit(fn ->
-        Application.put_env(:reactive_proxy, :observatory_runner_root, runner_root)
-      end)
-
-      Application.put_env(:reactive_proxy, :observatory_runner_root, manifest_dir)
+      ScopedEnv.put_test_override(:observatory_runner_root, manifest_dir)
 
       refute PullWorker.self_update_capable?(root)
     end
@@ -102,7 +99,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
       Logger.put_module_level(ReactiveProxy.Observatory.PullWorker, :info)
       on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Observatory.PullWorker) end)
 
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       log =
         capture_log(fn ->
@@ -131,7 +128,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     test "a load run records its protocols and payloads on the ROW", %{target: target} do
       # The UI cannot see the Oban job's args, so a queued run could not say
       # what it was going to run — and an earlier run list guessed.
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -150,7 +147,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "a system run records the files it was told to run", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -167,7 +164,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "a whole-suite system run records no file list", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -188,7 +185,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     # Download in the Observatory enqueued a job that errored before any run
     # row existed — the UI showed nothing at all.
     test "a download trigger creates a run of the right type and leg", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -214,7 +211,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "a both trigger creates the FIRST leg's run and records the request", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -234,7 +231,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "an unknown leg is refused before a run row exists", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:error, {:unknown_download_protocol, "gopher"}} =
@@ -250,7 +247,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "no protocol at all falls back to a leg rather than failing", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -269,7 +266,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
   describe "conformance suites" do
     test "a multi-suite trigger creates the FIRST suite's run and keeps the list in config",
          %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -299,7 +296,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "a single-suite trigger keeps the single-suite config shape", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -318,7 +315,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
 
     test "an unknown suite anywhere in the list refuses the whole batch", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:error, {:unknown_conformance_suite, "nope"}} =
@@ -338,7 +335,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
 
   describe "dev-checkout path" do
     test "manual run records self_update_ran: true and enqueues TestWorker", %{target: target} do
-      Application.put_env(:reactive_proxy, :observatory_source_root, File.cwd!())
+      ScopedEnv.put_test_override(:observatory_source_root, File.cwd!())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -373,7 +370,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
         )
         |> Ash.create!()
 
-      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+      ScopedEnv.put_test_override(:observatory_source_root, tmp_root())
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =

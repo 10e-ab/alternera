@@ -144,8 +144,19 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:ok, _} = result -> result
       {:error, :not_found} = result -> result
       :miss -> fetch_and_cache_status(tenant_id)
+      # A query failure, from a cache entry written before only successes and
+      # :not_found were cached. Without this clause it raised CaseClauseError,
+      # which `H2HolderCodec.match_before_dispatch/3` rescues as a miss — so a
+      # single failed read stopped every mock and spy for the tenant for the
+      # cache's lifetime, and the "mock dispatch failed" warning that exists
+      # for this case never ran.
+      {:error, _reason} = result -> result
     end
   end
+
+  defp cacheable_status?({:ok, _}), do: true
+  defp cacheable_status?({:error, :not_found}), do: true
+  defp cacheable_status?(_), do: false
 
   defp check_status_cache(tenant_id) do
     if :ets.whereis(@compilation_status_cache) == :undefined do
@@ -186,8 +197,11 @@ defmodule ReactiveProxy.Testing.TestsStorage do
           {:error, error}
       end
 
-    # Cache the result (including :not_found to avoid repeated DB queries)
-    if :ets.whereis(@compilation_status_cache) != :undefined do
+    # Cache a status, and :not_found too (a tenant that has never compiled is
+    # the common case and must not query every request). A query FAILURE is
+    # not cached: it says nothing about the tenant, and caching it made one
+    # transient database error answer for the whole TTL.
+    if cacheable_status?(result) and :ets.whereis(@compilation_status_cache) != :undefined do
       expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
       :ets.insert(@compilation_status_cache, {tenant_id, result, expiry})
     end

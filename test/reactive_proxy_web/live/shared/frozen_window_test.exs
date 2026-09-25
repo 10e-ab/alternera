@@ -79,11 +79,26 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindowTest do
       assert FrozenWindow.now(@at) == @at
     end
 
-    test "is the wall clock while live" do
-      before = DateTime.utc_now()
+    test "is the id clock while live" do
+      before = UUIDv7.now()
       now = FrozenWindow.now(nil)
 
       assert DateTime.compare(now, before) in [:eq, :gt]
+    end
+
+    # Ids take Erlang system time, `DateTime.utc_now/0` the OS clock; while
+    # the OS slews a correction the two part by tens of milliseconds, and a
+    # bound on the OS clock fell below the id of a row recorded just before
+    # it. On one clock this holds by construction — there is no seam to make
+    # the OS clock slew, so it pins the contract rather than replaying the
+    # failure.
+    test "admits a row id minted just before it" do
+      for _ <- 1..1_000 do
+        id = Ash.UUIDv7.generate()
+        {_from, to} = FrozenWindow.relative_range(60, nil)
+
+        assert id <= UUIDv7.upper_bound(to)
+      end
     end
   end
 
@@ -125,7 +140,7 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindowTest do
       {from, to} = FrozenWindow.relative_range(60, nil)
 
       assert DateTime.diff(to, from, :minute) == 60
-      assert DateTime.compare(to, DateTime.utc_now()) in [:eq, :lt]
+      assert DateTime.compare(to, UUIDv7.now()) in [:eq, :lt]
     end
   end
 

@@ -164,7 +164,8 @@ in the first tenant they belong to.
 The [**Tenants**](app:/admin?admin_tab=tenants) tab lists tenants with
 **Tenant** (sortable), **Status** (**Active** / **Disabled**),
 **Members** and **Created** (sortable), newest first, 20 per page, with
-a search box on the name; click a row to open the tenant's page. The
+a search box on the name; search, sort and page live in the URL, as on
+the Users tab. Click a row to open the tenant's page. The
 member count leaves disabled memberships out, like the tenant page.
 **New Tenant** is described next.
 
@@ -532,7 +533,10 @@ takes it. An empty **Username** means the relay takes mail without
 signing in and no password is sent. A username with no stored password
 is refused before anything is sent — "Test email not sent: a username is
 set but no SMTP password is stored" — rather than offering the relay an
-empty password.
+empty password. A send that reaches delivery with no relay host at all —
+settings written through the API before the field was required, say — is
+refused the same way, with "Test email not sent: no SMTP server is
+configured".
 
 **OAuth2 (client credentials)** is for a relay that only takes tokens.
 To send, the proxy gets an access token from the provider's token

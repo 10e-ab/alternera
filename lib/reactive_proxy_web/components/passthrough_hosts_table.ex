@@ -338,7 +338,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           <:action>
             <% has_filters =
               Map.get(@hosts_data || %{}, :host_filter, "") != "" ||
-                Map.get(@hosts_data || %{}, :protocol_filter, "") != "" %>
+                Map.get(@hosts_data || %{}, :protocol_filter, "") != "" ||
+                Map.get(@hosts_data || %{}, :reason_filter, "") != "" %>
             <button
               type="button"
               phx-click="clear_passthrough_filters"

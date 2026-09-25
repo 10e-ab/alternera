@@ -131,8 +131,10 @@ defmodule ReactiveProxy.H2TestClient do
         opts
       )
 
+    # With the test's `$callers`, so an async test's private sandbox
+    # connection reaches the codec (and what it starts).
     codec_pid =
-      spawn_link(fn ->
+      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             send(parent, {:codec_done, H2HolderCodec.handle_connection(codec_sock, codec_opts)})

@@ -1,0 +1,88 @@
+defmodule ReactiveProxyWeb.FeatureCase do
+  @moduledoc """
+  Test case for feature tests written with `PhoenixTest`.
+
+  A feature test drives a page the way a user does: it fills a filter by its
+  visible label, clicks a button by its text, and reads the rows and the URL
+  that result. That is the point — a test that sends `render_change/3` with
+  a hand-built payload, or `render_click(view, "sort", ...)` by event name,
+  keeps passing when the form stops sending what the handler expects, which
+  is how these pages have shipped filter bugs.
+
+  Everything `ReactiveProxyWeb.ConnCase` sets up is kept, including the
+  per-test singletons of an `async: true` case. On top of it:
+
+    * the conn carries the endpoint, so `visit/2` needs no `@endpoint`;
+    * `PhoenixTest` is imported, with `ReactiveProxyWeb.ListHelpers` for
+      reading which rows are shown and `ReactiveProxy.ListFixtures` for
+      creating them.
+
+  Log in with `log_in_user/2` as usual and pass the conn to `visit/2`:
+
+      conn |> log_in_user(user) |> visit("/tests") |> fill_in("Search", with: "orders")
+
+  PhoenixTest acts on the page, not on a `view`. Read rows from the session
+  with `visible_row_ids/2`, which accepts it as it accepts a view.
+
+  Assert on the URL with `assert_url/3` rather than PhoenixTest's
+  `assert_path/3`. Many of these pages patch the URL from a message a
+  component sends its parent, which can land after the action has returned,
+  and one action can patch more than once while PhoenixTest records only the
+  first. `assert_url/3` waits for both.
+  """
+
+  defmacro __using__(opts) do
+    quote do
+      use ReactiveProxyWeb.ConnCase, unquote(opts)
+
+      import PhoenixTest
+      import ReactiveProxy.ListFixtures
+      import ReactiveProxyWeb.FeatureCase, only: [assert_url: 3, settle_path: 1]
+      import ReactiveProxyWeb.ListHelpers
+
+      setup %{conn: conn} do
+        {:ok, conn: PhoenixTest.put_endpoint(conn, ReactiveProxyWeb.Endpoint)}
+      end
+    end
+  end
+
+  @doc """
+  Asserts on the session's URL once every patch the last action caused has
+  arrived. Takes the same options as `PhoenixTest.assert_path/3`.
+  """
+  def assert_url(session, path, opts \\ []) do
+    session
+    |> settle_path()
+    |> PhoenixTest.assert_path(path, opts)
+  end
+
+  @doc """
+  Moves the session's path to the last patch the view has sent.
+
+  Two things make the recorded path lag behind the page:
+
+    * PhoenixTest reads one patch per action (`assert_patch(view, 0)`), the
+      first. When one action patches twice — a label click on the tests list
+      republishes the expanded rows and then the label filter, each with
+      `replace: true` — the browser ends on the second URL, and the session
+      reports the first.
+    * A component that asks its parent to patch does it with `send/2`, so the
+      patch can happen after the action has returned. A render is a round
+      trip through the view process, which has handled that message by the
+      time it answers.
+  """
+  def settle_path(%PhoenixTest.Live{view: view} = session) do
+    Phoenix.LiveViewTest.render(view)
+
+    case drain_patches(view, nil) do
+      nil -> session
+      path -> %{session | current_path: path}
+    end
+  end
+
+  defp drain_patches(view, last) do
+    drain_patches(view, Phoenix.LiveViewTest.assert_patch(view, 0))
+  rescue
+    ArgumentError -> last
+  end
+end

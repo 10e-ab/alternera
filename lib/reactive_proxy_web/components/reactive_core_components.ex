@@ -360,6 +360,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   """
   attr :id, :string, required: true, doc: "unique identifier for the table"
   attr :rows, :list, required: true, doc: "list of data rows to display"
+
+  attr :row_id, :any,
+    default: nil,
+    doc: "function returning a row's own id for `data-row-id`; defaults to the row's `:id` field"
+
   attr :empty_message, :string, default: "No items found", doc: "message when rows is empty"
   attr :class, :string, default: nil, doc: "additional CSS classes for the table container"
   attr :timezone, :string, default: "UTC", doc: "timezone for datetime columns"
@@ -441,6 +446,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                     simple_table_col_class(col[:class])
                   ]}
                   phx-click={col[:sortable] && @sort_event && @sort_event}
+                  role={col[:sortable] && @sort_event && "button"}
+                  tabindex={col[:sortable] && @sort_event && "0"}
+                  phx-keydown={col[:sortable] && @sort_event && @sort_event}
+                  phx-key={col[:sortable] && @sort_event && "Enter"}
                   phx-target={col[:sortable] && @sort_event && @sort_target}
                   phx-value-field={col[:sortable] && @sort_event && col[:field]}
                   phx-value-direction={
@@ -520,9 +529,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               <% else %>
                 <%= for row_entry <- @rows do %>
                   <% {dom_id, row} = if is_stream, do: row_entry, else: {nil, row_entry} %>
+                  <% row_identifier = simple_table_row_id(@row_id, row) %>
                   <%= if @row_navigate do %>
                     <.link
                       id={dom_id}
+                      data-row-id={row_identifier}
                       navigate={@row_navigate.(row)}
                       aria-label={@row_label && @row_label.(row)}
                       class={[
@@ -548,6 +559,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   <% else %>
                     <div
                       id={dom_id}
+                      data-row-id={row_identifier}
                       data-palette-row
                       class={[
                         "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50",
@@ -602,6 +614,19 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   end
 
   # Convert column label to a valid CSS/HTML ID
+  # `data-row-id` carries a row's OWN id, the same way
+  # `ReactiveProxyWeb.ReactiveExpandableTable` stamps it, so a test can read
+  # which rows a list is showing without matching on rendered text. Falls back
+  # to the row's `:id` field, which most callers already have; a row with
+  # neither simply omits the attribute.
+  defp simple_table_row_id(nil, row), do: row |> Map.get(:id) |> row_id_string()
+
+  defp simple_table_row_id(fun, row) when is_function(fun, 1),
+    do: row |> fun.() |> row_id_string()
+
+  defp row_id_string(nil), do: nil
+  defp row_id_string(value), do: to_string(value)
+
   defp slugify_col_id(label) when is_binary(label) do
     label
     |> String.downcase()

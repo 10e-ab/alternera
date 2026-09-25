@@ -14,6 +14,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
   test that only checked the broadcast eventually arrives would still pass with
   the call sitting next to `Recording.emit/2` — which is the bug being fixed.
   """
+  # async: false — `setup` stops every holder in the global `H2HolderRegistry`,
+  # which would kill the holders of H2 tests running at the same time.
+  # It also registers a fixed process name that its upstream plugs send to.
   use ExUnit.Case, async: false
 
   import Bitwise, only: [|||: 2]
@@ -156,9 +159,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
     assert exchange.upstream_protocol == "HTTP/2"
 
     :gen_tcp.close(test_sock)
+    down = Process.monitor(codec_pid)
     assert_receive {:codec_done, {:ok, summary}}, 5_000
     assert summary.streams_total == 1
-    refute Process.alive?(codec_pid)
+
+    # The codec sends `:codec_done` from inside the process, so it is still
+    # alive for a moment afterwards: wait for the exit rather than reading
+    # `Process.alive?/1` in the gap (it read `true` on a loaded machine).
+    assert_receive {:DOWN, ^down, :process, ^codec_pid, _reason}, 5_000
   end
 
   test "the H1-bridged arm broadcasts its pending row too" do

@@ -126,8 +126,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         # was torn down between this acquire and the child's checkout.
         child_opts = Keyword.merge(opts, host: host, port: port)
 
+        # A bare `spawn_link` drops `$callers`. `$callers` hand-off for tests: a
+        # no-op outside the test build (see `ReactiveProxy.ScopedEnv`).
+        callers = ReactiveProxy.ScopedEnv.caller_chain()
+
         pid =
           spawn_link(fn ->
+            ReactiveProxy.ScopedEnv.adopt_callers(callers)
             run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, child_opts)
           end)
 

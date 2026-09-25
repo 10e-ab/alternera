@@ -10,7 +10,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest do
   fails at once — a plain FIN lets one more write into the kernel buffer
   succeed, which would make the abort phase timing-dependent.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog, only: [with_log: 1]
 
@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest do
   alias ReactiveProxy.TrafficRepo
 
   setup do
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
     tenant = ReactiveProxy.TestHelpers.create_tenant(%{})
     %{tenant: tenant}
   end
@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest do
     {:ok, port} = :inet.port(listener)
     parent = self()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       case :gen_tcp.accept(listener, 5_000) do
         {:ok, sock} ->
           :gen_tcp.close(listener)
@@ -86,7 +86,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest do
     parent = self()
     ref = make_ref()
 
-    spawn_link(fn ->
+    ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
       {:ok, sock} = :gen_tcp.accept(listener, 5_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)

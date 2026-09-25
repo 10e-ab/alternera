@@ -174,7 +174,7 @@ defmodule ReactiveProxy.Observatory do
   directory, which is correct for a dev checkout.
   """
   def runner_root do
-    Application.get_env(:reactive_proxy, :observatory_runner_root) || File.cwd!()
+    ReactiveProxy.ScopedEnv.get(:observatory_runner_root) || File.cwd!()
   end
 
   @doc """

@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -32,6 +33,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   }
 
   defp expanded_param(subtab), do: Map.fetch!(@expanded_params, subtab)
+
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  #
+  # One param for both subtabs, not one each: the page belongs to the list on
+  # screen, and switching subtab always starts the other list over on page 1,
+  # so a second param would only ever hold a page the UI goes on to discard.
+  # A subtab switch reloads, and the reload publishes page 1, dropping it.
+  @page_param "conn_page"
 
   @page_size 20
 
@@ -232,7 +243,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:filter_errors, initial_filter_errors)
 
     if map_size(initial_filter_errors) == 0 do
-      load_connections(socket)
+      load_connections(socket, SafeParams.to_page(assigns[:initial_page]))
     else
       socket
     end
@@ -676,13 +687,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     }
   end
 
-  defp load_connections(socket) do
+  # Every reload starts over on page 1 but the first, which lands on the page
+  # the URL names. That page may point past the end once connections have aged
+  # out of the window or a link was shared. The list has no total count, so
+  # only an empty page past the first pays for one, to find the last page and
+  # show it rather than an empty table.
+  defp load_connections(socket, page \\ 1) do
     socket = assign(socket, :loading, true)
     time_range = get_effective_time_range(socket)
     filters = socket.assigns.conn_filters
 
     {connections, has_next_page} =
-      load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+      load_connection_list(socket, time_range: time_range, filters: filters, page: page)
+
+    last_page =
+      if connections == [] and page > 1 do
+        last_page(socket, time_range, filters)
+      end
+
+    if last_page && last_page < page do
+      load_connections(socket, last_page)
+    else
+      finish_load(socket, connections, has_next_page, page)
+    end
+  end
+
+  defp finish_load(socket, connections, has_next_page, page) do
+    time_range = get_effective_time_range(socket)
+    filters = socket.assigns.conn_filters
 
     stats =
       load_connection_stats(
@@ -696,7 +728,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket
     |> assign(:loading, false)
     |> assign(:has_next_page, has_next_page)
-    |> assign(:conn_page, 1)
+    |> assign(:conn_page, page)
     |> assign(:conn_stats, stats)
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
@@ -712,15 +744,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # Ecto (not Ash resources), and toggling expansion has to re-insert the row
   # into the stream, which is cheaper from the page already in memory than from
   # a fresh single-row query.
+  #
+  # Both expanded sets and the page travel in one message, through the parent's
+  # plain-merge handler.
   defp sync_expanded_rows(socket, rows) do
     subtab = socket.assigns.subtab
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
+    page = socket.assigns.conn_page
 
-    RowExpansion.notify(expanded_param(subtab), expanded)
-
-    RowExpansion.notify(
-      expanded_param(other_subtab(subtab)),
-      socket.assigns.expanded_other_subtab
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{
+          expanded_param(subtab) => RowExpansion.to_param(expanded),
+          expanded_param(other_subtab(subtab)) =>
+            RowExpansion.to_param(socket.assigns.expanded_other_subtab),
+          @page_param => if(page > 1, do: to_string(page), else: "")
+        }}}
     )
 
     socket
@@ -751,6 +792,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp expanded_param_value(assigns, "inbound"), do: assigns[:initial_expanded]
   defp expanded_param_value(assigns, _outbound), do: assigns[:initial_expanded_outbound]
 
+  # The last page holding a connection under the current filters and window,
+  # or nil when the count fails (the page is then left as it is).
+  defp last_page(socket, time_range, filters) do
+    {table, base_fn, filter_fn} = subtab_query_parts(socket.assigns.subtab)
+
+    count =
+      table
+      |> base_fn.(socket.assigns.tenant_id, time_range, socket.assigns[:paused_at])
+      |> filter_fn.(filters)
+      |> select([c], count(c.id))
+      |> Repo.one()
+
+    max(ceil(count / socket.assigns.conn_per_page), 1)
+  rescue
+    error ->
+      Logger.error("Failed to count connections for the last page: #{inspect(error)}")
+      nil
+  end
+
   defp load_connection_list(socket, opts) do
     time_range = Keyword.get(opts, :time_range, get_effective_time_range(socket))
     filters = Keyword.get(opts, :filters, socket.assigns.conn_filters)
@@ -773,45 +833,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # range is absolute: collapsing it to its LENGTH would silently re-anchor it
   # at "now", so picking 01:00-06:30 this afternoon would show the last five
   # and a half hours instead of that morning.
+  #
+  # The parse itself lives in `DatetimeHelpers.window/6`, which every monitor
+  # tab now shares — four of them used to work it out separately and three got
+  # it wrong the same way.
   defp get_effective_time_range(socket) do
-    case socket.assigns.conn_time_range do
-      :custom ->
-        parse_custom_dates(
-          socket.assigns.date_from,
-          socket.assigns.date_to,
-          socket.assigns.timezone
-        )
-
-      minutes when is_integer(minutes) ->
-        minutes
-    end
-  end
-
-  # The datetime-local inputs carry no offset ("2026-09-20T06:29"), so the
-  # naive value is read in the viewer's timezone and converted to UTC, which is
-  # what the timestamps and the UUIDv7 ids are in.
-  defp parse_custom_dates(date_from, date_to, timezone) do
-    {parse_datetime(date_from, timezone), parse_datetime(date_to, timezone)}
-  end
-
-  defp parse_datetime("", _timezone), do: nil
-  defp parse_datetime(nil, _timezone), do: nil
-
-  defp parse_datetime(datetime_str, timezone) do
-    naive_result =
-      case NaiveDateTime.from_iso8601(datetime_str) do
-        {:ok, _} = result -> result
-        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
-      end
-
-    with {:ok, naive_dt} <- naive_result,
-         {:ok, dt} <- DateTime.from_naive(naive_dt, timezone || "Etc/UTC") do
-      DateTime.shift_zone!(dt, "Etc/UTC")
-    else
-      _ ->
-        Logger.warning("Ignoring unparseable connections date filter: #{inspect(datetime_str)}")
-        nil
-    end
+    DatetimeHelpers.window(
+      socket.assigns.conn_time_range,
+      socket.assigns.date_from,
+      socket.assigns.date_to,
+      socket.assigns[:timezone],
+      socket.assigns[:paused_at],
+      60
+    )
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
@@ -863,7 +897,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     if socket.assigns.conn_paused do
       assign(socket, :conn_pending_updates, socket.assigns.conn_pending_updates + 1)
     else
-      if connection_passes_filters?(conn_data, socket.assigns.subtab, socket.assigns.conn_filters) do
+      if connection_passes_filters?(
+           conn_data,
+           socket.assigns.subtab,
+           socket.assigns.conn_filters,
+           get_effective_time_range(socket)
+         ) do
         if socket.assigns.conn_page == 1 do
           socket
           |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
@@ -890,7 +929,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         if connection_passes_immutable_filters?(
              conn,
              socket.assigns.subtab,
-             socket.assigns.conn_filters
+             socket.assigns.conn_filters,
+             get_effective_time_range(socket)
            ) do
           stream_insert(socket, :connections, conn)
         else
@@ -903,14 +943,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       socket
   end
 
-  defp connection_passes_filters?(conn, subtab, filters) do
-    connection_passes_immutable_filters?(conn, subtab, filters) and
+  defp connection_passes_filters?(conn, subtab, filters, window) do
+    connection_passes_immutable_filters?(conn, subtab, filters, window) and
       status_match?(conn, filters["status"])
   end
 
   # The filters whose answer can never change over a connection's lifetime
   # (unlike status). Used both for live-open inserts and close updates.
-  defp connection_passes_immutable_filters?(conn, subtab, filters) do
+  defp connection_passes_immutable_filters?(conn, subtab, filters, window) do
     # connection_type / proxy_user apply to inbound only, pool_type to outbound
     subtab_ok =
       case subtab do
@@ -923,8 +963,64 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       end
 
     subtab_ok and
+      within_window?(conn, window) and
       host_match?(conn, subtab, filters["host"]) and
+      close_reason_match?(conn, filters["close_reason"]) and
       connection_id_match?(conn, filters["connection_id"])
+  end
+
+  # Mirrors `base_connection_query/4`, including its lower bound being an OR:
+  # the window selects connections that were ALIVE during it, not ones opened
+  # in it, because a pooled or tunnelled connection routinely outlives the
+  # range and its id records only when it was accepted. The upper bound is a
+  # plain id ceiling, and it is the half that matters for a live row — a
+  # custom range that has already ended must not keep filling with rows the
+  # next reload drops.
+  defp within_window?(conn, {from_date, to_date}) do
+    id = conn |> Map.get(:id) |> to_string() |> String.downcase()
+    disconnected_at = Map.get(conn, :disconnected_at)
+
+    above_floor? =
+      case from_date do
+        %DateTime{} = from ->
+          id >= UUIDv7.from_datetime(from) or is_nil(disconnected_at) or
+            not before?(disconnected_at, from)
+
+        _ ->
+          true
+      end
+
+    below_ceiling? =
+      case to_date do
+        %DateTime{} = to -> id <= UUIDv7.upper_bound(to)
+        _ -> true
+      end
+
+    above_floor? and below_ceiling?
+  end
+
+  # `disconnected_at` is a naive datetime on the row and a DateTime on a
+  # broadcast, and the query compares it against a naive bound.
+  defp before?(%DateTime{} = value, %DateTime{} = bound), do: DateTime.before?(value, bound)
+
+  defp before?(%NaiveDateTime{} = value, %DateTime{} = bound) do
+    NaiveDateTime.before?(value, DateTime.to_naive(bound))
+  end
+
+  defp before?(_value, _bound), do: false
+
+  defp close_reason_match?(_conn, nil), do: true
+  defp close_reason_match?(_conn, ""), do: true
+
+  # Mirrors `maybe_filter_close_reason/2`. An OPEN connection has no reason
+  # yet, so it cannot match one — `ilike(NULL, ...)` is NULL in the query, and
+  # "" contains no term here. That is why this belongs with the filters that
+  # gate the close update too: by then the reason is known and decides.
+  defp close_reason_match?(conn, pattern) do
+    value = String.downcase(Map.get(conn, :close_reason) || "")
+
+    QueryBuilder.parse_or_terms(pattern)
+    |> Enum.any?(fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
   defp type_match?(_conn, nil), do: true
@@ -1459,12 +1555,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     }
   end
 
+  defp subtab_query_parts("inbound"),
+    do: {"inbound_connections", &base_inbound_query/4, &apply_inbound_filters/2}
+
+  defp subtab_query_parts("outbound"),
+    do: {"outbound_connections", &base_outbound_query/4, &apply_outbound_filters/2}
+
   defp load_connection_stats(subtab, tenant_id, time_range, filters, paused_at) do
-    {table, base_fn, filter_fn} =
-      case subtab do
-        "inbound" -> {"inbound_connections", &base_inbound_query/4, &apply_inbound_filters/2}
-        "outbound" -> {"outbound_connections", &base_outbound_query/4, &apply_outbound_filters/2}
-      end
+    {table, base_fn, filter_fn} = subtab_query_parts(subtab)
 
     base = base_fn.(table, tenant_id, time_range, paused_at) |> filter_fn.(filters)
 
@@ -1539,12 +1637,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     end
   end
 
-  # Map internal filter keys to URL param keys
+  # Map internal filter keys to URL param keys.
+  #
+  # `host` and `status` are prefixed because every monitor tab shares one query
+  # string and the Passthrough and HTTP tabs read those two: an HTTP status of
+  # 500 followed the user here and counted as an active filter over an
+  # unfiltered list, and a Status of Active followed them back out.
   @conn_filter_url_keys %{
     "connection_type" => "conn_type",
     "pool_type" => "pool_type",
-    "host" => "host",
-    "status" => "status",
+    "host" => "conn_host",
+    "status" => "conn_status",
     "close_reason" => "close_reason",
     "connection_id" => "connection_id",
     "proxy_user_id" => "proxy_user"

@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   H1 response bytes off the other end.
   """
 
+  # async: false — `setup` stops every holder in the global `H2HolderRegistry`,
+  # which would kill the holders of H2 tests running at the same time.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator

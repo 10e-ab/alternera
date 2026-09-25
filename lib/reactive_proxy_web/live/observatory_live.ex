@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   import ReactiveProxyWeb.ObservatoryLive.DownloadComponents, only: [download_failure_table: 1]
 
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @pubsub_topic "observatory:runs"
@@ -107,7 +108,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "filter_suite" => "",
     "filter_target" => "",
     "filter_run_id" => "",
-    "show_direct" => "true"
+    "show_direct" => "true",
+    "page" => "1"
   }
 
   # Sentinel for the target filter matching runs without a target snapshot
@@ -115,7 +117,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @no_target_sentinel "__none__"
 
   @valid_tabs ~w(system load conformance download config)
-  @valid_filter_statuses ~w(passed failed error running pending)
+  # Every status the Status select offers. `cancelled` was missing, so
+  # choosing it validated to "" and listed every run instead.
+  @valid_filter_statuses ~w(passed failed error running pending cancelled)
 
   # Target/schedule configuration events are admin-only (027 option B).
   # Hiding the UI is not enough — these are refused server-side too.
@@ -340,7 +344,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     socket =
       if map_size(filter_errors) == 0 do
         socket
-        |> maybe_reload_runs(changes, new_filters, old_filters)
+        |> maybe_reload_runs(changes, new_filters, old_filters, parsed.page)
         |> maybe_reload_trends(changes)
       else
         socket
@@ -358,6 +362,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     toggles = parse_toggle_params(params)
     filters = parse_filter_params(params)
+    page = parse_page(params["page"])
 
     url_params =
       build_url_params(params, %{
@@ -377,7 +382,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         filter_suite: filters["suite"],
         filter_target: filters["target"],
         filter_run_id: filters["run_id"],
-        show_direct: toggles.show_direct
+        show_direct: toggles.show_direct,
+        page: page
       })
 
     %{
@@ -393,10 +399,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       filters_collapsed: toggles.filters_collapsed,
       show_direct: toggles.show_direct,
       filters: filters,
+      page: page,
       url_params: url_params,
       current_uri: build_observatory_uri(url_params)
     }
   end
+
+  # The run list's page, from the URL so a reload lands on it. Anything that
+  # is not a whole number above 1 is page 1. A page past the end is clamped
+  # by `get_runs_with_count/5`, which is the first to know where the end is.
+  defp parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 1 -> page
+      _ -> 1
+    end
+  end
+
+  defp parse_page(_value), do: 1
 
   # The config tab is admin-only (027 option B). Non-admins requesting
   # ?tab=config silently land on the default tab — no crash, no flash.
@@ -499,21 +518,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     }
   end
 
-  defp maybe_reload_runs(socket, changes, new_filters, old_filters) do
+  # The page comes from the URL like everything else: the pager patches it in,
+  # and every change that re-queries from the top — a filter, the tab, the
+  # time range, Clear — patches it out, so it arrives here as 1.
+  defp maybe_reload_runs(socket, changes, new_filters, old_filters, page) do
     if socket.assigns.active_tab != "config" and
          (changes.initial_load or changes.tab_changed or new_filters != old_filters or
-            changes.time_range_changed) do
+            changes.time_range_changed or page != socket.assigns.current_page) do
       actor = ReactiveProxy.SystemActor.new()
       bounds = time_range_bounds(socket)
       tab_type = socket.assigns.active_tab
 
-      {runs, total_count} =
-        get_runs_with_count(new_filters, 1, actor, bounds, tab_type)
+      {runs, total_count, shown_page} =
+        get_runs_with_count(new_filters, page, actor, bounds, tab_type)
 
       active_count = count_active_filters(new_filters)
       total_pages = max(ceil(total_count / @page_size), 1)
 
       socket
+      |> put_clamped_page(page, shown_page)
       |> stream(:runs, runs, reset: true)
       |> assign(
         filters: new_filters,
@@ -521,7 +544,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         active_filter_count: active_count,
         total_count: total_count,
         displayed_count: length(runs),
-        current_page: 1,
+        current_page: shown_page,
         total_pages: total_pages,
         expanded_ids: MapSet.new(),
         expanded_data: %{}
@@ -530,6 +553,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     else
       socket
     end
+  end
+
+  # A page past the end (a shared link, runs deleted since) shows the last
+  # page. The URL is left as it is, but `url_params` takes the page shown:
+  # every later patch is built from it, and carrying the 9 on would re-run
+  # this clamp on each one.
+  defp put_clamped_page(socket, page, page), do: socket
+
+  defp put_clamped_page(socket, _requested, shown_page) do
+    url_params = Map.put(socket.assigns.url_params, "page", to_string(shown_page))
+    assign(socket, url_params: url_params, current_uri: build_observatory_uri(url_params))
   end
 
   defp maybe_reload_trends(socket, changes) do
@@ -550,6 +584,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       socket.assigns.url_params
       |> Map.put("tab", tab)
       |> Map.put("trends_collapsed", "true")
+      |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -569,6 +604,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       # in would put the untrimmed value in the address bar for the round
       # trip, and anything built from `url_params` before the patch lands.
       |> Map.put("filter_run_id", run_id_filter_param(new_filters["run_id"]))
+      |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -582,6 +618,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.delete("filter_suite")
       |> Map.delete("filter_target")
       |> Map.delete("filter_run_id")
+      |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -944,20 +981,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Pagination
 
+  # The pager only patches the URL; `handle_params/3` loads the page.
+
   def handle_event("prev_page", _, socket) do
-    goto_page(socket, max(1, socket.assigns.current_page - 1))
+    {:noreply, patch_page(socket, max(1, socket.assigns.current_page - 1))}
   end
 
   def handle_event("next_page", _, socket) do
-    goto_page(socket, min(socket.assigns.total_pages, socket.assigns.current_page + 1))
+    {:noreply,
+     patch_page(socket, min(socket.assigns.total_pages, socket.assigns.current_page + 1))}
   end
 
   def handle_event("goto_page", %{"page" => page_str}, socket) do
     case Integer.parse(page_str) do
       {page, ""} ->
-        goto_page(socket, page |> max(1) |> min(socket.assigns.total_pages))
+        {:noreply, patch_page(socket, page |> max(1) |> min(socket.assigns.total_pages))}
 
       _ ->
+        Logger.warning("Observatory: ignoring goto_page with page #{inspect(page_str)}")
         {:noreply, socket}
     end
   end
@@ -983,6 +1024,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("time_range", "custom")
       |> Map.put("date_from", date_from)
       |> Map.put("date_to", date_to)
+      |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -993,6 +1035,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("time_range", time_range)
       |> Map.delete("date_from")
       |> Map.delete("date_to")
+      |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -1013,6 +1056,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         |> Map.put("time_range", "custom")
         |> Map.put("date_from", from_formatted)
         |> Map.put("date_to", to_formatted)
+        |> Map.delete("page")
 
       {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
     else
@@ -1042,6 +1086,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         |> Map.put("time_range", "custom")
         |> Map.put("date_from", date_from)
         |> Map.put("date_to", date_to)
+        |> Map.delete("page")
 
       {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
     else
@@ -2037,7 +2082,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             reloaded
 
           run ->
-            if run_passes_filters?(run, socket.assigns.filters, active_tab) do
+            if run_in_view?(run, socket) do
               Logger.info(
                 "[Observatory UI] run_created #{run_id}: inserted " <>
                   "(type=#{inspect(run.type)} protocol=#{inspect(run.protocol)} " <>
@@ -2091,7 +2136,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_info({:run_started, run_id}, socket) do
     actor = ReactiveProxy.SystemActor.new()
-    active_tab = socket.assigns.active_tab
 
     # A run moving pending -> running changes BOTH abort buttons: the queue
     # shrinks by one and there is now something to abort in flight. Refreshing
@@ -2105,8 +2149,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           socket
 
         run ->
-          if run_passes_filters?(run, socket.assigns.filters, active_tab) do
-            stream_insert(socket, :runs, run)
+          if run_in_view?(run, socket) do
+            update_listed_run(socket, run)
           else
             # ⚠️ Delete, do not ignore. A run can stop passing the filters
             # while it is on screen — a load batch parent is shown only while
@@ -2130,7 +2174,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_info({:run_completed, run_id}, socket) do
     actor = ReactiveProxy.SystemActor.new()
-    active_tab = socket.assigns.active_tab
 
     # Only refresh trends if the panel is visible; mark stale so expanding later triggers reload
     socket =
@@ -2159,9 +2202,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           socket
 
         run ->
-          if run_passes_filters?(run, socket.assigns.filters, active_tab) do
+          if run_in_view?(run, socket) do
             # Reload expanded data so the static raw_output is available
-            socket = stream_insert(socket, :runs, run)
+            socket = update_listed_run(socket, run)
 
             if MapSet.member?(socket.assigns.expanded_ids, run_id) do
               load_expanded_data(socket, run_id)
@@ -2190,6 +2233,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_info({:output_complete, run_id}, socket) do
     {:noreply, maybe_unsubscribe_live_output(socket, run_id)}
+  end
+
+  # A run that starts or finishes is updated where it is listed. Past page 1
+  # it may not be listed here at all — it is most likely one of page 1's —
+  # and a plain insert appended it to the bottom of this page, so there it
+  # only updates a row already shown, the way `run_created` only updates the
+  # counts on those pages.
+  defp update_listed_run(socket, run) do
+    if socket.assigns.current_page == 1 do
+      stream_insert(socket, :runs, run)
+    else
+      stream_insert(socket, :runs, run, update_only: true)
+    end
   end
 
   # Render
@@ -5711,28 +5767,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Data loading
 
-  defp goto_page(socket, page) do
-    actor = ReactiveProxy.SystemActor.new()
-    bounds = time_range_bounds(socket)
-    tab_type = socket.assigns.active_tab
-
-    {runs, total_count} =
-      get_runs_with_count(socket.assigns.filters, page, actor, bounds, tab_type)
-
-    total_pages = max(ceil(total_count / @page_size), 1)
-
-    {:noreply,
-     socket
-     |> stream(:runs, runs, reset: true)
-     |> assign(
-       current_page: page,
-       total_count: total_count,
-       displayed_count: length(runs),
-       total_pages: total_pages,
-       expanded_ids: MapSet.new(),
-       expanded_data: %{}
-     )
-     |> unsubscribe_all_live_output()}
+  defp patch_page(socket, page) do
+    url_params = Map.put(socket.assigns.url_params, "page", to_string(page))
+    push_patch(socket, to: build_observatory_uri(url_params))
   end
 
   defp load_expanded_data(socket, run_id) do
@@ -5876,7 +5913,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     bounds = time_range_bounds(socket)
     tab_type = socket.assigns.active_tab
 
-    {runs, total_count} =
+    {runs, total_count, _shown_page} =
       get_runs_with_count(
         socket.assigns.filters,
         socket.assigns.current_page,
@@ -6578,9 +6615,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # from/to are DateTime or nil (nil means unbounded)
   defp time_range_bounds(socket) do
     case socket.assigns.time_range do
+      # The shared parser, because this page's own copy required seconds: the
+      # `datetime-local` inputs, the page's own default range and the chart
+      # zoom all produce "2026-02-23T14:30", so both ends parsed to nil and a
+      # custom range removed the time bound altogether.
       "custom" ->
-        {parse_datetime_local(socket.assigns.date_from, socket.assigns.timezone),
-         parse_datetime_local(socket.assigns.date_to, socket.assigns.timezone)}
+        {DatetimeHelpers.parse_datetime(socket.assigns.date_from, socket.assigns.timezone),
+         DatetimeHelpers.parse_datetime(socket.assigns.date_to, socket.assigns.timezone)}
 
       "" ->
         {nil, nil}
@@ -6593,25 +6634,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           {minutes, _} -> {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), nil}
           :error -> {nil, nil}
         end
-    end
-  end
-
-  defp parse_datetime_local("", _timezone), do: nil
-  defp parse_datetime_local(nil, _timezone), do: nil
-
-  defp parse_datetime_local(dt_str, timezone) do
-    # datetime-local format: "2026-02-23T14:30:00"
-    case NaiveDateTime.from_iso8601(dt_str) do
-      {:ok, naive} ->
-        case DateTime.from_naive(naive, timezone) do
-          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          {:ambiguous, dt, _} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          {:gap, _, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          {:error, _} -> nil
-        end
-
-      {:error, _} ->
-        nil
     end
   end
 
@@ -6656,6 +6678,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Data queries
 
+  # Returns the page it read as well as the rows: a page past the end reads
+  # the last page instead, so a stale link shows runs rather than none.
   defp get_runs_with_count(filters, page, actor, bounds, tab_type) do
     base_query =
       TestRun
@@ -6673,6 +6697,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           0
       end
 
+    page = min(page, max(ceil(total / @page_size), 1))
+
     runs =
       case base_query
            |> Ash.Query.sort(inserted_at: :desc)
@@ -6688,7 +6714,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           []
       end
 
-    {runs, total}
+    {runs, total, page}
   end
 
   defp attach_load_stats(runs) do
@@ -6946,17 +6972,38 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  defp run_passes_filters?(run, filters, active_tab) do
+  # Whether a run announced over PubSub belongs in the list as it is now.
+  defp run_in_view?(run, socket) do
+    %{filters: filters, active_tab: active_tab} = socket.assigns
+    run_passes_filters?(run, filters, active_tab, time_range_bounds(socket))
+  end
+
+  # Mirrors `get_runs_with_count/5`: `apply_filters/3`, the tab's type and
+  # the time range. `bounds` is REQUIRED, from `time_range_bounds/1`, so a new
+  # call site cannot skip the window — without it a custom range that had
+  # already ended still took every new run.
+  defp run_passes_filters?(run, filters, active_tab, bounds) do
     not wrapper_run?(run) and
       run.type == String.to_atom(active_tab) and
+      within_time_bounds?(run.inserted_at, bounds) and
+      run_id_filter_matches?(filters["run_id"], run.id) and
       filter_matches?(filters["status"], run.status) and
       target_filter_matches?(filters["target"], run_target_name(run)) and
-      (active_tab in ["system", "conformance", "download"] or
-         filter_matches?(filters["payload"], run.payload)) and
-      (active_tab in ["system", "conformance", "download"] or
-         filter_matches?(filters["protocol"], run.protocol)) and
-      (active_tab != "conformance" or filter_matches?(filters["suite"], run.protocol))
+      tab_filters_match?(run, filters, active_tab)
   end
+
+  # The filters only some tabs have, as `apply_filters/3` applies them: payload
+  # and protocol are load-test concepts, and the suite lives in the
+  # conformance run's `protocol`.
+  defp tab_filters_match?(run, filters, "load") do
+    filter_matches?(filters["payload"], run.payload) and
+      filter_matches?(filters["protocol"], run.protocol)
+  end
+
+  defp tab_filters_match?(run, filters, "conformance"),
+    do: filter_matches?(filters["suite"], run.protocol)
+
+  defp tab_filters_match?(_run, _filters, _system_or_download), do: true
 
   @doc false
   # What a run row calls itself: `{label, note}`, where the note is the
@@ -7081,6 +7128,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp wrapper_run?(%{type: :load, protocol: ""}), do: true
   defp wrapper_run?(_), do: false
 
+  defp within_time_bounds?(_at, {nil, nil}), do: true
+
+  defp within_time_bounds?(at, {from, to}) do
+    (is_nil(from) or DateTime.compare(at, from) != :lt) and
+      (is_nil(to) or DateTime.compare(at, to) != :gt)
+  end
+
+  # Same two branches as `maybe_filter_run_id/2`: a whole uuid matches
+  # exactly (Ecto.UUID.cast/1 lowercases it), anything shorter is a
+  # case-insensitive prefix. A stored id is always lowercase.
+  defp run_id_filter_matches?(filter, _id) when filter in [nil, ""], do: true
+
+  defp run_id_filter_matches?(filter, id) do
+    case Ecto.UUID.cast(filter) do
+      {:ok, uuid} -> id == uuid
+      :error -> String.starts_with?(id, String.downcase(filter))
+    end
+  end
+
   defp filter_matches?(nil, _value), do: true
   defp filter_matches?("", _value), do: true
   defp filter_matches?(filter, value), do: to_string(value) == filter
@@ -7149,7 +7215,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # `filter_run_id` were both passed to `build_url_params/2` and dropped —
   # the run id visibly so, keeping the untrimmed text of a pasted header
   # value in the URL while the query and the input used the trimmed one.
-  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload method trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct)
+  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload method trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct page)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -7169,7 +7235,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "filter_suite" => values.filter_suite,
       "filter_target" => values.filter_target,
       "filter_run_id" => values.filter_run_id,
-      "show_direct" => to_string(values.show_direct)
+      "show_direct" => to_string(values.show_direct),
+      "page" => to_string(values.page)
     }
 
     # Preserve all non-observatory params (tenant_id, etc.) from the URL

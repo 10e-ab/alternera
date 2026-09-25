@@ -28,9 +28,11 @@ defmodule ReactiveProxyWeb.AdminLive do
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
 
+  alias ReactiveProxyWeb.Admin.{TenantsTab, UsersTab}
   alias ReactiveProxyWeb.Components.LicenseCard
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -77,11 +79,13 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:user_search, "")
         |> assign(:user_sort_field, :inserted_at)
         |> assign(:user_sort_direction, :desc)
+        |> assign(:user_page, 1)
         |> assign(:user_filters_collapsed, false)
         # Tenant tab params
         |> assign(:tenant_search, "")
         |> assign(:tenant_sort_field, :inserted_at)
         |> assign(:tenant_sort_direction, :desc)
+        |> assign(:tenant_page, 1)
         |> assign(:tenant_filters_collapsed, false)
         |> LicenseCard.assign_license_card()
 
@@ -124,6 +128,10 @@ defmodule ReactiveProxyWeb.AdminLive do
       tenant_sort_field = parse_tenant_sort_field(params["tenant_sort_by"])
       tenant_sort_direction = parse_sort_direction(params["tenant_sort_dir"])
 
+      # A page past the end is clamped by the tab, which knows the row count.
+      user_page = Pagination.parse_page(params["user_page"])
+      tenant_page = Pagination.parse_page(params["tenant_page"])
+
       # Read collapsed state from URL
       user_filters_collapsed = params["user_collapsed"] == "1"
       tenant_filters_collapsed = params["tenant_collapsed"] == "1"
@@ -140,6 +148,8 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:user_sort_direction, user_sort_direction)
         |> assign(:tenant_sort_field, tenant_sort_field)
         |> assign(:tenant_sort_direction, tenant_sort_direction)
+        |> assign(:user_page, user_page)
+        |> assign(:tenant_page, tenant_page)
         |> assign(:user_filters_collapsed, user_filters_collapsed)
         |> assign(:tenant_filters_collapsed, tenant_filters_collapsed)
         |> LicenseCard.refresh_license_status()
@@ -201,78 +211,35 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   # Handle child component messages for URL updates
+  #
+  # A search or a sort sends the table back to page 1, so each drops the page
+  # param with it; the tab has already reloaded itself at page 1.
   @impl true
   def handle_info({:update_user_search, query}, socket) do
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query_str -> URI.decode_query(query_str)
-      end
-
-    updated_params =
-      if query == "" do
-        Map.delete(existing_params, "user")
-      else
-        Map.put(existing_params, "user", query)
-      end
-
-    new_uri =
-      if map_size(updated_params) > 0 do
-        "/admin?" <> URI.encode_query(updated_params)
-      else
-        "/admin"
-      end
-
-    {:noreply, push_patch(socket, to: new_uri, replace: true)}
+    {:noreply,
+     patch_params(socket, %{"user" => blank_to_nil(query), "user_page" => nil}, replace: true)}
   end
 
   @impl true
   def handle_info({:update_user_sort, field, direction}, socket) do
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+    changes = %{"user_sort_by" => field, "user_sort_dir" => direction, "user_page" => nil}
+    {:noreply, patch_params(socket, changes, replace: false)}
+  end
 
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
-
-    updated_params =
-      existing_params
-      |> Map.put("user_sort_by", field)
-      |> Map.put("user_sort_dir", direction)
-
-    url = "/admin?" <> URI.encode_query(updated_params)
-
-    {:noreply, push_patch(socket, to: url)}
+  @impl true
+  def handle_info({:update_user_page, page}, socket) do
+    {:noreply, patch_params(socket, %{"user_page" => page_param(page)}, replace: true)}
   end
 
   @impl true
   def handle_info({:update_tenant_search, query}, socket) do
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+    {:noreply,
+     patch_params(socket, %{"tenant" => blank_to_nil(query), "tenant_page" => nil}, replace: true)}
+  end
 
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query_str -> URI.decode_query(query_str)
-      end
-
-    updated_params =
-      if query == "" do
-        Map.delete(existing_params, "tenant")
-      else
-        Map.put(existing_params, "tenant", query)
-      end
-
-    new_uri =
-      if map_size(updated_params) > 0 do
-        "/admin?" <> URI.encode_query(updated_params)
-      else
-        "/admin"
-      end
-
-    {:noreply, push_patch(socket, to: new_uri, replace: true)}
+  @impl true
+  def handle_info({:update_tenant_page, page}, socket) do
+    {:noreply, patch_params(socket, %{"tenant_page" => page_param(page)}, replace: true)}
   end
 
   @impl true
@@ -331,22 +298,8 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   @impl true
   def handle_info({:update_tenant_sort, field, direction}, socket) do
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
-
-    updated_params =
-      existing_params
-      |> Map.put("tenant_sort_by", field)
-      |> Map.put("tenant_sort_dir", direction)
-
-    url = "/admin?" <> URI.encode_query(updated_params)
-
-    {:noreply, push_patch(socket, to: url)}
+    changes = %{"tenant_sort_by" => field, "tenant_sort_dir" => direction, "tenant_page" => nil}
+    {:noreply, patch_params(socket, changes, replace: false)}
   end
 
   # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
@@ -368,6 +321,33 @@ defmodule ReactiveProxyWeb.AdminLive do
   end
 
   # Private functions
+
+  # Merges `changes` into the current URL's params and patches to it; a nil
+  # value drops that param.
+  defp patch_params(socket, changes, opts) do
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+    existing_params = if uri.query, do: URI.decode_query(uri.query), else: %{}
+
+    updated_params =
+      Enum.reduce(changes, existing_params, fn
+        {key, nil}, acc -> Map.delete(acc, key)
+        {key, value}, acc -> Map.put(acc, key, value)
+      end)
+
+    new_uri =
+      if map_size(updated_params) > 0,
+        do: "/admin?" <> URI.encode_query(updated_params),
+        else: "/admin"
+
+    push_patch(socket, to: new_uri, replace: Keyword.fetch!(opts, :replace))
+  end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
+
+  # Page 1 is the default and stays out of the URL.
+  defp page_param(page) when page > 1, do: Integer.to_string(page)
+  defp page_param(_page), do: nil
 
   # The System tab (outbound email) exists only with the :multi_user gate.
   defp system_tab?, do: ReactiveProxy.Licensing.feature_enabled?(:multi_user)
@@ -413,16 +393,13 @@ defmodule ReactiveProxyWeb.AdminLive do
     if uri.query, do: "?" <> uri.query, else: ""
   end
 
-  # Allowed sort fields for users
-  @user_sort_fields ~w(email name inserted_at last_signed_in_at)a
-
   defp parse_user_sort_field(nil), do: :inserted_at
   defp parse_user_sort_field(""), do: :inserted_at
 
   defp parse_user_sort_field(field) when is_binary(field) do
     field_atom = String.to_existing_atom(field)
 
-    if field_atom in @user_sort_fields do
+    if field_atom in UsersTab.sort_fields() do
       field_atom
     else
       :inserted_at
@@ -431,16 +408,13 @@ defmodule ReactiveProxyWeb.AdminLive do
     ArgumentError -> :inserted_at
   end
 
-  # Allowed sort fields for tenants
-  @tenant_sort_fields ~w(name inserted_at)a
-
   defp parse_tenant_sort_field(nil), do: :inserted_at
   defp parse_tenant_sort_field(""), do: :inserted_at
 
   defp parse_tenant_sort_field(field) when is_binary(field) do
     field_atom = String.to_existing_atom(field)
 
-    if field_atom in @tenant_sort_fields do
+    if field_atom in TenantsTab.sort_fields() do
       field_atom
     else
       :inserted_at

@@ -72,7 +72,11 @@ newest first, and cannot be sorted; [search](search.md) is the sortable
 view. New rows are only
 inserted on page 1; on a later page a banner counts them and offers
 **Go to Page 1**. The banner counts every new exchange, including ones
-the current filters would hide.
+the current filters would hide. The page number is in the URL, so a
+reload or a shared link lands on the same page; changing a filter or
+the time range, or **Clear**, starts over on page 1, and a page past the
+end (rows aged out of the window since the link was made) shows the last
+page instead.
 
 | Column        | Shows                                                                 |
 |---------------|-----------------------------------------------------------------------|

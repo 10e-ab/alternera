@@ -10,14 +10,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PendingRowTest do
   only checked the broadcast eventually arrives would still pass with the
   call sitting next to `Recording.emit/2`, which is exactly the bug.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.StreamTypes
 
   setup do
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
 
     # The application's StreamBuffer, deliberately NOT a test instance:
     # `start_test_instance/2` is resolved through the caller's process

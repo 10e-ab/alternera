@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
 
   # Overridable in tests; a release could also point this at a checkout.
   defp source_root do
-    Application.get_env(:reactive_proxy, :observatory_source_root) || File.cwd!()
+    ReactiveProxy.ScopedEnv.get(:observatory_source_root) || File.cwd!()
   end
 
   # Every job this worker enqueues runs on THIS instance. Beyond keeping run

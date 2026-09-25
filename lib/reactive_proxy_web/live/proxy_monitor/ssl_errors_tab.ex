@@ -19,12 +19,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxy.SSL.UpstreamCaCertificate
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "ssl_errors_expanded"
+
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  # The parent also lists it among this tab's filter keys, so a filter set
+  # from elsewhere ("Show Traffic" on a connection) starts on page 1 too.
+  @page_param "errors_page"
 
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.CertificateErrorComponents
@@ -204,6 +212,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         |> assign(:errors_custom_range, initial_time_range == :custom)
         |> assign(:date_from, date_from)
         |> assign(:date_to, date_to)
+        |> assign(:errors_page, SafeParams.to_page(assigns[:initial_page]))
 
       if map_size(initial_filter_errors) == 0, do: load_errors(socket), else: socket
     end
@@ -318,7 +327,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
     notify_parent(
       {:url_params_changed,
-       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+       socket.assigns.error_filters
+       |> filters_to_url_params()
+       |> Map.merge(%{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to})}
     )
 
     {:noreply, socket}
@@ -335,7 +346,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       |> assign(:errors_page, 1)
       |> load_errors()
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    # The parent strips every filter key this tab owns from the URL unless the
+    # message repeats it, so the filters ride along or a reload afterwards
+    # would come back unfiltered.
+    notify_parent(
+      {:url_params_changed,
+       socket.assigns.error_filters
+       |> filters_to_url_params()
+       |> Map.put("time_range", time_range_str)}
+    )
 
     {:noreply, socket}
   end
@@ -473,23 +492,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp load_errors(socket) do
     socket = assign(socket, :loading, true)
-    time_range = get_effective_time_range(socket)
     filters = socket.assigns.error_filters
     page = socket.assigns.errors_page
     per_page = socket.assigns.errors_per_page
     tenant_id = socket.assigns.tenant_id
 
-    # Compute from_date for scan cap (single reference instant to avoid drift).
-    # While paused that instant is the pause anchor, so the window stops sliding.
+    # A single reference instant, so the two ends cannot drift apart. While
+    # paused that instant is the pause anchor and the window stops sliding.
     paused_at = socket.assigns[:paused_at]
-    now = FrozenWindow.now(paused_at)
-    from_date = DateTime.add(now, -time_range, :minute)
+    {from_date, to_date} = effective_date_range(socket)
 
     # When column filters are active, cap the scan window to prevent slow scans
     {capped_from_date, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(
         from_date,
-        nil,
+        to_date,
         [
           table: "certificate_errors",
           active_filter_count: count_active_filters(filters)
@@ -497,35 +514,64 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         tenant_id
       )
 
-    effective_time_range =
-      DateTime.diff(now, capped_from_date, :minute) |> max(1)
-
-    {all_results, socket} =
-      case load_error_exchanges(effective_time_range, filters, socket.assigns.current_user,
+    {result, socket} =
+      case load_error_exchanges({capped_from_date, to_date}, filters, socket.assigns.current_user,
              page: page,
-             per_page: per_page + 1,
+             per_page: per_page,
              paused_at: paused_at
            ) do
         {:ok, results} ->
-          {results, socket}
+          {{:ok, results}, socket}
 
         {:error, :timeout} ->
-          {[],
+          {:error,
            push_event(socket, "notification", %{
              type: "error",
              message: "SSL errors query timed out. Try a shorter time range or fewer filters."
            })}
 
         {:error, _reason} ->
-          {[],
+          {:error,
            push_event(socket, "notification", %{
              type: "error",
              message: "Failed to load SSL errors. Please try again."
            })}
       end
 
+    {all_results, loaded?} = loaded_rows(result)
     {errors, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
 
+    count_last_page = fn ->
+      last_page({capped_from_date, to_date}, filters, socket.assigns.current_user,
+        per_page: per_page,
+        paused_at: paused_at
+      )
+    end
+
+    if last_page = last_page_if_past_end(errors, page, loaded?, count_last_page) do
+      socket |> assign(:errors_page, last_page) |> load_errors()
+    else
+      finish_load(socket, errors, has_next_page, scan_capped_from, scan_cap_limit)
+    end
+  end
+
+  # A failed read shows an empty table; it must not be mistaken for a page
+  # past the end.
+  defp loaded_rows({:ok, rows}), do: {rows, true}
+  defp loaded_rows(:error), do: {[], false}
+
+  # The page can come from the URL, so it may point past the end once rows
+  # have aged out of the window or a link was shared. The list has no total
+  # count, so only an empty page past the first pays for one, to find the
+  # last page and show it rather than an empty table. nil means "stay".
+  defp last_page_if_past_end([], page, true, count_last_page) when page > 1 do
+    last_page = count_last_page.()
+    if last_page && last_page < page, do: last_page
+  end
+
+  defp last_page_if_past_end(_rows, _page, _loaded?, _count_last_page), do: nil
+
+  defp finish_load(socket, errors, has_next_page, scan_capped_from, scan_cap_limit) do
     socket
     |> assign(:loading, false)
     |> assign(:has_next_page, has_next_page)
@@ -544,35 +590,56 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   # Keeps the expanded set (and the URL) to rows actually on this page, so a
-  # filter change or page turn cannot leave stale ids behind.
+  # filter change or page turn cannot leave stale ids behind. The page travels
+  # in the same message, through the parent's plain-merge handler:
+  # `{:url_params_changed, ...}` strips every filter key this tab owns unless
+  # the message repeats it, so the page cannot use it.
   defp sync_expanded_rows(socket, rows) do
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
-    RowExpansion.notify(@expanded_param, expanded)
+    page = socket.assigns.errors_page
+
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{
+          @expanded_param => RowExpansion.to_param(expanded),
+          @page_param => if(page > 1, do: to_string(page), else: "")
+        }}}
+    )
+
     assign(socket, :expanded_rows, expanded)
   end
 
-  defp get_effective_time_range(socket) do
-    case socket.assigns.errors_time_range do
-      :custom ->
-        get_time_range_from_dates(
-          socket.assigns.date_from,
-          socket.assigns.date_to,
-          socket.assigns.timezone
-        )
-
-      minutes when is_integer(minutes) ->
-        minutes
-    end
+  # The window the list covers, as absolute instants. `DatetimeHelpers.window/6`
+  # is shared with the other tabs precisely because working this out per tab is
+  # what let a custom range go unparsed here for so long.
+  defp effective_date_range(socket) do
+    DatetimeHelpers.window(
+      socket.assigns.errors_time_range,
+      socket.assigns.date_from,
+      socket.assigns.date_to,
+      socket.assigns.timezone,
+      socket.assigns[:paused_at],
+      60
+    )
   end
 
-  defp get_time_range_from_dates(date_from, date_to, _timezone) do
-    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
-         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
-      DateTime.diff(to_dt, from_dt, :minute)
-    else
-      _ -> 60
-    end
+  # Both bounds ride the UUIDv7 primary key, which is what the
+  # (tenant_id, id) index supports — the other monitor tabs bound the same way.
+  defp apply_id_floor(query, nil), do: query
+
+  defp apply_id_floor(query, %DateTime{} = from_date) do
+    Ash.Query.filter(query, id >= ^UUIDv7.from_datetime(from_date))
   end
+
+  defp apply_id_ceiling(query, nil), do: query
+
+  defp apply_id_ceiling(query, %DateTime{} = to_date) do
+    Ash.Query.filter(query, id <= ^UUIDv7.upper_bound(to_date))
+  end
+
+  defp id_window(socket), do: socket |> effective_date_range() |> DatetimeHelpers.id_bounds()
 
   defp handle_date_range_change(socket, date_from, date_to) do
     filter_errors =
@@ -622,20 +689,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp passes_filters?(error, socket) do
     filters = socket.assigns.error_filters
-    time_range = get_effective_time_range(socket)
     host_terms = QueryBuilder.parse_or_terms(filters["host"])
     message_terms = QueryBuilder.parse_or_terms(filters["message"])
 
-    passes_time_range?(error, time_range) and
+    within_window?(error, id_window(socket)) and
       matches_host_filter?(error, host_terms) and
       matches_message_filter?(error, message_terms) and
       matches_direction_filter?(error, filters["direction"]) and
       matches_connection_filter?(error, filters["inbound_connection_id"])
   end
 
-  defp passes_time_range?(error, time_range) do
-    cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-    DateTime.compare(error.occurred_at, cutoff) != :lt
+  # Bounds on the id, not on `occurred_at`, because that is what the list
+  # query bounds on — a row's id encodes when it was inserted, while
+  # `occurred_at` is supplied by the caller, and a live row judged on one and
+  # reloaded under the other is exactly the drift this has to avoid.
+  defp within_window?(error, bounds) do
+    DatetimeHelpers.within_id_bounds?(Map.get(error, :id), bounds)
   end
 
   defp matches_host_filter?(_error, []), do: true
@@ -669,6 +738,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     |> load_errors()
   end
 
+  # The time range is deliberately not counted, and Clear leaves it alone:
+  # it is a control of its own beside the filter panel, the other monitor
+  # tabs treat it the same way, and this count also decides whether
+  # `ScanCap.maybe_tighten_date_range/4` narrows the scan — so counting a
+  # custom range would quietly change how far back the query reaches.
   defp count_active_filters(filters) do
     Enum.count(filters, fn {_key, value} ->
       value != "" and value != nil
@@ -677,17 +751,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   # Database query functions
 
-  defp load_error_exchanges(time_range_minutes, filters, current_user, opts) do
+  defp load_error_exchanges(window, filters, current_user, opts) do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, @page_size)
+    # One row past the page is read as the sentinel that says a next page
+    # exists. The offset is still counted in whole pages: counting it with the
+    # sentinel included started every page after the first (page - 1) rows
+    # late, so each page boundary skipped a row.
     offset = (page - 1) * per_page
     paused_at = Keyword.get(opts, :paused_at)
 
     query =
-      build_error_query(time_range_minutes, filters, current_user, paused_at)
+      build_error_query(window, filters, current_user, paused_at)
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.offset(offset)
-      |> Ash.Query.limit(per_page)
+      |> Ash.Query.limit(per_page + 1)
 
     actor = current_user || :system
 
@@ -714,12 +792,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     end
   end
 
-  defp build_error_query(time_range_minutes, filters, current_user, paused_at) do
-    cutoff_time = DateTime.add(FrozenWindow.now(paused_at), -time_range_minutes, :minute)
-    cutoff_id = UUIDv7.from_datetime(cutoff_time)
+  # The last page holding an error under the current filters and window, or 1
+  # when there are none. Counts over the same bounds `load_error_exchanges/4`
+  # reads.
+  defp last_page(window, filters, current_user, opts) do
+    per_page = Keyword.fetch!(opts, :per_page)
+    query = build_error_query(window, filters, current_user, opts[:paused_at])
+    actor = current_user || :system
 
+    case Ash.count(query, actor: actor, authorize?: current_user != nil, timeout: 5_000) do
+      {:ok, count} ->
+        max(ceil(count / per_page), 1)
+
+      {:error, error} ->
+        Logger.error("Failed to count certificate errors for the last page: #{inspect(error)}")
+        1
+    end
+  end
+
+  defp build_error_query({from_date, to_date}, filters, current_user, paused_at) do
     CertificateError
-    |> Ash.Query.filter(id >= ^cutoff_id)
+    |> apply_id_floor(from_date)
+    |> apply_id_ceiling(to_date)
+    # Redundant while `to_date` is capped at the anchor, and kept so the pause
+    # ceiling does not depend on that capping staying in place.
     |> FrozenWindow.apply_ceiling(paused_at)
     |> Ash.Query.select(certificate_error_display_fields())
     |> apply_error_host_filter(filters)

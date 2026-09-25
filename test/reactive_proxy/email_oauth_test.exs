@@ -25,6 +25,33 @@ defmodule ReactiveProxy.EmailOAuthTest do
     :ok
   end
 
+  describe "no relay configured" do
+    test "refuses by name, before the delivery config's TLS setup" do
+      SystemSettings.put_test_override(:email, %{
+        enabled: true,
+        relay: "",
+        auth: :password,
+        username: "mailer",
+        password: "secret",
+        sender_name: "Reactive Proxy",
+        sender_address: "noreply@example.com"
+      })
+
+      StubEmailDeliverer.stub(fn _email, _config -> flunk("delivery attempted with no relay") end)
+
+      # A blank relay used to reach the delivery config, where building the
+      # TLS options for a host of `nil` raised inside the trust-store rescue:
+      # the log blamed the OS trust store and certificate verification was
+      # dropped, rather than naming the setting that is missing.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, :smtp_relay_missing} = Email.deliver(sample_email())
+        end)
+
+      refute log =~ "trust store"
+    end
+  end
+
   defp sample_email do
     Swoosh.Email.new()
     |> Swoosh.Email.from({"Reactive Proxy", "noreply@example.com"})

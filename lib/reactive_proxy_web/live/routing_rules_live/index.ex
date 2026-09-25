@@ -197,6 +197,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:sort_direction, sort_direction)
       |> assign(:filters_collapsed, filters_collapsed)
       |> assign(:view_mode, view_mode)
+      |> assign_list_params(params)
       |> maybe_assign_from_param(
         :group_by_keys,
         params["rules_group_by"],
@@ -223,6 +224,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:exec_date_from, params["rules_date_from"] || "")
       |> assign(:exec_date_to, params["rules_date_to"] || "")
       |> assign(:exec_expanded_rows, params["rules_exec_expanded"] || "")
+      |> assign(:exec_page, parse_page(params["rules_exec_page"]))
 
     socket =
       if tab_changed do
@@ -283,6 +285,89 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
 
     :ok
+  end
+
+  # The rules list's panel filters, label filters and page live in the URL, so
+  # a reload, a shared link or the editor's return path keeps them. They are
+  # read on every pass and fall back to the defaults when absent: every event
+  # that changes them patches the URL and lets this reload the list, which is
+  # also what `apply_action(:index)` does. The `rules_list_` prefix keeps them
+  # apart from the Executions tab's `rules_*` filters on the same page.
+  @list_filter_params %{
+    "name" => "rules_list_name",
+    "pattern" => "rules_list_pattern",
+    "enabled" => "rules_list_enabled",
+    "continue" => "rules_list_continue"
+  }
+  @list_labels_param "rules_list_labels"
+  @list_page_param "rules_list_page"
+
+  defp default_list_filters do
+    %{"enabled" => "all", "continue" => "all", "name" => "", "pattern" => ""}
+  end
+
+  defp assign_list_params(socket, params) do
+    filters =
+      Map.new(default_list_filters(), fn {key, default} ->
+        {key, Map.get(params, Map.fetch!(@list_filter_params, key)) || default}
+      end)
+
+    socket
+    |> assign(:filters, filters)
+    |> assign(:filter_form, to_form(filters))
+    |> assign(:active_filter_count, count_active_filters(filters))
+    |> assign(:label_filters, decode_label_filters(params[@list_labels_param]))
+    |> assign(:current_page, parse_page(params[@list_page_param]))
+  end
+
+  # Only non-default values are written, so a default list has a bare URL.
+  defp list_filter_changes(filters) do
+    Map.new(@list_filter_params, fn {key, param} ->
+      value = filters[key]
+      {param, if(value in [nil, "", "all"], do: nil, else: value)}
+    end)
+  end
+
+  defp parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 1 -> page
+      _ -> 1
+    end
+  end
+
+  defp parse_page(_value), do: 1
+
+  # Label keys and values are free text, so the map travels as one query
+  # string inside `rules_list_labels` rather than as nested params, which
+  # `build_rules_uri/1` and every other URL builder on this page drop.
+  defp encode_label_filters(label_filters) when map_size(label_filters) == 0, do: nil
+  defp encode_label_filters(label_filters), do: URI.encode_query(label_filters)
+
+  # `URI.decode_query/1` is lenient and never raises, so a hand-edited value
+  # becomes a label filter that matches nothing, shown as a chip that can be
+  # removed like any other.
+  defp decode_label_filters(encoded) when is_binary(encoded) and encoded != "" do
+    URI.decode_query(encoded)
+  end
+
+  defp decode_label_filters(_encoded), do: %{}
+
+  # Merges `changes` into the current query string (nil or "" drops a param)
+  # and patches to it; `handle_params` reads the list state back and reloads.
+  defp patch_list_params(socket, changes) do
+    params =
+      Enum.reduce(changes, current_query_params(socket), fn {key, value}, acc ->
+        put_or_remove(acc, key, value)
+      end)
+
+    push_patch(socket, to: rules_path_with_params(params), replace: true)
+  end
+
+  defp current_query_params(socket) do
+    case URI.parse(socket.assigns[:current_uri] || "/routing-rules") do
+      %URI{query: nil} -> %{}
+      %URI{query: query} -> URI.decode_query(query)
+    end
   end
 
   # Initial Executions-tab filters from URL params ("rules_" prefix, matching
@@ -493,24 +578,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
+  # A new sort sends the table back to page 1, so the page goes too. The
+  # default order (priority ascending) is left out of the URL.
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
-    # Build URL with current params plus new sort params
-    uri = URI.parse(socket.assigns[:current_uri] || "/routing-rules")
-
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
+    {field, direction} =
+      case {parse_sort_field(field), parse_sort_direction(direction)} do
+        {:priority, :asc} -> {nil, nil}
+        _ -> {field, direction}
       end
 
-    updated_params =
-      existing_params
-      |> Map.put("sort_by", field)
-      |> Map.put("sort_dir", direction)
-
-    url = "/routing-rules?" <> URI.encode_query(updated_params)
-
-    {:noreply, push_patch(socket, to: url)}
+    changes = %{"sort_by" => field, "sort_dir" => direction, @list_page_param => nil}
+    {:noreply, patch_list_params(socket, changes)}
   end
 
   @impl true
@@ -625,40 +703,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
+  # A filter change sends the list back to page 1, so the page goes too.
   def handle_event("update_filters", %{"filters" => filters}, socket) do
     Logger.info("[RoutingRules] Updating filters: #{inspect(filters)}")
 
-    # Update filter count
-    active_count = count_active_filters(filters)
-
-    socket =
-      socket
-      |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
-      |> assign(:active_filter_count, active_count)
-      |> assign(:current_page, 1)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    changes = filters |> list_filter_changes() |> Map.put(@list_page_param, nil)
+    {:noreply, patch_list_params(socket, changes)}
   end
 
+  # Clears the panel's four fields. Label filters have their own "Clear all".
   def handle_event("clear_filters", _params, socket) do
-    initial_filters = %{
-      "enabled" => "all",
-      "continue" => "all",
-      "name" => "",
-      "pattern" => ""
-    }
+    changes =
+      default_list_filters() |> list_filter_changes() |> Map.put(@list_page_param, nil)
 
-    socket =
-      socket
-      |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:active_filter_count, 0)
-      |> assign(:current_page, 1)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    {:noreply, patch_list_params(socket, changes)}
   end
 
   def handle_event("toggle_filters", _params, socket) do
@@ -873,75 +931,36 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   def handle_event("filter_by_label", %{"key" => key, "value" => value}, socket) do
-    label_filters = Map.put(socket.assigns.label_filters, key, value)
-
-    socket =
-      socket
-      |> assign(:label_filters, label_filters)
-      |> assign(:current_page, 1)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    {:noreply, patch_label_filters(socket, Map.put(socket.assigns.label_filters, key, value))}
   end
 
   def handle_event("remove_label_filter", %{"key" => key}, socket) do
-    label_filters = Map.delete(socket.assigns.label_filters, key)
-
-    socket =
-      socket
-      |> assign(:label_filters, label_filters)
-      |> assign(:current_page, 1)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    {:noreply, patch_label_filters(socket, Map.delete(socket.assigns.label_filters, key))}
   end
 
   def handle_event("clear_label_filters", _, socket) do
-    socket =
-      socket
-      |> assign(:label_filters, %{})
-      |> assign(:current_page, 1)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    {:noreply, patch_label_filters(socket, %{})}
   end
 
   # Pagination event handlers
   def handle_event("next_page", _params, socket) do
     new_page = min(socket.assigns.current_page + 1, socket.assigns.total_pages)
-
-    socket =
-      socket
-      |> assign(:current_page, new_page)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    {:noreply, patch_page(socket, new_page)}
   end
 
   def handle_event("prev_page", _params, socket) do
     new_page = max(socket.assigns.current_page - 1, 1)
-
-    socket =
-      socket
-      |> assign(:current_page, new_page)
-      |> maybe_load_view()
-
-    {:noreply, socket}
+    {:noreply, patch_page(socket, new_page)}
   end
 
   def handle_event("goto_page", %{"page" => page_str}, socket) do
     case Integer.parse(page_str) do
       {page, _} ->
         new_page = page |> max(1) |> min(socket.assigns.total_pages)
+        {:noreply, patch_page(socket, new_page)}
 
-        socket =
-          socket
-          |> assign(:current_page, new_page)
-          |> maybe_load_view()
-
-        {:noreply, socket}
-
-      _ ->
+      :error ->
+        Logger.warning("[RoutingRulesLive] Ignoring goto_page with page #{inspect(page_str)}")
         {:noreply, socket}
     end
   end
@@ -1786,6 +1805,18 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     push_patch(socket, to: url, replace: true)
   end
 
+  # A label filter narrows the list from the top, so the page goes too.
+  defp patch_label_filters(socket, label_filters) do
+    patch_list_params(socket, %{
+      @list_labels_param => encode_label_filters(label_filters),
+      @list_page_param => nil
+    })
+  end
+
+  defp patch_page(socket, page) do
+    patch_list_params(socket, %{@list_page_param => if(page > 1, do: to_string(page))})
+  end
+
   defp view_mode_to_param(:table), do: "table"
   defp view_mode_to_param(_), do: nil
 
@@ -2241,17 +2272,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         </div>
       </div>
 
-      <div :if={is_map(@rule.labels) && map_size(@rule.labels) > 0}>
-        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
-        <div class="flex flex-wrap gap-1 mt-1">
-          <span
-            :for={{key, value} <- Enum.sort(@rule.labels)}
-            class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
-          >
-            {key}: {value}
-          </span>
-        </div>
-      </div>
+      <.label_filter_chips labels={@rule.labels} />
 
       <div :if={@rule.metadata && map_size(@rule.metadata) > 0}>
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Metadata:</span>
@@ -2272,6 +2293,34 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         Created {format_rule_datetime(@rule.inserted_at)} · Updated {format_rule_datetime(
           @rule.updated_at
         )}
+      </div>
+    </div>
+    """
+  end
+
+  attr :labels, :map, default: nil
+
+  # A rule's labels, each a button that narrows the list to rules carrying
+  # that label. The active label filters show above the list, where each can
+  # be removed again. `data-no-expand` keeps a click in an expanded table row
+  # from also collapsing the row.
+  defp label_filter_chips(assigns) do
+    ~H"""
+    <div :if={is_map(@labels) && map_size(@labels) > 0}>
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
+      <div class="flex flex-wrap gap-1 mt-1">
+        <button
+          :for={{key, value} <- Enum.sort(@labels)}
+          type="button"
+          data-no-expand="true"
+          phx-click="filter_by_label"
+          phx-value-key={key}
+          phx-value-value={value}
+          class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800 cursor-pointer"
+          title={"Filter by #{key}: #{value}"}
+        >
+          {key}: {value}
+        </button>
       </div>
     </div>
     """
@@ -2547,18 +2596,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp load_rules_for_tenant(socket, tenant_id) do
     %{
       filters: filters,
-      current_page: page,
+      label_filters: label_filters,
       per_page: per_page,
       sort_field: sort_field,
       sort_direction: sort_direction,
       current_user: current_user
     } = socket.assigns
 
-    offset = (page - 1) * per_page
     base_query = Ash.Query.filter(RoutingRule, tenant_id == ^tenant_id)
-    filtered_query = apply_query_filters(base_query, filters)
+
+    filtered_query =
+      base_query
+      |> apply_query_filters(filters)
+      |> maybe_filter_by_labels(label_filters)
 
     total_count = fetch_count(filtered_query, current_user)
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+
+    # The page comes from the URL, so it may point past the end after rules
+    # were deleted or a link was shared; show the last page rather than none.
+    page = socket.assigns.current_page |> max(1) |> min(total_pages)
+    offset = (page - 1) * per_page
 
     paginated_rules =
       fetch_paginated_rules(
@@ -2571,12 +2629,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       )
 
     enabled_count = fetch_enabled_count(tenant_id, current_user)
-    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     socket = prune_expanded_ids(socket, paginated_rules)
 
     socket
     |> stream(:rules, expand_rows_for_stream(socket, paginated_rules), reset: true)
+    |> assign(:current_page, page)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
@@ -2654,8 +2712,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp fetch_count(query, current_user) do
     case Ash.count(query, actor: current_user) do
-      {:ok, count} -> count
-      _ -> 0
+      {:ok, count} ->
+        count
+
+      {:error, error} ->
+        Logger.error("[RoutingRulesLive] Failed to count routing rules: #{inspect(error)}")
+        0
     end
   end
 

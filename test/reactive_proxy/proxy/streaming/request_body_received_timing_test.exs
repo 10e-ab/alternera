@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RequestBodyReceivedTimingTest do
   Nil for bodyless requests (no capture ever runs).
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

@@ -28,6 +28,20 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # merges a single key, drops it when empty, and skips identical patches.
   @expanded_param "tests_exec_expanded"
 
+  # URL params carrying the filters and the page. Every name is the tab's own:
+  # the tests list filters on `tests_type`, and this tab once shared it, so
+  # each tab's Type filter narrowed the other after a tab switch. The parent
+  # drops exactly these before merging a change (`@url_param_keys`).
+  @type_param "tests_exec_type"
+  @page_param "tests_exec_page"
+  @url_param_keys ~w(
+    tests_result tests_exec_type tests_exec_name tests_exec_page
+    time_range date_from date_to
+  )
+
+  @doc "The URL params this tab owns, which the parent replaces on every change."
+  def url_param_keys, do: @url_param_keys
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -127,8 +141,13 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
+      |> assign(:current_page, 1)
 
-    socket = if map_size(filter_errors) == 0, do: load_executions(socket), else: socket
+    socket =
+      if map_size(filter_errors) == 0,
+        do: socket |> load_executions() |> notify_url_params_change(),
+        else: socket
+
     {:ok, socket}
   end
 
@@ -166,8 +185,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
           |> assign(:paused_at, assigns[:paused_at])
           |> apply_url_params(assigns[:url_params] || %{})
 
+        requested_page = socket.assigns.current_page
+
         if map_size(socket.assigns.filter_errors) == 0 do
-          load_executions(socket)
+          socket
+          |> load_executions()
+          |> notify_if_page_clamped(requested_page)
         else
           socket
         end
@@ -181,7 +204,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     # Read filters from URL params (using tests_ prefix for consistency)
     filters = %{
       "result" => params["tests_result"] || "all",
-      "type" => params["tests_type"] || "all",
+      "type" => params[@type_param] || "all",
       "test_name" => params["tests_exec_name"] || ""
     }
 
@@ -218,6 +241,26 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     # Read once at init, so the short ids the URL carries are still short here;
     # sync_expanded_rows resolves them against the first page it loads.
     |> assign(:expanded_rows, ExpansionIds.parse(params[@expanded_param]))
+    |> assign(:current_page, parse_page(params[@page_param]))
+  end
+
+  defp parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 1 -> page
+      _ -> 1
+    end
+  end
+
+  defp parse_page(_value), do: 1
+
+  # A page read from the URL may point past the end; `load_executions/1`
+  # shows the last page instead, and the URL is corrected to match.
+  defp notify_if_page_clamped(socket, requested_page) do
+    if socket.assigns.current_page == requested_page do
+      socket
+    else
+      notify_url_params_change(socket)
+    end
   end
 
   defp parse_time_range(nil), do: 60
@@ -254,11 +297,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
     %{}
     |> maybe_put_param("tests_result", filters["result"], "all")
-    |> maybe_put_param("tests_type", filters["type"], "all")
+    |> maybe_put_param(@type_param, filters["type"], "all")
     |> maybe_put_param("tests_exec_name", filters["test_name"], "")
     |> maybe_put_param("time_range", format_time_range(time_range), "60")
     |> maybe_put_param("date_from", socket.assigns.date_from, "")
     |> maybe_put_param("date_to", socket.assigns.date_to, "")
+    |> maybe_put_param(@page_param, to_string(socket.assigns.current_page), "1")
   end
 
   defp format_time_range(:custom), do: "custom"
@@ -296,6 +340,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       # Get total count and paginated results
       {:ok, total_count} = Ash.count(query, actor: current_user, tenant: tenant_id)
       total_pages = max(1, ceil(total_count / per_page))
+
+      # The page can come from the URL, so it may point past the end once
+      # executions aged out of the window or a link was shared; show the last
+      # page rather than none.
+      page = page |> max(1) |> min(total_pages)
       offset = (page - 1) * per_page
 
       {:ok, executions} =
@@ -312,6 +361,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       executions = load_details_for_expanded(socket, executions)
 
       socket
+      |> assign(:current_page, page)
       |> assign(:total_count, total_count)
       |> assign(:displayed_count, length(executions))
       |> assign(:total_pages, total_pages)
@@ -397,8 +447,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   defp filter_by_execution_type(query, _), do: query
 
+  # Case-insensitive, like the live predicate: `test.name` is a plain string,
+  # so a binary here would compile to a case-sensitive LIKE. A CiString makes
+  # it ILIKE, and `contains` escapes `%` and `_` so they match literally, as
+  # `String.contains?/2` does.
   defp filter_by_test_name(query, name) when is_binary(name) and name != "" do
-    Ash.Query.filter(query, contains(test.name, ^name))
+    Ash.Query.filter(query, contains(test.name, ^Ash.CiString.new(name)))
   end
 
   defp filter_by_test_name(query, _), do: query
@@ -488,6 +542,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
+      |> assign(:current_page, 1)
       |> notify_url_params_change()
 
     socket = if map_size(filter_errors) == 0, do: load_executions(socket), else: socket
@@ -654,6 +709,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       socket
       |> assign(:current_page, page)
       |> load_executions()
+      |> notify_url_params_change()
       # Reset counter when navigating to page 1
       |> then(fn socket ->
         if page == 1 do
@@ -677,6 +733,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   defp process_execution_batch(socket, batch) do
     tenant_id = socket.assigns.tenant_id
 
+    # The list bounds its window on the UUIDv7 primary key, so a live execution
+    # is held to the same bounds. Worked out once per batch and never kept in
+    # an assign: a relative range slides, so a stored copy would go stale.
+    bounds = DatetimeHelpers.id_bounds(calculate_date_range(socket, socket.assigns.timezone))
+
     # Process each message in the batch
     Enum.reduce(batch.messages, socket, fn message, acc_socket ->
       case message do
@@ -687,8 +748,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
           if not is_nil(current_tenant_id) and execution_tenant_id == current_tenant_id do
             case load_execution_for_stream(execution.id, acc_socket) do
-              {:ok, loaded_execution} -> handle_live_execution(acc_socket, loaded_execution)
-              {:error, _reason} -> acc_socket
+              {:ok, loaded_execution} ->
+                handle_live_execution(acc_socket, loaded_execution, bounds)
+
+              {:error, _reason} ->
+                acc_socket
             end
           else
             acc_socket
@@ -722,14 +786,14 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     end
   end
 
-  defp handle_live_execution(socket, execution) do
+  defp handle_live_execution(socket, execution, bounds) do
     cond do
       socket.assigns.paused ->
         assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
 
       socket.assigns.current_page == 1 ->
         # Check if the execution passes current filters before inserting
-        if execution_passes_filters?(execution, socket.assigns.filters) do
+        if execution_passes_filters?(execution, socket.assigns.filters, bounds) do
           socket
           |> stream_insert(:executions, execution, at: 0, limit: @page_size)
           |> increment_execution_counts()
@@ -752,9 +816,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> assign(:total_pages, max(1, ceil(total_count / socket.assigns.per_page)))
   end
 
-  # Check if a test execution passes all current filters (for real-time updates)
-  defp execution_passes_filters?(execution, filters) do
-    result_filter_match?(execution, filters["result"]) and
+  # Check if a test execution passes all current filters (for real-time updates).
+  # `bounds` is the list's id window; without it a custom range that has
+  # already ended still took every new execution.
+  defp execution_passes_filters?(execution, filters, bounds) do
+    DatetimeHelpers.within_id_bounds?(execution.id, bounds) and
+      result_filter_match?(execution, filters["result"]) and
       type_filter_match?(execution, filters["type"]) and
       test_name_filter_match?(execution, filters["test_name"])
   end

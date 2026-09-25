@@ -36,7 +36,7 @@ defmodule ReactiveProxy.MixProject do
 
   def cli do
     [
-      preferred_envs: [precommit: :test]
+      preferred_envs: [precommit: :test, "test.changed": :test]
     ]
   end
 
@@ -159,6 +159,9 @@ defmodule ReactiveProxy.MixProject do
       {:test_server,
        github: "johan-carlsson/test_server", tag: "v0.1.21-dispatch-timeout", only: [:test, :dev]},
       {:floki, "~> 0.35", only: :test},
+      # Feature tests that drive forms by their labels and follow the page the
+      # way a user does; see test/support/feature_case.ex.
+      {:phoenix_test, "~> 0.12.1", only: :test, runtime: false},
       {:excoveralls, "~> 0.17", only: :test},
       {:uniq, "~> 0.6"},
       {:stream_data, "~> 1.0"},
@@ -180,6 +183,10 @@ defmodule ReactiveProxy.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "ash.setup --quiet", "test"],
+      # The same suite as N parallel BEAMs, one database each — ~60s against
+      # ~95s, because the `async: false` modules no longer queue behind one
+      # another. Takes `mix test` arguments; `--help` documents the knobs.
+      "test.parallel": ["cmd ./scripts/run_parallel_tests.sh"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy", "esbuild docs"],
       "assets.deploy": [
@@ -189,15 +196,16 @@ defmodule ReactiveProxy.MixProject do
         "cmd scripts/check_docs_bundle_size.sh",
         "phx.digest"
       ],
-      # `credo --strict` runs BEFORE `test`: CI gates on it, it takes ~11s
-      # against the full suite's ~35s, and every finding it reports is a
-      # push-then-fail round trip when discovered on CI instead of here.
+      # `credo --strict` runs BEFORE the tests: CI gates on it, and every
+      # finding it reports is a push-then-fail round trip when discovered
+      # on CI instead of here. The tests are `test.changed`, the files that
+      # reference the uncommitted changes; CI runs the whole suite.
       precommit: [
         "compile --warnings-as-errors",
         "deps.unlock --unused",
         "format",
         "credo --strict",
-        "test"
+        "test.changed"
       ],
       # The system suite runs end-to-end against a live proxy, so start the
       # server first. --setup-network needs sudo for the loopback aliases.

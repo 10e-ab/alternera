@@ -232,7 +232,8 @@ Most require Docker. See
 [docs/CONFORMANCE_TESTING.md](docs/CONFORMANCE_TESTING.md).
 
 Before committing, `mix precommit` runs compilation with warnings as errors,
-formatting, Credo and the test suite.
+formatting, Credo and the tests that reference the uncommitted changes
+(`mix test.changed`); CI runs the whole suite.
 
 ## Documentation
 

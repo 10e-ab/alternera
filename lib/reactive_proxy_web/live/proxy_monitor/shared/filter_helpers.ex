@@ -57,25 +57,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
 
   @doc """
   Loads WebSocket session filters from URL params with defaults.
+
+  The URL and Status filters are read from `ws_url` and `ws_status`: `url`
+  and `status` are the HTTP tab's, and every monitor tab shares one query
+  string.
   """
   def load_ws_session_filters_from_params(params, default_filters) do
     default_filters
     |> Map.merge(%{
-      "url" => params["url"] || "",
-      "status" => params["status"] || "all",
+      "url" => params["ws_url"] || "",
+      "status" => params["ws_status"] || "all",
       "upstream_host" => params["upstream_host"] || ""
     })
   end
 
   @doc """
   Loads WebSocket message filters from URL params with defaults.
+
+  The URL and Direction filters are read from `msg_url` and `msg_direction`:
+  `url` and `direction` are the HTTP tab's, and every monitor tab shares one
+  query string.
   """
   def load_ws_message_filters_from_params(params, default_filters) do
     default_filters
     |> Map.merge(%{
       "session_id" => params["session_id"] || "",
-      "url" => params["url"] || "",
-      "direction" => params["direction"] || "all",
+      "url" => params["msg_url"] || "",
+      "direction" => params["msg_direction"] || "all",
       "message_type" => params["message_type"] || "all",
       "payload" => params["payload"] || "",
       "size_min" => params["size_min"] || "",

@@ -186,11 +186,14 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
 
       assert [mock] = read_tests(tenant)
 
-      assert_push_event(view, "notification", %{
-        message: message,
-        link: link,
-        link_text: link_text
-      })
+      # An explicit ceiling: the 500 ms default was occasionally just missed
+      # when the suite runs as parallel partitions.
+      assert_push_event(
+        view,
+        "notification",
+        %{message: message, link: link, link_text: link_text},
+        2_000
+      )
 
       assert message =~ "created"
       assert link =~ "/tests/#{mock.id}/edit"

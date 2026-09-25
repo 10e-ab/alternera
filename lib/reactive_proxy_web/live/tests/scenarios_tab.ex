@@ -20,6 +20,17 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   # `initial_expanded` assign from the parent template.
   @row_expanded_param "scenarios_expanded"
 
+  # URL params carrying the filters and the page, so a reload or a shared
+  # link shows the same rows. Read once on first init from the `url_params`
+  # assign; republished after every load (see `notify_url_params/1`).
+  @search_param "scenarios_search"
+  @status_param "scenarios_status"
+  @schedule_param "scenarios_schedule"
+  @page_param "scenarios_page"
+
+  @status_values ~w(all enabled disabled)
+  @schedule_values ~w(all scheduled not_scheduled)
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -76,6 +87,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
               s
               |> assign(:initialized, true)
               |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded]))
+              |> apply_url_params(assigns[:url_params] || %{})
               |> subscribe_to_updates()
               |> load_scenarios()
             end
@@ -139,6 +151,52 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   # Publishes the expanded rows to the parent so they land in the URL.
   defp notify_row_expansion(expanded_rows) do
     send(self(), {:row_expansion_changed, @row_expanded_param, expanded_rows})
+  end
+
+  # Values outside a select's options fall back to its default, so a
+  # hand-edited URL shows a filter the panel can display.
+  defp apply_url_params(socket, params) do
+    socket
+    |> assign(:search_term, params[@search_param] || "")
+    |> assign(:filter_enabled, allowed(params[@status_param], @status_values))
+    |> assign(:filter_scheduled, allowed(params[@schedule_param], @schedule_values))
+    |> assign(:current_page, parse_page(params[@page_param]))
+  end
+
+  defp allowed(value, values), do: if(value in values, do: value, else: "all")
+
+  defp parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 1 -> page
+      _ -> 1
+    end
+  end
+
+  defp parse_page(_value), do: 1
+
+  # Sent after every load, which is also where a page past the end has been
+  # clamped, so the URL always names the rows on screen. Defaults are sent as
+  # nil, which drops the param; the parent patches only when the URL changes.
+  defp notify_url_params(socket) do
+    %{
+      search_term: search,
+      filter_enabled: status,
+      filter_scheduled: schedule,
+      current_page: page
+    } = socket.assigns
+
+    send(
+      self(),
+      {:scenarios_tab_params_changed,
+       %{
+         @search_param => if(search != "", do: search),
+         @status_param => if(status != "all", do: status),
+         @schedule_param => if(schedule != "all", do: schedule),
+         @page_param => if(page > 1, do: to_string(page))
+       }}
+    )
+
+    socket
   end
 
   defp parse_comma_set(nil), do: MapSet.new()
@@ -425,31 +483,30 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     {:noreply, assign(socket, :selected_execution, nil)}
   end
 
-  def handle_event("filter_enabled", %{"value" => value}, socket) do
+  # The panel's form sends every field on each change, so one handler reads
+  # them all; a field missing from the payload keeps its current value.
+  def handle_event("update_filters", params, socket) do
     socket =
       socket
-      |> assign(:filter_enabled, value)
+      |> assign(:search_term, params["search"] || socket.assigns.search_term)
+      |> assign(
+        :filter_enabled,
+        allowed(params["filter_enabled"] || socket.assigns.filter_enabled, @status_values)
+      )
+      |> assign(
+        :filter_scheduled,
+        allowed(params["filter_scheduled"] || socket.assigns.filter_scheduled, @schedule_values)
+      )
       |> assign(:current_page, 1)
       |> load_scenarios()
 
     {:noreply, socket}
   end
 
-  def handle_event("filter_scheduled", %{"value" => value}, socket) do
+  def handle_event("go_to_page", %{"page" => page}, socket) do
     socket =
       socket
-      |> assign(:filter_scheduled, value)
-      |> assign(:current_page, 1)
-      |> load_scenarios()
-
-    {:noreply, socket}
-  end
-
-  def handle_event("search", %{"search" => search_term}, socket) do
-    socket =
-      socket
-      |> assign(:search_term, search_term)
-      |> assign(:current_page, 1)
+      |> assign(:current_page, parse_page(page))
       |> load_scenarios()
 
     {:noreply, socket}
@@ -716,12 +773,10 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   defp load_scenarios(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
-    page = socket.assigns.current_page
     per_page = socket.assigns.per_page
     filter_enabled = socket.assigns.filter_enabled
     filter_scheduled = socket.assigns.filter_scheduled
     search_term = socket.assigns.search_term
-    offset = (page - 1) * per_page
 
     # Build base query with filters
     base_query =
@@ -733,14 +788,27 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     # Get total count
     total_count =
       case Ash.count(base_query, actor: current_user, tenant: tenant_id) do
-        {:ok, count} -> count
-        _ -> 0
+        {:ok, count} ->
+          count
+
+        {:error, error} ->
+          Logger.error("Failed to count scenarios: #{inspect(error)}")
+          0
       end
 
-    # Apply pagination
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+
+    # The page can come from the URL, so it may point past the end after
+    # scenarios were deleted or a link was shared; show the last page rather
+    # than none.
+    page = socket.assigns.current_page |> max(1) |> min(total_pages)
+    offset = (page - 1) * per_page
+
+    # Apply pagination. The id breaks ties between equal timestamps, so a
+    # row cannot show on two pages or on none.
     paginated_query =
       base_query
-      |> Ash.Query.sort(inserted_at: :desc)
+      |> Ash.Query.sort(inserted_at: :desc, id: :desc)
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
 
@@ -755,8 +823,6 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
           []
       end
 
-    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
-
     # Prune the expanded rows to this page, republish them to the URL and load
     # the detail those rows render. This must happen BEFORE the stream reset
     # below: a stream_insert after a reset appends, which would drop the
@@ -765,9 +831,11 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
     socket
     |> stream(:scenarios, scenarios, reset: true)
+    |> assign(:current_page, page)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(scenarios))
     |> assign(:total_pages, total_pages)
+    |> notify_url_params()
   end
 
   # Keeps `expanded_rows` to the ids actually on the page and publishes the

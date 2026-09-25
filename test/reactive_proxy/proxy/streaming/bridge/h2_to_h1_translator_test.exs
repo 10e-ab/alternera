@@ -7,14 +7,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
   receives `{:translator, ref, event}` messages and asserts on them.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator
 
   setup do
     # The request path reads settings/rules and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
   end
 
   defmodule EchoPlug do
@@ -71,8 +71,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
   # then return immediately. Returning on the terminal event — rather than
   # waiting for the mailbox to fall idle for the full `timeout_ms` — is what
   # keeps happy-path assertions from paying a needless multi-second wait; the
-  # timeout only bounds how long we block for a terminal event that never comes.
-  defp wait_for_done(ref, timeout_ms \\ 2_000) do
+  # timeout only bounds how long we block for a terminal event that never comes
+  # — so it is generous: a happy path pays nothing for it, while 2s was short
+  # enough that a parallel run occasionally returned a list with no response
+  # in it at all.
+  defp wait_for_done(ref, timeout_ms \\ 8_000) do
     wait_for_done_loop(ref, [], timeout_ms)
   end
 
@@ -520,7 +523,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       # frame reset the `after` timer and the exchange stayed alive for the whole
       # drip (unbounded hold of the H1 pool worker).
       drip =
-        spawn(fn ->
+        ReactiveProxy.TestHelpers.spawn_in_tree(fn ->
           Enum.each(1..40, fn _ ->
             H2ToH1Translator.feed_body(handle, <<>>, false)
             Process.sleep(100)
@@ -546,7 +549,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
 
     # One real byte every `every_ms`, `count` times, then END_STREAM.
     defp drip_bytes(handle, every_ms, count) do
-      spawn(fn ->
+      ReactiveProxy.TestHelpers.spawn_in_tree(fn ->
         Enum.each(1..count, fn _ ->
           H2ToH1Translator.feed_body(handle, "a", false)
           Process.sleep(every_ms)
@@ -593,12 +596,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           {"127.0.0.1", port, :http},
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
-          recv_timeout_ms: 400,
+          # 4× the 250ms drip interval, so a sleep overrunning on a loaded
+          # machine does not trip the idle bound (it did at 400ms), while the
+          # 8-byte, 2s drip still outlasts one window: it completes only if
+          # each byte moves the deadline on.
+          recv_timeout_ms: 1_000,
           min_body_rate_bytes_per_sec: 0
         )
 
       ref = handle.ref
-      _drip = drip_bytes(handle, 250, 4)
+      _drip = drip_bytes(handle, 250, 8)
 
       events = wait_for_done(ref, 4_000)
       assert {:exchange_done, 200, _} = List.last(events)
@@ -617,12 +624,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           {"127.0.0.1", port, :http},
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
-          recv_timeout_ms: 400,
+          # 4× the 250ms drip interval, so a sleep overrunning on a loaded
+          # machine does not trip the idle bound (it did at 400ms), while the
+          # 8-byte, 2s drip still outlasts one window: it completes only if
+          # each byte moves the deadline on.
+          recv_timeout_ms: 1_000,
           min_body_rate_bytes_per_sec: 2
         )
 
       ref = handle.ref
-      _drip = drip_bytes(handle, 250, 4)
+      _drip = drip_bytes(handle, 250, 8)
 
       events = wait_for_done(ref, 4_000)
       assert {:exchange_done, 200, _} = List.last(events)

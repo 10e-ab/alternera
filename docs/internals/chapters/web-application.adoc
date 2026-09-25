@@ -111,6 +111,17 @@ and `outbound_connections` serve the other two branches, which would
 otherwise scan every retained partition. Message and exchange rows need
 none of this — each describes one instant and carries a fresh id.
 
+A window that ends at "now" reads `Partition.UUIDv7.now/0`, not
+`DateTime.utc_now/0`, because the window becomes id bounds and the two
+clocks differ. Ash's `uuid_v7_primary_key` mints ids from Ecto's monotonic
+generator, which reads Erlang system time; `DateTime.utc_now/0` reads the
+OS clock. While the OS slews a correction, the two part by tens of
+milliseconds, and an upper bound taken from the OS clock fell below the
+id of a row recorded just before it: the live list dropped the row and a
+reload a moment later showed it. `FrozenWindow.now/1`, the pause anchor,
+the relative ranges in `DatetimeHelpers` and Search, and the passthrough
+tab's "does the window contain now" check all read the id clock.
+
 `RecordCache` is a shared TTL-bounded ETS cache for the short-lived
 memoisation that render paths need, such as resolving a proxy user's or
 rule's name for an expanded row. It replaced per-process dictionary caches
@@ -119,8 +130,28 @@ renamed tenant kept its old name on screen.
 
 === URL state
 
-Expanded rows, sort order and tree expansion live in the URL, so a
-reload, a shared link or the back button restores the view.
+A list's filters, sort, page, label filters, expanded rows and tree
+expansion live in the URL, so a reload, a shared link or the back button
+restores the view. A value at its default is left out, so an untouched
+list has a bare URL, and any change that sends a list back to its first
+page drops the page parameter with it. A page past the end, after rows
+were deleted or aged out of the window, shows the last page. Most lists
+are LiveComponents that cannot patch the URL themselves: they send their
+parent a map of parameters, `nil` meaning "back to the default", and the
+parent merges it and patches the URL. Most patches replace the current
+history entry; an admin table's sort and a filter change on the
+monitor's Passthrough and Metrics tabs push a new one.
+
+The monitor's tabs share one query string, and switching tabs keeps all
+of it, so a key two tabs read is a filter that follows the user from one
+tab to the next. Each tab therefore reads its filters and page under a
+name of its own (`ws_url`, `conn_host`, `pt_type`, `errors_page` and so
+on); only `inbound_connection_id` is shared on purpose, because it names
+the same connection on both tabs that read it. Label filters are free
+text, so a list's label filters travel as one parameter holding an
+encoded query string: every URL builder in the application drops nested
+parameters.
+
 `Shared.ExpansionIds` carries the last twelve hex characters of each
 expanded row's UUIDv7 rather than the whole id, and only the first fifty
 expansions are written out: past that the ids stay in the tab's assigns,

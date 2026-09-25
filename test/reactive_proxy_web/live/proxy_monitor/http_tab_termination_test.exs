@@ -97,7 +97,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     exchange =
       Map.merge(
         %{
-          id: Ecto.UUID.generate(),
+          # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time
+          # range is a bound on the id itself, so a v4 id sorts outside the window
+          # and the row is never inserted.
+          id: Uniq.UUID.uuid7(),
           method: "GET",
           url: url,
           status_code: 200,

@@ -38,7 +38,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
     message =
       Map.merge(
         %{
-          id: Ecto.UUID.generate(),
+          # UUIDv7 from the production generator: the tab's time range is a
+          # floor on the id, and a random v4 id sits under it ~0.6% of the time.
+          id: Uniq.UUID.uuid7(),
           session_id: Ecto.UUID.generate(),
           direction: "client_to_server",
           message_type: "text",

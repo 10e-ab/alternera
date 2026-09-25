@@ -69,4 +69,37 @@ defmodule ReactiveProxy.Testing.TestsStorageTest do
     assert {:ok, 1} = TestsStorage.get_active_version_by_type(tenant_id, :mock)
     assert {:ok, 1} = TestsStorage.get_active_version_by_type(tenant_id, :spy)
   end
+
+  describe "a failed status read" do
+    # An id the query rejects: the read fails rather than returning no rows,
+    # which is what a database error looks like from here.
+    @unreadable_tenant "not-a-uuid"
+
+    test "is returned, not raised, when it is asked for twice" do
+      TestsStorage.init_cache()
+      on_exit(fn -> TestsStorage.invalidate_cache(@unreadable_tenant) end)
+
+      assert {:error, _} = TestsStorage.get_compilation_status(@unreadable_tenant)
+
+      # The second call used to read the FIRST call's cached error and raise
+      # CaseClauseError. `H2HolderCodec.match_before_dispatch/3` rescues that
+      # as a miss, so one failed read stopped every mock and spy for the
+      # tenant until the entry expired.
+      assert {:error, _} = TestsStorage.get_compilation_status(@unreadable_tenant)
+
+      # The hot path asks through this one, and its callers fall back to
+      # interpreted matching on an error rather than losing the match.
+      assert {:error, _} = TestsStorage.compiled_enabled?(@unreadable_tenant)
+    end
+
+    test "is not cached, so the next request queries again" do
+      TestsStorage.init_cache()
+      on_exit(fn -> TestsStorage.invalidate_cache(@unreadable_tenant) end)
+
+      assert {:error, _} = TestsStorage.get_compilation_status(@unreadable_tenant)
+
+      assert :ets.lookup(:test_compilation_status_cache, @unreadable_tenant) == [],
+             "a query failure says nothing about the tenant and must not be cached"
+    end
+  end
 end

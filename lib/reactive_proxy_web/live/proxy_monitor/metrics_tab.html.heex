@@ -1101,6 +1101,7 @@
                 type="text"
                 name="host_search"
                 value={@host_search}
+                aria-label="Search hosts"
                 placeholder="Search hosts..."
                 phx-debounce="300"
                 class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
@@ -1114,6 +1115,7 @@
       <.reactive_simple_table
         id="pools-by-host-table"
         rows={display_pools}
+        row_id={&"#{&1.host}:#{&1.port}"}
         empty_message="No connection pools match your search"
         sort_field={@sort_field}
         sort_direction={@sort_direction}

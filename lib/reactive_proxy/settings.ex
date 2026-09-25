@@ -278,7 +278,10 @@ defmodule ReactiveProxy.Settings do
   # the tenant setting (`true → :force_on`, `false → :auto`), defaulting to
   # `:auto` for anything unrecognized.
   defp bridge_app_env_default(key) do
-    case Application.get_env(:reactive_proxy, key, :auto) do
+    # `ScopedEnv`, so a test can scope the fallback to its own process tree
+    # instead of setting it for every test running at the same time: the
+    # forwarder, pool and holder that read this carry the test's `$callers`.
+    case ReactiveProxy.ScopedEnv.get(key, :auto) do
       true -> :force_on
       false -> :auto
       v when v in [:auto, :force_on, :disabled] -> v

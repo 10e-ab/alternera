@@ -75,6 +75,10 @@ config :reactive_proxy, :secure_ingress, provision_endpoint_cert: false
 # so feature-gate tests can run `async: true`. Compiled out in every other env.
 config :reactive_proxy, :licensing_test_overrides, true
 
+# The same, for keys read through `ReactiveProxy.ScopedEnv.get/2`
+# (`ScopedEnv.put_test_override/2`). Compiled out in every other env.
+config :reactive_proxy, :scoped_env_test_overrides, true
+
 # The token fetch retries a transport error after 1s and then 2s; the retry
 # tests would sleep through all of it.
 config :reactive_proxy, ReactiveProxy.Email.OAuthToken, backoff_ms: [10, 20]

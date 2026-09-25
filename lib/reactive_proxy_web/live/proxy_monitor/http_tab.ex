@@ -37,6 +37,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "http_expanded"
 
+  # URL param carrying the page, so a reload or a shared link lands on it.
+  # Published with the expanded rows after every load, which is also where a
+  # page past the end has been clamped; page 1 publishes "" (param dropped).
+  # The parent also lists it among this tab's filter keys, so a filter set
+  # from elsewhere ("Show Traffic" on a connection) starts on page 1 too.
+  @page_param "http_page"
+
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
   import ReactiveProxyWeb.NotificationHelpers
@@ -148,7 +155,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   @impl true
   def update(%{http_exchange: exchange}, socket) do
     # Handle real-time HTTP exchange updates from parent
-    socket = handle_exchange_update(socket, exchange)
+    socket = handle_exchange_update(socket, exchange, :pending, id_window(socket))
     {:ok, socket}
   end
 
@@ -431,6 +438,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:date_to, initial_date_to)
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:paused, initial_paused)
+      |> assign(:http_page, SafeParams.to_page(assigns[:initial_page]))
       |> then(fn socket ->
         if map_size(initial_filter_errors) == 0, do: load_http_data(socket), else: socket
       end)
@@ -451,7 +459,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def handle_event("update_filters", params, socket) do
-    filters = Map.get(params, "filters", socket.assigns.filters)
+    # Sanitised up front so both branches below agree. The debounced branch
+    # feeds `put_filters/2` directly, and without this a hidden `direction`
+    # arriving in a crafted payload would drive live matching for the length
+    # of the debounce window; `apply_filters_immediately/2` sanitises again,
+    # which is idempotent.
+    filters =
+      params
+      |> Map.get("filters", socket.assigns.filters)
+      |> sanitize_filters(socket)
 
     # Cancel previous timer if it exists
     if socket.assigns[:filter_timer] do
@@ -475,6 +491,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         # from before the debounce window.
         |> put_filters(filters)
         |> assign(:filter_form, to_form(filters))
+        # Derived purely from `filters`, so it has to move with them rather
+        # than wait for the query: it drives the active-filter badge and
+        # whether Clear is enabled, and an amber "active" label above a
+        # disabled Clear button is simply wrong.
+        |> assign(:active_filter_count, count_active_filters(filters))
         |> assign(:filter_timer, timer)
         |> assign(:filter_ref, ref)
         |> assign(:loading, true)
@@ -499,7 +520,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def handle_event("change_http_time_range", %{"time_range" => "custom"}, socket) do
     socket = assign(socket, :http_time_range, :custom)
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    notify_parent({:url_params_changed, time_range_url_params(socket, "custom")})
     {:noreply, socket}
   end
 
@@ -516,7 +537,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:expanded_exchange_cache, %{})
       |> load_http_data()
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    notify_parent({:url_params_changed, time_range_url_params(socket, time_range_str)})
     {:noreply, socket}
   end
 
@@ -1332,6 +1353,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           acc
       end)
 
+    # One window for the whole batch: `id_window/1` reads the clock, and every
+    # message in a batch is judged against the same reload query anyway.
+    window = id_window(socket)
+
     # Process each message in the batch
     socket =
       Enum.reduce(batch.messages, socket, fn message, acc_socket ->
@@ -1361,11 +1386,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
               # The request was in this batch, or is still being held back: no
               # pending row ever reached the client, so insert the completed
               # exchange directly.
-              process_completed_exchange_direct(acc_socket, exchange)
+              process_completed_exchange_direct(acc_socket, exchange, window)
             else
               # Ran longer than @pending_defer_ms: its pending row is on the
               # client, so update it in place.
-              process_new_exchange(acc_socket, exchange)
+              process_new_exchange(acc_socket, exchange, window)
             end
 
           _ ->
@@ -1439,13 +1464,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         deadline <= now
       end)
 
+    window = id_window(socket)
+
     socket =
       due
       |> Enum.sort_by(fn {_id, {_pending, _deadline, seq}} -> seq end)
       |> Enum.reduce(socket, fn {_id, {pending, _deadline, _seq}}, acc ->
         acc
         |> update(:pending_ids, &MapSet.put(&1, to_string(pending.id)))
-        |> handle_exchange_update(pending)
+        |> handle_exchange_update(pending, :pending, window)
       end)
 
     socket
@@ -1498,7 +1525,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # Handle completed exchange arriving in the same batch as its request.
   # Since we skipped inserting the pending row, we just insert directly (no delete needed).
-  defp process_completed_exchange_direct(socket, exchange) do
+  defp process_completed_exchange_direct(socket, exchange, window) do
     # When paused, parent tracks pending_updates and doesn't forward to us
     if socket.assigns.paused do
       socket
@@ -1508,7 +1535,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         exchange_passes_filters?(
           exchange,
           socket.assigns.filters,
-          socket.assigns.filters_lowercase
+          socket.assigns.filters_lowercase,
+          window
         )
 
       if socket.assigns.http_page == 1 and passes_filters do
@@ -1531,11 +1559,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp process_new_exchange(socket, exchange) do
+  defp process_new_exchange(socket, exchange, window) do
     # Check if exchange passes filters BEFORE stripping fields
     # This allows filtering on body/headers which aren't kept in the minimal map
     passes_filters =
-      exchange_passes_filters?(exchange, socket.assigns.filters, socket.assigns.filters_lowercase)
+      exchange_passes_filters?(
+        exchange,
+        socket.assigns.filters,
+        socket.assigns.filters_lowercase,
+        window
+      )
 
     # Convert to minimal map to reduce memory usage
     # Note: expanded_rows contains string IDs (from phx-value-id)
@@ -1582,7 +1615,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle new pending request
-  defp handle_exchange_update(socket, exchange) do
+  defp handle_exchange_update(socket, exchange, :pending, window) do
     # When paused, parent tracks pending_updates and doesn't forward to us
     if socket.assigns.paused do
       socket
@@ -1593,7 +1626,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         if exchange_passes_filters?(
              exchange,
              socket.assigns.filters,
-             socket.assigns.filters_lowercase
+             socket.assigns.filters_lowercase,
+             window
            ) do
           # New pending request - insert at top
           socket
@@ -1609,20 +1643,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  @doc false
-  def exchange_passes_filters?(exchange, filters, filters_lc) do
+  @doc """
+  Whether a live exchange belongs in the stream under the current filters.
+
+  `window` is the `{from_id, to_id}` pair from `id_window/1`, or `nil` for an
+  unbounded window. It is a required argument rather than an optional one on
+  purpose: the whole failure mode this guards against is a caller that forgets
+  a rule the database query applies, and a default would hide exactly that.
+
+  Must stay in step with `apply_exchange_filters/2` and
+  `apply_date_range_filter/3`, which is what the reload applies. When the two
+  disagree, a row appears live and then vanishes on the next refresh (or the
+  reverse). `HttpTabFilterOracleTest` is a property test over that agreement.
+  """
+  def exchange_passes_filters?(exchange, filters, filters_lc, window) do
     # Use short-circuit evaluation for efficiency - stop at first non-match
     # Uses precomputed lowercase filter values (filters_lc) for text matching
-    exchange_passes_basic_filters?(exchange, filters, filters_lc) and
+    exchange_within_window?(exchange, window) and
+      exchange_passes_basic_filters?(exchange, filters, filters_lc) and
       exchange_passes_content_filters?(exchange, filters, filters_lc)
   end
 
   defp exchange_passes_basic_filters?(exchange, filters, filters_lc) do
     exchange_method_matches?(exchange, filters["methods"]) and
+      exchange_id_matches?(exchange, filters["id"]) and
+      exchange_connection_id_matches?(exchange, filters["connection_id"]) and
       exchange_url_matches?(exchange, filters_lc.url_terms) and
       exchange_status_matches?(exchange, filters["status"]) and
-      exchange_protocol_matches?(exchange, filters_lc.protocol) and
-      exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
+      exchange_protocol_matches?(exchange, filters["protocol"]) and
+      exchange_client_protocol_matches?(exchange, filters["client_protocol"]) and
       exchange_direction_matches?(exchange, filters["direction"]) and
       exchange_termination_matches?(exchange, filters["termination"]) and
       exchange_response_time_matches?(exchange, filters)
@@ -1634,6 +1683,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_query_params_matches?(exchange, filters_lc.query_params_terms) and
       exchange_request_body_size_matches?(exchange, filters["request_body_size"]) and
       exchange_response_body_size_matches?(exchange, filters["response_body_size"])
+  end
+
+  # `QueryBuilder.apply_id_filter/2` matches the id cast to text with a
+  # case-insensitive LIKE on each `|`-separated term, with the term's LIKE
+  # metacharacters escaped — so a plain substring, not a prefix.
+  defp exchange_id_matches?(_exchange, id_filter) when id_filter in [nil, ""], do: true
+
+  defp exchange_id_matches?(exchange, id_filter) do
+    case parse_or_terms_downcased(id_filter) do
+      [] ->
+        true
+
+      terms ->
+        id = exchange |> Map.get(:id) |> to_string() |> String.downcase()
+        Enum.any?(terms, &String.contains?(id, &1))
+    end
+  end
+
+  # `QueryBuilder.apply_connection_id_filter/2` matches EITHER connection
+  # column, and silently ignores a value that is not a UUID rather than
+  # narrowing on it.
+  defp exchange_connection_id_matches?(_exchange, conn_id) when conn_id in [nil, ""], do: true
+
+  defp exchange_connection_id_matches?(exchange, conn_id) do
+    case Ecto.UUID.cast(conn_id) do
+      {:ok, wanted} ->
+        normalize_uuid(Map.get(exchange, :inbound_connection_id)) == wanted or
+          normalize_uuid(Map.get(exchange, :outbound_connection_id)) == wanted
+
+      :error ->
+        true
+    end
+  end
+
+  defp normalize_uuid(nil), do: nil
+
+  defp normalize_uuid(value) do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} -> uuid
+      :error -> nil
+    end
+  end
+
+  # The reload always bounds the scan by the tab's time range, and it does so
+  # on the UUIDv7 primary key rather than on `requested_at`
+  # (`apply_date_range_filter/3`). Both bounds are lowercase hex UUIDs, so a
+  # binary comparison here orders them the same way Postgres orders the uuid
+  # column.
+  defp exchange_within_window?(_exchange, nil), do: true
+
+  defp exchange_within_window?(exchange, {from_id, to_id}) do
+    id = exchange |> Map.get(:id) |> to_string() |> String.downcase()
+
+    (is_nil(from_id) or id >= from_id) and (is_nil(to_id) or id <= to_id)
+  end
+
+  defp parse_or_terms_downcased(value) do
+    value
+    |> String.downcase()
+    |> String.split("|")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
   end
 
   defp exchange_method_matches?(_exchange, methods) when methods in [nil, [], ""], do: true
@@ -1676,21 +1787,46 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # protocol_filter_lc is already lowercased (or nil if empty)
-  defp exchange_protocol_matches?(_exchange, nil), do: true
+  # Both protocol selects send a GROUP — "http1", "http2" or "none" — not the
+  # wire version stored on the row ("HTTP/1.1"), and the query resolves the
+  # group in `QueryBuilder.apply_protocol_filter/2` and
+  # `apply_client_protocol_filter/2`. This predicate used to compare the group
+  # against the downcased wire version, so "http1" was tested against
+  # "http/1.1" and never matched: every live row was hidden for as long as
+  # either protocol filter was set, then reappeared on the next reload. The
+  # clauses below mirror the two query functions value for value, including
+  # the places where those two differ from each other.
+  defp exchange_protocol_matches?(_exchange, filter) when filter in [nil, ""], do: true
 
-  defp exchange_protocol_matches?(exchange, protocol_filter_lc) do
-    exchange_protocol = Map.get(exchange, :upstream_protocol) || ""
-    String.downcase(exchange_protocol) == protocol_filter_lc
-  end
+  defp exchange_protocol_matches?(exchange, "http1"),
+    do: Map.get(exchange, :upstream_protocol) in ["HTTP/1.0", "HTTP/1.1"]
 
-  # protocol_filter_lc is already lowercased (or nil if empty)
-  defp exchange_client_protocol_matches?(_exchange, nil), do: true
+  defp exchange_protocol_matches?(exchange, "http2"),
+    do: Map.get(exchange, :upstream_protocol) == "HTTP/2"
 
-  defp exchange_client_protocol_matches?(exchange, protocol_filter_lc) do
-    exchange_protocol = Map.get(exchange, :client_protocol) || ""
-    String.downcase(exchange_protocol) == protocol_filter_lc
-  end
+  defp exchange_protocol_matches?(exchange, "none"),
+    do: Map.get(exchange, :upstream_protocol) in [nil, ""]
+
+  # An unrecognised value: `apply_protocol_filter/2` falls through without
+  # filtering, so admit the row rather than inventing a stricter rule here.
+  defp exchange_protocol_matches?(_exchange, _filter), do: true
+
+  defp exchange_client_protocol_matches?(_exchange, filter) when filter in [nil, ""], do: true
+
+  defp exchange_client_protocol_matches?(exchange, "http1"),
+    do: Map.get(exchange, :client_protocol) in ["HTTP/1.0", "HTTP/1.1"]
+
+  # "HTTP/2.0" too, matching `apply_client_protocol_filter/2` — which is
+  # wider than the upstream clause above. Kept as-is so the two sides agree.
+  defp exchange_client_protocol_matches?(exchange, "http2"),
+    do: Map.get(exchange, :client_protocol) in ["HTTP/2", "HTTP/2.0"]
+
+  defp exchange_client_protocol_matches?(exchange, "none"),
+    do: Map.get(exchange, :client_protocol) in [nil, ""]
+
+  # Here the query DOES filter on an unrecognised value, by exact equality.
+  defp exchange_client_protocol_matches?(exchange, filter),
+    do: Map.get(exchange, :client_protocol) == filter
 
   # With the reverse-proxy installation flag off, the direction filter UI is
   # hidden — drop any direction value arriving via URL params or restored
@@ -1960,6 +2096,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end)
   end
 
+  # The parent strips every filter key this tab owns from the URL unless the
+  # message repeats it, so a time range change has to carry the filters along
+  # or a reload afterwards would come back unfiltered.
+  defp time_range_url_params(socket, time_range_str) do
+    socket.assigns.filters
+    |> filters_to_url_params()
+    |> Map.put("time_range", time_range_str)
+  end
+
   defp filters_to_url_params(filters) do
     filters
     |> Enum.filter(fn
@@ -1972,10 +2117,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> Enum.into(%{})
   end
 
+  # Clearing a field applies at once rather than waiting out the debounce, so
+  # the rows come back the moment the text is deleted.
+  #
+  # Only fields the form actually submitted can count. A `phx-change` payload
+  # carries every input in the form — a field the user emptied arrives as ""
+  # — so a key that is absent was never on the form and cannot have been
+  # cleared. `filters` carries "row_limit", which has no input in
+  # `#filter-form`; reading its absence as an empty value reported a clear on
+  # every single change, which made `should_debounce` permanently false and
+  # ran a full query on every keystroke.
+  #
+  # The WebSocket sessions and messages tabs have their own copies of this
+  # function. Neither shares the defect: every key in their filter maps is a
+  # field on their forms.
   defp clearing_filter?(old_filters, new_filters) do
     Enum.any?(old_filters, fn {key, old_value} ->
-      new_value = Map.get(new_filters, key, "")
-      non_empty?(old_value) and empty?(new_value)
+      case Map.fetch(new_filters, key) do
+        {:ok, new_value} -> non_empty?(old_value) and empty?(new_value)
+        :error -> false
+      end
     end)
   end
 
@@ -2040,11 +2201,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         socket.assigns.tenant_id
       )
 
-    # Load per_page + 1 exchanges (sentinel pattern - no COUNT query needed)
+    # One row past the page is read as the sentinel that says a next page
+    # exists (no COUNT query needed); `load_http_exchanges/5` adds it.
     query_result =
       load_http_exchanges(from_date, to_date, filters, current_user,
         page: page,
-        per_page: per_page + 1,
+        per_page: per_page,
         paused_at: socket.assigns[:paused_at]
       )
 
@@ -2073,6 +2235,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       end
 
     {exchanges, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+
+    # The page can come from the URL, so it may point past the end once rows
+    # have aged out of the window or a link was shared. The list has no total
+    # count, so only an empty page past the first pays for one, to find the
+    # last page and show it rather than an empty table.
+    last_page =
+      if exchanges == [] and page > 1 and is_nil(error_message) do
+        last_page(from_date, to_date, filters, current_user,
+          per_page: per_page,
+          paused_at: socket.assigns[:paused_at]
+        )
+      end
+
+    if last_page && last_page < page do
+      socket |> assign(:http_page, last_page) |> do_load_http_data(current_user)
+    else
+      finish_load(socket, exchanges, has_next_page, error_message, %{
+        page: page,
+        current_user: current_user,
+        scan_capped_from: scan_capped_from,
+        scan_cap_limit: scan_cap_limit
+      })
+    end
+  end
+
+  defp finish_load(socket, exchanges, has_next_page, error_message, load) do
+    %{page: page, current_user: current_user} = load
     displayed_count = length(exchanges)
 
     Logger.info("[HTTP Tab] Loaded #{displayed_count} exchanges (page #{page})")
@@ -2083,7 +2272,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     cleaned_expanded_rows =
       RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(exchanges, & &1.id))
 
-    RowExpansion.notify(@expanded_param, cleaned_expanded_rows)
+    publish_url_state(cleaned_expanded_rows, page)
 
     # Load details for expanded rows BEFORE stream reset to preserve order.
     # The enriched rows also repopulate expanded_exchange_cache — collapse
@@ -2096,8 +2285,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket
     |> assign(:loading, false)
     |> assign(:error_message, error_message)
-    |> assign(:scan_capped_from, scan_capped_from)
-    |> assign(:scan_cap_limit, scan_cap_limit)
+    |> assign(:scan_capped_from, load.scan_capped_from)
+    |> assign(:scan_cap_limit, load.scan_cap_limit)
     |> assign(:has_next_page, has_next_page)
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
@@ -2106,6 +2295,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # to rows that no longer exist in the freshly streamed list.
     |> assign(:pending_ids, MapSet.new())
     |> stream(:http_exchanges, exchanges_with_details, reset: true)
+  end
+
+  # The expanded rows and the page travel in one message, through the parent's
+  # plain-merge handler: `{:url_params_changed, ...}` strips every filter key
+  # this tab owns unless the message repeats it, so the page cannot use it.
+  defp publish_url_state(expanded_rows, page) do
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{
+          @expanded_param => RowExpansion.to_param(expanded_rows),
+          @page_param => if(page > 1, do: to_string(page), else: "")
+        }}}
+    )
   end
 
   # Enrich expanded exchanges with full details BEFORE stream reset to preserve order
@@ -2202,6 +2406,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  # The tab's time range as UUIDv7 id bounds, the same pair
+  # `apply_date_range_filter/3` puts on the reload query.
+  #
+  # Derived on each use rather than cached in an assign: for a relative range
+  # `calculate_date_range/2` re-reads the clock, and that is the point — the
+  # window slides, so a stored copy would go stale and start hiding rows. It
+  # is computed once per batch, not once per row.
+  #
+  # The scan cap (`ScanCap.maybe_tighten_date_range/4`) is deliberately not
+  # mirrored. It only ever pulls the lower bound forward to keep a historical
+  # scan cheap, and a live row is newer than any cap, so applying it here
+  # could only hide rows the reload would show.
+  defp id_window(socket) do
+    {from_date, to_date} =
+      case calculate_date_range(socket, socket.assigns.timezone) do
+        # Mirrors `load_http_exchanges(nil, nil, ...)`: a custom range that
+        # failed to parse falls back to the last hour.
+        {nil, nil} ->
+          paused_at = socket.assigns[:paused_at]
+
+          {DateTime.add(FrozenWindow.now(paused_at), -60, :minute),
+           FrozenWindow.cap(nil, paused_at)}
+
+        range ->
+          range
+      end
+
+    {lower_id_bound(from_date), upper_id_bound(to_date)}
+  end
+
+  defp lower_id_bound(nil), do: nil
+  defp lower_id_bound(%DateTime{} = dt), do: UUIDv7.from_datetime(dt)
+
+  defp upper_id_bound(nil), do: nil
+  defp upper_id_bound(%DateTime{} = dt), do: UUIDv7.upper_bound(dt)
+
   defp parse_custom_dates(date_from, date_to, timezone) do
     from_dt = parse_datetime(date_from, timezone)
     to_dt = parse_datetime(date_to, timezone)
@@ -2234,31 +2474,66 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp format_scan_cap_time(dt, timezone), do: ScanCap.format_scan_cap_time(dt, timezone)
   defp search_url_from_current_uri(uri), do: ScanCap.search_url_from_current_uri(uri)
 
-  # No usable window (a custom range that failed to parse) - fall back to the
-  # last hour, anchored at the pause when frozen.
-  defp load_http_exchanges(nil, nil, filters, current_user, opts) do
-    paused_at = Keyword.get(opts, :paused_at)
-    from_date = DateTime.add(FrozenWindow.now(paused_at), -60, :minute)
-
-    load_http_exchanges(from_date, FrozenWindow.cap(nil, paused_at), filters, current_user, opts)
-  end
-
   defp load_http_exchanges(from_date, to_date, filters, current_user, opts) do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, 20)
+    # One row past the page is read as the sentinel that says a next page
+    # exists. The offset is still counted in whole pages: counting it with the
+    # sentinel included started every page after the first (page - 1) rows
+    # late, so each page boundary skipped a row.
     offset = (page - 1) * per_page
 
     # NOTE: Always select only base fields for display - body fields are fetched on-demand
     # when rows are expanded. Filters can still query body fields without selecting them.
-    HttpExchange
-    |> apply_date_range_filter(from_date, to_date)
+    from_date
+    |> exchange_list_query(to_date, filters, current_user, Keyword.get(opts, :paused_at))
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
-    |> Ash.Query.limit(per_page)
+    |> Ash.Query.limit(per_page + 1)
     |> Ash.Query.select(exchange_base_fields())
+    |> execute_exchange_query(current_user)
+  end
+
+  # The last page holding a row under the current filters and window, or 1
+  # when there are none. Counts over the same bounds `load_http_exchanges/5`
+  # reads.
+  defp last_page(from_date, to_date, filters, current_user, opts) do
+    per_page = Keyword.fetch!(opts, :per_page)
+
+    query =
+      exchange_list_query(from_date, to_date, filters, current_user, opts[:paused_at])
+
+    actor = current_user || :system
+
+    case Ash.count(query, actor: actor, authorize?: current_user != nil, timeout: 5_000) do
+      {:ok, count} ->
+        max(ceil(count / per_page), 1)
+
+      {:error, error} ->
+        Logger.error("Failed to count HTTP exchanges for the last page: #{inspect(error)}")
+        1
+    end
+  end
+
+  # No usable window (a custom range that failed to parse) - fall back to the
+  # last hour, anchored at the pause when frozen.
+  defp exchange_list_query(nil, nil, filters, current_user, paused_at) do
+    from_date = DateTime.add(FrozenWindow.now(paused_at), -60, :minute)
+
+    exchange_list_query(
+      from_date,
+      FrozenWindow.cap(nil, paused_at),
+      filters,
+      current_user,
+      paused_at
+    )
+  end
+
+  defp exchange_list_query(from_date, to_date, filters, current_user, _paused_at) do
+    HttpExchange
+    |> apply_date_range_filter(from_date, to_date)
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)
-    |> execute_exchange_query(current_user)
   end
 
   defp exchange_base_fields do
