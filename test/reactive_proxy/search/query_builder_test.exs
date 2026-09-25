@@ -3,7 +3,6 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Search.QueryBuilder
-  alias ReactiveProxy.Search.QueryHelper, as: QueryHelperDefault
 
   describe "validate_query/1" do
     test "validates a simple valid query" do
@@ -318,70 +317,6 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
       assert {:ok, query} = QueryBuilder.build_query(HttpExchange, %{})
       assert %Ash.Query{} = query
       assert query.resource == HttpExchange
-    end
-  end
-
-  describe "text_scan?/1" do
-    test "true for an enabled contains condition on a text field, at any depth" do
-      inner = %{
-        "combinator" => "or",
-        "enabled" => true,
-        "conditions" => [%{"field" => "headers", "operator" => "contains", "value" => "token"}],
-        "groups" => []
-      }
-
-      assert QueryBuilder.text_scan?(%{
-               "combinator" => "and",
-               "conditions" => [],
-               "groups" => [inner]
-             })
-
-      assert QueryBuilder.text_scan?(%{
-               "conditions" => [
-                 %{"field" => "response_body", "operator" => "not_contains", "value" => "x"}
-               ]
-             })
-    end
-
-    test "false for indexed fields, equality on a text field, and disabled conditions or groups" do
-      refute QueryBuilder.text_scan?(%{
-               "conditions" => [
-                 %{"field" => "status_code", "operator" => "gte", "value" => "500"}
-               ]
-             })
-
-      refute QueryBuilder.text_scan?(%{
-               "conditions" => [%{"field" => "url", "operator" => "eq", "value" => "http://x/"}]
-             })
-
-      refute QueryBuilder.text_scan?(%{
-               "conditions" => [
-                 %{"field" => "url", "operator" => "contains", "value" => "x", "enabled" => false}
-               ]
-             })
-
-      refute QueryBuilder.text_scan?(%{
-               "conditions" => [],
-               "groups" => [
-                 %{
-                   "enabled" => false,
-                   "conditions" => [%{"field" => "url", "operator" => "contains", "value" => "x"}]
-                 }
-               ]
-             })
-
-      refute QueryBuilder.text_scan?(QueryHelperDefault.default_query())
-    end
-
-    test "reads a non-boolean enabled flag the way the query does, instead of raising" do
-      # A saved search written over the API can carry `"enabled": null` or a
-      # string; `apply_conditions` reads the flag for truthiness.
-      condition = fn enabled ->
-        %{"field" => "url", "operator" => "contains", "value" => "x", "enabled" => enabled}
-      end
-
-      refute QueryBuilder.text_scan?(%{"conditions" => [condition.(nil)]})
-      assert QueryBuilder.text_scan?(%{"conditions" => [condition.("true")]})
     end
   end
 

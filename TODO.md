@@ -20,7 +20,7 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
-- [ ] Verify that all fields are searchable in Advanced Search(Ex the new Outcome field and maybe the relation to connections)
+- [x] Verify that all fields are searchable in Advanced Search(Ex the new Outcome field and maybe the relation to connections) — Outcome, Outcome Phase, Outcome Reason and Direction added 2026-09-25; Connection ID already matched inbound OR outbound
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
     per-node buffers (exchange / ws_message / ws_session / test_execution), so

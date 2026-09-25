@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   import ReactiveProxyWeb.Components.SearchTiming
+  import ReactiveProxyWeb.Components.SearchStatus
 
   @impl true
   def mount(socket) do

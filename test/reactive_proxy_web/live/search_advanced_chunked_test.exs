@@ -1,10 +1,10 @@
 defmodule ReactiveProxyWeb.SearchAdvancedChunkedTest do
   @moduledoc """
-  Advanced search chunks on the same trigger as the simple form: a text scan.
-  The gate used to read only the simple filter map, which the condition tree
-  never fills, so an advanced `contains` on URL, headers, query params or a
-  body ran as one statement under the 65 s watchdog and never offered
-  "Search deeper". Indexed conditions stay single queries.
+  Every advanced search runs the chunked scan, whatever its conditions. The
+  gate used to read only the simple filter map, which the condition tree
+  never fills, so an advanced `contains` ran as one statement under the 65 s
+  watchdog; then it read the tree but only for text conditions, so a plain
+  status or outcome condition over a large range still did.
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
@@ -34,24 +34,29 @@ defmodule ReactiveProxyWeb.SearchAdvancedChunkedTest do
 
     {:ok, view, _html} = live(log_in_user(conn, user), search_path(query))
 
-    await(view, fn html -> html =~ "Searched all" end)
+    await(view, fn -> scan_finished?(view) end)
     html = render(view)
-    assert html =~ "Searched all"
+    assert html =~ "Showing 2 of 2 results"
+    refute html =~ "scanned so far"
     assert html =~ "adv-chunk.example.test/one"
     assert html =~ "adv-chunk.example.test/two"
   end
 
-  test "an indexed condition stays a single query", %{conn: conn, user: user, tenant: tenant} do
+  test "an indexed condition runs the chunked scan too", %{conn: conn, user: user, tenant: tenant} do
     exchange(tenant, "https://adv-single.example.test/one")
 
     query = tree([%{"field" => "status_code", "operator" => "eq", "value" => "200"}])
     {:ok, view, _html} = live(log_in_user(conn, user), search_path(query))
 
-    await(view, fn html -> html =~ "adv-single.example.test/one" end)
-    html = render(view)
-    assert html =~ "adv-single.example.test/one"
-    refute html =~ "Searched all"
-    refute html =~ "rows scanned"
+    await(view, fn -> scan_finished?(view) end)
+    assert render(view) =~ "adv-single.example.test/one"
+    assert render(view) =~ "Showing 1 of 1 results"
+  end
+
+  # The scan reached the end of the range and the timeline's count landed.
+  defp scan_finished?(view) do
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assigns.scan_complete and is_integer(assigns.total_count) and not assigns.timeline_loading
   end
 
   defp tree(conditions) do
@@ -89,7 +94,7 @@ defmodule ReactiveProxyWeb.SearchAdvancedChunkedTest do
   # Results and the scan status land asynchronously.
   defp await(view, pred, tries \\ 100) do
     cond do
-      pred.(render(view)) ->
+      pred.() ->
         :ok
 
       tries == 0 ->

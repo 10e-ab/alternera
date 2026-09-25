@@ -62,6 +62,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   # chunks double in size from here (see adapt_chunk_size/2).
   @initial_chunk_size 25_000
   @min_chunk_size 10_000
+  # Tests override the opening chunk so a scan of a few dozen rows spans more
+  # than one chunk; the adaptive floor follows it down so the override holds.
+  defp initial_chunk_size,
+    do: Application.get_env(:reactive_proxy, :search_initial_chunk_size, @initial_chunk_size)
+
+  defp chunk_size_floor, do: min(@min_chunk_size, initial_chunk_size())
   @max_chunk_size 1_000_000
   # Target chunk duration in ms — chunks faster than this grow, slower shrink
   @chunk_target_fast_ms 2_000
@@ -735,15 +741,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   # browser sessions don't raise on unhandled events.
   def handle_event("goto_page", _params, socket), do: {:noreply, socket}
 
-  # Resume chunked search to scan deeper into history
-  def handle_event("search_deeper", _params, socket) do
-    if socket.assigns.chunked_search_active and not socket.assigns.scan_complete and
-         not socket.assigns.search_loading do
-      {:noreply, resume_chunked_search(socket)}
-    else
-      {:noreply, socket}
-    end
-  end
+  # No-op: the "Search deeper" button is gone — the timeline's count says how
+  # much is left and Next resumes the scan. Kept so a stale browser session
+  # that still renders the button does not raise.
+  def handle_event("search_deeper", _params, socket), do: {:noreply, socket}
 
   def handle_event("cancel_search", _, socket) do
     terminate_search_tasks(socket)
@@ -772,6 +773,7 @@ defmodule ReactiveProxyWeb.SearchLive do
      |> assign(:sort_restricted, sort_restricted)
      |> assign(:total_count, total_count)
      |> assign(:chunked_search_active, false)
+     |> assign(:whole_set_sort_active, false)
      |> assign(:scan_complete, true)}
   end
 
@@ -795,7 +797,24 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:sort_field, sort_field)
         |> assign(:sort_direction, sort_direction)
         |> assign(:current_page, 1)
-        |> load_and_filter_data(skip_timeline: true)
+
+      socket =
+        cond do
+          # Back to Timestamp from a whole-set column sort: the scan's own
+          # accumulation IS that order, so page from it again and let the
+          # scan pick up where it paused.
+          socket.assigns.whole_set_sort_active and sort_field in @unrestricted_sort_fields ->
+            socket
+            |> abandon_whole_set_sort()
+            |> paginate_accumulated_results()
+            |> maybe_resume_chunked_search()
+
+          whole_set_sort_wanted?(socket.assigns) ->
+            run_whole_set_sort(socket)
+
+          true ->
+            load_and_filter_data(socket, skip_timeline: true)
+        end
 
       {:noreply, socket}
     end
@@ -2627,18 +2646,26 @@ defmodule ReactiveProxyWeb.SearchLive do
     enough_for_page = length(accumulated) >= current_page * per_page + 1
 
     if is_last_chunk or accumulated_capped do
-      {:noreply, finish_chunked_search(socket)}
+      # A scan that reached the bottom of the range holds the whole matching
+      # set, so any column sort over it is exact; a capped one does not.
+      {:noreply,
+       socket
+       |> assign(:scan_exhausted, is_last_chunk and not accumulated_capped)
+       |> finish_chunked_search()}
     else
       if enough_for_page do
         # Pause scanning — we have enough results for current page.
-        # User can page forward or click "Search deeper" to resume.
+        # Paging forward resumes it.
         # Cancel the watchdog timer to prevent a false "Search timed out" error.
         if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
 
         # The page is on screen — the stats can have the database now.
+        # Nothing is in flight while paused: a resume mints its own ref, so
+        # the ref is cleared here like every other settled state.
         {:noreply,
          socket
          |> assign(:search_loading, false)
+         |> assign(:search_ref, nil)
          |> assign(:search_timeout_ref, nil)
          |> finish_search_timing()
          |> start_pending_timeline()
@@ -2661,6 +2688,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(:search_loading, false)
       |> assign(:scan_complete, true)
+      |> assign(:search_ref, nil)
       |> assign(:search_task_pid, nil)
       |> assign(:search_timeout_ref, nil)
       |> finish_search_timing()
@@ -2792,7 +2820,8 @@ defmodule ReactiveProxyWeb.SearchLive do
            |> assign(:timeline_task_pid, nil)
            |> assign(:timeline_timeout_ref, nil)
            |> finish_timeline_timing()
-           |> assign(:total_count, socket.assigns.timeline_count_accumulator)}
+           |> assign(:total_count, socket.assigns.timeline_count_accumulator)
+           |> maybe_run_whole_set_sort()}
         end
 
       {:error, error} ->
@@ -3007,7 +3036,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     if skip_timeline do
       # Sort/page changes: if chunked search is active, paginate from accumulated results.
       # Otherwise, use the existing synchronous query path.
-      if socket.assigns.chunked_search_active and socket.assigns.accumulated_results != [] do
+      if socket.assigns.chunked_search_active and socket.assigns.accumulated_results != [] and
+           not socket.assigns.whole_set_sort_active do
         paginate_accumulated_results(socket)
       else
         # Sort/page changes — fast with PK sort (LIMIT 20 in table mode, 1000 in
@@ -3035,10 +3065,16 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> clear_timeline_data()
         |> handle_search_errors(query_error, nil)
       else
-        # Check if chunked search is needed: text filters active + large dataset
-        should_chunk = should_use_chunked_search?(socket.assigns, date_range, tenant_id)
-
-        if should_chunk do
+        # Every search is a chunked scan: newest-first, progress on the status
+        # line, paused as soon as the page is full. It used to be reserved for
+        # text conditions on the theory that everything else hit an index;
+        # most exchange columns the picker offers have none, so a plain
+        # "retry count > 0" over a week ran as one statement under the
+        # watchdog with nothing on screen until it finished. The one-query
+        # path survives for a column sort the count has shown to be small
+        # (`run_whole_set_sort/1`) and for the no-tenant case the boundary
+        # query cannot serve.
+        if tenant_id != nil do
           # Build query WITHOUT date range — chunks provide their own time windows
           # via constrain_query_to_chunk to avoid duplicate date conditions in SQL.
           {chunk_query, chunk_query_error} = build_search_query(socket.assigns, {nil, nil})
@@ -3053,7 +3089,6 @@ defmodule ReactiveProxyWeb.SearchLive do
             start_chunked_search(socket, chunk_query, date_range, tenant_id, current_user)
           end
         else
-          # Standard single-query async search
           start_standard_async_search(
             socket,
             query,
@@ -3139,34 +3174,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Determine if the search should use chunked scanning.
-  # Only triggers when text filters (url, headers, body) are active — these produce
-  # ILIKE/sequential scans that can timeout on large tables. Status, method, and
-  # time-range-only searches use indexed lookups and don't need chunking.
-  # For small datasets, the first boundary query returns nil and it completes in
-  # a single chunk (same perf as non-chunked path).
-  # Both modes chunk on the same trigger, a text scan: the simple form's
-  # URL / Headers / Body / Query Params boxes, or an advanced `contains` /
-  # `not contains` condition on one of the text fields. Indexed searches stay
-  # single queries so their sort and paging remain whole-set.
-  defp should_use_chunked_search?(%{search_mode: "advanced"} = assigns, _date_range, tenant_id) do
-    tenant_id != nil and QueryBuilder.text_scan?(assigns.query_structure)
-  end
-
-  defp should_use_chunked_search?(assigns, _date_range, tenant_id) do
-    tenant_id != nil and has_text_search_filters?(assigns.filters)
-  end
-
-  # Check if any text/ILIKE filters are active (URL, headers, body, query_params)
-  defp has_text_search_filters?(filters) do
-    text_filter_keys = ["url", "headers", "body", "query_params"]
-
-    Enum.any?(text_filter_keys, fn key ->
-      value = filters[key]
-      value != nil and value != ""
-    end)
-  end
-
   # Find the lower boundary for a chunk: the timestamp `chunk_size` rows before chunk_upper.
   # Returns nil if fewer than chunk_size rows remain (this is the last chunk).
   defp find_chunk_lower_boundary(tenant_id, from_date, chunk_upper, chunk_size) do
@@ -3247,13 +3254,13 @@ defmodule ReactiveProxyWeb.SearchLive do
         true -> current_size
       end
 
-    next |> max(@min_chunk_size) |> min(@max_chunk_size)
+    next |> max(chunk_size_floor()) |> min(@max_chunk_size)
   end
 
   # Start a chunked search: set state and send message to begin scanning.
   # Boundary computation is deferred to the async task to avoid blocking the LiveView.
   defp start_chunked_search(socket, query, date_range, tenant_id, current_user) do
-    Logger.info("[Search] Starting chunked search for large dataset")
+    Logger.info("[Search] Starting chunked search")
 
     search_ref = make_ref()
 
@@ -3272,11 +3279,13 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:chunked_date_range, date_range)
       |> assign(:next_chunk_upper, to_date || UUIDv7.now())
       |> assign(:current_chunk_index, 0)
-      |> assign(:current_chunk_size, @initial_chunk_size)
+      |> assign(:current_chunk_size, initial_chunk_size())
       |> assign(:accumulated_results, [])
       |> assign(:accumulated_count, 0)
       |> assign(:rows_scanned, 0)
       |> assign(:scan_complete, false)
+      |> assign(:scan_exhausted, false)
+      |> assign(:whole_set_sort_active, false)
       |> assign(:search_loading, true)
       |> assign(:search_ref, search_ref)
       |> assign(:search_task_pid, nil)
@@ -3323,7 +3332,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   #
   # The scan is incremental, so a non-time sort orders what has been scanned so
   # far rather than the whole matching set; scanning deeper refines it. That is
-  # inherent to chunked search, and the "Search deeper" control surfaces it.
+  # inherent to chunked search; the status line's "rows scanned so far"
+  # surfaces it, and a small set gets a whole-set sort (run_whole_set_sort/1).
   defp sort_accumulated_results([], _assigns), do: []
 
   defp sort_accumulated_results(results, assigns) do
@@ -3366,7 +3376,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Resume chunked search if paginating beyond accumulated results
   defp maybe_resume_chunked_search(socket) do
     if socket.assigns.chunked_search_active and not socket.assigns.scan_complete and
-         not socket.assigns.search_loading do
+         not socket.assigns.search_loading and not socket.assigns.whole_set_sort_active do
       per_page = page_size(socket)
       current_page = socket.assigns.current_page
       needed = current_page * per_page + 1
@@ -3384,24 +3394,96 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Resume scanning from where we left off
   defp resume_chunked_search(socket) do
-    ref = socket.assigns.search_ref
+    # A fresh ref: a whole-set sort query may have run (and cleared the ref)
+    # while the scan was paused, and the chunk messages must match what the
+    # socket holds when they land.
+    ref = make_ref()
     # Build query WITHOUT date range — chunks provide their own time windows
     # (same as start_chunked_search to avoid duplicate date conditions)
     {query, _query_error} = build_search_query(socket.assigns, {nil, nil})
     tenant_id = get_tenant_id(socket.assigns)
     current_user = socket.assigns[:current_user]
 
-    # Scan time keeps accumulating across "Search deeper" resumes (paused time
+    # Scan time keeps accumulating across resumes (paused time
     # excluded), so the figure stays "time spent scanning", not time since click.
     resumed_start = System.monotonic_time(:millisecond) - (socket.assigns.search_elapsed_ms || 0)
 
     socket =
       socket
       |> assign(:search_loading, true)
+      |> assign(:search_ref, ref)
       |> assign(:search_started_at, resumed_start)
 
     send(self(), {:search_next_chunk, ref, query, tenant_id, current_user})
     socket
+  end
+
+  # -- Whole-set column sort --
+  #
+  # The chunked scan sorts what it has scanned, which is exact only once the
+  # scan reached the bottom of the range. For a column sort on a paused scan
+  # the page needs the whole matching set, and it fetches it with one sorted
+  # query — but only when the timeline's count has shown the set to be under
+  # the sort threshold, the same gate that locks the column headers. A sort
+  # chosen before the count lands is applied to the accumulation meanwhile and
+  # re-run over the whole set when the count arrives; a count over the
+  # threshold resets the sort to Timestamp instead (maybe_activate_sort_restriction).
+  defp whole_set_sort_wanted?(assigns) do
+    assigns.chunked_search_active and not assigns.whole_set_sort_active and
+      assigns.sort_field not in @unrestricted_sort_fields and
+      not assigns.scan_exhausted and not assigns.sort_restricted and
+      is_integer(assigns.total_count) and not assigns.timeline_loading
+  end
+
+  defp maybe_run_whole_set_sort(socket) do
+    if whole_set_sort_wanted?(socket.assigns), do: run_whole_set_sort(socket), else: socket
+  end
+
+  # Leaving a whole-set sort while its query is still in flight: the task is
+  # killed and the ref rotated so its result is rejected if it lands anyway
+  # — otherwise it would overwrite the Timestamp page the user just went back
+  # to, since `{:search_result, ref, ...}` only checks the ref. Same guard as
+  # maybe_activate_sort_restriction/2. With nothing loading, the resume that
+  # follows can pick the scan up again.
+  defp abandon_whole_set_sort(socket) do
+    if pid = socket.assigns.search_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+    socket
+    |> assign(:whole_set_sort_active, false)
+    |> assign(:search_task_pid, nil)
+    |> assign(:search_timeout_ref, nil)
+    |> assign(:search_ref, nil)
+    |> assign(:search_loading, false)
+    |> finish_search_timing()
+  end
+
+  defp run_whole_set_sort(socket) do
+    per_page = page_size(socket)
+    offset = (socket.assigns.current_page - 1) * per_page
+    date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
+    {query, query_error} = build_search_query(socket.assigns, date_range)
+
+    Logger.info(
+      "[Search] Whole-set sort by #{socket.assigns.sort_field} over #{socket.assigns.total_count} rows"
+    )
+
+    # The paused scan's state is kept: returning to Timestamp pages from the
+    # accumulation again and can resume the scan.
+    socket
+    |> start_standard_async_search(
+      query,
+      query_error,
+      socket.assigns[:current_user],
+      get_tenant_id(socket.assigns),
+      per_page,
+      offset
+    )
+    |> assign(:chunked_search_active, true)
+    |> assign(:whole_set_sort_active, true)
   end
 
   # -- Search timing (wall clock, shown next to the result count) --
@@ -5025,6 +5107,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:accumulated_count, 0)
     |> assign(:rows_scanned, 0)
     |> assign(:scan_complete, false)
+    |> assign(:scan_exhausted, false)
+    |> assign(:whole_set_sort_active, false)
   end
 
   # -- Tree view (search_view=tree) state, data plumbing, and rendering --

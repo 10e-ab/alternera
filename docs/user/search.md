@@ -24,14 +24,15 @@ The page has two modes, switched with the
 [**Search**](app:/search?search_tab=simple) /
 [**Advanced Search**](app:/search?search_tab=advanced) tabs in the
 filter panel, and two result views, **Table** and **Tree**. Above both
-sits the timeline chart. Switching mode, view or page, sorting, loading
-a saved search and **Search deeper** all run a query; only editing a
-filter waits for **Search**.
+sits the timeline chart. Switching mode, view or page, sorting and
+loading a saved search all run a query; only editing a filter waits for
+**Search**.
 
 ## Simple search
 
 [Simple search](app:/search?search_tab=simple) is a flat form, the
-monitor's filter panel without its Direction and Termination fields:
+monitor's filter panel without its Direction and Termination fields
+(both are fields of [advanced search](app:/search?search_tab=advanced)):
 **Methods**, **URL**, **Body**, **Headers**, **Query Params**,
 **Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
 (ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Exchange
@@ -56,29 +57,32 @@ display timezone, named next to the status line.
 
 ### The scan
 
-A search that includes a text field (**URL**, **Body**, **Headers** or
-**Query Params**) reads the time range newest-first in chunks rather than
-in one query, so the first page of matches appears quickly. The status
-line under the panel reports progress: *Scanning… ~N rows*, then either
-*Searched all ~N rows* or *N matches found (~N rows scanned)* with a
-**Search deeper** button that continues into older history. The scan
-pauses as soon as it has a page's worth of matches, and paging forward or
-**Search deeper** resumes it; it stops for good after 10,000 accumulated
-matches. Chunks start at 25,000 rows and adapt to the database's speed
-between 10,000 and a million: a chunk that answered in under two seconds
-is followed by a larger one, one that took more than eight by a smaller
-one, and no chunk contributes more than 500 matches. **Search deeper** is
-not shown while the filter panel is collapsed.
+Every search reads the time range newest-first in chunks rather than in
+one query, so the first page of matches appears quickly however slow the
+filter is. The scan pauses as soon as it has a page's worth of matches
+and paging forward resumes it; it stops for good after 10,000
+accumulated matches. Chunks start at 25,000 rows and adapt to the
+database's speed between 10,000 and a million: a chunk that answered in
+under two seconds is followed by a larger one, one that took more than
+eight by a smaller one, and no chunk contributes more than 500 matches.
+
+The status line under the panel follows both the scan and the row
+count, which the timeline produces once a page is on screen. While the
+scan runs it reads *Scanning… ~N rows, N matches*. Before the count
+lands a paused scan reads *N matches found (~N rows scanned)* and a
+finished one *Searched all ~N rows. N results found.* Once the count is
+in, the line reads *Showing N of M results*, with *(~N rows scanned so
+far)* appended while the scan is paused short of the end of the range:
+the count says how many there are, the scan how many it has fetched, and
+**Next** fetches more.
 
 ### Cancelling a search
 
-A search with no text field is one query, abandoned after 65 seconds
-with "Search timed out". Either way **Cancel**, on the panel and on the
-timeline header, stops the scan and the row count. A badge shows the
-timings: *search 850ms (so far)* for the rows, then the timeline and
-count, which start once a page is on screen. The row count comes from
-the timeline, so the status reads *Showing N results (counting...)*
-until it lands and *Showing N of M results* after.
+A chunk that has not answered after 65 seconds ends the search with
+"Search timed out". **Cancel**, on the panel and on the timeline header,
+stops the scan and the row count. A badge shows the timings: *search
+850ms (so far)* for the rows, then the timeline and count, which start
+once a page is on screen.
 
 ### The table
 
@@ -94,8 +98,12 @@ range, the timeline collapsed, a timed-out or cancelled count, or a
 larger result set, only **Timestamp** stays sortable, the lock icons on
 the other headers say so, and a chosen sort that turns out too large is
 put back to Timestamp with the toast "Sort reset to Timestamp — result
-set too large for column sorting." During a chunked scan a column sort
-orders what has been scanned so far; scanning deeper refines it.
+set too large for column sorting." A column sort on a scan that reached
+the end of the range orders the whole matching set. On a scan that
+paused early it orders what has been scanned until the row count lands;
+a count under the threshold then fetches the whole set in that order
+with one query, and the status line drops its *rows scanned* figure
+until the sort returns to Timestamp.
 
 ## Advanced search
 
@@ -123,14 +131,20 @@ is ignored.
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
 | **Test Executed**, **Rules Applied**    | equals true or false                                 |
+| **Outcome**                             | equals, not equals, in, not in — Completed, Client aborted, Upstream aborted, Proxy refused or Proxy error; **Completed** is an exchange with no termination, which every exchange recorded before outcomes were tracked also reads as. Not equals and not in keep the completed exchanges |
+| **Outcome Phase**, **Outcome Reason**   | equals, not equals, in, not in — where a terminated exchange ended (Request body, Awaiting response head, Response body) and the bounded reason the exchange row shows. A completed exchange has neither, so not equals and not in keep it |
+| **Direction**                           | equals or not equals Forward or Reverse              |
+| **Trailers**                            | the same operators and key/value rules as **Headers**, over the request and response trailer sections instead of the headers; a **Headers** condition never sees a trailer |
+| **Time To First Byte (ms)**, **Retry Count**, **Response Delivered Bytes**, **Response Advertised Bytes** | equals, not equals, greater/less than (or equal). Time to first byte is in milliseconds like **Response Time**; delivered is what reached the client, advertised is the declared `Content-Length` |
+| **Test Assertion Failed**, **Protocol Negotiated**, **HTTP/2 Multiplexed** | equals true or false                 |
+| **Reverse Site ID**                     | contains, does not contain, equals, not equals — the reverse-proxy site an exchange came through. The negative operators keep forward exchanges, which have no site |
+| **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (`ip`, `basic`, `client_cert`, `reverse_site`) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
 
 The **Time Range** sits above the tree and applies to the whole query.
-**Clear** empties the tree; **Search** runs it. A tree with a contains or
-does-not-contain condition on URL, Headers, Query Parameters, a body or a
-load-test field runs as the same chunked scan as simple search, with the
-same **Search deeper**; any other tree is a single query.
+**Clear** empties the tree; **Search** runs it, as the same chunked scan
+simple search uses.
 
 ### Finding one load test's traffic
 

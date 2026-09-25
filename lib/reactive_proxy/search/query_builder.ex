@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   require Logger
 
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.Streaming.Termination
 
   # Load-test correlation tags, as search field -> the request-header keys
   # that carry them.
@@ -265,6 +266,14 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     apply_field_condition(query, field, operator, value, negate)
   end
 
+  # The two jsonb columns a header-shaped field scans: the main header maps
+  # for `headers`, the trailer maps for `trailers`. Trailers are stored apart
+  # from the headers they follow (RFC 9110 §6.5), so a `headers` condition
+  # never sees them and they need a field of their own.
+  @header_columns {Ash.Expr.ref(:request_headers), Ash.Expr.ref(:response_headers)}
+  @trailer_columns {Ash.Expr.ref(:request_trailing_headers),
+                    Ash.Expr.ref(:response_trailing_headers)}
+
   # Field-specific condition handlers - dispatch based on field name
   defp apply_field_condition(query, "id", operator, value, negate),
     do: apply_uuid_field(query, :id, operator, value, negate)
@@ -335,6 +344,50 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "headers", operator, value, negate),
     do: apply_headers_field(query, operator, value, negate)
 
+  defp apply_field_condition(query, "trailers", operator, value, negate),
+    do: apply_headers_field(query, operator, value, negate, @trailer_columns)
+
+  # Time to first byte is labelled in milliseconds like the total, and
+  # converted the same way.
+  defp apply_field_condition(query, "first_byte_response_time_us", operator, value, _negate),
+    do:
+      apply_numeric_comparison(
+        query,
+        :first_byte_response_time_us,
+        operator,
+        milliseconds_to_us(value)
+      )
+
+  defp apply_field_condition(query, "retry_count", operator, value, _negate),
+    do: apply_numeric_comparison(query, :retry_count, operator, value)
+
+  defp apply_field_condition(query, "response_delivered_bytes", operator, value, _negate),
+    do: apply_numeric_comparison(query, :response_delivered_bytes, operator, value)
+
+  defp apply_field_condition(query, "response_advertised_bytes", operator, value, _negate),
+    do: apply_numeric_comparison(query, :response_advertised_bytes, operator, value)
+
+  defp apply_field_condition(query, "test_assertion_failed", operator, value, negate),
+    do: apply_boolean_field(query, :test_assertion_failed, operator, value, negate)
+
+  defp apply_field_condition(query, "protocol_negotiated", operator, value, negate),
+    do: apply_boolean_field(query, :protocol_negotiated, operator, value, negate)
+
+  defp apply_field_condition(query, "http2_multiplexed", operator, value, negate),
+    do: apply_boolean_field(query, :http2_multiplexed, operator, value, negate)
+
+  defp apply_field_condition(query, "reverse_site_id", operator, value, negate),
+    do: apply_uuid_field(query, :reverse_site_id, operator, value, negate)
+
+  defp apply_field_condition(query, "alpn_protocol", operator, value, negate),
+    do: apply_string_field(query, :alpn_protocol, operator, value, negate)
+
+  defp apply_field_condition(query, "auth_method", operator, value, negate),
+    do: apply_string_field(query, :auth_method, operator, value, negate)
+
+  defp apply_field_condition(query, "auth_ip", operator, value, negate),
+    do: apply_string_field(query, :auth_ip, operator, value, negate)
+
   defp apply_field_condition(query, field, operator, value, negate)
        when is_map_key(@load_test_tag_headers, field),
        do:
@@ -353,6 +406,27 @@ defmodule ReactiveProxy.Search.QueryBuilder do
        when field in ["proxy_user_name", "proxy_user"],
        do: apply_proxy_user_field(query, operator, value, negate)
 
+  # How the exchange ended (feature 038) and which way it travelled. All
+  # four are atom columns with a vocabulary the resource pins with `one_of`,
+  # so the picker offers a dropdown and the handler maps the string back
+  # onto that vocabulary instead of interning it. "completed" is the spelling
+  # of a NULL termination, the same word the monitor's filter uses.
+  defp apply_field_condition(query, "termination", operator, value, negate),
+    do:
+      apply_atom_field(query, :termination, Termination.terminations(), operator, value, negate,
+        nil_value: "completed"
+      )
+
+  defp apply_field_condition(query, "termination_phase", operator, value, negate),
+    do: apply_atom_field(query, :termination_phase, Termination.phases(), operator, value, negate)
+
+  defp apply_field_condition(query, "termination_reason", operator, value, negate),
+    do:
+      apply_atom_field(query, :termination_reason, Termination.reasons(), operator, value, negate)
+
+  defp apply_field_condition(query, "direction", operator, value, negate),
+    do: apply_atom_field(query, :direction, [:forward, :reverse], operator, value, negate)
+
   defp apply_field_condition(query, "test_executed", operator, value, negate),
     do: apply_boolean_field(query, :test_executed, operator, value, negate)
 
@@ -367,37 +441,31 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     query
   end
 
-  # UUID field handler (id, exchange_id, proxy_user_id)
+  # UUID field handler (id, exchange_id, proxy_user_id, reverse_site_id).
+  #
+  # The negative forms keep the rows whose column is NULL: `NULL != x` and
+  # `NOT (NULL ILIKE p)` are NULL in SQL, not true, so without the guard
+  # "reverse site id is not X" would drop every forward exchange, which has
+  # no site at all. Same rule as the connection id and atom fields.
   defp apply_uuid_field(query, field, operator, value, negate) do
-    escaped_value = escape_like_pattern(value)
+    pattern = "%#{escape_like_pattern(value)}%"
 
-    case {operator, negate} do
-      {"contains", false} ->
+    case {operator, negated?(operator, negate)} do
+      {op, false} when op in ["contains", "not_contains"] ->
+        filter(query, fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^pattern))
+
+      {op, true} when op in ["contains", "not_contains"] ->
         filter(
           query,
-          fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
+          is_nil(^Ash.Expr.ref(field)) or
+            not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^pattern)
         )
 
-      {"contains", true} ->
-        filter(
-          query,
-          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
-        )
-
-      {"not_contains", _} ->
-        filter(
-          query,
-          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
-        )
-
-      {"eq", false} ->
+      {op, false} when op in ["eq", "not_eq"] ->
         filter(query, ^Ash.Expr.ref(field) == ^value)
 
-      {"eq", true} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
-
-      {"not_eq", _} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
+      {op, true} when op in ["eq", "not_eq"] ->
+        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) != ^value)
 
       _ ->
         query
@@ -487,29 +555,27 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # cancel each other out.
   defp negated?(operator, negate), do: operator in ["not_contains", "not_eq"] != negate
 
-  # String field handler (url, client_ip)
+  # String field handler (url, client_ip, alpn_protocol, auth_method, auth_ip).
+  # The negative forms keep NULL rows, for the reason given on
+  # `apply_uuid_field/5`: an exchange with no ALPN token is not "h2".
   defp apply_string_field(query, field, operator, value, negate) do
-    case {operator, negate} do
-      {"contains", false} ->
-        pattern = "%#{escape_like_pattern(value)}%"
+    pattern = "%#{escape_like_pattern(value)}%"
+
+    case {operator, negated?(operator, negate)} do
+      {op, false} when op in ["contains", "not_contains"] ->
         filter(query, ilike(^Ash.Expr.ref(field), ^pattern))
 
-      {"contains", true} ->
-        pattern = "%#{escape_like_pattern(value)}%"
-        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
+      {op, true} when op in ["contains", "not_contains"] ->
+        filter(
+          query,
+          is_nil(^Ash.Expr.ref(field)) or not ilike(^Ash.Expr.ref(field), ^pattern)
+        )
 
-      {"not_contains", _} ->
-        pattern = "%#{escape_like_pattern(value)}%"
-        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
-
-      {"eq", false} ->
+      {op, false} when op in ["eq", "not_eq"] ->
         filter(query, ^Ash.Expr.ref(field) == ^value)
 
-      {"eq", true} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
-
-      {"not_eq", _} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
+      {op, true} when op in ["eq", "not_eq"] ->
+        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) != ^value)
 
       _ ->
         query
@@ -634,6 +700,84 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     end
   end
 
+  # Atom-vocabulary field handler (termination, termination_phase,
+  # termination_reason, direction).
+  #
+  # The value arrives as the string the picker showed; it is matched against
+  # the column's vocabulary and never interned, so a saved search that names a
+  # reason the vocabulary has since dropped is ignored with a warning rather
+  # than raising. `nil_value` is the spelling of a NULL column ("completed"
+  # for termination); phase and reason have no such word, a completed
+  # exchange simply has none.
+  #
+  # Three of the four columns are NULL on a completed exchange, and SQL's
+  # three-valued logic would drop those rows from a plain negation:
+  # `NOT (NULL = 'x')` is NULL, not true. The negative forms therefore spell
+  # out the null case — "reason is not upstream_timeout" keeps the exchanges
+  # that have no reason at all — the same rule the connection id field follows.
+  defp apply_atom_field(query, field, vocabulary, operator, value, negate, opts \\ []) do
+    nil_value = Keyword.get(opts, :nil_value)
+
+    listed = if operator in ["in", "not_in"], do: parse_list_value(value), else: [value]
+
+    raw_values =
+      listed
+      |> Enum.filter(&is_binary/1)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    {nil_wanted?, atoms} = resolve_atom_values(field, vocabulary, nil_value, raw_values)
+
+    cond do
+      operator not in ["eq", "not_eq", "in", "not_in"] ->
+        query
+
+      not nil_wanted? and atoms == [] ->
+        query
+
+      # A `not_*` operator and the row's NOT toggle cancel each other out.
+      operator in ["not_eq", "not_in"] != negate ->
+        apply_atom_mismatch(query, field, nil_wanted?, atoms)
+
+      true ->
+        apply_atom_match(query, field, nil_wanted?, atoms)
+    end
+  end
+
+  defp resolve_atom_values(field, vocabulary, nil_value, raw_values) do
+    Enum.reduce(raw_values, {false, []}, fn raw, {nil_wanted?, atoms} ->
+      cond do
+        raw == nil_value ->
+          {true, atoms}
+
+        atom = Enum.find(vocabulary, &(Atom.to_string(&1) == raw)) ->
+          {nil_wanted?, atoms ++ [atom]}
+
+        true ->
+          Logger.warning("[QueryBuilder] Ignoring unknown #{field} value: #{inspect(raw)}")
+          {nil_wanted?, atoms}
+      end
+    end)
+  end
+
+  defp apply_atom_match(query, field, true, []),
+    do: filter(query, is_nil(^Ash.Expr.ref(field)))
+
+  defp apply_atom_match(query, field, true, atoms),
+    do: filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) in ^atoms)
+
+  defp apply_atom_match(query, field, false, atoms),
+    do: filter(query, ^Ash.Expr.ref(field) in ^atoms)
+
+  defp apply_atom_mismatch(query, field, true, []),
+    do: filter(query, not is_nil(^Ash.Expr.ref(field)))
+
+  defp apply_atom_mismatch(query, field, true, atoms),
+    do: filter(query, not is_nil(^Ash.Expr.ref(field)) and ^Ash.Expr.ref(field) not in ^atoms)
+
+  defp apply_atom_mismatch(query, field, false, atoms),
+    do: filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) not in ^atoms)
+
   # Proxy user field handler (proxy_user_name, proxy_user)
   defp apply_proxy_user_field(query, operator, value, negate) do
     should_negate = negate or operator in ["not_contains", "not_eq"]
@@ -725,7 +869,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   # Headers field handler - complex JSONB operations
-  defp apply_headers_field(query, operator, value, negate) do
+  defp apply_headers_field(query, operator, value, negate, columns \\ @header_columns) do
     case operator do
       op when op in ["contains", "not_contains"] ->
         case scan_text(value) do
@@ -733,19 +877,19 @@ defmodule ReactiveProxy.Search.QueryBuilder do
             query
 
           {:ok, needle} ->
-            apply_headers_contains(query, needle, op == "not_contains" or negate)
+            apply_headers_contains(query, columns, needle, op == "not_contains" or negate)
         end
 
       op when op in ["eq", "not_eq"] ->
         should_negate = op == "not_eq" or negate
-        apply_headers_eq(query, value, should_negate)
+        apply_headers_eq(query, columns, value, should_negate)
 
       _ ->
         query
     end
   end
 
-  defp apply_headers_contains(query, needle, should_negate) do
+  defp apply_headers_contains(query, {req, resp}, needle, should_negate) do
     pattern = "%#{String.downcase(needle)}%"
 
     if should_negate do
@@ -753,9 +897,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query,
         not fragment(
           "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
+          ^req,
           ^pattern,
-          response_headers,
+          ^resp,
           ^pattern
         )
       )
@@ -764,9 +908,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query,
         fragment(
           "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
+          ^req,
           ^pattern,
-          response_headers,
+          ^resp,
           ^pattern
         )
       )
@@ -774,26 +918,26 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   # Headers equality - handles key/value combinations
-  defp apply_headers_eq(query, %{"key" => key, "value" => val}, negate)
+  defp apply_headers_eq(query, columns, %{"key" => key, "value" => val}, negate)
        when is_binary(key) and key != "" and is_binary(val) and val != "" do
-    apply_headers_key_value_filter(query, String.downcase(key), val, negate)
+    apply_headers_key_value_filter(query, columns, String.downcase(key), val, negate)
   end
 
-  defp apply_headers_eq(query, %{"key" => key, "value" => _}, negate)
+  defp apply_headers_eq(query, columns, %{"key" => key, "value" => _}, negate)
        when is_binary(key) and key != "" do
-    apply_headers_key_exists_filter(query, String.downcase(key), negate)
+    apply_headers_key_exists_filter(query, columns, String.downcase(key), negate)
   end
 
-  defp apply_headers_eq(query, %{"key" => _, "value" => val}, negate)
+  defp apply_headers_eq(query, columns, %{"key" => _, "value" => val}, negate)
        when is_binary(val) and val != "" do
-    apply_headers_value_search(query, val, negate)
+    apply_headers_value_search(query, columns, val, negate)
   end
 
-  defp apply_headers_eq(query, val, negate) when is_binary(val) and val != "" do
-    apply_headers_value_search(query, val, negate)
+  defp apply_headers_eq(query, columns, val, negate) when is_binary(val) and val != "" do
+    apply_headers_value_search(query, columns, val, negate)
   end
 
-  defp apply_headers_eq(query, _value, _negate), do: query
+  defp apply_headers_eq(query, _columns, _value, _negate), do: query
 
   # Load-test correlation tags. These live in the REQUEST headers only — a
   # response never carries them — so unlike the generic `headers` field they
@@ -923,75 +1067,75 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # `lower(key)` (the search `key` is already lowercased by the caller). This
   # also matches legacy rows whose keys were stored lowercased. Header VALUES
   # remain matched exactly, preserving prior semantics.
-  defp apply_headers_key_value_filter(query, key, val, true) do
+  defp apply_headers_key_value_filter(query, {req, resp}, key, val, true) do
     filter(
       query,
       not (fragment(
              "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-             request_headers,
+             ^req,
              ^key,
              ^val
            ) or
              fragment(
                "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-               response_headers,
+               ^resp,
                ^key,
                ^val
              ))
     )
   end
 
-  defp apply_headers_key_value_filter(query, key, val, false) do
+  defp apply_headers_key_value_filter(query, {req, resp}, key, val, false) do
     filter(
       query,
       fragment(
         "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-        request_headers,
+        ^req,
         ^key,
         ^val
       ) or
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
-          response_headers,
+          ^resp,
           ^key,
           ^val
         )
     )
   end
 
-  defp apply_headers_key_exists_filter(query, key, true) do
+  defp apply_headers_key_exists_filter(query, {req, resp}, key, true) do
     filter(
       query,
       not (fragment(
              "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-             request_headers,
+             ^req,
              ^key
            ) or
              fragment(
                "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-               response_headers,
+               ^resp,
                ^key
              ))
     )
   end
 
-  defp apply_headers_key_exists_filter(query, key, false) do
+  defp apply_headers_key_exists_filter(query, {req, resp}, key, false) do
     filter(
       query,
       fragment(
         "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-        request_headers,
+        ^req,
         ^key
       ) or
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
-          response_headers,
+          ^resp,
           ^key
         )
     )
   end
 
-  defp apply_headers_value_search(query, val, negate) do
+  defp apply_headers_value_search(query, {req, resp}, val, negate) do
     pattern = "%#{val}%"
 
     if negate do
@@ -999,9 +1143,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query,
         not fragment(
           "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
+          ^req,
           ^pattern,
-          response_headers,
+          ^resp,
           ^pattern
         )
       )
@@ -1010,9 +1154,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         query,
         fragment(
           "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
+          ^req,
           ^pattern,
-          response_headers,
+          ^resp,
           ^pattern
         )
       )
@@ -1245,58 +1389,25 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "upstream_protocol",
       "test_executed",
       "test_result",
-      "rules_applied"
+      "rules_applied",
+      "termination",
+      "termination_phase",
+      "termination_reason",
+      "direction",
+      "trailers",
+      "first_byte_response_time_us",
+      "retry_count",
+      "response_delivered_bytes",
+      "response_advertised_bytes",
+      "test_assertion_failed",
+      "protocol_negotiated",
+      "http2_multiplexed",
+      "reverse_site_id",
+      "alpn_protocol",
+      "auth_method",
+      "auth_ip"
     ] or is_map_key(@load_test_tag_headers, field)
   end
-
-  # `contains` on a load-test tag is the same unindexed jsonb+ILIKE walk the
-  # generic `headers` field does, so it belongs on the chunked-scan path too.
-  # The tag fields' `eq` is not listed, matching `headers eq`.
-  #
-  # Derived from @load_test_tag_headers rather than spelled out, because
-  # `apply_load_test_tag_field/5` handles `contains` for EVERY tag field,
-  # including the two whose picker only offers `eq`/`in` — and an advanced
-  # query is plain URL/saved-search JSON whose operator `validate_condition/1`
-  # does not check against the field's declared list. A hand-built
-  # `load_test_protocol contains …` therefore runs, and a list naming only
-  # some of the fields would have run it as a single unindexed query.
-  @text_scan_fields ~w(url headers query_params request_body response_body) ++
-                      Map.keys(@load_test_tag_headers)
-  @text_scan_operators ~w(contains not_contains)
-
-  @doc """
-  Whether an advanced query holds an enabled `contains` / `not_contains`
-  condition on a text field (URL, headers, query params, bodies). Those are
-  the ILIKE scans no index serves, and the Search page runs them as a
-  chunked scan instead of a single statement — the same trigger the simple
-  form's text boxes have. Disabled conditions and groups are ignored.
-  """
-  @spec text_scan?(map()) :: boolean()
-  def text_scan?(query_structure) when is_map(query_structure) do
-    if Map.get(query_structure, "enabled", true) do
-      conditions = Map.get(query_structure, "conditions", []) || []
-      groups = Map.get(query_structure, "groups", []) || []
-
-      Enum.any?(conditions, &text_scan_condition?/1) or Enum.any?(groups, &text_scan?/1)
-    else
-      false
-    end
-  end
-
-  def text_scan?(_), do: false
-
-  # `enabled` is read for truthiness, as `apply_conditions/2` reads it: a
-  # saved query is JSON a client wrote, so the flag can be `nil` or a string,
-  # and a strict `and` raised on it instead of answering.
-  defp text_scan_condition?(condition) when is_map(condition) do
-    if Map.get(condition, "enabled", true) do
-      condition["field"] in @text_scan_fields and condition["operator"] in @text_scan_operators
-    else
-      false
-    end
-  end
-
-  defp text_scan_condition?(_), do: false
 
   @doc """
   Returns the list of supported fields with their configurations.
@@ -1403,6 +1514,106 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq],
         values: ["true", "false"],
         label: "Rules Applied"
+      },
+      "termination" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ["completed" | Enum.map(Termination.terminations(), &Atom.to_string/1)],
+        value_labels: %{
+          "completed" => "Completed",
+          "client_aborted" => "Client aborted",
+          "upstream_aborted" => "Upstream aborted",
+          "proxy_refused" => "Proxy refused",
+          "proxy_error" => "Proxy error"
+        },
+        label: "Outcome"
+      },
+      "termination_phase" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: Enum.map(Termination.phases(), &Atom.to_string/1),
+        value_labels: %{
+          "request_body" => "Request body",
+          "awaiting_response_head" => "Awaiting response head",
+          "response_body" => "Response body"
+        },
+        label: "Outcome Phase"
+      },
+      "termination_reason" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: Enum.map(Termination.reasons(), &Atom.to_string/1),
+        label: "Outcome Reason"
+      },
+      "direction" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: ["forward", "reverse"],
+        value_labels: %{"forward" => "Forward", "reverse" => "Reverse"},
+        label: "Direction"
+      },
+      "trailers" => %{
+        type: :json,
+        operators: [:contains, :not_contains, :eq, :not_eq],
+        label: "Trailers"
+      },
+      "first_byte_response_time_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Time To First Byte (ms)"
+      },
+      "retry_count" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Retry Count"
+      },
+      "response_delivered_bytes" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Response Delivered Bytes"
+      },
+      "response_advertised_bytes" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Response Advertised Bytes"
+      },
+      "test_assertion_failed" => %{
+        type: :enum,
+        operators: [:eq],
+        values: ["true", "false"],
+        label: "Test Assertion Failed"
+      },
+      "protocol_negotiated" => %{
+        type: :enum,
+        operators: [:eq],
+        values: ["true", "false"],
+        label: "Protocol Negotiated"
+      },
+      "http2_multiplexed" => %{
+        type: :enum,
+        operators: [:eq],
+        values: ["true", "false"],
+        label: "HTTP/2 Multiplexed"
+      },
+      "reverse_site_id" => %{
+        type: :string,
+        operators: [:contains, :not_contains, :eq, :not_eq],
+        label: "Reverse Site ID"
+      },
+      "alpn_protocol" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "ALPN Protocol"
+      },
+      "auth_method" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Auth Method"
+      },
+      "auth_ip" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Auth IP"
       },
       "load_test_run_id" => %{
         type: :string,
