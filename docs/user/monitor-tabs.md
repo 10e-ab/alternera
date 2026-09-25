@@ -314,11 +314,13 @@ and writes a snapshot every 60 seconds. Nothing on a request path waits
 for the collector. The tab reads those snapshots for the selected time
 range and labels every section with its source: **aggregated** sections
 (blue badge) cover every instance sharing the database and reload at
-most once a minute, while sections badged **<node>, live** (green) are
-that node's process state and do not follow the time range. A section
-with rows but nothing in the window says **no activity in this window**;
-one that has never written a row says **No data yet**. **Refresh**
-re-reads everything and the header shows **Last updated**.
+most once a minute, the **Hosts** table badged **recorded, all
+instances** (indigo) is read from the recorded connections on the
+Connections and WebSocket tabs, and sections badged **<node>, live**
+(green) are that node's process state and do not follow the time range.
+A section with rows but nothing in the window says **no activity in this
+window**; one that has never written a row says **No data yet**.
+**Refresh** re-reads everything and the header shows **Last updated**.
 
 ### Nodes
 
@@ -328,7 +330,10 @@ and the aggregated tiles to that node. The live sections cannot follow
 it: picking another instance frames them in amber as **<node>, live —
 not filtered**, because live state can only be read on the instance
 serving the page, and the **Current minute** cards are hidden until the
-picker is back on this instance or all nodes.
+picker is back on this instance or all nodes. The **Hosts** table cannot
+follow it either: recorded connections carry an instance id, which is
+only a node name when `INSTANCE_ID` is unset, so under another node the
+table keeps covering every instance and its badge says **not filtered**.
 
 ### The cards
 
@@ -338,6 +343,22 @@ The cards, top to bottom:
   Requests/sec** and the **HTTP/1.1 / HTTP/2** split, plus response
   outcomes by class; a 1xx tile (**WebSocket upgrades (101)**) appears
   only when there were any.
+- **Hosts** — one row per upstream host: **Connections** alive in the
+  range, bytes **Sent** to the host, **Received** from it and their
+  **Total**, and the **Protocols** that carried them (HTTP/1.1, HTTP/2,
+  WebSocket, Passthrough, plus TLS when any of them was encrypted).
+  The rows are the recorded connections: intercepted upstream
+  connections, passthrough tunnels and WebSocket sessions, so a host
+  that is both an API and a socket endpoint is one row with both
+  protocols. A connection counts when it was open at any point in the
+  range, and its bytes are its lifetime total. An HTTP connection or a
+  passthrough tunnel writes them when it closes, so an open one is
+  counted with no bytes yet; a WebSocket session's bytes are refreshed
+  every second while it is open. Bytes are the connection's bytes on the
+  wire, not request bodies. If the table could not be read it says so
+  instead of showing an empty table. The table sorts by
+  total bytes, searches by host, pages 10 hosts at a time and keeps the
+  search, the sort and the page in the URL.
 - **Speed** — **Total Request Time** with avg, p50, p95, p99 and max;
   **HTTP/1.1 Pool Checkout** with p50 and p95; **HTTP/2 Connection
   Acquire**, **Client TLS Handshake**, **Upstream TLS Handshake** and

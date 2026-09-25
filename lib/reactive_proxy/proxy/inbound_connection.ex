@@ -326,13 +326,16 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       default 0
     end
 
+    # A passthrough tunnel row is the exception: `Connect.unified_tunnel_loop/5`
+    # counts client-to-upstream bytes as sent and upstream-to-client as
+    # received, the opposite of every other inbound row.
     attribute :bytes_sent, :integer do
-      description "Total bytes sent to the client"
+      description "Total bytes sent to the client (passthrough tunnels: sent to the upstream)"
       default 0
     end
 
     attribute :bytes_received, :integer do
-      description "Total bytes received from the client"
+      description "Total bytes received from the client (passthrough tunnels: received from the upstream)"
       default 0
     end
 
