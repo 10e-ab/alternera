@@ -1407,7 +1407,10 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("add_condition", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
-    updated_query = QueryHelper.add_condition(query, path)
+
+    updated_query =
+      QueryHelper.add_condition(query, path, socket.assigns.target.catalogue().default_field())
+
     socket = socket |> assign_query_structure(updated_query) |> assign(:focus_new_condition, true)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end

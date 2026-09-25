@@ -308,6 +308,12 @@ tenant CA; see
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca)
 and [troubleshooting HTTPS](troubleshooting-https.md#the-client-refuses-the-proxys-certificate).
 
+Errors older than the live window are found on the
+[Search](app:/search?search_type=ssl_errors) page's **SSL Errors** type,
+described in [searching recorded traffic](search.md#ssl-errors). When
+the **Max Scan Rows** cap shortens this tab's list, the notice above it
+links there.
+
 ## Metrics [pro]
 
 The [**Metrics**](app:/monitor?monitor_tab=metrics) tab exists only when

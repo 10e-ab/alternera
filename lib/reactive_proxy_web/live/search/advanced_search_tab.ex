@@ -82,7 +82,10 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   @impl true
   def handle_event("add_condition", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
-    updated_query = QueryHelper.add_condition(query, path)
+
+    updated_query =
+      QueryHelper.add_condition(query, path, socket.assigns.target.catalogue().default_field())
+
     send(self(), {:update_query_structure, updated_query})
 
     socket =

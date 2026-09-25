@@ -34,10 +34,11 @@ switching type, waits for **Search**.
 ## Traffic types
 
 The strip between the heading and the timeline picks what is searched:
-[**HTTP**](app:/search?search_type=http) or
-[**WebSocket Messages**](app:/search?search_type=websocket_messages).
-`G 1` and `G 2` switch from the keyboard, and the command palette lists
-both. Switching keeps the **Time Range**, the tenant, the Search /
+[**HTTP**](app:/search?search_type=http),
+[**WebSocket Messages**](app:/search?search_type=websocket_messages) or
+[**SSL Errors**](app:/search?search_type=ssl_errors).
+`G 1` to `G 3` switch from the keyboard, and the command palette lists
+all three. Switching keeps the **Time Range**, the tenant, the Search /
 Advanced mode and the collapsed state of the chart and the panel, and
 clears everything that described the other type's results: its
 filters, its condition tree, the sort, the expanded rows, the tree
@@ -49,7 +50,7 @@ arrival.
 
 Each type has its own simple form, advanced fields, timeline graphs,
 tree levels and saved searches; the scan, the time range, the table
-mechanics and the sharing rules are the same for both.
+mechanics and the sharing rules are the same for all of them.
 
 ### HTTP exchanges
 
@@ -99,6 +100,45 @@ sort by **Time**, **Host**, **Path**, **Direction**, **Session** or
 **Size**. A link with a `message_id` opens this type with the id filled
 in and a custom range of one hour either side of the message, as
 `exchange_id` does for HTTP.
+
+### SSL errors
+
+[**SSL Errors**](app:/search?search_type=ssl_errors) searches the failed
+TLS handshakes the [SSL Errors](app:/monitor?monitor_tab=ssl_errors) tab
+of the monitor records, on both legs, over the whole history the tenant
+keeps. Rows have the monitor's columns (**Timestamp**, **Direction**,
+**Host**, **Port**, **Error Type**, **Error Message**), and a row expands
+into the same **Error Details** and **Certificate Information**. The
+remedies menu (**Skip Verification for Host**, **Import Certificate**,
+**Extract Cert from Host**) and the connection's **Show →** stay on the
+monitor tab: here the expanded row names the inbound connection id
+without a button, and the fixes are made from the monitor
+([fixing an upstream error from the row](monitor-tabs.md#fixing-an-upstream-error-from-the-row)).
+
+The simple form has **Host** and **Error Message** (text anywhere in the
+value, `|` for alternatives), **Error Type** (every type the monitor
+tab lists), **Direction** (**Upstream** or **Client**), **Inbound Conn
+ID** and **Error ID** (one full id each, `|` refused) and **Time Range**.
+
+Advanced search offers **Host** (contains, does not contain, equals, not
+equals), **Error Message** (contains, does not contain), **Port**
+(equals, not equals, in, not in, greater/less than or equal), **Direction**
+and **Error Type** (equals, not equals, in, not in; the values are the
+stored names, such as `upstream`, `client_handshake`, `unknown_ca` or
+`alert_bad_certificate`) and **Error ID**, **Inbound Conn ID** and
+**HTTP Exchange ID** (equals, not equals, contains, does not contain). A
+new condition starts on **Host**, since the type has no URL.
+
+The timeline plots **Errors** (a count per bucket) or **By Direction**
+(upstream and client errors stacked per bucket; the legend toggles
+each). **Timestamp**, **Direction**, **Host**, **Port** and **Error
+Type** sort the table, newest first by default; the tree's levels are
+**host** and **error type** (the default grouping), **direction** and
+**port**, and its rows sort by **Time**, **Host**, **Error Type**,
+**Direction** or **Port**. A row's time is when the handshake failed, so
+a range finds the errors that happened in it. A link with an `error_id`
+opens this type with the id filled in and a custom range of one hour
+either side of the error.
 
 ## Simple search
 
@@ -337,12 +377,12 @@ address bar reproduces it for another member of the tenant:
 
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
-| `search_type`                       | `websocket_messages`; omitted for HTTP                    |
+| `search_type`                       | `websocket_messages` or `ssl_errors`; omitted for HTTP    |
 | `search_tab`                        | `simple` or `advanced`                                    |
 | the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `exchange_id`, `message_id`         | One exchange or one WebSocket message, with its derived one-hour range; `exchange_id` also selects the HTTP type |
+| `exchange_id`, `message_id`, `error_id` | One exchange, WebSocket message or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
 | `tenant_id`                         | The tenant; a member who opens the link is switched to it |
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |

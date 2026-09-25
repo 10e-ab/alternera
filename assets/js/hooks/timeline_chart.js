@@ -4,7 +4,8 @@
  * Renders an interactive timeline chart using ApexCharts.
  * Supports:
  * - Multiple graph types (requests, status_codes, response_time, body_size,
- *   and for the WebSocket Messages search type: messages, bytes)
+ *   and for the WebSocket Messages search type: messages, bytes; for the SSL
+ *   Errors search type: errors, error_directions)
  * - Progressive data loading
  * - Click-and-drag zoom selection (ApexCharts built-in)
  * - Dark/light theme switching
@@ -88,7 +89,11 @@ const TimelineChart = {
     messages: ["#3B82F6"],
     // Avg and max are the same population (cool, then its extreme); total is
     // a different quantity — a sum, not a per-message size — so it is warm.
-    bytes: ["#0072B2", "#D55E00", "#E69F00"]
+    bytes: ["#0072B2", "#D55E00", "#E69F00"],
+    // SSL Errors search type. The count is vermillion: every bar is a failure.
+    errors: ["#D55E00"],
+    // Stacked, in ssl_handshake's convention: warm = upstream, cool = client.
+    error_directions: ["#E69F00", "#0072B2"]
   },
 
   // No dot per bucket, on any series, at any width. A minute is a point on a
@@ -308,6 +313,8 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
       case "messages":
+      case "errors":
+      case "error_directions":
         return "bar";
       case "requests_per_sec":
         return "line";  // Line chart to show both avg and peak
@@ -373,6 +380,13 @@ const TimelineChart = {
         return [{ name: "Requests", data: [] }];
       case "messages":
         return [{ name: "Messages", data: [] }];
+      case "errors":
+        return [{ name: "Errors", data: [] }];
+      case "error_directions":
+        return [
+          { name: "Upstream", data: [] },
+          { name: "Client", data: [] }
+        ];
       case "requests_per_sec":
         return [
           { name: "Avg Req/sec", data: [] },
@@ -485,6 +499,13 @@ const TimelineChart = {
         return (val) => `${val} requests`;
       case "messages":
         return (val) => `${val} messages`;
+      case "errors":
+        return (val) => `${val} errors`;
+      case "error_directions":
+        return (val, { seriesIndex }) => {
+          const legs = ["upstream", "client"];
+          return `${val} ${legs[seriesIndex]} errors`;
+        };
       case "requests_per_sec":
         return (val, { seriesIndex }) => {
           const labels = ["avg", "peak"];
@@ -757,7 +778,7 @@ const TimelineChart = {
     const self = this;
     this.graphType = graphType;
     const chartType = this.getChartType(graphType);
-    const isStackedBar = graphType === "status_codes";
+    const isStackedBar = graphType === "status_codes" || graphType === "error_directions";
 
     // Chart options with built-in zoom
     const options = {
@@ -1263,6 +1284,16 @@ const TimelineChart = {
         return this.transformRequestsData(buckets, mode, "Requests");
       case "messages":
         return this.transformRequestsData(buckets, mode, "Messages");
+      case "errors":
+        return this.transformRequestsData(buckets, mode, "Errors");
+      case "error_directions":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["upstream", "client_handshake"],
+          ["Upstream", "Client"],
+          graphType
+        );
       case "requests_per_sec":
         return this.transformRequestsPerSecData(buckets, mode);
       case "status_codes":

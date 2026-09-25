@@ -42,6 +42,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     # search traffic types (the type strip)
     search_http: {"search", "http-exchanges"},
     search_websocket_messages: {"search", "websocket-messages"},
+    search_ssl_errors: {"search", "ssl-errors"},
     # search modes
     search_simple: {"search", "simple-search"},
     search_advanced: {"search", "advanced-search"},

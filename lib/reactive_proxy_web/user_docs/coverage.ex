@@ -107,6 +107,14 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       :search_websocket_messages,
       @search_bar
     ),
+    tab.(
+      :search_ssl_errors,
+      @search_bar,
+      "ssl_errors",
+      "/search?search_type=ssl_errors",
+      :search_ssl_errors,
+      @search_bar
+    ),
     page.(
       :settings,
       ReactiveProxyWeb.SettingsLive,

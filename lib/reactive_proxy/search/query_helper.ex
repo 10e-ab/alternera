@@ -25,11 +25,13 @@ defmodule ReactiveProxy.Search.QueryHelper do
   end
 
   @doc """
-  Adds a new condition to the query at the specified path.
+  Adds a new `field contains ""` condition to the query at the specified
+  path. `field` is the catalogue's `default_field/0`; it defaults to `url`,
+  the field HTTP starts on.
   """
-  def add_condition(query, path) do
+  def add_condition(query, path, field \\ "url") do
     new_condition = %{
-      "field" => "url",
+      "field" => field,
       "operator" => "contains",
       "value" => "",
       "enabled" => true,

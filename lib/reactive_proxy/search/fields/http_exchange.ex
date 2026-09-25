@@ -1051,6 +1051,9 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   end
 
   @impl true
+  def default_field, do: "url"
+
+  @impl true
   def supported_fields do
     %{
       "id" => %{

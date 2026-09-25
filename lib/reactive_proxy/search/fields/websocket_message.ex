@@ -61,6 +61,9 @@ defmodule ReactiveProxy.Search.Fields.WebSocketMessage do
   }
 
   @impl true
+  def default_field, do: "url"
+
+  @impl true
   def supported_fields, do: @supported_fields
 
   @impl true

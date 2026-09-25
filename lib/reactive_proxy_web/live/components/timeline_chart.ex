@@ -15,6 +15,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   - messages: Message count over time (bar chart, same shape as `requests`)
   - bytes: Avg/max/total payload bytes per bucket (line chart)
 
+  Search timeline, SSL Errors type:
+  - errors: Error count over time (bar chart, same shape as `requests`)
+  - error_directions: Upstream and client errors per bucket (stacked bar)
+
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
   - response_time: latency avg/p95/max
@@ -277,8 +281,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         </div>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
         <%!-- Single-series bar charts have nothing to toggle. --%>
-        <div :if={@graph not in ["requests", "messages"]} class="flex items-center gap-1">
+        <div :if={@graph not in ["requests", "messages", "errors"]} class="flex items-center gap-1">
           <%= case @graph do %>
+            <% "error_directions" -> %>
+              <.legend_button series="0" color="bg-[#E69F00]" label="Upstream" chart_id={@id} />
+              <.legend_button series="1" color="bg-[#0072B2]" label="Client" chart_id={@id} />
             <% "status_codes" -> %>
               <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
               <.legend_button series="1" color="bg-blue-500" label="3xx" chart_id={@id} />

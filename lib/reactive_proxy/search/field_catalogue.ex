@@ -43,6 +43,14 @@ defmodule ReactiveProxy.Search.FieldCatalogue do
   @callback supported_fields() :: %{String.t() => field_config()}
 
   @doc """
+  The field a freshly added condition row starts on. It must be a key of
+  `supported_fields/0` that takes `contains`: the row starts as
+  `<field> contains ""`. HTTP and WebSocket messages start on `url`; a type
+  without a URL names its most-searched text field.
+  """
+  @callback default_field() :: String.t()
+
+  @doc """
   Whether a query structure may name this field. A superset of the keys of
   `supported_fields/0` when retired aliases are still honoured.
   """
