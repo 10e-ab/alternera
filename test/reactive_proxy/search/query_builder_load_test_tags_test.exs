@@ -211,25 +211,6 @@ defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
       assert fields["load_test_size"].values == ReactiveProxy.Observatory.payload_sizes()
     end
 
-    test "contains on EVERY tag field is a chunked text scan, eq on none of them is" do
-      scan = fn field, operator ->
-        QueryBuilder.text_scan?(%{
-          "combinator" => "and",
-          "conditions" => [%{"field" => field, "operator" => operator, "value" => "x"}]
-        })
-      end
-
-      # Every field, not just the two the picker offers `contains` for:
-      # `apply_load_test_tag_field/5` implements `contains` for all of them
-      # and `validate_condition/1` does not police the operator against the
-      # field, so a hand-built advanced query reaches the enum fields too.
-      for field <- Map.keys(QueryBuilder.load_test_tag_headers()) do
-        assert scan.(field, "contains"), "#{field} contains must take the chunked path"
-        assert scan.(field, "not_contains"), "#{field} not_contains must take the chunked path"
-        refute scan.(field, "eq"), "#{field} eq must not, matching `headers eq`"
-      end
-    end
-
     test "a contains condition on an enum tag field still filters correctly", %{tenant: tenant} do
       # The picker only offers eq/in here, but the URL is a plain parameter.
       assert matching(tenant, "load_test_protocol", "contains", "http2") == [

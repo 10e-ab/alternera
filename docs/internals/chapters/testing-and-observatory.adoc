@@ -317,8 +317,8 @@ Four of those headers have their own Search field —
 case-insensitively and the value exactly. `load_test_size` matches
 `x-load-test-payload` as well as `x-load-test-size`: the runner sent the
 former until the key was renamed to match the Observatory's own "Size"
-label, and exchanges recorded then are still findable. `contains` on a
-tag field joins the chunked-scan list, as `headers contains` does.
+label, and exchanges recorded then are still findable. Like every other
+condition, a tag field runs inside the Search page's chunked scan.
 
 Both directions have a shortcut. `ObservatoryLive.ExchangeLink.build/4`
 renders the run panel's "Filter HTTP exchanges by this run" link as a

@@ -49,7 +49,7 @@
         total_count={@total_count}
         timeline_loading={@timeline_loading}
         search_loading={@search_loading}
-        chunked_search_active={@chunked_search_active}
+        chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
         rows_scanned={
           if(@search_loading, do: @rows_scanned + @current_chunk_size, else: @rows_scanned)
         }
@@ -81,7 +81,7 @@
         save_form={@save_form}
         current_user={@current_user}
         current_tenant_id={@current_tenant_id}
-        chunked_search_active={@chunked_search_active}
+        chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
         rows_scanned={
           if(@search_loading, do: @rows_scanned + @current_chunk_size, else: @rows_scanned)
         }

@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
   import ReactiveProxyWeb.Components.AdvancedSearch
   import ReactiveProxyWeb.Components.SearchTiming
+  import ReactiveProxyWeb.Components.SearchStatus
 
   @impl true
   def mount(socket) do

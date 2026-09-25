@@ -24,9 +24,9 @@ The page has two modes, switched with the
 [**Search**](app:/search?search_tab=simple) /
 [**Advanced Search**](app:/search?search_tab=advanced) tabs in the
 filter panel, and two result views, **Table** and **Tree**. Above both
-sits the timeline chart. Switching mode, view or page, sorting, loading
-a saved search and **Search deeper** all run a query; only editing a
-filter waits for **Search**.
+sits the timeline chart. Switching mode, view or page, sorting and
+loading a saved search all run a query; only editing a filter waits for
+**Search**.
 
 ## Simple search
 
@@ -57,29 +57,32 @@ display timezone, named next to the status line.
 
 ### The scan
 
-A search that includes a text field (**URL**, **Body**, **Headers** or
-**Query Params**) reads the time range newest-first in chunks rather than
-in one query, so the first page of matches appears quickly. The status
-line under the panel reports progress: *Scanning… ~N rows*, then either
-*Searched all ~N rows* or *N matches found (~N rows scanned)* with a
-**Search deeper** button that continues into older history. The scan
-pauses as soon as it has a page's worth of matches, and paging forward or
-**Search deeper** resumes it; it stops for good after 10,000 accumulated
-matches. Chunks start at 25,000 rows and adapt to the database's speed
-between 10,000 and a million: a chunk that answered in under two seconds
-is followed by a larger one, one that took more than eight by a smaller
-one, and no chunk contributes more than 500 matches. **Search deeper** is
-not shown while the filter panel is collapsed.
+Every search reads the time range newest-first in chunks rather than in
+one query, so the first page of matches appears quickly however slow the
+filter is. The scan pauses as soon as it has a page's worth of matches
+and paging forward resumes it; it stops for good after 10,000
+accumulated matches. Chunks start at 25,000 rows and adapt to the
+database's speed between 10,000 and a million: a chunk that answered in
+under two seconds is followed by a larger one, one that took more than
+eight by a smaller one, and no chunk contributes more than 500 matches.
+
+The status line under the panel follows both the scan and the row
+count, which the timeline produces once a page is on screen. While the
+scan runs it reads *Scanning… ~N rows, N matches*. Before the count
+lands a paused scan reads *N matches found (~N rows scanned)* and a
+finished one *Searched all ~N rows. N results found.* Once the count is
+in, the line reads *Showing N of M results*, with *(~N rows scanned so
+far)* appended while the scan is paused short of the end of the range:
+the count says how many there are, the scan how many it has fetched, and
+**Next** fetches more.
 
 ### Cancelling a search
 
-A search with no text field is one query, abandoned after 65 seconds
-with "Search timed out". Either way **Cancel**, on the panel and on the
-timeline header, stops the scan and the row count. A badge shows the
-timings: *search 850ms (so far)* for the rows, then the timeline and
-count, which start once a page is on screen. The row count comes from
-the timeline, so the status reads *Showing N results (counting...)*
-until it lands and *Showing N of M results* after.
+A chunk that has not answered after 65 seconds ends the search with
+"Search timed out". **Cancel**, on the panel and on the timeline header,
+stops the scan and the row count. A badge shows the timings: *search
+850ms (so far)* for the rows, then the timeline and count, which start
+once a page is on screen.
 
 ### The table
 
@@ -95,8 +98,12 @@ range, the timeline collapsed, a timed-out or cancelled count, or a
 larger result set, only **Timestamp** stays sortable, the lock icons on
 the other headers say so, and a chosen sort that turns out too large is
 put back to Timestamp with the toast "Sort reset to Timestamp — result
-set too large for column sorting." During a chunked scan a column sort
-orders what has been scanned so far; scanning deeper refines it.
+set too large for column sorting." A column sort on a scan that reached
+the end of the range orders the whole matching set. On a scan that
+paused early it orders what has been scanned until the row count lands;
+a count under the threshold then fetches the whole set in that order
+with one query, and the status line drops its *rows scanned* figure
+until the sort returns to Timestamp.
 
 ## Advanced search
 
@@ -136,10 +143,8 @@ is ignored.
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
 
 The **Time Range** sits above the tree and applies to the whole query.
-**Clear** empties the tree; **Search** runs it. A tree with a contains or
-does-not-contain condition on URL, Headers, Trailers, Query Parameters, a
-body or a load-test field runs as the same chunked scan as simple search, with the
-same **Search deeper**; any other tree is a single query.
+**Clear** empties the tree; **Search** runs it, as the same chunked scan
+simple search uses.
 
 ### Finding one load test's traffic
 

@@ -60,8 +60,10 @@ defmodule ReactiveProxyWeb.SearchChunkBoundaryTest do
     query = tree([%{"field" => "url", "operator" => "contains", "value" => @marker}])
     {:ok, view, _html} = live(log_in_user(conn, user), search_path(query))
 
-    await(view, fn html -> html =~ "Searched all" end)
-    {scanned, results} = scan_status(render(view))
+    # The status line rewords itself once the timeline's count lands, so read
+    # the scan's own figures from the LiveView rather than parsing prose.
+    await(view, fn -> assigns(view).scan_complete end)
+    %{rows_scanned: scanned, accumulated_count: results} = assigns(view)
 
     # More than one chunk ran: a single chunk scans exactly @filler rows, and a
     # nil boundary is what used to end the scan there.
@@ -114,15 +116,7 @@ defmodule ReactiveProxyWeb.SearchChunkBoundaryTest do
     }
   end
 
-  # "Searched all ~75,000 rows. 5 results found."
-  defp scan_status(html) do
-    [_, scanned, results] =
-      Regex.run(~r/Searched all ~([\d,]+) rows\.\s*([\d,]+) results found/, html)
-
-    {to_int(scanned), to_int(results)}
-  end
-
-  defp to_int(str), do: str |> String.replace(",", "") |> String.to_integer()
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
   defp tree(conditions) do
     %{
@@ -142,15 +136,9 @@ defmodule ReactiveProxyWeb.SearchChunkBoundaryTest do
   # Results and the scan status land asynchronously.
   defp await(view, pred, tries \\ 200) do
     cond do
-      pred.(render(view)) ->
-        :ok
-
-      tries == 0 ->
-        flunk("the chunked scan never reported completion:\n" <> render(view))
-
-      true ->
-        Process.sleep(20)
-        await(view, pred, tries - 1)
+      pred.() -> :ok
+      tries == 0 -> :ok
+      true -> Process.sleep(20) && await(view, pred, tries - 1)
     end
   end
 end

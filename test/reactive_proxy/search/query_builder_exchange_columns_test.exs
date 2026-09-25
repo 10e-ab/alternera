@@ -125,14 +125,6 @@ defmodule ReactiveProxy.Search.QueryBuilderExchangeColumnsTest do
       assert matching(tenant, "trailers", "not_eq", %{"key" => "x-checksum", "value" => ""}) ==
                @all -- ["trailered"]
     end
-
-    test "a trailers condition is a text scan", %{} do
-      assert QueryBuilder.text_scan?(%{
-               "conditions" => [
-                 %{"field" => "trailers", "operator" => "contains", "value" => "a"}
-               ]
-             })
-    end
   end
 
   describe "numbers" do

@@ -1417,55 +1417,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     ] or is_map_key(@load_test_tag_headers, field)
   end
 
-  # `contains` on a load-test tag is the same unindexed jsonb+ILIKE walk the
-  # generic `headers` field does, so it belongs on the chunked-scan path too.
-  # The tag fields' `eq` is not listed, matching `headers eq`.
-  #
-  # Derived from @load_test_tag_headers rather than spelled out, because
-  # `apply_load_test_tag_field/5` handles `contains` for EVERY tag field,
-  # including the two whose picker only offers `eq`/`in` — and an advanced
-  # query is plain URL/saved-search JSON whose operator `validate_condition/1`
-  # does not check against the field's declared list. A hand-built
-  # `load_test_protocol contains …` therefore runs, and a list naming only
-  # some of the fields would have run it as a single unindexed query.
-  @text_scan_fields ~w(url headers trailers query_params request_body response_body) ++
-                      Map.keys(@load_test_tag_headers)
-  @text_scan_operators ~w(contains not_contains)
-
-  @doc """
-  Whether an advanced query holds an enabled `contains` / `not_contains`
-  condition on a text field (URL, headers, query params, bodies). Those are
-  the ILIKE scans no index serves, and the Search page runs them as a
-  chunked scan instead of a single statement — the same trigger the simple
-  form's text boxes have. Disabled conditions and groups are ignored.
-  """
-  @spec text_scan?(map()) :: boolean()
-  def text_scan?(query_structure) when is_map(query_structure) do
-    if Map.get(query_structure, "enabled", true) do
-      conditions = Map.get(query_structure, "conditions", []) || []
-      groups = Map.get(query_structure, "groups", []) || []
-
-      Enum.any?(conditions, &text_scan_condition?/1) or Enum.any?(groups, &text_scan?/1)
-    else
-      false
-    end
-  end
-
-  def text_scan?(_), do: false
-
-  # `enabled` is read for truthiness, as `apply_conditions/2` reads it: a
-  # saved query is JSON a client wrote, so the flag can be `nil` or a string,
-  # and a strict `and` raised on it instead of answering.
-  defp text_scan_condition?(condition) when is_map(condition) do
-    if Map.get(condition, "enabled", true) do
-      condition["field"] in @text_scan_fields and condition["operator"] in @text_scan_operators
-    else
-      false
-    end
-  end
-
-  defp text_scan_condition?(_), do: false
-
   @doc """
   Returns the list of supported fields with their configurations.
   """
