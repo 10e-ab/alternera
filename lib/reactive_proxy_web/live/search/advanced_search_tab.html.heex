@@ -201,7 +201,12 @@
     <%!-- Content --%>
     <%= unless @search_filters_collapsed do %>
       <div class="p-4">
-        <.advanced_search query={@query_structure} collapsed={false} target={@myself}>
+        <.advanced_search
+          query={@query_structure}
+          fields={@target.catalogue().supported_fields()}
+          collapsed={false}
+          target={@myself}
+        >
           <:action_buttons>
             <%= if @current_saved_search do %>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300 mr-2">

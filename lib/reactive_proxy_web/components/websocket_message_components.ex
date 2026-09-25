@@ -1,7 +1,12 @@
 defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   @moduledoc """
   Shared components for displaying WebSocket messages.
-  Used by ProxyMonitorLive to display and filter WebSocket messages across sessions.
+
+  Used by the monitor's WebSocket Messages tab and by the Search page's
+  WebSocket target. The table renders rows from the fields
+  `ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader.base_fields/0`
+  selects; `websocket_message_details/1` renders the expanded panel from the
+  loader's `load_expanded/3` result and shows a spinner until it arrives.
   """
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
@@ -15,16 +20,30 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   @doc """
   Renders a table of WebSocket messages with expandable rows.
 
+  Sorting is opt-in: without a `sort_event` the Timestamp, Direction and
+  Size headers render as plain labels, exactly as the monitor shows them.
+  With one, they become sortable and the `sort_*` attrs are forwarded to
+  `reactive_expandable_table/1` as `http_exchange_table/1` does.
+
   ## Attributes
   - `stream` - The WebSocket messages stream
   - `timezone` - Timezone for timestamp formatting
   - `displayed_count` - Number of items displayed
   - `id` - Optional table ID
+  - `empty_message` - Text shown when the stream is empty
+  - `sort_field`, `sort_direction`, `sort_event`, `sort_restricted`,
+    `unrestricted_sort_fields` - see `reactive_expandable_table/1`
   """
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :id, :string, default: "ws-messages-stream"
+  attr :empty_message, :string, default: "No WebSocket messages found matching your filters."
+  attr :sort_field, :atom, default: :id
+  attr :sort_direction, :atom, default: :desc
+  attr :sort_event, :string, default: nil
+  attr :sort_restricted, :boolean, default: false
+  attr :unrestricted_sort_fields, :list, default: [:id]
 
   attr :target, :any,
     default: nil,
@@ -40,13 +59,20 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       id={@id}
       rows={@stream}
       row_id={fn message -> message.id end}
-      empty_message="No WebSocket messages found matching your filters."
+      empty_message={@empty_message}
       timezone={@timezone}
+      sort_field={@sort_field}
+      sort_direction={@sort_direction}
+      sort_event={@sort_event}
+      sort_target={@target}
+      sort_restricted={@sort_restricted}
+      unrestricted_sort_fields={@unrestricted_sort_fields}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@target}
     >
-      <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:timestamp}></:col>
+      <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:timestamp} sortable>
+      </:col>
       <:col :let={message} label="URL">
         <div class="truncate font-mono">
           <%!-- Tooltip filled in from the element's own text on first hover
@@ -58,10 +84,10 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
           </span>
         </div>
       </:col>
-      <:col :let={message} label="Direction" class="w-42">
+      <:col :let={message} label="Direction" class="w-42" field={:direction} sortable>
         {render_direction_badge(assigns, message.direction)}
       </:col>
-      <:col :let={message} label="Size" class="hidden md:block w-24">
+      <:col :let={message} label="Size" class="hidden md:block w-24" field={:payload_size} sortable>
         {format_bytes(message.payload_size)}
       </:col>
       <:col :let={message} label="Session" class="hidden lg:block w-24">
@@ -78,172 +104,209 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         </div>
       </:col>
       <:expanded :let={message}>
-        <%= if Map.get(message, :expanded, false) do %>
-          <.details_grid>
-            <%!-- Left Column: Message Details --%>
-            <.details_section title="Message Details" id={"ws-details-#{message.id}"}>
-              <.details_field
-                label="Message ID"
-                value={message.id}
-                id={"copy-ws-message-id-#{message.id}"}
-                monospace
-                copy
-              />
-
-              <.details_field
-                label="Session ID"
-                value={message.session_id}
-                id={"copy-ws-session-id-#{message.id}"}
-                monospace
-                copy
-              />
-
-              <.details_field
-                label={"Timestamp (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                value={FormatHelpers.format_timestamp(message.timestamp, @timezone)}
-                monospace
-              />
-
-              <.details_field label="Sequence" value={"##{message.sequence_number}"} />
-
-              <.details_field label="Direction">
-                {render_direction_badge(assigns, message.direction)}
-              </.details_field>
-
-              <.details_field label="Message Type">
-                {render_message_type_badge(assigns, message.message_type)}
-              </.details_field>
-
-              <.details_field
-                label="Opcode"
-                value={"#{message.opcode} (#{format_opcode_description(message.opcode)})"}
-              />
-
-              <.details_field label="Flags">
-                <div class="flex gap-2">
-                  <.details_badge :if={message.is_masked} value="Masked" color="blue" />
-                  <.details_badge :if={message.is_compressed} value="Compressed" color="purple" />
-                  <.details_badge :if={message.is_fragmented} value="Fragmented" color="orange" />
-                  <span
-                    :if={!message.is_masked && !message.is_compressed && !message.is_fragmented}
-                    class="text-sm text-gray-500 dark:text-gray-300"
-                  >
-                    None
-                  </span>
-                </div>
-              </.details_field>
-
-              <.details_field
-                :if={message.session}
-                label="URL"
-                value={format_session_url(message.session)}
-                id={"copy-ws-url-#{message.id}"}
-                monospace
-                break_all
-                copy
-              />
-
-              <.details_kv_list
-                :if={
-                  message.session && message.session.query_params &&
-                    map_size(message.session.query_params) > 0
-                }
-                items={message.session.query_params}
-                id={"ws-query-params-#{message.id}"}
-                value_class_fn={&HttpExchangeComponents.masked_value_class/1}
-                label="Query Parameters"
-                copy_pair_sep="="
-                copy_line_sep="&"
-              />
-
-              <.details_kv_list
-                :if={
-                  message.session && message.session.headers &&
-                    map_size(message.session.headers) > 0
-                }
-                items={message.session.headers}
-                id={"ws-headers-#{message.id}"}
-                value_class_fn={&HttpExchangeComponents.masked_value_class/1}
-                label="Headers"
-              />
-            </.details_section>
-
-            <%!-- Right Column: Payload --%>
-            <.details_section title="Payload">
-              <.details_block
-                label="Size"
-                id={"ws-payload-container-#{message.id}"}
-                info={format_bytes(message.payload_size)}
-                copy
-                warning={
-                  if(message.is_truncated,
-                    do:
-                      "Large payload truncated to 64KB - Original size: #{format_bytes(message.payload_size)}"
-                  )
-                }
-              >
-                <:controls>
-                  <.details_body_controls
-                    body_id={"ws-payload-#{message.id}"}
-                    record_id={message.id}
-                    record_type="websocket_message"
-                    is_json={get_payload_info(message, :is_json)}
-                    is_prettified={get_payload_info(message, :is_prettified)}
-                    has_nested={get_payload_info(message, :has_nested)}
-                    target={@target}
-                  />
-                </:controls>
-                <.details_body_display
-                  id={"ws-payload-#{message.id}"}
-                  content={format_full_payload(message)}
-                  record_id={message.id}
-                  record_type="websocket_message"
-                  is_json={get_payload_info(message, :is_json)}
-                  is_prettified={get_payload_info(message, :is_prettified)}
-                  has_nested={get_payload_info(message, :has_nested)}
-                  target={@target}
-                />
-              </.details_block>
-
-              <%!-- Metadata if present --%>
-              <.details_collapsible
-                :if={message.metadata && map_size(message.metadata) > 0}
-                title="Metadata"
-                id={"ws-metadata-#{message.id}"}
-                copy_text={format_metadata(message.metadata)}
-              >
-                <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(message.metadata) %></pre>
-              </.details_collapsible>
-            </.details_section>
-          </.details_grid>
-        <% else %>
-          <div class="flex items-center justify-center py-8">
-            <svg
-              class="animate-spin h-6 w-6 text-blue-500 mr-3"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-            >
-              <circle
-                class="opacity-25"
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                stroke-width="4"
-              />
-              <path
-                class="opacity-75"
-                fill="currentColor"
-                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-              />
-            </svg>
-            <span class="text-sm text-gray-500 dark:text-gray-300">Loading details...</span>
-          </div>
-        <% end %>
+        <.websocket_message_details message={message} timezone={@timezone} target={@target} />
       </:expanded>
     </.reactive_expandable_table>
     """
+  end
+
+  @doc """
+  The expanded panel of a WebSocket message: message details on the left,
+  the payload (with the raw/prettify/expand controls) and metadata on the
+  right.
+
+  Renders a spinner until the message carries `expanded: true`, which is
+  what `WebSocketMessageLoader.load_expanded/3` sets once the detail fields
+  are loaded; a row fresh from the list query has no `:opcode` or
+  `:payload_text` to show.
+  """
+  attr :message, :map, required: true
+  attr :timezone, :string, default: "UTC"
+
+  attr :target, :any,
+    default: nil,
+    doc: "Target for the payload control events (e.g., @myself for LiveComponent)"
+
+  def websocket_message_details(assigns) do
+    ~H"""
+    <%= if Map.get(@message, :expanded, false) do %>
+      <.details_grid>
+        <%!-- Left Column: Message Details --%>
+        <.details_section title="Message Details" id={"ws-details-#{@message.id}"}>
+          <.details_field
+            label="Message ID"
+            value={@message.id}
+            id={"copy-ws-message-id-#{@message.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            label="Session ID"
+            value={@message.session_id}
+            id={"copy-ws-session-id-#{@message.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            label={"Timestamp (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+            value={FormatHelpers.format_timestamp(@message.timestamp, @timezone)}
+            monospace
+          />
+
+          <.details_field label="Sequence" value={"##{@message.sequence_number}"} />
+
+          <.details_field label="Direction">
+            <.websocket_direction_badge direction={@message.direction} />
+          </.details_field>
+
+          <.details_field label="Message Type">
+            {render_message_type_badge(assigns, @message.message_type)}
+          </.details_field>
+
+          <.details_field
+            label="Opcode"
+            value={"#{@message.opcode} (#{format_opcode_description(@message.opcode)})"}
+          />
+
+          <.details_field label="Flags">
+            <div class="flex gap-2">
+              <.details_badge :if={@message.is_masked} value="Masked" color="blue" />
+              <.details_badge :if={@message.is_compressed} value="Compressed" color="purple" />
+              <.details_badge :if={@message.is_fragmented} value="Fragmented" color="orange" />
+              <span
+                :if={!@message.is_masked && !@message.is_compressed && !@message.is_fragmented}
+                class="text-sm text-gray-500 dark:text-gray-300"
+              >
+                None
+              </span>
+            </div>
+          </.details_field>
+
+          <.details_field
+            :if={@message.session}
+            label="URL"
+            value={format_session_url(@message.session)}
+            id={"copy-ws-url-#{@message.id}"}
+            monospace
+            break_all
+            copy
+          />
+
+          <.details_kv_list
+            :if={
+              @message.session && @message.session.query_params &&
+                map_size(@message.session.query_params) > 0
+            }
+            items={@message.session.query_params}
+            value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+            id={"ws-query-params-#{@message.id}"}
+            label="Query Parameters"
+            copy_pair_sep="="
+            copy_line_sep="&"
+          />
+
+          <.details_kv_list
+            :if={
+              @message.session && @message.session.headers &&
+                map_size(@message.session.headers) > 0
+            }
+            items={@message.session.headers}
+            value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+            id={"ws-headers-#{@message.id}"}
+            label="Headers"
+          />
+        </.details_section>
+
+        <%!-- Right Column: Payload --%>
+        <.details_section title="Payload">
+          <.details_block
+            label="Size"
+            id={"ws-payload-container-#{@message.id}"}
+            info={format_bytes(@message.payload_size)}
+            copy
+            warning={
+              if(@message.is_truncated,
+                do:
+                  "Large payload truncated to 64KB - Original size: #{format_bytes(@message.payload_size)}"
+              )
+            }
+          >
+            <:controls>
+              <.details_body_controls
+                body_id={"ws-payload-#{@message.id}"}
+                record_id={@message.id}
+                record_type="websocket_message"
+                is_json={get_payload_info(@message, :is_json)}
+                is_prettified={get_payload_info(@message, :is_prettified)}
+                has_nested={get_payload_info(@message, :has_nested)}
+                target={@target}
+              />
+            </:controls>
+            <.details_body_display
+              id={"ws-payload-#{@message.id}"}
+              content={format_full_payload(@message)}
+              record_id={@message.id}
+              record_type="websocket_message"
+              is_json={get_payload_info(@message, :is_json)}
+              is_prettified={get_payload_info(@message, :is_prettified)}
+              has_nested={get_payload_info(@message, :has_nested)}
+              target={@target}
+            />
+          </.details_block>
+
+          <%!-- Metadata if present --%>
+          <.details_collapsible
+            :if={@message.metadata && map_size(@message.metadata) > 0}
+            title="Metadata"
+            id={"ws-metadata-#{@message.id}"}
+            copy_text={format_metadata(@message.metadata)}
+          >
+            <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(@message.metadata) %></pre>
+          </.details_collapsible>
+        </.details_section>
+      </.details_grid>
+    <% else %>
+      <div class="flex items-center justify-center py-8">
+        <svg
+          class="animate-spin h-6 w-6 text-blue-500 mr-3"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+        >
+          <circle
+            class="opacity-25"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke="currentColor"
+            stroke-width="4"
+          />
+          <path
+            class="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+          />
+        </svg>
+        <span class="text-sm text-gray-500 dark:text-gray-300">Loading details...</span>
+      </div>
+    <% end %>
+    """
+  end
+
+  @doc """
+  The direction badge of a message (`"client_to_server"`,
+  `"server_to_client"`, anything else renders "Unknown").
+
+  The table's own Direction column calls the underlying `render_direction_badge/2`
+  directly, since that column sits inside the stream; use this component
+  from any other template.
+  """
+  attr :direction, :string, required: true
+
+  def websocket_direction_badge(assigns) do
+    render_direction_badge(assigns, assigns.direction)
   end
 
   # Helper functions
@@ -261,13 +324,19 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     end
   end
 
-  defp short_session_id(nil), do: "-"
+  @doc """
+  The last 8 characters of a session id, for the Session column.
 
-  # Show the TAIL of the id. Session ids are UUIDv7, whose leading characters are
-  # the connect timestamp: the sockets a browser opens together (an app socket
-  # and a live-reload socket, say) are byte-identical for the first 8 characters,
-  # so a leading slice renders two distinct sessions as one.
-  defp short_session_id(session_id) when is_binary(session_id) do
+  Shows the TAIL of the id. Session ids are UUIDv7, whose leading characters
+  are the connect timestamp: the sockets a browser opens together (an app
+  socket and a live-reload socket, say) are byte-identical for the first 8
+  characters, so a leading slice renders two distinct sessions as one.
+  `nil` renders as `"-"`.
+  """
+  @spec short_session_id(String.t() | nil) :: String.t()
+  def short_session_id(nil), do: "-"
+
+  def short_session_id(session_id) when is_binary(session_id) do
     case String.length(session_id) do
       len when len > 8 -> String.slice(session_id, len - 8, 8)
       _ -> session_id

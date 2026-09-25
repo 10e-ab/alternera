@@ -6892,7 +6892,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # `==`, so a full id pasted in either casing matches. A stored id is always
   # lowercase and `CAST(uuid AS TEXT)` yields lowercase, so a case-SENSITIVE
   # prefix would silently miss the shorter form of the very string the full
-  # path accepts. `ILIKE` is also what `QueryBuilder.apply_uuid_field/5` uses
+  # path accepts. `ILIKE` is also what `Search.FieldOps.apply_uuid_field/5` uses
   # for uuid prefix matching.
   defp maybe_filter_run_id(query, nil), do: query
   defp maybe_filter_run_id(query, ""), do: query

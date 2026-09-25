@@ -5,9 +5,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   use ReactiveProxyWeb, :live_view
 
-  import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
-
-  import ReactiveProxyWeb.Components.HttpExchangeComponents
+  import ReactiveProxyWeb.Search.TargetComponents, only: [target_component: 1]
   use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
@@ -30,6 +28,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+  alias ReactiveProxyWeb.Search.Targets
   alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
@@ -43,16 +43,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Tree view loads a much larger page so grouping is meaningful (grouped in memory)
   @tree_page_size 1000
 
-  # Fixed grouping dimensions for the search tree view
-  @tree_dimensions ~w(host path url method status)
-  @default_tree_group_keys ~w(host path)
-
+  # The grouping dimensions of the tree view come from the target
+  # (`target.tree_dimensions/0`); this sentinel is shared by all of them.
   # Sentinel used in `?search_group_by=` to mean "user explicitly chose no grouping".
   # Distinguishes from the param being absent (→ default grouping applies).
   @no_group_sentinel "none"
-
-  @doc "Fixed grouping dimensions available in the search tree view."
-  def tree_dimensions, do: @tree_dimensions
 
   # Memory check interval (30 seconds)
   @memory_check_interval 30_000
@@ -92,41 +87,27 @@ defmodule ReactiveProxyWeb.SearchLive do
   # per task. Add headroom for DB pool wait time.
   @timeline_timeout_ms 90_000
 
-  # Allowed sort fields for search results
-  @sort_fields ~w(id requested_at method url status_code response_time_us)a
-
-  # Sort fields that are always allowed (indexed / cheap) even when the result
-  # set is too large for general column sorting. Must be a subset of @sort_fields.
-  @unrestricted_sort_fields [:id, :requested_at]
-
-  @doc "Fields that remain sortable even when the result set is too large for general sorting."
-  def unrestricted_sort_fields, do: @unrestricted_sort_fields
-
-  # Every filter the search form knows about, with its empty/default value. This is the
-  # single source of truth for both initial mount and "Clear" — adding a new filter field
-  # here is what makes the Clear button reset it.
+  # The sortable fields, the simple filters and their defaults, the tree
+  # dimensions and the timeline graphs all come from the target
+  # (`ReactiveProxyWeb.Search.Target`). What the page keeps for itself is the
+  # time range, which every type shares and a type switch preserves.
   @time_range_keys ~w[time_range date_from date_to]
 
-  @default_filters %{
-    "id" => "",
-    "methods" => [],
-    "status" => "",
-    "protocol" => "",
-    "client_protocol" => "",
-    "url" => "",
-    "query_params" => "",
-    "headers" => "",
-    "body" => "",
-    "response_time_min" => "",
-    "response_time_max" => "",
-    "request_body_size" => "",
-    "response_body_size" => "",
-    "connection_id" => "",
-    "row_limit" => "100",
-    "time_range" => "60",
-    "date_from" => "",
-    "date_to" => ""
-  }
+  # Filter keys that are not search filters: the time range and the page size.
+  @non_filter_keys ["row_limit" | @time_range_keys]
+
+  # URL keys that belong to one type's results and must not survive a switch
+  # to another: the sort, the tree grouping and the expansion state. The
+  # monitor forwards its own keys when it links here (`ScanCap`), so those are
+  # dropped too.
+  @type_scoped_keys ~w[search_sort search_dir search_group_by search_tree_sort search_tree_dir
+                       search_expanded search_tree_expanded search_tree_exchanges advanced_query
+                       websocket_messages_expanded ws_messages_page msg_url msg_direction monitor_tab]
+
+  # What a type switch keeps from the URL: the tenant, the time range, the
+  # mode and the panel/chart state. Everything else describes the outgoing type.
+  @switch_kept_keys ~w[tenant_id time_range date_from date_to search_tab timeline_collapsed
+                       search_filters_collapsed search_view details_collapsed]
 
   # Repo used for search reads. SearchRepo (separate pool, 30s statement_timeout)
   # in dev/prod; tests override to the sandboxed Repo via config so search queries
@@ -165,57 +146,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   @sort_dir_param "search_dir"
   @view_state_params [@sort_param, @sort_dir_param | @expansion_params]
 
-  # Sort the table falls back to when the URL carries none. Kept out of the URL
-  # so default views get clean links.
-  @default_sort {:requested_at, :desc}
+  # The sort the table falls back to when the URL carries none is the
+  # target's `default_sort/0`; it is kept out of the URL so default views get
+  # clean links.
 
   # URL-length guard: ids beyond this many per param are kept in assigns but not
   # written to the URL (a remount restores at most this many expansions).
   @max_expansion_url_ids 50
 
-  # Base fields needed for table display (excludes large body/header fields)
-  @table_display_fields [
-    :id,
-    :method,
-    :url,
-    :requested_at,
-    :request_body_size,
-    :request_storage_type,
-    :request_is_truncated,
-    :request_body_decompressed,
-    :status_code,
-    :response_time_us,
-    :responded_at,
-    :response_body_size,
-    :response_storage_type,
-    :response_is_truncated,
-    :response_body_decompressed,
-    :retry_count,
-    :rules_applied,
-    :applied_rule_ids,
-    :rule_evaluation_mode,
-    :rule_evaluation_time_us,
-    :compiled_rules_version,
-    :upstream_protocol,
-    :client_protocol,
-    :protocol_negotiated,
-    :alpn_protocol,
-    :http2_stream_id,
-    :http2_multiplexed,
-    :client_ip,
-    :proxy_user_id,
-    :direction,
-    # Feature 038
-    :termination,
-    :termination_phase,
-    :termination_reason,
-    :response_delivered_bytes,
-    :response_advertised_bytes
-  ]
-
   @impl true
   def mount(params, _session, socket) do
     params = flatten_filters_param(params)
+    target = Targets.resolve(params["search_type"])
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -225,11 +167,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     {mask_headers, mask_query_params, recording_mode} = get_tenant_settings(tenant_id)
 
     initial_filters =
-      build_initial_filters(params)
+      build_initial_filters(params, target)
       |> maybe_fill_custom_date_defaults(timezone)
 
-    active_count = count_active_filters(initial_filters)
-    query_structure = initialize_query_structure(params)
+    active_count = count_active_filters(initial_filters, target)
+    query_structure = initialize_query_structure(params, target)
     saved_searches = load_saved_searches(tenant_id, current_user)
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
@@ -255,6 +197,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:page_title, "Search History")
+      |> assign(:target, target)
+      |> assign(:search_type, target.id())
       |> assign(:current_scope, current_user)
       |> assign(:current_user, current_user)
       |> assign(:current_tenant_id, tenant_id)
@@ -276,7 +220,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign_tree_state(params)
       |> assign_pagination_state()
       |> assign_timeline_state(params)
-      |> stream(:http_exchanges, [], reset: true)
+      |> stream(:search_results, [], reset: true)
 
     # Don't auto-search on initial navigation — let the user review filters and press Search.
     {:ok, socket |> assign(:initial_mount, true) |> assign(:skip_search, false)}
@@ -284,11 +228,26 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    # Deep links from exchange details use `?exchange_id=`; the filter itself
-    # is keyed "id". Normalize so those links populate the field + auto-search.
-    params = flatten_filters_param(params)
-    derived_range? = deep_link_without_time_range?(params)
-    params = normalize_exchange_id_param(params, socket.assigns.timezone)
+    # Deep links from exchange details use `?exchange_id=` (the target's id
+    # alias); the filter itself is keyed "id". Normalize so those links
+    # populate the field + auto-search. Every producer of that link means the
+    # HTTP page, so a bare alias also selects the HTTP type.
+    params =
+      params
+      |> flatten_filters_param()
+      |> force_type_for_id_alias()
+
+    # Check for tenant change from URL param (per-tab tenant support), then
+    # for a traffic-type change — before the filters are read, because the
+    # filter keys themselves belong to the type.
+    socket =
+      socket
+      |> maybe_handle_tenant_change(params)
+      |> maybe_switch_target(params)
+
+    target = socket.assigns.target
+    derived_range? = deep_link_without_time_range?(params, target)
+    params = normalize_id_alias_param(params, target, socket.assigns.timezone)
 
     # Remember a range derived from the deep link so Clear resets it along
     # with the id filter (a user-chosen range is still preserved by Clear).
@@ -299,12 +258,9 @@ defmodule ReactiveProxyWeb.SearchLive do
         socket
       end
 
-    # Check for tenant change from URL param (per-tab tenant support)
-    socket = maybe_handle_tenant_change(socket, params)
-
     socket = forget_zoom_history_on_range_change(socket, params)
 
-    filters = load_filters_from_params(params, socket.assigns.filters)
+    filters = load_filters_from_params(params, socket.assigns.filters, target)
     changes = detect_param_changes(params, filters, socket)
     search_filters_collapsed = params["search_filters_collapsed"] == "true"
 
@@ -324,7 +280,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # param OR any of the scalar filter params as a deep link. Expansion params
     # also qualify: they can only exist if the user had results on screen, so
     # re-running the search is what restores the view they navigated away from.
-    deep_link? = deep_link_params?(params) || expansion_params?(params)
+    deep_link? = deep_link_params?(params, target) || expansion_params?(params)
     initial_mount? = socket.assigns[:initial_mount]
     skip = (initial_mount? && !deep_link?) || socket.assigns[:skip_search]
 
@@ -336,7 +292,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:url_params, params)
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
-        |> assign(:active_filter_count, count_active_filters(filters))
+        |> assign(:active_filter_count, count_active_filters(filters, target))
         |> assign(:current_uri, build_uri_with_all_params("/search", params, filters))
         |> assign(:search_mode, changes.new_search_mode)
         |> assign(:query_structure, changes.new_query_structure)
@@ -366,10 +322,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp detect_param_changes(params, filters, socket) do
+    target = socket.assigns.target
     new_search_mode = Map.get(params, "search_tab", "simple")
     new_timeline_collapsed = params["timeline_collapsed"] == "true"
-    new_timeline_graph = params["timeline_graph"] || "requests"
-    new_query_structure = parse_advanced_query(params, socket.assigns.query_structure)
+    new_timeline_graph = timeline_graph_for(params["timeline_graph"], target)
+    new_query_structure = parse_advanced_query(params, socket.assigns.query_structure, target)
 
     search_mode_changed = new_search_mode != socket.assigns.search_mode
     timeline_collapsed_changed = new_timeline_collapsed != socket.assigns.timeline_collapsed
@@ -396,14 +353,35 @@ defmodule ReactiveProxyWeb.SearchLive do
     }
   end
 
-  defp parse_advanced_query(%{"advanced_query" => encoded}, fallback) when is_binary(encoded) do
-    case QueryEncoder.decode(encoded) do
-      {:ok, query} -> query
-      _ -> fallback
+  # A tree the URL carries is adopted only when it fits the target's
+  # catalogue; see initialize_query_structure/2 for why.
+  defp parse_advanced_query(%{"advanced_query" => encoded}, fallback, target)
+       when is_binary(encoded) do
+    with {:ok, query} <- QueryEncoder.decode(encoded),
+         {:ok, :valid} <- QueryBuilder.validate_query(query, target.catalogue()) do
+      query
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[Search] Ignoring advanced_query that does not fit #{target.id()}: #{inspect(reason)}"
+        )
+
+        fallback
     end
   end
 
-  defp parse_advanced_query(_params, fallback), do: fallback
+  defp parse_advanced_query(_params, fallback, _target), do: fallback
+
+  # A `timeline_graph` the target does not offer (left over from another type,
+  # or hand-edited) falls back to the target's default rather than an empty
+  # chart with an error toast.
+  defp timeline_graph_for(graph, target) do
+    if is_binary(graph) and graph in timeline_graph_ids(target),
+      do: graph,
+      else: target.default_timeline_graph()
+  end
+
+  defp timeline_graph_ids(target), do: Enum.map(target.timeline_graphs(), &elem(&1, 0))
 
   defp maybe_update_timeline_collapsed(socket, true, params) do
     assign(socket, :timeline_collapsed, params["timeline_collapsed"] == "true")
@@ -412,7 +390,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp maybe_update_timeline_collapsed(socket, false, _params), do: socket
 
   defp handle_params_with_reload(socket, params, filters, changes, search_filters_collapsed) do
-    active_count = count_active_filters(filters)
+    target = socket.assigns.target
+    active_count = count_active_filters(filters, target)
     current_uri = build_uri_with_all_params("/search", params, filters)
 
     socket =
@@ -420,7 +399,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:url_params, params)
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
-      |> assign(:filter_errors, validate_search_filters(filters))
+      |> assign(:filter_errors, validate_search_filters(filters, target))
       |> assign(:active_filter_count, active_count)
       |> assign(:current_uri, current_uri)
       |> assign(:search_mode, changes.new_search_mode)
@@ -551,16 +530,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("update_filters", %{"filters" => filters}, socket) do
-    # Normalize methods: if it's an empty string from hidden input, convert to empty list
-    normalized_filters =
-      case filters["methods"] do
-        "" -> Map.put(filters, "methods", [])
-        methods when is_binary(methods) -> Map.put(filters, "methods", [])
-        _ -> filters
-      end
+    target = socket.assigns.target
+    normalized_filters = normalize_list_filters(filters, target)
 
     # Update filter count
-    active_count = count_active_filters(normalized_filters)
+    active_count = count_active_filters(normalized_filters, target)
 
     current_uri =
       build_uri_with_all_params("/search", socket.assigns.url_params, normalized_filters)
@@ -570,7 +544,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, normalized_filters)
       |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:active_filter_count, active_count)
-      |> assign(:filter_errors, validate_search_filters(normalized_filters))
+      |> assign(:filter_errors, validate_search_filters(normalized_filters, target))
       |> assign(:current_uri, current_uri)
       |> assign(:skip_search, true)
 
@@ -585,12 +559,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_filters = socket.assigns.filters
     current_range = Map.take(current_filters, @time_range_keys)
     derived_range = socket.assigns[:deep_link_time_range]
+    default_filters = socket.assigns.target.default_filters()
 
     initial_filters =
       if derived_range && current_range == derived_range do
-        @default_filters
+        default_filters
       else
-        Map.merge(@default_filters, %{
+        Map.merge(default_filters, %{
           "time_range" => current_filters["time_range"] || "5",
           "date_from" => current_filters["date_from"] || "",
           "date_to" => current_filters["date_to"] || ""
@@ -707,12 +682,41 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
-      |> assign(:active_filter_count, count_active_filters(updated_filters))
-      |> assign(:filter_errors, validate_search_filters(updated_filters))
+      |> assign(
+        :active_filter_count,
+        count_active_filters(updated_filters, socket.assigns.target)
+      )
+      |> assign(:filter_errors, validate_search_filters(updated_filters, socket.assigns.target))
       |> assign(:current_uri, current_uri)
       |> assign(:skip_search, true)
 
     {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  # The type strip. The reset itself happens in handle_params
+  # (maybe_switch_target/2), so a deep link and a click take the same path;
+  # here the URL is rebuilt from what a switch keeps. No search runs: the new
+  # type starts with empty filters and waits for Search, as a fresh mount does.
+  def handle_event("switch_search_type", %{"tab" => type}, socket) do
+    case Targets.fetch(type) do
+      {:ok, target} when target != socket.assigns.target ->
+        params =
+          socket.assigns.url_params
+          |> Map.take(@switch_kept_keys)
+          |> put_or_drop_param("search_type", search_type_param(target))
+
+        {:noreply,
+         socket
+         |> assign(:skip_search, true)
+         |> push_patch(to: build_uri_with_all_params("/search", params, %{}))}
+
+      {:ok, _same} ->
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning("[Search] switch_search_type to unknown type #{inspect(type)}")
+        {:noreply, socket}
+    end
   end
 
   def handle_event("next_page", _params, socket) do
@@ -790,11 +794,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
     Logger.debug("[Search] Sort event received: field=#{field}, direction=#{direction}")
-    sort_field = parse_sort_field(field)
+    target = socket.assigns.target
+    sort_field = parse_sort_field(field, target)
     sort_direction = parse_sort_direction(direction)
     Logger.debug("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
 
-    if sort_field not in @unrestricted_sort_fields and sort_restricted?(socket) do
+    if sort_field not in target.unrestricted_sort_fields() and sort_restricted?(socket) do
       Logger.debug("[Search] Sort blocked: result set too large for non-PK sort")
 
       {:noreply,
@@ -814,7 +819,8 @@ defmodule ReactiveProxyWeb.SearchLive do
           # Back to Timestamp from a whole-set column sort: the scan's own
           # accumulation IS that order, so page from it again and let the
           # scan pick up where it paused.
-          socket.assigns.whole_set_sort_active and sort_field in @unrestricted_sort_fields ->
+          socket.assigns.whole_set_sort_active and
+              sort_field in socket.assigns.target.unrestricted_sort_fields() ->
             socket
             |> abandon_whole_set_sort()
             |> paginate_accumulated_results()
@@ -863,7 +869,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("add_group_key", %{"key" => ""}, socket), do: {:noreply, socket}
 
   def handle_event("add_group_key", %{"key" => key}, socket) do
-    if key not in @tree_dimensions or key in socket.assigns.tree_group_keys do
+    if key not in socket.assigns.target.tree_dimensions() or key in socket.assigns.tree_group_keys do
       {:noreply, socket}
     else
       socket =
@@ -909,7 +915,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("set_tree_sort", %{"sort" => sort}, socket) do
-    sort = parse_tree_sort(sort)
+    sort = parse_tree_sort(sort, socket.assigns.target)
 
     socket =
       socket
@@ -1015,6 +1021,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, push_view_state_to_url(socket)}
   end
 
+  # The body-display controls name the row and the body; which record and
+  # which column that means is the target's business (`body_content/3`).
   def handle_event("prettify_body", params, socket) do
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
@@ -1362,9 +1370,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Advanced Search Event Handlers
 
-  @palette_events ~w[switch_search_tab switch_timeline_graph advanced_search clear_advanced_query
-                     add_condition add_group new_search show_save_dialog show_load_dialog
-                     cancel_search search clear_filters palette_set_time_range]
+  @palette_events ~w[switch_search_tab switch_search_type switch_timeline_graph advanced_search
+                     clear_advanced_query add_condition add_group new_search show_save_dialog
+                     show_load_dialog cancel_search search clear_filters palette_set_time_range]
 
   def handle_event("palette_set_time_range", %{"time_range" => value}, socket) do
     updated_filters =
@@ -1419,7 +1427,15 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     query = socket.assigns.query_structure
     index = SafeParams.to_index(index_str)
-    updated_query = QueryHelper.update_condition_field(query, path, index, field)
+
+    updated_query =
+      QueryHelper.update_condition_field(
+        query,
+        path,
+        index,
+        field,
+        socket.assigns.target.catalogue()
+      )
 
     Logger.debug("[Search] Updated query structure after field change: #{inspect(updated_query)}")
 
@@ -1776,8 +1792,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("switch_timeline_graph", %{"graph" => graph_type}, socket) do
-    # Validate graph type
-    valid_types = ["requests", "status_codes", "response_time", "body_size"]
+    valid_types = timeline_graph_ids(socket.assigns.target)
 
     if graph_type in valid_types and graph_type != socket.assigns.timeline_graph do
       # Do NOT pre-assign timeline_graph here — handle_params compares
@@ -1846,171 +1861,21 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, assign(socket, show_load_dialog: false)}
   end
 
-  def handle_event("save_search", params, socket) do
-    %{"name" => name, "description" => description} = params
-    shared = params["shared"] == "true"
-    tenant_id = socket.assigns.current_tenant_id
-    user_id = socket.assigns.current_user.id
-
-    result =
-      if socket.assigns.current_saved_search do
-        # Update existing search - don't include tenant_id or user_id
-        attrs = %{
-          name: name,
-          description: description,
-          query_structure: socket.assigns.query_structure,
-          search_mode: socket.assigns.search_mode,
-          simple_query: nil,
-          shared: shared
-        }
-
-        SavedSearch.update(socket.assigns.current_saved_search, attrs,
-          actor: socket.assigns.current_user,
-          tenant: tenant_id
-        )
-      else
-        # Create new search - include tenant_id and user_id
-        attrs = %{
-          name: name,
-          description: description,
-          query_structure: socket.assigns.query_structure,
-          search_mode: socket.assigns.search_mode,
-          simple_query: nil,
-          tenant_id: tenant_id,
-          user_id: user_id,
-          shared: shared
-        }
-
-        SavedSearch.create(attrs, actor: socket.assigns.current_user, tenant: tenant_id)
-      end
-
-    case result do
-      {:ok, saved_search} ->
-        # Reload saved searches list
-        saved_searches = load_saved_searches(tenant_id, socket.assigns.current_user)
-
-        socket =
-          socket
-          |> assign(:saved_searches, saved_searches)
-          |> assign(:current_saved_search, saved_search)
-          |> assign(:query_modified, false)
-          |> assign(:show_save_dialog, false)
-          |> notify_info("Search saved successfully!")
-
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to save search: #{inspect(error)}")
-
-        socket =
-          socket
-          |> notify_error("Failed to save search")
-
-        {:noreply, socket}
-    end
-  end
-
+  # Saving and deleting saved searches are handled by AdvancedSearchTab (its
+  # dialogs target the component); the parent reacts to the messages the
+  # component sends. Loading is also reachable here, for the palette and for
+  # callers that address the view directly, and takes the same path.
   def handle_event("load_search", %{"id" => id}, socket) do
     case Ash.get(SavedSearch, id,
            actor: socket.assigns.current_user,
            tenant: socket.assigns.current_tenant_id
          ) do
       {:ok, saved_search} ->
-        # Loading a saved search is a new search — clear expansion state before
-        # building the URL so the pushed params don't carry it over.
-        socket = reset_view_state(socket)
-
-        # Build URL with the loaded search
-        url =
-          build_search_url(%{
-            socket
-            | assigns:
-                Map.merge(socket.assigns, %{
-                  query_structure: saved_search.query_structure,
-                  search_mode: saved_search.search_mode
-                })
-          })
-
-        socket =
-          socket
-          |> assign(:query_structure, saved_search.query_structure)
-          |> assign(:query_modified, false)
-          |> assign(:search_mode, saved_search.search_mode)
-          |> assign(:current_saved_search, saved_search)
-          |> assign(:show_load_dialog, false)
-          |> assign(:current_page, 1)
-          |> notify_info("Loaded search: #{saved_search.name}")
-          |> load_and_filter_data()
-          |> push_patch(to: url)
-
-        {:noreply, socket}
+        handle_info({:load_saved_search, saved_search}, socket)
 
       {:error, error} ->
-        Logger.error("Failed to load search: #{inspect(error)}")
-
-        socket =
-          socket
-          |> notify_error("Failed to load search")
-
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("delete_search", %{"id" => id}, socket) do
-    current_user = socket.assigns.current_user
-
-    case Ash.get(SavedSearch, id,
-           actor: current_user,
-           tenant: socket.assigns.current_tenant_id
-         ) do
-      {:ok, saved_search} ->
-        case SavedSearch.destroy(saved_search,
-               actor: current_user,
-               tenant: socket.assigns.current_tenant_id
-             ) do
-          :ok ->
-            # Reload saved searches list
-            saved_searches =
-              load_saved_searches(
-                socket.assigns.current_tenant_id,
-                socket.assigns.current_user
-              )
-
-            # Clear current_saved_search if it was the one deleted
-            current_saved_search =
-              if socket.assigns.current_saved_search &&
-                   socket.assigns.current_saved_search.id == id do
-                nil
-              else
-                socket.assigns.current_saved_search
-              end
-
-            socket =
-              socket
-              |> assign(:saved_searches, saved_searches)
-              |> assign(:current_saved_search, current_saved_search)
-              |> notify_info("Search deleted")
-
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error("Failed to delete search: #{inspect(error)}")
-
-            socket =
-              socket
-              |> notify_error("Failed to delete search")
-
-            {:noreply, socket}
-        end
-
-      {:error, error} ->
-        Logger.error("Failed to find search to delete: #{inspect(error)}")
-
-        socket =
-          socket
-          |> notify_error("Failed to find search")
-
-        {:noreply, socket}
+        Logger.error("[Search] Failed to load saved search #{id}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to load search")}
     end
   end
 
@@ -2045,25 +1910,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   # made every lookup miss its keys and return {:ok, :empty, ""}, so Prettify
   # pushed no event and the button sat there doing nothing.
   defp body_content_for_display(socket, body_id, record_id) do
-    tenant_id = socket.assigns.current_user.current_tenant_id
-
-    with body_type when is_binary(body_type) <- body_type_from_id(body_id),
-         {:ok, exchange} <- get_exchange_from_db(record_id, socket) do
-      ReactiveProxy.DataMasker.get_displayable_body_content(exchange, tenant_id, body_type)
-    else
-      _ -> :error
-    end
+    socket.assigns.target.body_content(socket.assigns, body_id, record_id)
   end
-
-  defp body_type_from_id(body_id) when is_binary(body_id) do
-    cond do
-      String.contains?(body_id, "probe") -> "probe"
-      String.contains?(body_id, "response") -> "response"
-      true -> nil
-    end
-  end
-
-  defp body_type_from_id(_), do: nil
 
   # The Prettify button is rendered for XML and HTML bodies too, so try those
   # formatters as well — a JSON-only attempt left the button doing nothing at
@@ -2099,13 +1947,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp parse_sort_field(nil), do: :id
-  defp parse_sort_field(""), do: :id
+  defp parse_sort_field(nil, _target), do: :id
+  defp parse_sort_field("", _target), do: :id
 
-  defp parse_sort_field(field) when is_binary(field) do
+  defp parse_sort_field(field, target) when is_binary(field) do
     field_atom = String.to_existing_atom(field)
 
-    if field_atom in @sort_fields do
+    if field_atom in target.sort_fields() do
       field_atom
     else
       :id
@@ -2281,10 +2129,14 @@ defmodule ReactiveProxyWeb.SearchLive do
         Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
       end
 
+      {default_sort_field, default_sort_dir} = socket.assigns.target.default_sort()
+
       assigns_snapshot = %{
         sort_restricted: true,
-        sort_field: :requested_at,
-        sort_direction: :desc
+        sort_field: default_sort_field,
+        sort_direction: default_sort_dir,
+        target: socket.assigns.target,
+        filters: socket.assigns.filters
       }
 
       start_result =
@@ -2292,7 +2144,15 @@ defmodule ReactiveProxyWeb.SearchLive do
           start_time = System.monotonic_time(:millisecond)
 
           # Compute just the lower boundary for THIS chunk (one query, fast)
-          chunk_lower = find_chunk_lower_boundary(tenant_id, from_date, chunk_upper, chunk_size)
+          chunk_lower =
+            find_chunk_lower_boundary(
+              assigns_snapshot.target.table(),
+              tenant_id,
+              from_date,
+              chunk_upper,
+              chunk_size
+            )
+
           is_last_chunk = chunk_lower == nil
 
           # For the last chunk, use from_date as the lower bound
@@ -2506,6 +2366,24 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> notify_info("Search saved successfully!")
 
     {:noreply, socket}
+  end
+
+  # A saved search belongs to one traffic type; the Load dialog only lists
+  # the current type's, so a mismatch can only come from a stale dialog. Its
+  # condition tree must never run through another type's catalogue.
+  def handle_info({:load_saved_search, %{search_type: type} = saved_search}, socket)
+      when type != socket.assigns.search_type do
+    Logger.warning(
+      "[Search] Refusing saved search #{saved_search.id} (#{type}) on the #{socket.assigns.search_type} page"
+    )
+
+    label =
+      case Targets.fetch(type) do
+        {:ok, target} -> target.label()
+        :error -> type
+      end
+
+    {:noreply, notify_error(socket, "That saved search is for #{label}; switch type to load it")}
   end
 
   def handle_info({:load_saved_search, saved_search}, socket) do
@@ -2815,7 +2693,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # reverse once at the end to restore chronological order.
     result =
       Enum.reduce_while(1..n, {:ok, [], continuation}, fn _i, {:ok, acc_buckets, cont} ->
-        case load_timeline_batch_for_graph(graph_type, request, cont) do
+        case load_timeline_batch_for_graph(request.target, graph_type, request, cont) do
           {:ok, [], nil} ->
             {:halt, {:ok, acc_buckets, nil}}
 
@@ -2903,7 +2781,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     running_count = socket.assigns.timeline_count_accumulator + bucket_count
     now_restricted = running_count > socket.assigns.sort_row_threshold
     mode = if is_first, do: "replace", else: "append"
-    formatted = format_timeline_buckets(graph_type, buckets)
+    formatted = format_timeline_buckets(socket.assigns.target, graph_type, buckets)
 
     Logger.debug(
       "[Timeline] batch finished: #{length(buckets)} buckets, has_more=#{next_continuation != nil}"
@@ -2942,8 +2820,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp maybe_activate_sort_restriction(socket, was_restricted) do
     now_restricted = socket.assigns.sort_restricted
 
+    target = socket.assigns.target
+
     if now_restricted and not was_restricted and
-         socket.assigns.sort_field not in @unrestricted_sort_fields do
+         socket.assigns.sort_field not in target.unrestricted_sort_fields() do
       running_count = socket.assigns.timeline_count_accumulator
 
       Logger.info(
@@ -2964,14 +2844,16 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       send(self(), :force_pk_sort_requery)
 
+      {default_sort_field, default_sort_dir} = target.default_sort()
+
       socket
       |> assign(:search_task_pid, nil)
       |> assign(:search_timeout_ref, nil)
       # timeline_task_pid is nilled by apply_timeline_batch_result immediately after
       # this function returns (before the next {:load_timeline_batch} send), so a
       # cancel_search arriving in that window will see nil and skip terminate_child.
-      |> assign(:sort_field, :requested_at)
-      |> assign(:sort_direction, :desc)
+      |> assign(:sort_field, default_sort_field)
+      |> assign(:sort_direction, default_sort_dir)
       |> assign(:current_page, 1)
       |> assign(:search_ref, {:pk_sort_reset, make_ref()})
       |> assign(:search_loading, false)
@@ -2981,77 +2863,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Load batch for specific graph type
-  defp load_timeline_batch_for_graph("requests", request, continuation) do
-    Timeline.load_timeline_batch(request, continuation)
+  # The graph set, its loaders and its bucket shapes belong to the target.
+  defp load_timeline_batch_for_graph(target, graph_type, request, continuation) do
+    target.timeline_batch(graph_type, request, continuation)
   end
 
-  defp load_timeline_batch_for_graph("status_codes", request, continuation) do
-    alias ReactiveProxy.Search.TimelineStatusCodes
-    TimelineStatusCodes.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph("response_time", request, continuation) do
-    alias ReactiveProxy.Search.TimelineResponseTime
-    TimelineResponseTime.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph("body_size", request, continuation) do
-    alias ReactiveProxy.Search.TimelineBodySize
-    TimelineBodySize.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph(unknown, _request, _continuation) do
-    {:error, "unsupported graph type: #{inspect(unknown)}"}
-  end
-
-  # Format buckets for JS based on graph type
-  defp format_timeline_buckets("requests", buckets) do
-    Enum.map(buckets, fn b ->
-      %{t: DateTime.to_iso8601(b.bucket_start), count: b.count}
-    end)
-  end
-
-  defp format_timeline_buckets("status_codes", buckets) do
-    Enum.map(buckets, fn b ->
-      %{
-        t: DateTime.to_iso8601(b.bucket_start),
-        status_2xx: Map.get(b, :status_2xx, 0),
-        status_3xx: Map.get(b, :status_3xx, 0),
-        status_4xx: Map.get(b, :status_4xx, 0),
-        status_5xx: Map.get(b, :status_5xx, 0)
-      }
-    end)
-  end
-
-  defp format_timeline_buckets("response_time", buckets) do
-    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects μs)
-    Enum.map(buckets, fn b ->
-      %{
-        t: DateTime.to_iso8601(b.bucket_start),
-        avg: Map.get(b, :avg_response_time, 0) * 1000,
-        p95: Map.get(b, :p95_response_time, 0) * 1000,
-        max: Map.get(b, :max_response_time, 0) * 1000
-      }
-    end)
-  end
-
-  defp format_timeline_buckets("body_size", buckets) do
-    Enum.map(buckets, fn b ->
-      %{
-        t: DateTime.to_iso8601(b.bucket_start),
-        # Use || 0 rather than Map.get default — Map.get only falls back when the key is
-        # absent, not when the value is nil. MAX() returns nil for empty buckets.
-        request_size: b.avg_request_size || 0,
-        response_size: b.avg_response_size || 0,
-        max_request_size: b.max_request_size || 0,
-        max_response_size: b.max_response_size || 0
-      }
-    end)
-  end
-
-  defp format_timeline_buckets(_unknown, buckets) do
-    format_timeline_buckets("requests", buckets)
+  defp format_timeline_buckets(target, graph_type, buckets) do
+    target.format_timeline_buckets(graph_type, buckets)
   end
 
   # The row menu opens the test editor on a test seeded from this exchange, and
@@ -3176,7 +2994,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     assigns_snapshot = %{
       sort_restricted: socket.assigns.sort_restricted,
       sort_field: socket.assigns.sort_field,
-      sort_direction: socket.assigns.sort_direction
+      sort_direction: socket.assigns.sort_direction,
+      target: socket.assigns.target,
+      filters: socket.assigns.filters
     }
 
     if old_pid = socket.assigns.search_task_pid do
@@ -3232,15 +3052,23 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Find the lower boundary for a chunk: the timestamp `chunk_size` rows before chunk_upper.
   # Returns nil if fewer than chunk_size rows remain (this is the last chunk).
-  defp find_chunk_lower_boundary(tenant_id, from_date, chunk_upper, chunk_size) do
+  #
+  # `table` is interpolated into the SQL as a source name, so it is checked
+  # against the same allow-list `ScanCap` uses; it comes from the target, never
+  # from a parameter.
+  defp find_chunk_lower_boundary(table, tenant_id, from_date, chunk_upper, chunk_size) do
     import Ecto.Query
+
+    if table not in ScanCap.allowed_tables() do
+      raise ArgumentError, "[Search] chunk boundary on disallowed table #{inspect(table)}"
+    end
 
     case Ecto.UUID.dump(tenant_id) do
       {:ok, tenant_uuid} ->
         upper_id = UUIDv7.upper_bound(chunk_upper)
 
         query =
-          from(e in "http_exchanges",
+          from(e in table,
             where: e.tenant_id == ^tenant_uuid,
             where: e.id <= type(^upper_id, :binary_id),
             order_by: [desc: e.id],
@@ -3405,16 +3233,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Mirrors the database ordering: rows with a NULL value sort as the largest
   # (Postgres puts them first on DESC and last on ASC), and timestamps compare
   # chronologically rather than by struct term order.
-  defp accumulated_sort_key(:requested_at, exchange) do
-    case exchange.requested_at do
+  defp accumulated_sort_key(field, row) do
+    case Map.get(row, field) do
       nil -> {1, nil}
-      dt -> {0, DateTime.to_unix(dt, :microsecond)}
-    end
-  end
-
-  defp accumulated_sort_key(field, exchange) do
-    case Map.get(exchange, field) do
-      nil -> {1, nil}
+      %DateTime{} = dt -> {0, DateTime.to_unix(dt, :microsecond)}
       value -> {0, value}
     end
   end
@@ -3422,7 +3244,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Enforce PK sort when restricted, regardless of what sort_field says. Shared
   # by the SQL query and the in-memory chunked sort so the two cannot drift.
   defp effective_sort(assigns) do
-    if assigns.sort_restricted and assigns.sort_field not in @unrestricted_sort_fields do
+    if assigns.sort_restricted and
+         assigns.sort_field not in assigns.target.unrestricted_sort_fields() do
       {:id, :desc}
     else
       {assigns.sort_field, assigns.sort_direction}
@@ -3486,7 +3309,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # threshold resets the sort to Timestamp instead (maybe_activate_sort_restriction).
   defp whole_set_sort_wanted?(assigns) do
     assigns.chunked_search_active and not assigns.whole_set_sort_active and
-      assigns.sort_field not in @unrestricted_sort_fields and
+      assigns.sort_field not in assigns.target.unrestricted_sort_fields() and
       not assigns.scan_exhausted and not assigns.sort_restricted and
       is_integer(assigns.total_count) and not assigns.timeline_loading
   end
@@ -3574,36 +3397,45 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:search_started_at, nil)
   end
 
+  # The filtered query for the current mode, without select, sort, limit or
+  # load — build_paginated_query/4 adds those, so a chunk and a page get the
+  # same columns. The select is deliberately not applied here: a text filter
+  # in simple mode needs the header and body columns loaded to match on, and
+  # the target decides that from the filters (`select_fields/1`).
   defp build_search_query(assigns, date_range) do
+    target = assigns.target
+
     # Every search honours the tenant's masking from here on (see
-    # QueryBuilder.gate_masked_search/2); the timeline gates its Ecto copies
-    # of the same filters in apply_simple_filters_to_ecto/3.
-    base_query =
-      QueryBuilder.gate_masked_search(ReactiveProxy.Proxy.HttpExchange, get_tenant_id(assigns))
+    # QueryBuilder.gate_masked_search/2); the timeline gates its copies of the
+    # same filters in apply_timeline_search_mode/5.
+    base_query = QueryBuilder.gate_masked_search(target.resource(), get_tenant_id(assigns))
 
     case assigns.search_mode do
-      "advanced" -> build_advanced_query(base_query, assigns.query_structure, date_range)
-      "simple" -> {build_filtered_query(base_query, assigns.filters, date_range), nil}
+      "advanced" ->
+        build_advanced_query(base_query, target, assigns.query_structure, date_range)
+
+      "simple" ->
+        query =
+          base_query
+          |> target.build_simple_query(assigns.filters, date_range)
+          |> apply_date_filter(date_range)
+
+        {query, nil}
     end
   end
 
-  defp build_advanced_query(base_query, query_structure, date_range) do
+  # `base_query` is the target's resource through QueryBuilder.gate_masked_search/2.
+  defp build_advanced_query(base_query, target, query_structure, date_range) do
     Logger.debug("[Search] Building advanced query from structure: #{inspect(query_structure)}")
 
-    case QueryBuilder.build_query(base_query, query_structure) do
+    case QueryBuilder.build_query(base_query, query_structure, target.catalogue()) do
       {:ok, query} ->
         Logger.debug("[Search] Advanced query built successfully")
-        # Apply select to avoid loading large body/header fields
-        query =
-          query
-          |> Ash.Query.select(@table_display_fields)
-          |> apply_date_range_to_query(date_range)
-
-        {query, nil}
+        {apply_date_range_to_query(query, date_range), nil}
 
       {:error, error} ->
         Logger.error("[Search] Advanced query build failed: #{inspect(error)}")
-        {Ash.Query.new(base_query), error}
+        {Ash.Query.new(target.resource()), error}
     end
   end
 
@@ -3636,7 +3468,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: timeout) do
       {:ok, results} ->
-        {prepare_exchanges(results), nil}
+        {assigns.target.prepare_rows(results), nil}
 
       {:error, error} ->
         Logger.error("[Search] Failed to load requests: #{inspect(error)}")
@@ -3644,48 +3476,32 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # `assigns` is the socket's assigns or the chunk task's snapshot of them;
+  # both carry the target and the filters.
   defp build_paginated_query(query, assigns, per_page, offset) do
     {sort_field, sort_direction} = effective_sort(assigns)
+    target = assigns.target
 
     Logger.debug("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
 
     query
+    |> Ash.Query.select(target.select_fields(assigns[:filters] || %{}))
     |> Ash.Query.sort([{sort_field, sort_direction}, {:id, :desc}])
     |> Ash.Query.limit(per_page)
     |> Ash.Query.offset(offset)
-    |> Ash.Query.load([
-      :test_executed,
-      :executed_test_id,
-      :test_execution_id,
-      :test_assertion_failed,
-      proxy_user:
-        Ash.Query.select(ReactiveProxy.Accounts.ProxyUser, [:id, :username, :display_name])
-    ])
+    |> Ash.Query.load(target.row_loads())
   end
 
-  defp prepare_exchanges(results) do
-    Enum.map(results, fn exchange ->
-      exchange
-      |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
-      |> Map.put(:expanded, false)
-    end)
-  end
+  defp log_search_results(rows, current_page, assigns) do
+    target = assigns.target
 
-  defp log_search_results(exchanges, current_page, assigns) do
     first_results =
-      exchanges
+      rows
       |> Enum.take(3)
-      |> Enum.map(fn e ->
-        %{
-          id: String.slice(e.id, 0, 8),
-          requested_at: e.requested_at,
-          method: e.method,
-          status: e.status_code
-        }
-      end)
+      |> Enum.map(fn row -> target.log_summary(row) end)
 
     Logger.debug(
-      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page}, sort: #{assigns.sort_field}/#{assigns.sort_direction}, first 3: #{inspect(first_results)}"
+      "[Search] Loaded #{length(rows)} rows for page #{current_page}, sort: #{assigns.sort_field}/#{assigns.sort_direction}, first 3: #{inspect(first_results)}"
     )
   end
 
@@ -3828,62 +3644,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:total_count, nil)
   end
 
-  # Build a filtered query with all search filters applied at the database level
-  defp build_filtered_query(base_query, filters, date_range) do
-    import Ash.Query
-    alias ReactiveProxy.Search.QueryBuilder
-
-    # Add fields needed for filtering (only when filter requires scanning body/headers)
-    fields =
-      if needs_extra_fields_for_filters?(filters) do
-        @table_display_fields ++
-          [
-            :request_headers,
-            :response_headers,
-            :query_params,
-            :request_text_body,
-            :response_text_body
-          ]
-      else
-        @table_display_fields
-      end
-
-    base_query
-    |> apply_date_filter(date_range)
-    |> select(fields)
-    |> QueryBuilder.apply_id_filter(filters["id"])
-    |> QueryBuilder.apply_method_filter(filters["methods"])
-    |> QueryBuilder.apply_url_filter(filters["url"])
-    |> QueryBuilder.apply_status_filter(filters["status"])
-    |> QueryBuilder.apply_protocol_filter(filters["protocol"])
-    |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
-    |> QueryBuilder.apply_response_time_filter(
-      filters["response_time_min"],
-      filters["response_time_max"]
-    )
-    |> QueryBuilder.apply_body_size_filter(:request_body_size, filters["request_body_size"])
-    |> QueryBuilder.apply_body_size_filter(:response_body_size, filters["response_body_size"])
-    |> QueryBuilder.apply_headers_filter(filters["headers"])
-    |> QueryBuilder.apply_query_params_filter(filters["query_params"])
-    |> QueryBuilder.apply_body_filter(filters["body"])
-    |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
-  end
-
-  # Check if any filter needs extra fields to be loaded
-  defp needs_extra_fields_for_filters?(filters) do
-    filters["headers"] not in [nil, ""] or
-      filters["query_params"] not in [nil, ""] or
-      filters["body"] not in [nil, ""]
-  end
-
-  defp get_proxy_user_name(exchange) do
-    case exchange.proxy_user do
-      %{display_name: display_name} when is_binary(display_name) -> display_name
-      %{username: username} when is_binary(username) -> username
-      _ -> "Unknown"
-    end
-  end
-
   # Calculate date range from filters
   defp calculate_date_range(filters, timezone) do
     case filters["time_range"] do
@@ -3987,16 +3747,26 @@ defmodule ReactiveProxyWeb.SearchLive do
     end)
   end
 
-  defp count_active_filters(filters) do
-    filters
-    |> Enum.count(fn
-      {"methods", methods} -> methods != nil and methods != []
-      {"row_limit", _} -> false
-      # Time range controls are not search filters
-      {"time_range", _} -> false
-      {"date_from", _} -> false
-      {"date_to", _} -> false
-      {_, value} -> value != nil and value != ""
+  # A filter is active when it differs from the target's empty value for it;
+  # the time range and page size are controls, not filters.
+  defp count_active_filters(filters, target) do
+    defaults = target.default_filters()
+
+    Enum.count(filters, fn
+      {key, _value} when key in @non_filter_keys -> false
+      {_key, nil} -> false
+      {key, value} -> value != Map.get(defaults, key, "")
+    end)
+  end
+
+  # List-valued filters arrive as "" from the hidden input when nothing is
+  # ticked; normalise every list key the target declares to a list.
+  defp normalize_list_filters(filters, target) do
+    Enum.reduce(target.list_filter_keys(), filters, fn key, acc ->
+      case acc[key] do
+        list when is_list(list) -> acc
+        _ -> Map.put(acc, key, [])
+      end
     end)
   end
 
@@ -4053,76 +3823,37 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Helper to get an exchange from the database
-  defp get_exchange_from_db(exchange_id, socket) do
-    current_user = socket.assigns[:current_user]
-    current_tenant = socket.assigns[:current_tenant]
-    tenant_id = if current_tenant, do: current_tenant.id, else: nil
-
-    # Single query with preload instead of two separate queries
-    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
-           actor: current_user,
-           tenant: tenant_id,
-           load: [:proxy_user]
-         ) do
-      {:ok, exchange} ->
-        # Return the flat exchange structure directly
-        {:ok, exchange}
-
-      _ ->
-        {:error, :not_found}
-    end
-  end
-
   # Helper function to fetch full details for an expanded row
-  defp maybe_fetch_row_details(socket, exchange_id) do
-    case fetch_detailed_exchange(socket, exchange_id) do
-      {:ok, detailed_exchange} ->
+  defp maybe_fetch_row_details(socket, row_id) do
+    case fetch_detailed_row(socket, row_id) do
+      {:ok, detailed_row} ->
         # Update the stream item with the detailed data
-        socket
-        |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
+        stream_insert(socket, :search_results, detailed_row, limit: page_size(socket))
 
       {:error, error} ->
-        Logger.warning(
-          "[Search] Failed to fetch row details for #{exchange_id}: #{inspect(error)}"
-        )
+        Logger.warning("[Search] Failed to fetch row details for #{row_id}: #{inspect(error)}")
 
         socket
     end
   end
 
-  # Fetches the full exchange record (bodies/headers loaded) for expanded display.
-  # Shared by the table row expansion and the tree leaf expansion.
-  defp fetch_detailed_exchange(socket, exchange_id) do
-    current_user = socket.assigns[:current_user]
-    current_tenant = socket.assigns[:current_tenant]
-    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+  # Fetches the full record (bodies/headers/session loaded) for expanded
+  # display. Shared by the table row expansion and the tree leaf expansion.
+  defp fetch_detailed_row(socket, row_id) do
+    socket.assigns.target.load_row_details(
+      row_id,
+      socket.assigns[:current_user],
+      socket.assigns[:current_tenant_id]
+    )
+  end
 
-    # Single query with all needed preloads (instead of two separate queries)
-    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
-           actor: current_user,
-           tenant: tenant_id,
-           load: [
-             :proxy_user,
-             :request_text_body,
-             :request_binary_body,
-             :response_text_body,
-             :response_binary_body,
-             :request_headers,
-             :response_headers,
-             :query_params
-           ]
-         ) do
-      {:ok, loaded_exchange} ->
-        # Pass the exchange directly, just add expanded state and proxy_user_name
-        {:ok,
-         loaded_exchange
-         |> Map.put(:expanded, true)
-         |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))}
-
-      {:error, error} ->
-        {:error, error}
-    end
+  # The list-shaped record, for re-inserting a collapsed row.
+  defp fetch_row(socket, row_id) do
+    socket.assigns.target.load_row(
+      row_id,
+      socket.assigns[:current_user],
+      socket.assigns[:current_tenant_id]
+    )
   end
 
   # Tree leaf expansion: fetch the full record on first expand (list rows lack
@@ -4131,7 +3862,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     if Map.has_key?(socket.assigns.tree_exchange_details, exchange_id) do
       socket
     else
-      case fetch_detailed_exchange(socket, exchange_id) do
+      case fetch_detailed_row(socket, exchange_id) do
         {:ok, detailed_exchange} ->
           assign(
             socket,
@@ -4149,67 +3880,193 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Canonical list of URL params that map to user-facing filter inputs.
-  # This is the single source of truth used both by `load_filters_from_params/2`
-  # to seed the filter form AND by `deep_link_params?/1` to decide whether
-  # to auto-execute the search on initial mount. Keeping them derived from
-  # the same list prevents the two from drifting.
-  @filter_keys ~w[id status protocol client_protocol url query_params headers
-                  body response_time_min response_time_max request_body_size
-                  response_body_size connection_id]
+  # The URL params that map to user-facing filter inputs come from the target
+  # (`filter_keys/0` and `list_filter_keys/0`). They seed the filter form AND
+  # decide whether a URL is a deep link that auto-runs the search, so the two
+  # cannot drift.
+  defp deep_link_keys(target),
+    do: ["advanced_query" | target.list_filter_keys() ++ target.filter_keys()]
 
-  # `methods` is a separate key because it parses into a list rather than
-  # a string. Treated as a filter for both purposes below.
-  @deep_link_keys ["advanced_query", "methods" | @filter_keys]
+  defp deep_link_without_time_range?(params, target) do
+    case params[target.id_param_alias()] do
+      alias_value when is_binary(alias_value) and alias_value != "" ->
+        params["time_range"] in [nil, ""]
 
-  defp deep_link_without_time_range?(%{"exchange_id" => exchange_id} = params)
-       when is_binary(exchange_id) and exchange_id != "" do
-    params["time_range"] in [nil, ""]
-  end
-
-  defp deep_link_without_time_range?(_params), do: false
-
-  defp normalize_exchange_id_param(%{"exchange_id" => exchange_id} = params, timezone)
-       when is_binary(exchange_id) and exchange_id != "" do
-    # Consume the alias: once folded into `id` it must not survive in
-    # url_params, or every later URL rewrite (Clear, emptying the field) would
-    # carry it along and this clause would silently re-apply the filter.
-    params =
-      params
-      |> Map.delete("exchange_id")
-      |> Map.update("id", exchange_id, fn
-        "" -> exchange_id
-        id -> id
-      end)
-
-    # Deep links carry no time filter, and the session's relative time range
-    # (e.g. "Last 1 hour") would hide older exchanges. Exchange ids are UUIDv7,
-    # so derive a Custom Range (±1 hour) around the exchange's own timestamp;
-    # if the id doesn't carry a v7 timestamp, drop the date filter entirely so
-    # the exchange is still found.
-    if params["time_range"] in [nil, ""] do
-      case uuid_v7_timestamp(exchange_id) do
-        {:ok, ts} ->
-          params
-          |> Map.put("time_range", "custom")
-          |> Map.put(
-            "date_from",
-            FilterHelpers.format_datetime_local(DateTime.add(ts, -3600), timezone)
-          )
-          |> Map.put(
-            "date_to",
-            FilterHelpers.format_datetime_local(DateTime.add(ts, 3600), timezone)
-          )
-
-        :error ->
-          Map.put(params, "time_range", "")
-      end
-    else
-      params
+      _ ->
+        false
     end
   end
 
-  defp normalize_exchange_id_param(params, _timezone), do: params
+  # Every producer of an `?exchange_id=` link (rule executions, test
+  # executions, the Observatory, the monitor's scan-cap notice) means the HTTP
+  # page, so the bare alias selects that type even on a URL that still carries
+  # another `search_type` from a previous visit.
+  defp force_type_for_id_alias(params) do
+    http = Targets.default()
+
+    case params[http.id_param_alias()] do
+      alias_value when is_binary(alias_value) and alias_value != "" ->
+        put_or_drop_param(params, "search_type", search_type_param(http))
+
+      _ ->
+        params
+    end
+  end
+
+  defp normalize_id_alias_param(params, target, timezone) do
+    alias_key = target.id_param_alias()
+
+    case params[alias_key] do
+      alias_value when is_binary(alias_value) and alias_value != "" ->
+        # Consume the alias: once folded into `id` it must not survive in
+        # url_params, or every later URL rewrite (Clear, emptying the field)
+        # would carry it along and this clause would silently re-apply the filter.
+        params =
+          params
+          |> Map.delete(alias_key)
+          |> Map.update("id", alias_value, fn
+            "" -> alias_value
+            id -> id
+          end)
+
+        # Deep links carry no time filter, and the session's relative time
+        # range (e.g. "Last 1 hour") would hide older rows. Traffic ids are
+        # UUIDv7, so derive a Custom Range (±1 hour) around the row's own
+        # timestamp; if the id doesn't carry a v7 timestamp, drop the date
+        # filter entirely so the row is still found.
+        if params["time_range"] in [nil, ""] do
+          case uuid_v7_timestamp(alias_value) do
+            {:ok, ts} ->
+              params
+              |> Map.put("time_range", "custom")
+              |> Map.put(
+                "date_from",
+                FilterHelpers.format_datetime_local(DateTime.add(ts, -3600), timezone)
+              )
+              |> Map.put(
+                "date_to",
+                FilterHelpers.format_datetime_local(DateTime.add(ts, 3600), timezone)
+              )
+
+            :error ->
+              Map.put(params, "time_range", "")
+          end
+        else
+          params
+        end
+
+      _ ->
+        params
+    end
+  end
+
+  # `search_type` is written only when it is not the default, so default
+  # views keep the short URL they always had.
+  defp search_type_param(target) do
+    if target == Targets.default(), do: nil, else: target.id()
+  end
+
+  # Runs on every handle_params pass, before the filters are read. When the
+  # URL names a different type than the one on screen, everything that
+  # described the outgoing type's results goes: its filters, condition tree,
+  # sort, expansion, tree grouping, accumulated chunk results, stream and
+  # timeline. The time range, tenant, mode and panel state stay. No search
+  # runs — the new type waits for Search, as a fresh mount does — unless the
+  # URL itself carries that type's filters (a deep link), which the normal
+  # deep-link path picks up afterwards.
+  defp maybe_switch_target(socket, params) do
+    target = Targets.resolve(params["search_type"])
+
+    if target == socket.assigns.target do
+      socket
+    else
+      Logger.info("[Search] Switching type #{socket.assigns.search_type} -> #{target.id()}")
+
+      terminate_search_tasks(socket)
+      cancel_search_timers(socket)
+
+      old_target = socket.assigns.target
+      kept_range = Map.take(socket.assigns.filters, @time_range_keys)
+      filters = Map.merge(target.default_filters(), kept_range)
+
+      url_params =
+        socket.assigns.url_params
+        |> Map.drop(old_target.filter_keys())
+        |> Map.drop(old_target.list_filter_keys())
+        |> Map.drop(@type_scoped_keys)
+        |> put_or_drop_param("search_type", search_type_param(target))
+
+      socket
+      |> assign(:target, target)
+      |> assign(:search_type, target.id())
+      |> assign(:url_params, url_params)
+      |> assign(:filters, filters)
+      |> assign(:filter_form, to_form(filters))
+      |> assign(:filter_errors, %{})
+      |> assign(:active_filter_count, 0)
+      |> assign(:deep_link_time_range, nil)
+      |> assign(:query_structure, initialize_query_structure(params, target))
+      |> assign(:current_saved_search, nil)
+      |> assign(:query_modified, false)
+      |> assign(:timeline_graph, target.default_timeline_graph())
+      |> assign(:error_message, nil)
+      |> assign(:search_loading, false)
+      |> assign(:search_ref, nil)
+      |> assign(:search_task_pid, nil)
+      |> assign(:search_timeout_ref, nil)
+      |> reset_search_timing()
+      |> reset_chunked_search_state()
+      |> assign(:current_page, 1)
+      |> assign(:displayed_count, 0)
+      |> assign(:has_more_pages, false)
+      |> assign(:page_row_ids, MapSet.new())
+      |> reset_view_state()
+      |> assign_tree_state(params)
+      |> stream(:search_results, [], reset: true)
+      |> clear_timeline_data()
+      |> reinit_timeline_chart(filters)
+    end
+  end
+
+  # The chart hook keeps the last series it drew until the next init (its
+  # container is `phx-update="ignore"`), so after a type switch it would
+  # still show the other type's bars under the new type's graph labels.
+  # Re-initialise it empty for the new default graph over the kept range,
+  # which is what the start of a search looks like.
+  defp reinit_timeline_chart(socket, filters) do
+    case calculate_date_range(filters, socket.assigns.timezone) do
+      {from, to} when not is_nil(from) and not is_nil(to) ->
+        resolution = Timeline.calculate_resolution(from, to)
+
+        push_event(socket, "timeline:init", %{
+          graph_type: socket.assigns.timeline_graph,
+          resolution: to_string(resolution),
+          bucket_duration_seconds: Timeline.bucket_duration_seconds(resolution),
+          from: DateTime.to_iso8601(from),
+          to: DateTime.to_iso8601(to),
+          timezone: socket.assigns.timezone,
+          theme: "dark"
+        })
+
+      _ ->
+        socket
+    end
+  end
+
+  defp reset_chunked_search_state(socket) do
+    socket
+    |> assign(:chunked_search_active, false)
+    |> assign(:next_chunk_upper, nil)
+    |> assign(:current_chunk_size, initial_chunk_size())
+    |> assign(:chunked_date_range, {nil, nil})
+    |> assign(:current_chunk_index, 0)
+    |> assign(:accumulated_results, [])
+    |> assign(:accumulated_count, 0)
+    |> assign(:rows_scanned, 0)
+    |> assign(:scan_complete, false)
+    |> assign(:scan_exhausted, false)
+    |> assign(:whole_set_sort_active, false)
+  end
 
   # The filter form's inputs are named `filters[url]`, `filters[methods][]` and
   # so on. Submitted through the LiveView they arrive unwrapped, but a native
@@ -4237,8 +4094,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp deep_link_params?(params) do
-    Enum.any?(@deep_link_keys, fn key ->
+  defp deep_link_params?(params, target) do
+    Enum.any?(deep_link_keys(target), fn key ->
       case Map.get(params, key) do
         v when is_binary(v) and v != "" -> true
         list when is_list(list) and list != [] -> true
@@ -4253,18 +4110,23 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp parse_details_collapsed(_), do: []
 
-  # Load filters from URL params. The scalar filter keys are derived from
-  # @filter_keys; `methods` (list-valued) and the non-filter view-state
-  # keys (row_limit / time_range / date_from / date_to) are spelled out
-  # individually because they need different handling.
-  defp load_filters_from_params(params, default_filters) do
+  # Load filters from URL params. The scalar filter keys come from the
+  # target; its list-valued keys and the non-filter view-state keys
+  # (row_limit / time_range / date_from / date_to) need different handling.
+  defp load_filters_from_params(params, default_filters, target) do
     base =
-      Map.new(@filter_keys, fn key ->
+      Map.new(target.filter_keys(), fn key ->
         {key, get_filter(params, default_filters, key)}
       end)
 
-    Map.merge(base, %{
-      "methods" => parse_methods_filter(params, default_filters),
+    lists =
+      Map.new(target.list_filter_keys(), fn key ->
+        {key, parse_list_filter(params, default_filters, key)}
+      end)
+
+    base
+    |> Map.merge(lists)
+    |> Map.merge(%{
       "row_limit" => get_filter(params, default_filters, "row_limit", "100"),
       "time_range" => get_filter(params, default_filters, "time_range"),
       "date_from" => get_filter(params, default_filters, "date_from"),
@@ -4276,19 +4138,21 @@ defmodule ReactiveProxyWeb.SearchLive do
     params[key] || defaults[key] || fallback
   end
 
-  defp parse_methods_filter(params, default_filters) do
+  # A list filter arrives as `key[]=a&key[]=b`, as a list, or as a comma
+  # string (older links).
+  defp parse_list_filter(params, default_filters, key) do
     cond do
-      params["methods[]"] && is_list(params["methods[]"]) ->
-        params["methods[]"]
+      params[key <> "[]"] && is_list(params[key <> "[]"]) ->
+        params[key <> "[]"]
 
-      params["methods"] && is_list(params["methods"]) ->
-        params["methods"]
+      params[key] && is_list(params[key]) ->
+        params[key]
 
-      is_binary(params["methods"]) && params["methods"] != "" ->
-        String.split(params["methods"], ",")
+      is_binary(params[key]) && params[key] != "" ->
+        String.split(params[key], ",")
 
       true ->
-        default_filters["methods"] || []
+        default_filters[key] || []
     end
   end
 
@@ -4337,18 +4201,22 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Build search URL with mode and query structure
+  # Build search URL with mode and query structure. `overrides` win over the
+  # assigns for the keys written here and are otherwise merged in as given.
   defp build_search_url(socket, overrides \\ %{}) do
     # Start with existing URL params to preserve them
     existing_params = socket.assigns[:url_params] || %{}
     search_mode = Map.get(overrides, "search_tab", socket.assigns.search_mode)
 
-    params = %{
-      "search_tab" => search_mode,
-      "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed),
-      "timeline_graph" => Map.get(overrides, "timeline_graph", socket.assigns.timeline_graph),
-      "search_filters_collapsed" => to_string(socket.assigns.search_filters_collapsed)
-    }
+    params =
+      %{
+        "search_tab" => search_mode,
+        "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed),
+        "timeline_graph" => Map.get(overrides, "timeline_graph", socket.assigns.timeline_graph),
+        "search_filters_collapsed" => to_string(socket.assigns.search_filters_collapsed)
+      }
+      |> put_or_drop_param("search_type", search_type_param(socket.assigns.target))
+      |> Map.merge(Map.drop(overrides, ["search_tab", "timeline_graph"]))
 
     # Add advanced query structure if in advanced mode
     params =
@@ -4501,6 +4369,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       resolution: resolution,
       base_query: base_query,
       graph_type: graph_type,
+      # The batch task runs outside the LiveView; it needs the target to pick
+      # the loader for the graph.
+      target: socket.assigns.target,
       # Not needed when base_query is provided
       filters: nil,
       # Used to detect stale loads when a new search starts or cancel is clicked
@@ -4627,11 +4498,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # The timeline counts the same rows the table shows: the filtered query,
+  # minus select/sort/limit, converted to Ecto for the per-bucket aggregates.
+  # Advanced mode always converts the Ash tree; simple mode converts the
+  # target's Ash query too unless the target keeps a hand-written Ecto
+  # version (HTTP does, so its counts are byte-for-byte what they were).
   defp build_timeline_query(socket, tenant_id, from, to) do
-    import Ecto.Query
-
     tenant_id_binary = convert_tenant_id_to_binary(tenant_id)
-    base_query = build_timeline_base_query(tenant_id_binary, from, to)
+
+    base_query =
+      build_timeline_base_query(socket.assigns.target.table(), tenant_id_binary, from, to)
+
     apply_timeline_search_mode(socket, base_query, tenant_id_binary, from, to)
   end
 
@@ -4642,13 +4519,19 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp build_timeline_base_query(tenant_id_binary, from, to) do
+  # `table` is interpolated into the SQL as a source name; it comes from the
+  # target and is checked against the same allow-list as the chunk boundary.
+  defp build_timeline_base_query(table, tenant_id_binary, from, to) do
     import Ecto.Query
+
+    if table not in ScanCap.allowed_tables() do
+      raise ArgumentError, "[Timeline] base query on disallowed table #{inspect(table)}"
+    end
 
     # No select clause here — timeline modules always call exclude(:select) before
     # adding their own lightweight aggregate select (COUNT, AVG, etc.).
     base =
-      from(e in "http_exchanges",
+      from(e in table,
         where: e.tenant_id == ^tenant_id_binary
       )
 
@@ -4678,26 +4561,34 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp apply_timeline_search_mode(
          %{assigns: %{search_mode: "simple"}} = socket,
          base_query,
-         _tenant_id_binary,
-         _from,
-         _to
+         tenant_id_binary,
+         from,
+         to
        ) do
-    apply_simple_filters_to_ecto(
-      base_query,
-      socket.assigns.filters,
-      MaskedSearch.config(get_tenant_id(socket.assigns))
-    )
+    target = socket.assigns.target
+    filters = socket.assigns.filters
+    tenant_id = get_tenant_id(socket.assigns)
+
+    case target.simple_timeline_ecto(base_query, filters, MaskedSearch.config(tenant_id)) do
+      {:ok, ecto_query} ->
+        ecto_query
+
+      :from_ash ->
+        target.resource()
+        |> QueryBuilder.gate_masked_search(tenant_id)
+        |> target.build_simple_query(filters, {from, to})
+        |> apply_date_range_to_ash_query(from, to)
+        |> convert_ash_to_ecto_with_tenant(tenant_id_binary, base_query)
+    end
   end
 
   defp build_advanced_timeline_query(socket, base_query, tenant_id_binary, from, to) do
-    import Ecto.Query
+    target = socket.assigns.target
 
     case QueryBuilder.build_query(
-           QueryBuilder.gate_masked_search(
-             ReactiveProxy.Proxy.HttpExchange,
-             get_tenant_id(socket.assigns)
-           ),
-           socket.assigns.query_structure
+           QueryBuilder.gate_masked_search(target.resource(), get_tenant_id(socket.assigns)),
+           socket.assigns.query_structure,
+           target.catalogue()
          ) do
       {:ok, ash_query} ->
         ash_query_with_dates = apply_date_range_to_ash_query(ash_query, from, to)
@@ -4719,6 +4610,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     filter(ash_query, id >= ^from_id and id <= ^to_id)
   end
 
+  # `Ash.Query.data_layer_query/1` builds from the query's filter alone — no
+  # preparations, no policies — so the tenant is added by hand. A query with a
+  # join (a WebSocket URL filter reaches the session) keeps the searched table
+  # as binding 0, which is what the timeline modules aggregate on.
   defp convert_ash_to_ecto_with_tenant(ash_query, tenant_id_binary, base_query) do
     import Ecto.Query
 
@@ -4728,276 +4623,15 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       {:error, error} ->
         # Falling back to base_query (tenant + date range, no filters) means the timeline
-        # count covers ALL exchanges in the window, not the filtered subset. This can cause
+        # count covers ALL rows in the window, not the filtered subset. This can cause
         # sort restriction to activate even when the actual filtered result set is small.
         Logger.error("[Timeline] Failed to convert Ash query to Ecto: #{inspect(error)}")
         base_query
     end
   end
 
-  # `masked` is the tenant's strip configuration (MaskedSearch.config/1) or
-  # nil; the header, query-param and body filters below search the same
-  # stripped forms the results query does, so the per-bucket counts agree
-  # with the table.
-  defp apply_simple_filters_to_ecto(query, filters, masked) do
-    import Ecto.Query
-
-    query
-    |> apply_if(filters["id"], fn q, id ->
-      # Support OR filter with | separator; validate UUIDs to prevent Postgrex errors.
-      # This is a SCHEMALESS query ("http_exchanges"), so string uuids must be
-      # dumped to their 16-byte binary form or Postgrex raises EncodeError.
-      ids =
-        id
-        |> String.split("|")
-        |> Enum.map(&String.trim/1)
-        |> Enum.filter(&valid_uuid?/1)
-        |> Enum.map(&Ecto.UUID.dump!/1)
-
-      if ids == [], do: q, else: where(q, [e], e.id in ^ids)
-    end)
-    |> apply_if(filters["url"], fn q, url ->
-      import Ecto.Query
-      terms = QueryBuilder.parse_or_terms(url)
-
-      case terms do
-        [] ->
-          q
-
-        terms ->
-          dyn =
-            Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-              escaped = QueryBuilder.escape_like_pattern(term)
-
-              # Path only, as QueryBuilder.apply_url_path_filter/3 matches it
-              # for the results: the query string is not shown and may carry
-              # masked params. The delimiter rides as a parameter because a
-              # literal `?` in a fragment is a placeholder.
-              dynamic(
-                [e],
-                ^acc or fragment("split_part(?, ?, 1) ILIKE ?", e.url, "?", ^"%#{escaped}%")
-              )
-            end)
-
-          where(q, ^dyn)
-      end
-    end)
-    |> apply_if(filters["methods"], fn q, methods when is_list(methods) and methods != [] ->
-      where(q, [e], e.method in ^methods)
-    end)
-    |> apply_if(filters["status"], &apply_status_filter/2)
-    |> apply_if(filters["protocol"], &apply_protocol_filter/2)
-    |> apply_if(filters["client_protocol"], &apply_client_protocol_filter/2)
-    |> apply_if(filters["query_params"], fn q, params ->
-      import Ecto.Query
-      terms = QueryBuilder.parse_or_terms(params)
-
-      case terms do
-        [] ->
-          q
-
-        terms ->
-          dyn =
-            Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-              escaped = QueryBuilder.escape_like_pattern(term)
-              p = "%#{escaped}%"
-
-              dynamic(
-                [e],
-                ^acc or ^MaskedSearch.ecto_json_ilike(masked, :query_params, :query_params, p)
-              )
-            end)
-
-          where(q, ^dyn)
-      end
-    end)
-    |> apply_if(filters["headers"], &apply_headers_filter(&1, &2, masked))
-    |> apply_if(filters["body"], &apply_body_text_filter(&1, &2, masked))
-    |> apply_if(filters["response_time_min"], &apply_response_time_min_filter/2)
-    |> apply_if(filters["response_time_max"], &apply_response_time_max_filter/2)
-    |> apply_if(filters["request_body_size"], &apply_request_body_size_filter/2)
-    |> apply_if(filters["response_body_size"], &apply_response_body_size_filter/2)
-  end
-
-  defp apply_headers_filter(query, headers, masked) do
-    import Ecto.Query
-
-    case QueryBuilder.parse_or_terms(headers) do
-      [] ->
-        query
-
-      terms ->
-        dyn =
-          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
-
-            dynamic(
-              [e],
-              ^acc or ^MaskedSearch.ecto_json_ilike(masked, :request_headers, :headers, p) or
-                ^MaskedSearch.ecto_json_ilike(masked, :response_headers, :headers, p)
-            )
-          end)
-
-        where(query, ^dyn)
-    end
-  end
-
-  defp apply_body_text_filter(query, body, masked) do
-    import Ecto.Query
-
-    case QueryBuilder.parse_or_terms(body) do
-      [] ->
-        query
-
-      terms ->
-        dyn =
-          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
-
-            dynamic(
-              [e],
-              ^acc or ^MaskedSearch.ecto_body_ilike(masked, :request_text_body, p) or
-                ^MaskedSearch.ecto_body_ilike(masked, :response_text_body, p)
-            )
-          end)
-
-        where(query, ^dyn)
-    end
-  end
-
-  defp apply_response_time_min_filter(query, min) do
-    import Ecto.Query
-
-    case Integer.parse(min) do
-      # User enters ms, convert to µs for comparison
-      {min_val, _} -> where(query, [e], e.response_time_us >= ^(min_val * 1000))
-      :error -> query
-    end
-  end
-
-  defp apply_response_time_max_filter(query, max) do
-    import Ecto.Query
-
-    case Integer.parse(max) do
-      # User enters ms, convert to µs for comparison
-      {max_val, _} -> where(query, [e], e.response_time_us <= ^(max_val * 1000))
-      :error -> query
-    end
-  end
-
-  defp apply_request_body_size_filter(query, size_filter) do
-    import Ecto.Query
-
-    conditions = QueryBuilder.parse_size_conditions(size_filter)
-
-    Enum.reduce(conditions, query, fn
-      {:ok, :gt, size}, q -> where(q, [e], e.request_body_size > ^size)
-      {:ok, :gte, size}, q -> where(q, [e], e.request_body_size >= ^size)
-      {:ok, :lt, size}, q -> where(q, [e], e.request_body_size < ^size)
-      {:ok, :lte, size}, q -> where(q, [e], e.request_body_size <= ^size)
-      {:ok, :eq, size}, q -> where(q, [e], e.request_body_size == ^size)
-      :error, q -> q
-    end)
-  end
-
-  defp apply_response_body_size_filter(query, size_filter) do
-    import Ecto.Query
-
-    conditions = QueryBuilder.parse_size_conditions(size_filter)
-
-    Enum.reduce(conditions, query, fn
-      {:ok, :gt, size}, q -> where(q, [e], e.response_body_size > ^size)
-      {:ok, :gte, size}, q -> where(q, [e], e.response_body_size >= ^size)
-      {:ok, :lt, size}, q -> where(q, [e], e.response_body_size < ^size)
-      {:ok, :lte, size}, q -> where(q, [e], e.response_body_size <= ^size)
-      {:ok, :eq, size}, q -> where(q, [e], e.response_body_size == ^size)
-      :error, q -> q
-    end)
-  end
-
-  defp apply_if(query, nil, _fun), do: query
-  defp apply_if(query, "", _fun), do: query
-  defp apply_if(query, [], _fun), do: query
-  defp apply_if(query, value, fun), do: fun.(query, value)
-
-  defp valid_uuid?(str) do
-    match?({:ok, _}, Ecto.UUID.cast(str))
-  end
-
-  defp apply_status_filter(query, status_str) do
-    import Ecto.Query
-
-    terms =
-      status_str
-      |> String.split("|")
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-
-    case terms do
-      [] ->
-        query
-
-      terms ->
-        dynamic_filter =
-          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-            term_filter = build_status_term_filter(term)
-            dynamic([e], ^acc or ^term_filter)
-          end)
-
-        where(query, ^dynamic_filter)
-    end
-  end
-
-  defp build_status_term_filter(term) do
-    import Ecto.Query
-
-    case term do
-      "2xx" -> dynamic([e], e.status_code >= 200 and e.status_code < 300)
-      "3xx" -> dynamic([e], e.status_code >= 300 and e.status_code < 400)
-      "4xx" -> dynamic([e], e.status_code >= 400 and e.status_code < 500)
-      "5xx" -> dynamic([e], e.status_code >= 500)
-      code -> build_exact_status_filter(code)
-    end
-  end
-
-  defp build_exact_status_filter(code) do
-    import Ecto.Query
-
-    case Integer.parse(code) do
-      {code_int, ""} -> dynamic([e], e.status_code == ^code_int)
-      _ -> dynamic([e], false)
-    end
-  end
-
-  defp apply_protocol_filter(query, protocol) do
-    import Ecto.Query
-
-    case protocol do
-      "http1" -> where(query, [e], ilike(e.upstream_protocol, ^"%1%"))
-      "http2" -> where(query, [e], ilike(e.upstream_protocol, ^"%2%"))
-      "none" -> where(query, [e], is_nil(e.upstream_protocol))
-      _ -> query
-    end
-  end
-
-  defp apply_client_protocol_filter(query, protocol) do
-    import Ecto.Query
-
-    case protocol do
-      "http1" -> where(query, [e], ilike(e.client_protocol, ^"%1%"))
-      "http2" -> where(query, [e], ilike(e.client_protocol, ^"%2%"))
-      "none" -> where(query, [e], is_nil(e.client_protocol))
-      _ -> query
-    end
-  end
-
-  defp validate_search_filters(filters) do
-    base_errors =
-      %{}
-      |> FilterHelpers.validate_size_field(filters, "request_body_size", :request_body_size)
-      |> FilterHelpers.validate_size_field(filters, "response_body_size", :response_body_size)
-      |> FilterHelpers.validate_uuid_field(filters, "id", :id)
-      |> FilterHelpers.validate_uuid_field(filters, "connection_id", :connection_id)
+  defp validate_search_filters(filters, target) do
+    base_errors = target.validate_filters(filters)
 
     if filters["time_range"] == "custom" do
       FilterHelpers.validate_date_range_fields(
@@ -5053,9 +4687,11 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Mount helper functions
 
-  defp build_initial_filters(params) do
-    Map.merge(@default_filters, Map.take(params, Map.keys(@default_filters)))
-    |> Enum.map(fn {k, v} -> {k, v || @default_filters[k]} end)
+  defp build_initial_filters(params, target) do
+    defaults = target.default_filters()
+
+    Map.merge(defaults, Map.take(params, Map.keys(defaults)))
+    |> Enum.map(fn {k, v} -> {k, v || defaults[k]} end)
     |> Enum.into(%{})
   end
 
@@ -5092,10 +4728,14 @@ defmodule ReactiveProxyWeb.SearchLive do
             |> assign(:mask_query_params, mask_query_params)
             |> assign(:recording_mode, recording_mode)
             |> assign(:saved_searches, saved_searches)
-            |> stream(:http_exchanges, [], reset: true)
+            |> stream(:search_results, [], reset: true)
             |> assign(:tree_exchanges, [])
             |> assign(:tree_nodes, [])
+            |> assign(:expanded_rows, MapSet.new())
+            |> assign(:page_row_ids, MapSet.new())
             |> reset_tree_expansion()
+            |> reset_chunked_search_state()
+            |> clear_timeline_data()
 
           {:error, _reason} ->
             socket
@@ -5117,16 +4757,28 @@ defmodule ReactiveProxyWeb.SearchLive do
     {mask_headers, mask_query_params, recording_mode}
   end
 
-  defp initialize_query_structure(params) do
-    case params["advanced_query"] do
+  # A condition tree from the URL is only adopted when it validates against
+  # the target's catalogue: an HTTP tree on a WebSocket URL (a link edited by
+  # hand, or a type switch that kept it) would otherwise fail deep inside the
+  # search with a toast that names no field.
+  defp initialize_query_structure(params, target) do
+    with encoded when is_binary(encoded) <- params["advanced_query"],
+         {:ok, query} <- QueryEncoder.decode(encoded),
+         {:ok, :valid} <- QueryBuilder.validate_query(query, target.catalogue()) do
+      query
+    else
       nil ->
         QueryHelper.default_query()
 
-      encoded ->
-        case QueryEncoder.decode(encoded) do
-          {:ok, query} -> query
-          _ -> QueryHelper.default_query()
-        end
+      {:error, reason} ->
+        Logger.warning(
+          "[Search] Ignoring advanced_query that does not fit #{target.id()}: #{inspect(reason)}"
+        )
+
+        QueryHelper.default_query()
+
+      _ ->
+        QueryHelper.default_query()
     end
   end
 
@@ -5134,7 +4786,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket
     |> assign(:filters, filters)
     |> assign(:filter_form, to_form(filters))
-    |> assign(:filter_errors, validate_search_filters(filters))
+    |> assign(:filter_errors, validate_search_filters(filters, socket.assigns.target))
     |> assign(:active_filter_count, active_count)
     |> assign(:search_mode, Map.get(params, "search_tab", "simple"))
     |> assign(:search_filters_collapsed, params["search_filters_collapsed"] == "true")
@@ -5154,7 +4806,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:zoom_history, [])
     |> assign(:zoom_target, nil)
     |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
-    |> assign(:timeline_graph, params["timeline_graph"] || "requests")
+    |> assign(
+      :timeline_graph,
+      timeline_graph_for(params["timeline_graph"], socket.assigns.target)
+    )
     |> assign(:timeline_loading, false)
     |> assign(:timeline_load_ref, make_ref())
     |> assign(:timeline_task_pid, nil)
@@ -5170,6 +4825,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp assign_pagination_state(socket) do
+    {sort_field, sort_direction} = socket.assigns.target.default_sort()
+
     socket
     |> assign(:total_count, nil)
     |> assign(:timeline_count_accumulator, 0)
@@ -5179,8 +4836,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:has_more_pages, false)
     |> assign(:expanded_rows, MapSet.new())
     |> assign(:page_row_ids, MapSet.new())
-    |> assign(:sort_field, :requested_at)
-    |> assign(:sort_direction, :desc)
+    |> assign(:sort_field, sort_field)
+    |> assign(:sort_direction, sort_direction)
     # Start unlocked — consistent with the "start unlocked" invariant in load_timeline_data.
     # The first search activates restriction if the count exceeds sort_row_threshold.
     |> assign(:sort_restricted, false)
@@ -5210,11 +4867,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   # -- Tree view (search_view=tree) state, data plumbing, and rendering --
 
   defp assign_tree_state(socket, params) do
-    sort = parse_tree_sort(params["search_tree_sort"])
+    target = socket.assigns.target
+    sort = parse_tree_sort(params["search_tree_sort"], target)
 
     socket
     |> assign(:view_mode, parse_view_mode(params["search_view"]))
-    |> assign(:tree_group_keys, parse_tree_group_keys(params["search_group_by"]))
+    |> assign(:tree_group_keys, parse_tree_group_keys(params["search_group_by"], target))
     |> assign(:tree_sort, sort)
     |> assign(:tree_sort_dir, parse_tree_sort_dir(params["search_tree_dir"], sort))
     |> assign(:tree_exchanges, [])
@@ -5245,12 +4903,15 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp parse_reorder_index(_value), do: nil
 
-  defp parse_tree_sort("url"), do: :url
-  defp parse_tree_sort("host"), do: :host
-  defp parse_tree_sort("path"), do: :path
-  defp parse_tree_sort("method"), do: :method
-  defp parse_tree_sort("status"), do: :status
-  defp parse_tree_sort(_), do: :time
+  # The tree sorts are the target's; an unknown value (or one from another
+  # type) reads as :time, the first entry every target offers.
+  defp parse_tree_sort(value, target) when is_binary(value) do
+    Enum.find_value(target.tree_sorts(), :time, fn {sort, _label} ->
+      if Atom.to_string(sort) == value, do: sort
+    end)
+  end
+
+  defp parse_tree_sort(_value, _target), do: :time
 
   defp parse_tree_sort_dir("asc", _sort), do: :asc
   defp parse_tree_sort_dir("desc", _sort), do: :desc
@@ -5260,15 +4921,23 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp default_tree_sort_dir(:time), do: :desc
   defp default_tree_sort_dir(_sort), do: :asc
 
-  defp parse_tree_group_keys(nil), do: @default_tree_group_keys
-  defp parse_tree_group_keys(""), do: @default_tree_group_keys
-  defp parse_tree_group_keys(@no_group_sentinel), do: []
+  defp parse_tree_group_keys(nil, target), do: target.default_tree_group_keys()
+  defp parse_tree_group_keys("", target), do: target.default_tree_group_keys()
+  defp parse_tree_group_keys(@no_group_sentinel, _target), do: []
 
-  defp parse_tree_group_keys(str) when is_binary(str) do
-    str
-    |> String.split(",", trim: true)
-    |> Enum.filter(&(&1 in @tree_dimensions))
-    |> Enum.uniq()
+  # Keys the target does not know (another type's, or hand-edited) are
+  # dropped; if none survive, the default grouping applies rather than a
+  # flat list the user never asked for.
+  defp parse_tree_group_keys(str, target) when is_binary(str) do
+    dimensions = target.tree_dimensions()
+
+    case str
+         |> String.split(",", trim: true)
+         |> Enum.filter(&(&1 in dimensions))
+         |> Enum.uniq() do
+      [] -> target.default_tree_group_keys()
+      keys -> keys
+    end
   end
 
   # Page size depends on the view mode: the table paginates at 20, the tree
@@ -5286,7 +4955,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       if socket.assigns.view_mode == :tree do
         socket
-        |> stream(:http_exchanges, [], reset: true)
+        |> stream(:search_results, [], reset: true)
         |> assign(:tree_exchanges, page_results)
         # Builds the nodes and prunes expand state against them.
         |> rebuild_tree()
@@ -5295,7 +4964,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         socket = prune_expansion_state(socket)
 
         socket
-        |> stream(:http_exchanges, expand_rows_for_stream(socket, page_results), reset: true)
+        |> stream(:search_results, expand_rows_for_stream(socket, page_results), reset: true)
         |> assign(:tree_exchanges, [])
         |> assign(:tree_nodes, [])
       end
@@ -5317,7 +4986,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     else
       Enum.map(page_results, fn exchange ->
         if MapSet.member?(expanded, exchange.id) do
-          case fetch_detailed_exchange(socket, exchange.id) do
+          case fetch_detailed_row(socket, exchange.id) do
             {:ok, detailed} ->
               detailed
 
@@ -5354,6 +5023,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp rebuild_tree(socket) do
     nodes =
       build_exchange_tree_level(
+        socket.assigns.target,
         socket.assigns.tree_exchanges,
         socket.assigns.tree_group_keys,
         "",
@@ -5366,18 +5036,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # No (remaining) grouping keys: flat leaf list
-  defp build_exchange_tree_level(exchanges, [], parent_path, sort) do
+  defp build_exchange_tree_level(target, exchanges, [], parent_path, sort) do
     exchanges
-    |> sort_tree_leaves(sort)
+    |> sort_tree_leaves(target, sort)
     |> Enum.map(fn exchange ->
       {:exchange, exchange, join_tree_path(parent_path, exchange.id)}
     end)
   end
 
-  defp build_exchange_tree_level(exchanges, [key | rest], parent_path, sort) do
+  defp build_exchange_tree_level(target, exchanges, [key | rest], parent_path, sort) do
     exchanges
-    |> Enum.group_by(&tree_group_value(key, &1))
-    |> sort_tree_groups(sort)
+    |> Enum.group_by(&target.tree_group_value(key, &1))
+    |> sort_tree_groups(target, sort)
     |> Enum.map(fn {value, group_exchanges} ->
       case {rest, group_exchanges} do
         {[], [only_exchange]} ->
@@ -5394,8 +5064,8 @@ defmodule ReactiveProxyWeb.SearchLive do
              value: value,
              path: path,
              count: length(group_exchanges),
-             error_count: Enum.count(group_exchanges, &tree_error?/1),
-             children: build_exchange_tree_level(group_exchanges, rest, path, sort)
+             error_count: Enum.count(group_exchanges, &target.tree_error?/1),
+             children: build_exchange_tree_level(target, group_exchanges, rest, path, sort)
            }}
       end
     end)
@@ -5413,7 +5083,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Groups sort by their extreme leaf value in the chosen direction: desc uses
   # the group's max (for :time that is its newest exchange — UUIDv7 ids encode
   # time lexicographically), asc uses its min.
-  defp sort_tree_groups(grouped, {:time, dir}) do
+  defp sort_tree_groups(grouped, _target, {:time, dir}) do
     Enum.sort_by(
       grouped,
       fn {_value, exchanges} -> exchanges |> Enum.map(& &1.id) |> extreme_for(dir) end,
@@ -5421,11 +5091,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     )
   end
 
-  defp sort_tree_groups(grouped, {sort, dir}) do
+  defp sort_tree_groups(grouped, target, {sort, dir}) do
     Enum.sort_by(
       grouped,
       fn {_value, exchanges} ->
-        exchanges |> Enum.map(&tree_leaf_sort_key(sort, &1)) |> extreme_for(dir)
+        exchanges |> Enum.map(&target.tree_leaf_sort_key(sort, &1)) |> extreme_for(dir)
       end,
       dir
     )
@@ -5437,64 +5107,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Leaves under :time sort by id (= time); field sorts order leaves by the
   # field with newest-first within ties (stable sort over the time-ordered
   # list).
-  defp sort_tree_leaves(exchanges, {:time, dir}), do: Enum.sort_by(exchanges, & &1.id, dir)
+  defp sort_tree_leaves(exchanges, _target, {:time, dir}),
+    do: Enum.sort_by(exchanges, & &1.id, dir)
 
-  defp sort_tree_leaves(exchanges, {sort, dir}) do
+  defp sort_tree_leaves(exchanges, target, {sort, dir}) do
     exchanges
     |> Enum.sort_by(& &1.id, :desc)
-    |> Enum.sort_by(&tree_leaf_sort_key(sort, &1), dir)
-  end
-
-  defp tree_leaf_sort_key(:url, exchange), do: String.downcase(exchange.url || "")
-
-  defp tree_leaf_sort_key(:host, exchange), do: tree_group_value("host", exchange)
-
-  defp tree_leaf_sort_key(:path, exchange),
-    do: String.downcase(tree_group_value("path", exchange))
-
-  defp tree_leaf_sort_key(:method, exchange),
-    do: String.upcase(to_string(exchange.method || ""))
-
-  # Pending exchanges (nil status) sort as the maximum status value: last in
-  # the default ascending direction, first when the direction is flipped.
-  defp tree_leaf_sort_key(:status, exchange), do: exchange.status_code || 1_000_000
-
-  defp tree_error?(%{status_code: code}) when is_integer(code), do: code >= 400
-  defp tree_error?(_), do: false
-
-  # Group value extraction per grouping dimension
-  defp tree_group_value("host", exchange) do
-    # Hostnames are case-insensitive — normalize so grouping identity and
-    # sort order agree.
-    case URI.parse(exchange.url || "") do
-      %URI{host: host} when is_binary(host) and host != "" -> String.downcase(host)
-      _ -> "(no host)"
-    end
-  end
-
-  defp tree_group_value("path", exchange) do
-    case URI.parse(exchange.url || "") do
-      %URI{path: path} when is_binary(path) and path != "" -> path
-      _ -> "/"
-    end
-  end
-
-  defp tree_group_value("url", exchange) do
-    case tree_display_url(exchange.url) do
-      "" -> "(no url)"
-      url -> url
-    end
-  end
-
-  defp tree_group_value("method", exchange) do
-    String.upcase(to_string(exchange.method || ""))
-  end
-
-  defp tree_group_value("status", exchange) do
-    case exchange.status_code do
-      nil -> "Pending"
-      code -> Integer.to_string(code)
-    end
+    |> Enum.sort_by(&target.tree_leaf_sort_key(sort, &1), dir)
   end
 
   # Persists tree view state (search_view / search_group_by / search_tree_sort)
@@ -5755,7 +5374,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp sort_params(socket) do
     pair = {socket.assigns.sort_field, socket.assigns.sort_direction}
 
-    if pair == @default_sort do
+    if pair == socket.assigns.target.default_sort() do
       {nil, nil}
     else
       {field, dir} = pair
@@ -5779,7 +5398,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Resets all view state, for actions that swap in a different query (loading a
   # saved search) — there the previous sort belongs to the query being replaced.
   defp reset_view_state(socket) do
-    {sort_field, sort_direction} = @default_sort
+    {sort_field, sort_direction} = socket.assigns.target.default_sort()
 
     socket
     |> clear_expansion_only()
@@ -5793,7 +5412,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # this is a no-op; it only does work when the URL is the newer source
   # (back/forward, manual edits, restored links).
   defp apply_view_state_params(socket, params) do
-    {sort_field, sort_direction} = parse_sort_params(params)
+    {sort_field, sort_direction} = parse_sort_params(params, socket.assigns.target)
 
     socket
     |> sync_table_expansion(parse_id_set(params[@expanded_rows_param]))
@@ -5806,13 +5425,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Restores the table sort from the URL. Without this a reload would re-run the
   # search under the default sort and silently reorder the results the user was
   # looking at.
-  defp parse_sort_params(params) do
+  defp parse_sort_params(params, target) do
     case params[@sort_param] do
       field when is_binary(field) and field != "" ->
-        {parse_sort_field(field), parse_sort_direction(params[@sort_dir_param])}
+        {parse_sort_field(field, target), parse_sort_direction(params[@sort_dir_param])}
 
       _ ->
-        @default_sort
+        target.default_sort()
     end
   end
 
@@ -5874,16 +5493,17 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Re-inserts a row into the stream in its collapsed form so the client DOM
   # reflects the server state (used on collapse and on URL-driven sync).
   defp reinsert_collapsed_row(socket, row_id) do
-    case get_exchange_from_db(row_id, socket) do
-      {:ok, exchange} ->
+    case fetch_row(socket, row_id) do
+      {:ok, row} ->
         stream_insert(
           socket,
-          :http_exchanges,
-          Map.merge(exchange, %{id: row_id, expanded: false}),
-          limit: @page_size
+          :search_results,
+          Map.merge(row, %{id: row_id, expanded: false}),
+          limit: page_size(socket)
         )
 
-      _ ->
+      {:error, error} ->
+        Logger.warning("[Search] Collapsed row #{row_id} not re-read: #{inspect(error)}")
         socket
     end
   end
@@ -5902,41 +5522,20 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp tree_group_by_param(%{tree_group_keys: keys}) do
+  defp tree_group_by_param(%{tree_group_keys: keys, target: target}) do
     cond do
-      keys == @default_tree_group_keys -> nil
+      keys == target.default_tree_group_keys() -> nil
       keys == [] -> @no_group_sentinel
       true -> Enum.join(keys, ",")
     end
   end
 
-  # Leaf row display helpers
-
-  defp format_tree_timestamp(nil, _timezone), do: "-"
-
-  defp format_tree_timestamp(timestamp, timezone) do
-    case DateTime.shift_zone(timestamp, timezone) do
-      {:ok, shifted} -> Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
-      {:error, _} -> Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
-    end
-  end
-
-  # URL with the query string stripped for compact leaf display
-  defp tree_display_url(nil), do: ""
-
-  defp tree_display_url(url) do
-    url |> String.split("?", parts: 2) |> hd()
-  end
-
-  defp tree_response_time(nil), do: ""
-  defp tree_response_time(us) when us < 1000, do: "#{us}µs"
-  defp tree_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
-  defp tree_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
-
   defp tree_dom_path(path), do: String.replace(path, ".", "-")
 
-  # Recursive tree renderer (mirrors labels_tree_nodes in TestsListTab, adapted
-  # to HTTP exchange dimensions and leaf rows).
+  # Recursive tree renderer (mirrors labels_tree_nodes in TestsListTab). The
+  # group rendering is generic; a leaf's content and its expanded details
+  # come from the target.
+  attr :target, :atom, required: true
   attr :nodes, :list, required: true
   attr :expanded, :any, required: true
   attr :expanded_exchanges, :any, required: true
@@ -6009,6 +5608,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             </button>
             <div :if={is_expanded} class="pb-1 space-y-0.5">
               <.search_tree_nodes
+                target={@target}
                 nodes={group.children}
                 expanded={@expanded}
                 expanded_exchanges={@expanded_exchanges}
@@ -6037,7 +5637,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               phx-value-id={exchange.id}
               phx-value-path={exchange_path}
               data-tree-node="leaf"
-              aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{ReactiveProxyWeb.Components.ReactiveExpandableTable.datetime_cell_text(exchange.requested_at, @timezone)}"}
+              aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{ReactiveProxyWeb.Components.ReactiveExpandableTable.datetime_cell_text(Map.get(exchange, @target.timestamp_field()), @timezone)}"}
               aria-expanded={to_string(is_exchange_expanded)}
               class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
               style={"padding-left: #{@depth * 20 + 12}px"}
@@ -6049,21 +5649,12 @@ defmodule ReactiveProxyWeb.SearchLive do
                     if(is_exchange_expanded, do: "rotate-90", else: "")
                 }
               />
-              <span class="text-xs text-gray-500 dark:text-gray-300 font-mono whitespace-nowrap flex-shrink-0">
-                {format_tree_timestamp(exchange.requested_at, @timezone)}
-              </span>
-              <.method_badge method={exchange.method} />
-              <%= if exchange.status_code do %>
-                <.status_badge status_code={exchange.status_code} />
-              <% else %>
-                <.badge color="gray" variant="solid" class="text-xs">Pending</.badge>
-              <% end %>
-              <span class="font-mono text-xs text-gray-700 dark:text-gray-300 truncate flex-1 min-w-0">
-                {tree_display_url(exchange.url)}
-              </span>
-              <span class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap flex-shrink-0">
-                {tree_response_time(exchange.response_time_us)}
-              </span>
+              <.target_component
+                target={@target}
+                fun={:tree_leaf}
+                row={exchange}
+                timezone={@timezone}
+              />
             </button>
             <div
               :if={is_exchange_expanded && Map.has_key?(@exchange_details, exchange.id)}
@@ -6071,19 +5662,18 @@ defmodule ReactiveProxyWeb.SearchLive do
               class="mb-2"
               style={"margin-left: #{@depth * 20 + 20}px"}
             >
-              <.http_exchange_details
-                exchange={Map.fetch!(@exchange_details, exchange.id)}
-                group_toggle_event="toggle_details_group"
+              <.target_component
+                target={@target}
+                fun={:row_details}
+                row={Map.fetch!(@exchange_details, exchange.id)}
                 timezone={@timezone}
+                search_mode={@search_mode}
                 masking_enabled={@masking_enabled}
                 mask_headers={@mask_headers}
                 mask_query_params={@mask_query_params}
                 tenant_id={@tenant_id}
                 recording_mode={@recording_mode}
                 probes_enabled={@probes_enabled}
-                show_ignore_buttons={@recording_mode == :record_all}
-                show_file_storage_buttons={true}
-                show_filter_buttons={@search_mode == "advanced"}
                 return_to={@return_to}
               />
             </div>

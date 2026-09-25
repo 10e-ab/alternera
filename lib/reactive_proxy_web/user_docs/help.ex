@@ -39,6 +39,9 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     monitor_passthrough: {"monitor-tabs", "passthrough"},
     monitor_ssl_errors: {"monitor-tabs", "ssl-errors"},
     monitor_metrics: {"monitor-tabs", "metrics"},
+    # search traffic types (the type strip)
+    search_http: {"search", "http-exchanges"},
+    search_websocket_messages: {"search", "websocket-messages"},
     # search modes
     search_simple: {"search", "simple-search"},
     search_advanced: {"search", "advanced-search"},

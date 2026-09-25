@@ -20,13 +20,85 @@ and there are no **Stop Recording** entries in **Record Selected** mode.
 The **Show →** links on a connection leave for the monitor's
 [Connections](app:/monitor?monitor_tab=connections) tab.
 
-The page has two modes, switched with the
+The page searches one traffic type at a time, chosen with the strip
+under the heading (see [traffic types](#traffic-types)); the rest of
+this page describes the **HTTP** type unless a section says otherwise.
+Within a type the page has two modes, switched with the
 [**Search**](app:/search?search_tab=simple) /
 [**Advanced Search**](app:/search?search_tab=advanced) tabs in the
 filter panel, and two result views, **Table** and **Tree**. Above both
 sits the timeline chart. Switching mode, view or page, sorting and
-loading a saved search all run a query; only editing a filter waits for
-**Search**.
+loading a saved search all run a query; only editing a filter, or
+switching type, waits for **Search**.
+
+## Traffic types
+
+The strip between the heading and the timeline picks what is searched:
+[**HTTP**](app:/search?search_type=http) or
+[**WebSocket Messages**](app:/search?search_type=websocket_messages).
+`G 1` and `G 2` switch from the keyboard, and the command palette lists
+both. Switching keeps the **Time Range**, the tenant, the Search /
+Advanced mode and the collapsed state of the chart and the panel, and
+clears everything that described the other type's results: its
+filters, its condition tree, the sort, the expanded rows, the tree
+grouping and the results themselves. Nothing runs until you press
+**Search**, so the new type starts from an empty page over the same
+range. A link that carries a type's filters (a
+[shared search](#sharing-a-search) or a deep link) still runs on
+arrival.
+
+Each type has its own simple form, advanced fields, timeline graphs,
+tree levels and saved searches; the scan, the time range, the table
+mechanics and the sharing rules are the same for both.
+
+### HTTP exchanges
+
+The default type, and the one the rest of this page describes: the
+`/search` address without a `search_type` means HTTP, as does any link
+carrying an `exchange_id`. Rows are exchanges, with the monitor's
+columns, the **Actions** menu and the request and response detail.
+
+### WebSocket messages
+
+[**WebSocket Messages**](app:/search?search_type=websocket_messages)
+searches the messages the
+[WebSocket Messages](app:/monitor?monitor_tab=websocket_messages) tab of
+the monitor records, over the whole history the tenant keeps. Rows have
+the monitor's columns (**Timestamp**, **URL**, **Direction**, **Size**,
+**Session**, **Seq**, **Payload Preview**); a row expands into the same
+**Message Details** and **Payload** panes, with **Prettify**, **Raw** and
+**Expand nested** on the payload.
+
+The simple form has **URL** (the session's URL, matched on the path
+before the first `?`, `|` for alternatives), **Payload** (text anywhere
+in the stored payload or its preview, `|` for alternatives), **Size**
+(the HTTP form's size syntax: `>100`, `>=1MB`, `<500KB` or `>100&<1MB`),
+**Session ID** and **Message ID** (one full id each, `|` refused),
+**Direction** (**Client → Server** or **Server → Client**), **Type**
+(**Text** or **Binary**) and **Time Range**. Payloads are searchable as
+far as they were stored: the inline prefix up to the installation's inline threshold
+(see the monitor tab's description), and never a binary or file-stored
+payload beyond its preview.
+
+Advanced search offers **Message ID** and **Session ID** (contains, does
+not contain, equals, not equals), **URL** (contains and does not contain
+on the path; equals and not equals on the whole stored URL), **Payload**
+(contains, does not contain), **Direction** and **Type** (equals, not
+equals, in, not in) and **Payload Size** (equals, not equals,
+greater/less than or equal, in whole bytes). Saved searches of this type
+are listed only while this type is selected, and a saved search of the
+other type cannot be loaded here.
+
+The timeline plots **Messages** (a count per bucket) or **Bytes** (the
+average, largest and total payload size per bucket); the legend toggles
+the three size series. **Timestamp**, **Direction** and **Size** sort
+the table, newest first by default; the tree's levels are **host** and
+**path** (from the session's URL, the default grouping), **direction**
+and **session** (the last characters of the session id), and its rows
+sort by **Time**, **Host**, **Path**, **Direction**, **Session** or
+**Size**. A link with a `message_id` opens this type with the id filled
+in and a custom range of one hour either side of the message, as
+`exchange_id` does for HTTP.
 
 ## Simple search
 
@@ -265,11 +337,12 @@ address bar reproduces it for another member of the tenant:
 
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
+| `search_type`                       | `websocket_messages`; omitted for HTTP                    |
 | `search_tab`                        | `simple` or `advanced`                                    |
 | the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `exchange_id`                       | One exchange, with its derived one-hour range             |
+| `exchange_id`, `message_id`         | One exchange or one WebSocket message, with its derived one-hour range; `exchange_id` also selects the HTTP type |
 | `tenant_id`                         | The tenant; a member who opens the link is switched to it |
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |

@@ -16,7 +16,7 @@ about the patterns the pages share, not a tour of each page.
 | Page | Module
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
-| Search (`/search`) | `SearchLive`, with `Search.QueryBuilder` and the timeline aggregation.
+| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketMessages`) supplies the resource, the simple filters, the advanced field catalogue (`ReactiveProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
@@ -97,7 +97,13 @@ MCP query guards apply the same rule at the tool boundary. Admin tables, which a
 sliced by `Shared.Pagination`, except users and tenants, which page in the
 database. Search runs on `SearchRepo`, a separate three-connection pool
 with a 30-second statement timeout, set on the query as a data-layer
-context so a slow search cannot starve the main pool.
+context so a slow search cannot starve the main pool. Every search
+carries an explicit UUIDv7 id range (the time range, or the chunk's
+window), so the WebSocket type's primary read never triggers
+`LimitDefaultDateRange`'s 24-hour default. The two schemaless queries
+the page issues itself, the chunk boundary and the timeline base, take
+their table from the target and refuse a name outside
+`ScanCap.allowed_tables/0`.
 
 Rows that describe a span of time rather than an instant are windowed on
 that span. A WebSocket session or a proxied connection routinely outlives
@@ -169,12 +175,19 @@ up to a thousand rows.
 === Timeline charts
 
 `Components.TimelineChart` renders ApexCharts through a hook for both the
-search timeline (requests, status codes, response time, body size) and the
-Metrics tab graphs. `Search.Timeline` fills the search chart one bucket at
-a time, a single count query per window, batched several buckets per task
-to amortise the message round-trip; total fill time scales with the
-number of buckets, which is the accepted trade-off for keeping each query
-fast at any range. The shared `TimelineChart` hook pads every series
+search timeline (per target: requests, status codes, response time and
+body size for HTTP; messages and bytes, the latter from
+`Search.TimelineBytes`, for WebSocket messages) and the Metrics tab
+graphs. `Search.Timeline` fills the search chart one bucket at a time, a
+single count query per window, batched several buckets per task to
+amortise the message round-trip; total fill time scales with the number
+of buckets, which is the accepted trade-off for keeping each query fast
+at any range. The buckets count the rows the table shows: the advanced
+tree, and a target's simple filters unless it keeps a hand-written Ecto
+version (HTTP does), are converted with `Ash.Query.data_layer_query/1`,
+which carries the filter and any relationship join (a WebSocket URL
+filter reaches the session) but no preparation or policy, so the tenant
+predicate is added by hand. The shared `TimelineChart` hook pads every series
 across the whole configured window before drawing, the search timeline
 included, because ApexCharts derives bar width from the smallest gap
 between points and shifts the axis by half a bar, so a ragged series

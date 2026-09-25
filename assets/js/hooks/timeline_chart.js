@@ -3,7 +3,8 @@
  *
  * Renders an interactive timeline chart using ApexCharts.
  * Supports:
- * - Multiple graph types (requests, status_codes, response_time, body_size)
+ * - Multiple graph types (requests, status_codes, response_time, body_size,
+ *   and for the WebSocket Messages search type: messages, bytes)
  * - Progressive data loading
  * - Click-and-drag zoom selection (ApexCharts built-in)
  * - Dark/light theme switching
@@ -82,7 +83,12 @@ const TimelineChart = {
     // on the opposite axis.
     ports_processes: ["#0072B2", "#56B4E9", "#D55E00"],
     // Cool = request, warm = response; the second shade of each pair is its max.
-    body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"]
+    body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"],
+    // WebSocket Messages search type. One bar series, same blue as requests.
+    messages: ["#3B82F6"],
+    // Avg and max are the same population (cool, then its extreme); total is
+    // a different quantity — a sum, not a per-message size — so it is warm.
+    bytes: ["#0072B2", "#D55E00", "#E69F00"]
   },
 
   // No dot per bucket, on any series, at any width. A minute is a point on a
@@ -301,6 +307,7 @@ const TimelineChart = {
   getChartType(graphType) {
     switch (graphType) {
       case "requests":
+      case "messages":
         return "bar";
       case "requests_per_sec":
         return "line";  // Line chart to show both avg and peak
@@ -320,6 +327,7 @@ const TimelineChart = {
       case "ports_processes":
         return "line";
       case "body_size":
+      case "bytes":
         return "line";
       default:
         return "bar";
@@ -351,6 +359,9 @@ const TimelineChart = {
       case "beam_memory":
       case "ports_processes":
         return null;
+      // `messages` and `bytes` take the default on purpose: a bucket with no
+      // message carried 0 messages and 0 bytes, which is a fact, not an
+      // unmeasured minute — the same judgement `requests` and `body_size` make.
       default:
         return 0;
     }
@@ -360,6 +371,8 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
         return [{ name: "Requests", data: [] }];
+      case "messages":
+        return [{ name: "Messages", data: [] }];
       case "requests_per_sec":
         return [
           { name: "Avg Req/sec", data: [] },
@@ -455,6 +468,12 @@ const TimelineChart = {
           { name: "Max Request", data: [] },
           { name: "Max Response", data: [] }
         ];
+      case "bytes":
+        return [
+          { name: "Avg payload", data: [] },
+          { name: "Max payload", data: [] },
+          { name: "Total payload", data: [] }
+        ];
       default:
         return [{ name: "Requests", data: [] }];
     }
@@ -464,6 +483,8 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
         return (val) => `${val} requests`;
+      case "messages":
+        return (val) => `${val} messages`;
       case "requests_per_sec":
         return (val, { seriesIndex }) => {
           const labels = ["avg", "peak"];
@@ -531,6 +552,11 @@ const TimelineChart = {
         };
       case "body_size":
         return (val) => this.formatBytes(val);
+      case "bytes":
+        return (val, { seriesIndex }) => {
+          const labels = ["avg", "max", "total"];
+          return `${this.formatBytes(val)} (${labels[seriesIndex]})`;
+        };
       default:
         return (val) => val;
     }
@@ -597,6 +623,7 @@ const TimelineChart = {
   getYAxisFormatter(graphType) {
     switch (graphType) {
       case "body_size":
+      case "bytes":
       case "memory_window":
       case "beam_memory":
         return (val) => this.formatBytes(val);
@@ -1234,6 +1261,8 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
         return this.transformRequestsData(buckets, mode, "Requests");
+      case "messages":
+        return this.transformRequestsData(buckets, mode, "Messages");
       case "requests_per_sec":
         return this.transformRequestsPerSecData(buckets, mode);
       case "status_codes":
@@ -1330,6 +1359,8 @@ const TimelineChart = {
         );
       case "body_size":
         return this.transformBodySizeData(buckets, mode);
+      case "bytes":
+        return this.transformBytesData(buckets, mode);
       default:
         return this.transformRequestsData(buckets, mode, "Requests");
     }
@@ -1527,6 +1558,20 @@ const TimelineChart = {
       { name: "Max Request", data: this.fillEmptyBuckets(this.rawData.s2, 0) },
       { name: "Max Response", data: this.fillEmptyBuckets(this.rawData.s3, 0) }
     ];
+  },
+
+  // WebSocket message payload bytes per bucket: `{t, avg, max, total}`. A
+  // missing value fills with 0 (gapValueFor's default), as body_size does —
+  // an empty bucket really did carry 0 bytes — so the three lines stay
+  // continuous across quiet minutes.
+  transformBytesData(buckets, mode) {
+    return this.transformSeriesData(
+      buckets,
+      mode,
+      ["avg", "max", "total"],
+      ["Avg payload", "Max payload", "Total payload"],
+      "bytes"
+    );
   },
 
   /**

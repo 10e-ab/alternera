@@ -18,10 +18,12 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
   @router ReactiveProxyWeb.Router
   @tenant_id Ecto.UUID.generate()
 
-  # The query parameter that selects a tab on each LiveView, and where its
-  # ids come from: the `<:tab id="…">` literals of the page's template (as
-  # the coverage test reads them), `SettingsLive.tabs/0`, or the two modes
-  # `SearchLive` reads from `search_tab`.
+  # The query parameter(s) that select a tab on each LiveView, and where
+  # their ids come from: the `<:tab id="…">` literals of the page's template
+  # (as the coverage test reads them), `SettingsLive.tabs/0`, or the two
+  # modes `SearchLive` reads from `search_tab`. A page with more than one
+  # selector (Search: the traffic type strip and the Simple/Advanced mode)
+  # lists them all; a link may carry any of them.
   @tab_params %{
     ReactiveProxyWeb.ProxyMonitorLive =>
       {"monitor_tab", {:template, "proxy_monitor_live.html.heex"}},
@@ -31,7 +33,10 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
     ReactiveProxyWeb.RoutingRulesLive.Index =>
       {"rules_tab", {:template, "routing_rules_live/index.html.heex"}},
     ReactiveProxyWeb.SettingsLive => {"settings_tab", {:settings, nil}},
-    ReactiveProxyWeb.SearchLive => {"search_tab", {:ids, ~w(simple advanced)}}
+    ReactiveProxyWeb.SearchLive => [
+      {"search_tab", {:ids, ~w(simple advanced)}},
+      {"search_type", {:template, "search_live.html.heex"}}
+    ]
   }
 
   # The app links of a compiled page, as the builder emits them.
@@ -78,25 +83,30 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
 
   defp query_problems(module, query) do
     case Map.fetch(@tab_params, module) do
-      {:ok, {param, source}} ->
-        ids = tab_ids(source)
-        bar = template_basename(source)
+      {:ok, selectors} ->
+        selectors = List.wrap(selectors)
+        params = Enum.map(selectors, fn {param, _source} -> param end)
 
-        Enum.flat_map(query, fn
-          {^param, value} ->
-            cond do
-              value not in ids ->
-                ["#{inspect(module)} has no tab #{inspect(value)} (has #{inspect(ids)})"]
+        Enum.flat_map(query, fn {key, value} ->
+          case List.keyfind(selectors, key, 0) do
+            {^key, source} ->
+              ids = tab_ids(source)
+              bar = template_basename(source)
 
-              {bar, value} in undocumented_tabs() ->
-                ["tab #{inspect(value)} of #{inspect(module)} is deliberately undocumented"]
+              cond do
+                value not in ids ->
+                  ["#{inspect(module)} has no tab #{inspect(value)} (has #{inspect(ids)})"]
 
-              true ->
-                []
-            end
+                {bar, value} in undocumented_tabs() ->
+                  ["tab #{inspect(value)} of #{inspect(module)} is deliberately undocumented"]
 
-          {key, _} ->
-            ["#{inspect(module)} selects its tab with #{param}, not #{key}"]
+                true ->
+                  []
+              end
+
+            nil ->
+              ["#{inspect(module)} selects its tab with #{Enum.join(params, " or ")}, not #{key}"]
+          end
         end)
 
       :error ->

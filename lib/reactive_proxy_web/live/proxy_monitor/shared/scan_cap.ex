@@ -28,6 +28,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   @allowed_tables ~w(http_exchanges websocket_sessions websocket_messages certificate_errors rule_executions)
 
   @doc """
+  The traffic tables a raw, schemaless query may name. `SearchLive` checks
+  its chunk-boundary and timeline base queries against this list for the
+  same reason `scan_cap_cutoff/5` does: the name is interpolated into SQL.
+  """
+  @spec allowed_tables() :: [String.t()]
+  def allowed_tables, do: @allowed_tables
+
+  @doc """
   Conditionally tighten the date range when column filters are active.
 
   Returns `{from_date, scan_capped_from, scan_cap_limit}` where:

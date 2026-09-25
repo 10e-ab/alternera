@@ -121,6 +121,11 @@ and its redaction patterns when it is written, exactly as for an HTTP
 body; the session's headers and query parameters shown with a message
 are masked too. See [masking](recording.md#masking).
 
+Messages older than the live window are found on the
+[Search](app:/search?search_type=websocket_messages) page's **WebSocket
+Messages** type, described in
+[searching recorded traffic](search.md#websocket-messages).
+
 ## Connections
 
 The [**Connections**](app:/monitor?monitor_tab=connections) tab has two

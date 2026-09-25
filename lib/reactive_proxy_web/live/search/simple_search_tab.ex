@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
   """
   use ReactiveProxyWeb, :live_component
 
-  import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
+  import ReactiveProxyWeb.Search.TargetComponents, only: [target_component: 1]
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
   def update(assigns, socket) do
     socket =
       socket
+      |> assign(:target, assigns.target)
       |> assign(:filters, assigns.filters)
       |> assign(:filter_form, assigns.filter_form)
       |> assign(:active_filter_count, assigns.active_filter_count)
@@ -55,13 +56,14 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
     # filter values like time_range.
     merged = Map.merge(socket.assigns.filters, filters)
 
-    # Normalize methods: if it's an empty string from hidden input, convert to empty list
+    # A list filter arrives as "" from the hidden input when nothing is ticked.
     normalized_filters =
-      case merged["methods"] do
-        "" -> Map.put(merged, "methods", [])
-        methods when is_binary(methods) -> Map.put(merged, "methods", [])
-        _ -> merged
-      end
+      Enum.reduce(socket.assigns.target.list_filter_keys(), merged, fn key, acc ->
+        case acc[key] do
+          list when is_list(list) -> acc
+          _ -> Map.put(acc, key, [])
+        end
+      end)
 
     send(self(), {:update_simple_filters, normalized_filters})
 

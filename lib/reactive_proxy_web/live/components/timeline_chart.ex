@@ -11,6 +11,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   - response_time: Response time metrics over time (line chart)
   - body_size: Request/response body sizes over time (line chart)
 
+  Search timeline, WebSocket Messages type:
+  - messages: Message count over time (bar chart, same shape as `requests`)
+  - bytes: Avg/max/total payload bytes per bucket (line chart)
+
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
   - response_time: latency avg/p95/max
@@ -272,7 +276,8 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           </button>
         </div>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
-        <div :if={@graph not in ["requests"]} class="flex items-center gap-1">
+        <%!-- Single-series bar charts have nothing to toggle. --%>
+        <div :if={@graph not in ["requests", "messages"]} class="flex items-center gap-1">
           <%= case @graph do %>
             <% "status_codes" -> %>
               <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
@@ -416,6 +421,28 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                 color="border-[#D55E00]"
                 dash="border-solid"
                 label="Max Response"
+                chart_id={@id}
+              />
+            <% "bytes" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Avg payload"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="Max payload"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Total payload"
                 chart_id={@id}
               />
             <% "requests_per_sec" -> %>
