@@ -805,7 +805,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           # scan pick up where it paused.
           socket.assigns.whole_set_sort_active and sort_field in @unrestricted_sort_fields ->
             socket
-            |> assign(:whole_set_sort_active, false)
+            |> abandon_whole_set_sort()
             |> paginate_accumulated_results()
             |> maybe_resume_chunked_search()
 
@@ -3437,6 +3437,28 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp maybe_run_whole_set_sort(socket) do
     if whole_set_sort_wanted?(socket.assigns), do: run_whole_set_sort(socket), else: socket
+  end
+
+  # Leaving a whole-set sort while its query is still in flight: the task is
+  # killed and the ref rotated so its result is rejected if it lands anyway
+  # — otherwise it would overwrite the Timestamp page the user just went back
+  # to, since `{:search_result, ref, ...}` only checks the ref. Same guard as
+  # maybe_activate_sort_restriction/2. With nothing loading, the resume that
+  # follows can pick the scan up again.
+  defp abandon_whole_set_sort(socket) do
+    if pid = socket.assigns.search_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+    socket
+    |> assign(:whole_set_sort_active, false)
+    |> assign(:search_task_pid, nil)
+    |> assign(:search_timeout_ref, nil)
+    |> assign(:search_ref, nil)
+    |> assign(:search_loading, false)
+    |> finish_search_timing()
   end
 
   defp run_whole_set_sort(socket) do

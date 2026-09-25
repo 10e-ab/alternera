@@ -3,7 +3,6 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Search.QueryBuilder
-  alias ReactiveProxy.Search.QueryHelper, as: QueryHelperDefault
 
   describe "validate_query/1" do
     test "validates a simple valid query" do

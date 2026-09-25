@@ -109,6 +109,44 @@ defmodule ReactiveProxyWeb.SearchWholeSetSortTest do
     assert render(view) =~ "Showing 20 of 32 results (~30 rows scanned so far)"
   end
 
+  test "returning to Timestamp while the whole-set query is in flight abandons it", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, view, _html} = live(log_in_user(conn, user), "/search?url=#{@marker}&time_range=60")
+    await_first(view, "r-32")
+    wait_until(view, &(is_integer(&1.total_count) and not &1.timeline_loading))
+
+    render_click(view, "sort", %{"field" => "response_time_us", "direction" => "asc"})
+    wait_until(view, &(&1.whole_set_sort_active and not &1.search_loading))
+
+    # The query answers in milliseconds here, so stage the in-flight state by
+    # hand: a live ref and the loading flag, as run_whole_set_sort/1 leaves them.
+    stale_ref = make_ref()
+    put_assigns(view, %{search_ref: stale_ref, search_loading: true})
+
+    render_click(view, "sort", %{"field" => "requested_at", "direction" => "desc"})
+    await_first(view, "r-32")
+    assigns = assigns(view)
+    refute assigns.whole_set_sort_active
+    refute assigns.search_loading
+    assert is_nil(assigns.search_ref)
+
+    # The abandoned query's result lands anyway: an empty page under the old
+    # ref. It must be rejected, not delivered over the Timestamp page.
+    send(view.pid, {:search_result, stale_ref, {[], nil}, nil, 20, 1})
+    _ = render(view)
+    assert List.first(url_order(view)) == "r-32"
+    assert length(url_order(view)) == 20
+  end
+
+  defp put_assigns(view, new_assigns) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      %{state | socket: %{socket | assigns: Map.merge(socket.assigns, new_assigns)}}
+    end)
+  end
+
   defp exchange(tenant, url, response_time_us) do
     ReactiveProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, %{
