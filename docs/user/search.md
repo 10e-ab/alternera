@@ -31,7 +31,8 @@ filter waits for **Search**.
 ## Simple search
 
 [Simple search](app:/search?search_tab=simple) is a flat form, the
-monitor's filter panel without its Direction and Termination fields:
+monitor's filter panel without its Direction and Termination fields
+(both are fields of [advanced search](app:/search?search_tab=advanced)):
 **Methods**, **URL**, **Body**, **Headers**, **Query Params**,
 **Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
 (ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Exchange
@@ -123,13 +124,21 @@ is ignored.
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
 | **Test Executed**, **Rules Applied**    | equals true or false                                 |
+| **Outcome**                             | equals, not equals, in, not in — Completed, Client aborted, Upstream aborted, Proxy refused or Proxy error; **Completed** is an exchange with no termination, which every exchange recorded before outcomes were tracked also reads as. Not equals and not in keep the completed exchanges |
+| **Outcome Phase**, **Outcome Reason**   | equals, not equals, in, not in — where a terminated exchange ended (Request body, Awaiting response head, Response body) and the bounded reason the exchange row shows. A completed exchange has neither, so not equals and not in keep it |
+| **Direction**                           | equals or not equals Forward or Reverse              |
+| **Trailers**                            | the same operators and key/value rules as **Headers**, over the request and response trailer sections instead of the headers; a **Headers** condition never sees a trailer |
+| **Time To First Byte (ms)**, **Retry Count**, **Response Delivered Bytes**, **Response Advertised Bytes** | equals, not equals, greater/less than (or equal). Time to first byte is in milliseconds like **Response Time**; delivered is what reached the client, advertised is the declared `Content-Length` |
+| **Test Assertion Failed**, **Protocol Negotiated**, **HTTP/2 Multiplexed** | equals true or false                 |
+| **Reverse Site ID**                     | contains, does not contain, equals, not equals — the reverse-proxy site an exchange came through |
+| **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (`ip`, `basic`, `client_cert`, `reverse_site`) and the address that IP authentication matched |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
 
 The **Time Range** sits above the tree and applies to the whole query.
 **Clear** empties the tree; **Search** runs it. A tree with a contains or
-does-not-contain condition on URL, Headers, Query Parameters, a body or a
-load-test field runs as the same chunked scan as simple search, with the
+does-not-contain condition on URL, Headers, Trailers, Query Parameters, a
+body or a load-test field runs as the same chunked scan as simple search, with the
 same **Search deeper**; any other tree is a single query.
 
 ### Finding one load test's traffic

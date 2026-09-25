@@ -310,6 +310,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       |> assign(:available_operators, field_config[:operators] || [])
       |> assign(:field_type, field_config[:type] || :string)
       |> assign(:enum_values, field_config[:values] || [])
+      |> assign(:value_labels, field_config[:value_labels] || %{})
 
     ~H"""
     <div
@@ -467,7 +468,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
                   value={val}
                   selected={val in parse_multi_value(@value)}
                 >
-                  {val}
+                  {Map.get(@value_labels, val, val)}
                 </option>
               </select>
             </form>
@@ -490,7 +491,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               >
                 <option value="">Select...</option>
                 <option :for={val <- @enum_values} value={val} selected={val == @value}>
-                  {val}
+                  {Map.get(@value_labels, val, val)}
                 </option>
               </select>
             </form>
