@@ -1013,12 +1013,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:noreply, host_summary_failed(socket)}
   end
 
-  defp host_summary_failed(socket) do
-    socket
-    |> assign(:host_summary_loaded?, true)
-    |> assign(:host_summary_failed?, true)
-  end
-
   def handle_async(:load_timeline, {:ok, {:ok, result}}, socket) do
     %{graph_type: graph_type, buckets: buckets, from: from, to: to} = result
     total_count = length(buckets)
@@ -1082,6 +1076,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def handle_async(:load_timeline, {:exit, reason}, socket) do
     Logger.error("Timeline load task crashed: #{inspect(reason)}")
     {:noreply, assign(socket, :timeline_loading, false)}
+  end
+
+  defp host_summary_failed(socket) do
+    socket
+    |> assign(:host_summary_loaded?, true)
+    |> assign(:host_summary_failed?, true)
   end
 
   defp validate_atom(value, allowlist) do
