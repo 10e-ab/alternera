@@ -248,7 +248,15 @@
   <%!-- ============================================================
        2. HOSTS — "how much, to whom?" (recorded connections, per host)
        ============================================================ --%>
-  <% summary =
+  <% hosts_state =
+    __MODULE__.host_summary_state(
+      @tenant_id,
+      @host_summary,
+      @host_summary_loaded?,
+      @host_summary_failed?
+    )
+
+  summary =
     __MODULE__.summary_page(
       @host_summary,
       @summary_search,
@@ -268,7 +276,7 @@
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">
             Hosts
             <span
-              :if={@host_summary != []}
+              :if={hosts_state in [:rows, :stale]}
               class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-300"
             >
               ({summary.total_count} hosts)
@@ -283,7 +291,7 @@
         </div>
         <div class="flex items-center gap-3">
           <.source_badge source={:recorded} excluded={@live_excluded} />
-          <div :if={@host_summary != []} class="w-64">
+          <div :if={hosts_state in [:rows, :stale]} class="w-64">
             <form
               id="metrics-summary-search-form"
               phx-change="search_summary_hosts"
@@ -312,12 +320,17 @@
       </p>
 
       <.section_empty
-        :if={@host_summary_loaded? and @host_summary == [] and !@host_summary_failed?}
+        :if={hosts_state == :no_tenant}
+        message="Recorded connections belong to a tenant. Pick a tenant to see its hosts."
+      />
+
+      <.section_empty
+        :if={hosts_state == :empty}
         message="No connections have been recorded in this window."
       />
 
       <div
-        :if={@host_summary_failed? and @host_summary == []}
+        :if={hosts_state == :failed}
         data-host-summary-error
         class="rounded-lg border border-dashed border-red-300 dark:border-red-700 py-6 text-center"
       >
@@ -327,18 +340,18 @@
       </div>
 
       <p
-        :if={@host_summary_failed? and @host_summary != []}
+        :if={hosts_state == :stale}
         data-host-summary-stale
         class="mb-3 text-xs text-amber-700 dark:text-amber-300"
       >
         The last read of the recorded connections failed; these are the previous rows.
       </p>
 
-      <div :if={!@host_summary_loaded? and @host_summary == []} class="py-6 text-center">
+      <div :if={hosts_state == :reading} class="py-6 text-center">
         <p class="text-sm text-gray-500 dark:text-gray-300">Reading recorded connections…</p>
       </div>
 
-      <div :if={@host_summary != []}>
+      <div :if={hosts_state in [:rows, :stale]}>
         <.reactive_simple_table
           id="hosts-summary-table"
           rows={summary.rows}

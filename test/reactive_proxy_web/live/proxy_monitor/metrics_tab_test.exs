@@ -2186,6 +2186,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       refute has_element?(view, "#metrics-section-hosts [data-host-summary-stale]")
     end
 
+    test "the section's states, in the order the template draws them" do
+      row = %{host: "api.example.test"}
+
+      # No tenant beats everything: no read is ever started in that mount.
+      assert MetricsTab.host_summary_state(nil, [], false, false) == :no_tenant
+      assert MetricsTab.host_summary_state(nil, [row], true, true) == :no_tenant
+
+      assert MetricsTab.host_summary_state("t", [], false, false) == :reading
+      assert MetricsTab.host_summary_state("t", [], true, true) == :failed
+      assert MetricsTab.host_summary_state("t", [], true, false) == :empty
+      assert MetricsTab.host_summary_state("t", [row], true, true) == :stale
+      assert MetricsTab.host_summary_state("t", [row], true, false) == :rows
+    end
+
     test "under a filter naming another node the section says it is not filtered", %{
       conn: conn,
       tenant: tenant

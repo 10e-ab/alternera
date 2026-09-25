@@ -681,7 +681,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # Three GROUP BYs over the connection tables, off the render path: the
   # section keeps its last rows until the new ones land, and a failed read
   # keeps them too — a host that moved bytes must not vanish because one
-  # reload failed.
+  # reload failed. Without a tenant there is nothing to read — the tables are
+  # per tenant — and the template says so (`host_summary_state/4`) rather
+  # than waiting for a load that never starts.
   defp load_host_summary(socket, from, to) do
     tenant_id = socket.assigns.tenant_id
 
@@ -1403,6 +1405,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def protocol_label(:websocket), do: "WebSocket"
   def protocol_label(:passthrough), do: "Passthrough"
   def protocol_label(:tls), do: "TLS"
+
+  @doc """
+  Which of the Hosts section's states to draw.
+
+  `:no_tenant` comes first: the mount can carry no tenant (a user whose
+  default tenant could not be loaded gets the installation-wide view), and
+  then no read is started, so "still reading" would be a spinner that never
+  stops. `:stale` is a table with a note: the previous rows are still true,
+  the last read just failed.
+  """
+  def host_summary_state(nil, _rows, _loaded?, _failed?), do: :no_tenant
+  def host_summary_state(_tenant, [], false, _failed?), do: :reading
+  def host_summary_state(_tenant, [], true, true), do: :failed
+  def host_summary_state(_tenant, [], true, false), do: :empty
+  def host_summary_state(_tenant, _rows, _loaded?, true), do: :stale
+  def host_summary_state(_tenant, _rows, _loaded?, false), do: :rows
 
   @doc "Filters, sorts and pages the Hosts rows for one render."
   def summary_page(rows, search, sort_field, sort_direction, page, per_page) do
