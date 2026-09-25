@@ -249,6 +249,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      # reading" from "nothing recorded".
      |> assign(:host_summary, [])
      |> assign(:host_summary_loaded?, false)
+     |> assign(:host_summary_failed?, false)
      |> assign(:summary_search, "")
      |> assign(:summary_page, 1)
      |> assign(:summary_sort_field, @summary_default_sort_field)
@@ -995,17 +996,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      socket
      |> assign(:host_summary, rows)
      |> assign(:host_summary_loaded?, true)
+     |> assign(:host_summary_failed?, false)
      |> sync_summary_page()}
   end
 
+  # A failed read keeps the previous rows and says so: with none, the section
+  # shows a read error rather than the "nothing recorded" empty state, which
+  # would claim a measurement nobody made.
   def handle_async(:load_host_summary, {:ok, {:error, _reason}}, socket) do
     # Already logged by HostTrafficSummary with the failing read named.
-    {:noreply, assign(socket, :host_summary_loaded?, true)}
+    {:noreply, host_summary_failed(socket)}
   end
 
   def handle_async(:load_host_summary, {:exit, reason}, socket) do
     Logger.error("Host summary load crashed: #{inspect(reason)}")
-    {:noreply, assign(socket, :host_summary_loaded?, true)}
+    {:noreply, host_summary_failed(socket)}
+  end
+
+  defp host_summary_failed(socket) do
+    socket
+    |> assign(:host_summary_loaded?, true)
+    |> assign(:host_summary_failed?, true)
   end
 
   def handle_async(:load_timeline, {:ok, {:ok, result}}, socket) do
@@ -1507,7 +1518,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     <span
       :if={@source == :recorded && !@excluded}
       data-source="recorded"
-      title="Read from the recorded connection tables, shared by every instance using this database. Bytes are counted when a connection closes."
+      title="Read from the recorded connection tables, shared by every instance using this database. A connection's bytes land when it closes; a WebSocket session's are refreshed every second."
       class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
     >
       <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances

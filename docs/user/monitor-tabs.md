@@ -351,9 +351,12 @@ The cards, top to bottom:
   connections, passthrough tunnels and WebSocket sessions, so a host
   that is both an API and a socket endpoint is one row with both
   protocols. A connection counts when it was open at any point in the
-  range, and its bytes are its lifetime total, written when it closes,
-  so an open connection is counted with no bytes yet. Bytes are the
-  connection's bytes on the wire, not request bodies. The table sorts by
+  range, and its bytes are its lifetime total. An HTTP connection or a
+  passthrough tunnel writes them when it closes, so an open one is
+  counted with no bytes yet; a WebSocket session's bytes are refreshed
+  every second while it is open. Bytes are the connection's bytes on the
+  wire, not request bodies. If the table could not be read it says so
+  instead of showing an empty table. The table sorts by
   total bytes, searches by host, pages 10 hosts at a time and keeps the
   search, the sort and the page in the URL.
 - **Speed** — **Total Request Time** with avg, p50, p95, p99 and max;

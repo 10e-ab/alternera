@@ -30,8 +30,10 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummary do
   accept instant), still open, or closed after the window started. A pooled
   or tunnelled connection routinely outlives a one-hour range, and counting
   only the ones opened inside it would drop most of what carried the traffic.
-  A row's bytes are its lifetime total and are written when it closes, so an
-  open connection contributes its count but no bytes yet.
+  A row's bytes are its lifetime total. An outbound connection or a
+  passthrough tunnel writes them when it closes, so an open one contributes
+  its count but no bytes yet; a WebSocket session's are refreshed every
+  second while it is open by `WebSocketSessionStatsSweeper`.
 
   `http_exchanges` is deliberately not read: it has no host column and its
   sizes are body sizes, not bytes on the wire.

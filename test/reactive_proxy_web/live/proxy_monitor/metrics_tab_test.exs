@@ -2151,6 +2151,41 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert hosts == ["api.example.test", "zzz.example.test"]
     end
 
+    test "a failed read is a read error, not an empty table", %{conn: conn} do
+      # The read cannot be made to fail through the page, so the async result
+      # is handed to the component directly.
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{
+          __changed__: %{},
+          host_summary: [],
+          host_summary_loaded?: false,
+          host_summary_failed?: false,
+          summary_search: "",
+          summary_page: 1,
+          pools_per_page: 10
+        }
+      }
+
+      {:noreply, failed} =
+        MetricsTab.handle_async(:load_host_summary, {:ok, {:error, :boom}}, socket)
+
+      assert failed.assigns.host_summary_failed?
+      assert failed.assigns.host_summary_loaded?
+
+      # A later successful read clears the flag.
+      {:noreply, recovered} =
+        MetricsTab.handle_async(:load_host_summary, {:ok, {:ok, []}}, failed)
+
+      refute recovered.assigns.host_summary_failed?
+
+      # And the page draws the two states apart: nothing recorded is the
+      # dashed empty state, never the error one.
+      view = mount_metrics_tab(conn)
+      render_async(view)
+      refute has_element?(view, "#metrics-section-hosts [data-host-summary-error]")
+      refute has_element?(view, "#metrics-section-hosts [data-host-summary-stale]")
+    end
+
     test "under a filter naming another node the section says it is not filtered", %{
       conn: conn,
       tenant: tenant
