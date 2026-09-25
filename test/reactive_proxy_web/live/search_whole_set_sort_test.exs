@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.SearchWholeSetSortTest do
   10 and then 20 (bounds inclusive, so the second chunk holds 21) pauses at
   31 of 32 rows with that one still unscanned.
   """
+  # async: false — overrides the global :search_initial_chunk_size app env
+  # so the scan spans chunks; a concurrent search test would see it.
   use ReactiveProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest

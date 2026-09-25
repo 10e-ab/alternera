@@ -441,37 +441,31 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     query
   end
 
-  # UUID field handler (id, exchange_id, proxy_user_id)
+  # UUID field handler (id, exchange_id, proxy_user_id, reverse_site_id).
+  #
+  # The negative forms keep the rows whose column is NULL: `NULL != x` and
+  # `NOT (NULL ILIKE p)` are NULL in SQL, not true, so without the guard
+  # "reverse site id is not X" would drop every forward exchange, which has
+  # no site at all. Same rule as the connection id and atom fields.
   defp apply_uuid_field(query, field, operator, value, negate) do
-    escaped_value = escape_like_pattern(value)
+    pattern = "%#{escape_like_pattern(value)}%"
 
-    case {operator, negate} do
-      {"contains", false} ->
+    case {operator, negated?(operator, negate)} do
+      {op, false} when op in ["contains", "not_contains"] ->
+        filter(query, fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^pattern))
+
+      {op, true} when op in ["contains", "not_contains"] ->
         filter(
           query,
-          fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
+          is_nil(^Ash.Expr.ref(field)) or
+            not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^pattern)
         )
 
-      {"contains", true} ->
-        filter(
-          query,
-          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
-        )
-
-      {"not_contains", _} ->
-        filter(
-          query,
-          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
-        )
-
-      {"eq", false} ->
+      {op, false} when op in ["eq", "not_eq"] ->
         filter(query, ^Ash.Expr.ref(field) == ^value)
 
-      {"eq", true} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
-
-      {"not_eq", _} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
+      {op, true} when op in ["eq", "not_eq"] ->
+        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) != ^value)
 
       _ ->
         query
@@ -561,29 +555,27 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # cancel each other out.
   defp negated?(operator, negate), do: operator in ["not_contains", "not_eq"] != negate
 
-  # String field handler (url, client_ip)
+  # String field handler (url, client_ip, alpn_protocol, auth_method, auth_ip).
+  # The negative forms keep NULL rows, for the reason given on
+  # `apply_uuid_field/5`: an exchange with no ALPN token is not "h2".
   defp apply_string_field(query, field, operator, value, negate) do
-    case {operator, negate} do
-      {"contains", false} ->
-        pattern = "%#{escape_like_pattern(value)}%"
+    pattern = "%#{escape_like_pattern(value)}%"
+
+    case {operator, negated?(operator, negate)} do
+      {op, false} when op in ["contains", "not_contains"] ->
         filter(query, ilike(^Ash.Expr.ref(field), ^pattern))
 
-      {"contains", true} ->
-        pattern = "%#{escape_like_pattern(value)}%"
-        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
+      {op, true} when op in ["contains", "not_contains"] ->
+        filter(
+          query,
+          is_nil(^Ash.Expr.ref(field)) or not ilike(^Ash.Expr.ref(field), ^pattern)
+        )
 
-      {"not_contains", _} ->
-        pattern = "%#{escape_like_pattern(value)}%"
-        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
-
-      {"eq", false} ->
+      {op, false} when op in ["eq", "not_eq"] ->
         filter(query, ^Ash.Expr.ref(field) == ^value)
 
-      {"eq", true} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
-
-      {"not_eq", _} ->
-        filter(query, ^Ash.Expr.ref(field) != ^value)
+      {op, true} when op in ["eq", "not_eq"] ->
+        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) != ^value)
 
       _ ->
         query

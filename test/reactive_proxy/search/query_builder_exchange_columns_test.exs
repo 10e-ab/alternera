@@ -71,11 +71,17 @@ defmodule ReactiveProxy.Search.QueryBuilderExchangeColumnsTest do
 
   @all ~w(plain short-delivery site-a site-b slow-first-byte trailered)
 
-  defp matching(tenant, field, operator, value) do
+  defp matching(tenant, field, operator, value, not_flag \\ false) do
     query = %{
       "combinator" => "and",
       "conditions" => [
-        %{"field" => field, "operator" => operator, "value" => value, "enabled" => true}
+        %{
+          "field" => field,
+          "operator" => operator,
+          "value" => value,
+          "enabled" => true,
+          "not" => not_flag
+        }
       ]
     }
 
@@ -162,6 +168,30 @@ defmodule ReactiveProxy.Search.QueryBuilderExchangeColumnsTest do
       assert matching(tenant, "auth_method", "eq", "reverse_site") == ["site-a"]
       assert matching(tenant, "auth_method", "contains", "basic") == ["site-b"]
       assert matching(tenant, "auth_ip", "eq", "10.0.0.9") == ["site-b"]
+    end
+
+    # All four columns are NULL on most rows (a forward exchange has no
+    # reverse site, a plaintext one no ALPN token), and `NULL != x` is NULL in
+    # SQL, so a negation without a null guard would drop exactly the rows the
+    # user is asking for. Every negative operator keeps them.
+    test "not equals and does not contain keep the rows that have no value", %{tenant: tenant} do
+      assert matching(tenant, "reverse_site_id", "not_eq", @site_a) == @all -- ["site-a"]
+      assert matching(tenant, "reverse_site_id", "not_contains", "0000bb") == @all -- ["site-b"]
+      assert matching(tenant, "alpn_protocol", "not_eq", "h2") == @all -- ["slow-first-byte"]
+      assert matching(tenant, "auth_method", "not_contains", "basic") == @all -- ["site-b"]
+      assert matching(tenant, "auth_ip", "not_eq", "10.0.0.9") == @all -- ["site-b"]
+    end
+
+    test "the row's NOT toggle on a positive operator is the same null-safe negation", %{
+      tenant: tenant
+    } do
+      assert matching(tenant, "reverse_site_id", "eq", @site_a, true) == @all -- ["site-a"]
+
+      assert matching(tenant, "alpn_protocol", "contains", "h2", true) ==
+               @all -- ["slow-first-byte"]
+
+      # Double negation cancels out.
+      assert matching(tenant, "auth_ip", "not_eq", "10.0.0.9", true) == ["site-b"]
     end
   end
 end
