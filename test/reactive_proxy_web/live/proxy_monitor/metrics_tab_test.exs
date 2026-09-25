@@ -2089,10 +2089,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert api =~ "data-protocol=\"http2\""
       assert api =~ "data-protocol=\"tls\""
 
-      # The tunnel's bytes face the client on the row and are read swapped.
+      # A tunnel row is already host-facing: 512 B to the host, 256 B back.
       vault = element(view, "#hosts-summary-table [data-row-id='vault.example.test']") |> render()
-      assert vault =~ "256 B"
-      assert vault =~ "512 B"
+      assert vault =~ ~r/512 B.*256 B/s
       assert vault =~ "data-protocol=\"passthrough\""
       refute vault =~ "data-protocol=\"tls\""
     end

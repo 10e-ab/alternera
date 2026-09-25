@@ -85,15 +85,17 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummaryTest do
                tenant |> rows!(window()) |> by_host()
     end
 
-    test "passthrough tunnels are read swapped: what the client sent, the host received", %{
+    test "passthrough tunnels are read as written: the tunnel loop counts host-facing", %{
       tenant: tenant
     } do
       create_inbound_connection(tenant, %{
         connection_type: :passthrough,
         target_host: "vault.example.test",
-        # Facing the client: sent TO the client, received FROM the client.
-        bytes_sent: 5_000,
-        bytes_received: 70
+        # As `Connect.unified_tunnel_loop/5` writes them: client-to-upstream
+        # is `bytes_sent`, upstream-to-client is `bytes_received` — the
+        # opposite of every other inbound row.
+        bytes_sent: 70,
+        bytes_received: 5_000
       })
 
       assert %{"vault.example.test" => row} = tenant |> rows!(window()) |> by_host()

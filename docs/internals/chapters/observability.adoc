@@ -149,9 +149,11 @@ node-local ETS and registries, cannot follow it and say so with a badge
 naming their node. The tab's Hosts table is a third kind of source:
 `Proxy.HostTrafficSummary` runs three `GROUP BY host` reads over
 `outbound_connections`, the passthrough rows of `inbound_connections` and
-`websocket_sessions` for the window, swapping the byte columns of the two
-tables that face the client so every row reads from the proxy's side
-facing the host, and merges them per host in memory. A connection is in
+`websocket_sessions` for the window and merges them per host in memory.
+Every row reads from the proxy's side facing the host: the session table's
+byte columns face the client and are swapped, while a passthrough row is
+read as written, because the tunnel loop counts client-to-upstream bytes
+as `bytes_sent`, unlike every other inbound row. A connection is in
 the window when it was alive during it, the Connections tab's definition.
 The rows carry `InstanceIdentity.id/0` rather than a node name, so this
 table cannot follow the node picker either and is badged "not filtered"

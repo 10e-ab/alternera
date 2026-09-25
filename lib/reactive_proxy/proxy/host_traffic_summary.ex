@@ -13,12 +13,14 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummary do
       connection. `bytes_sent` is what the proxy sent TO the host.
     * `inbound_connections` with `connection_type = 'passthrough'` — CONNECT
       tunnels the proxy relayed without terminating TLS, keyed by
-      `target_host`. Its byte columns face the CLIENT, so they are swapped
-      here: what the client sent is what the host received.
+      `target_host`. The table's byte columns face the client on every
+      other row, but the tunnel loop (`Connect.unified_tunnel_loop/5`)
+      counts client-to-upstream bytes as `bytes_sent`, so a passthrough row
+      already faces the host and is read as it is.
     * `websocket_sessions` — relayed WebSocket sessions, keyed by
       `upstream_host`. `bytes_sent` is server-to-client by the recorder's
-      convention (see `WebSocketRecorder.bump_counters/4`), so it is swapped
-      too.
+      convention (see `WebSocketRecorder.bump_counters/4`), so it is
+      swapped.
 
   Every figure is reported from the proxy's side facing the host: **sent**
   is bytes towards the host, **received** is bytes back from it.
@@ -77,13 +79,12 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummary do
   GROUP BY host
   """
 
-  # Byte columns face the client, so they are read swapped: what the client
-  # sent through the tunnel is what the host received.
+  # Not swapped: the tunnel loop writes these host-facing (see moduledoc).
   @passthrough_sql """
   SELECT target_host,
          COUNT(*)::bigint,
-         COALESCE(SUM(bytes_received), 0)::bigint,
-         COALESCE(SUM(bytes_sent), 0)::bigint
+         COALESCE(SUM(bytes_sent), 0)::bigint,
+         COALESCE(SUM(bytes_received), 0)::bigint
   FROM inbound_connections
   WHERE #{@window_sql}
     AND connection_type = 'passthrough'
@@ -91,7 +92,7 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummary do
   GROUP BY target_host
   """
 
-  # `bytes_sent` is server-to-client on a session row, so swapped as well.
+  # `bytes_sent` is server-to-client on a session row, so read swapped.
   @websocket_sql """
   SELECT upstream_host,
          COUNT(*)::bigint,
