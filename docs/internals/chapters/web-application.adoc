@@ -115,7 +115,14 @@ The id floor still prunes weekly partitions for the common case; the
 `disconnected_at` indexes on `websocket_sessions`, `inbound_connections`
 and `outbound_connections` serve the other two branches, which would
 otherwise scan every retained partition. Message and exchange rows need
-none of this — each describes one instant and carries a fresh id. The
+none of this — each describes one instant and carries a fresh id. A URL
+filter on messages does reach `websocket_sessions` through the
+`session` relationship, in every chunk and every timeline bucket, and
+that join is the cheap part of the query: the planner filters the
+tenant's sessions first and reaches the messages through the
+`session_id` index, so a selective URL costs a few milliseconds where a
+payload `ILIKE` over the same chunk costs hundreds. That is why the URL
+is not copied onto the message row. The
 Search page's `Search.Targets.WebSocketSessions`,
 `Search.Targets.InboundConnections` and `Search.Targets.OutboundConnections`
 do not widen the window: they bound on the id alone, so they list the

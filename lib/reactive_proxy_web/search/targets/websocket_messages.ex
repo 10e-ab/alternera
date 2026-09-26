@@ -113,6 +113,18 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
     |> apply_equality_filter(:message_type, filters["message_type"])
   end
 
+  # The URL lives on the session, so this filter joins `websocket_sessions`
+  # in every chunk the scan runs and every bucket the timeline counts. That
+  # is cheaper than it looks, and cheaper than a URL column on the message
+  # would be: the planner filters the tenant's sessions first (a few hundred
+  # rows behind the retention id floor) and reaches the messages through
+  # the `session_id` index, so the cost follows the matching messages, not
+  # the chunk. Measured on a 36,365-row chunk: 2.7 ms with 165 of 364
+  # sessions matching, 0.3 ms with none, against 371 ms for a payload
+  # ILIKE that walks the same chunk. A URL column on the message would turn
+  # the index lookup into that walk. If the session side ever grows to
+  # millions of rows per tenant, the fix is a trigram index on
+  # `websocket_sessions.upstream_url`, still not a column here.
   defp apply_url_filter(query, url) when is_binary(url) and url != "" do
     QueryBuilder.apply_url_path_filter(
       query,
