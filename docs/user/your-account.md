@@ -68,9 +68,11 @@ link is absent: ask a super admin to set a new password for you
 You sign in with the one they give you and are asked to replace it at
 once.
 
-### Changing your email
+### Changing your email [pro]
 
-Your email address is your login, so
+Changing your email needs the `multi_user` gate: without it the
+installation has one user, who signs in with the username `admin`, and
+the card is not shown. Your email address is your login, so
 [**Change Email Address**](app:/settings?settings_tab=security) asks for
 the **New Email Address** and your **Current Password**; a wrong one
 answers "Current password is incorrect".
@@ -104,12 +106,12 @@ one inside that window answers "Wait a minute before requesting another
 email change". An address that is blank, or that has no `@`, is refused
 outright.
 
-This matters most on an installation that was set up without a licence
-key. It signs in with the username `admin` and keeps the seeded address
+This matters most on an installation that ran without a licence key
+before it was licensed. Its admin still carries the seeded address
 `admin@example.com`, which is nobody's mailbox: password reset has
-nowhere to go until you replace it here. The username keeps working
-until you do, and stops once the address has changed (confirmed, when
-email is enabled) — see
+nowhere to go until you replace it here. The username `admin` keeps
+working until you do, and stops once the address has changed
+(confirmed, when email is enabled) — see
 [licensing an installation](admin-users-and-tenants.md#licensing-an-installation).
 
 The confirmation link is only as reliable as the mail server the

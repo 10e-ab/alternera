@@ -9,12 +9,17 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.McpTools do
   """
 
   alias ReactiveProxyWeb.UserDocs.Generated.Markdown
+  alias ReactiveProxyWeb.UserDocs.Omitted
 
   @doc "The complete page, front matter included."
   @spec markdown() :: String.t()
   def markdown do
     groups =
       AshAi.Info.tools(ReactiveProxy.Mcp)
+      |> Enum.reject(
+        &(Omitted.omitted?({:mcp_tool, &1.name}) or
+            Omitted.omitted?({:mcp_tools_module, &1.resource}))
+      )
       |> Enum.group_by(& &1.resource)
       |> Enum.map(fn {module, tools} ->
         {module_title(module), Enum.sort_by(tools, & &1.name)}

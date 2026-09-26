@@ -843,7 +843,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
     end
 
     action :delete_tenant, :map do
-      description "Delete a tenant. Requires super_admin role. Destructive: refused unless the tenant is disabled, has no other members, and its content and credentials (environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys, certificates, reverse sites) were deleted first — the error lists what remains. Proxy users and all recorded traffic are deleted with the tenant."
+      description "Delete a tenant. Requires super_admin role. Destructive: refused unless the tenant is disabled, has no other members, and its content and credentials (environments, variables, tests, rules, saved searches, auth profiles, API keys, certificates, reverse sites) were deleted first — the error lists what remains. Proxy users and all recorded traffic are deleted with the tenant."
 
       argument :tenant_id, :string do
         description "UUID of the tenant to delete"

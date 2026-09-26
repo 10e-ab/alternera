@@ -477,6 +477,23 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
+    # While probes are off, existing probes are invisible to every user-facing
+    # reader (the UI, JSON:API, MCP, super admins included): a read filter,
+    # not a refusal. The system actor above still sees them.
+    policy action_type(:read) do
+      authorize_if {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :probes_enabled, log?: false}
+      authorize_if expr(type != :probe)
+    end
+
+    # Probes are an unfinished feature behind `Features.probes_enabled?/0`.
+    # Ahead of the super-admin and tenant (MCP) bypasses so no user-facing
+    # actor — JSON:API, MCP, the editor — can create a probe, or turn a test
+    # into one, while the flag is off. The system actor above stays exempt.
+    policy [action_type([:create, :update]), {ReactiveProxy.Policies.WritesProbeType, []}] do
+      forbid_unless {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :probes_enabled}
+      authorize_if always()
+    end
+
     # Super admins can manage all tests
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()

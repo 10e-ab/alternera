@@ -211,6 +211,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
     end
 
     test "on a probe (MCP creates no probes)", ctx do
+      set_feature_flag(:probes_enabled, true)
       monitor = via_monitor(ctx, "create_probe")
 
       assert comparable(via_search(ctx, "create_probe")) == comparable(monitor)

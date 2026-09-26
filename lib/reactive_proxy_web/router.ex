@@ -72,6 +72,12 @@ defmodule ReactiveProxyWeb.Router do
     plug :require_authenticated_actor
   end
 
+  # Unfinished features (Probes, Scenarios) read as absent from the JSON:API
+  # while their ReactiveProxy.Features flags are off.
+  pipeline :hide_disabled_features do
+    plug ReactiveProxyWeb.FeatureFlagRoutes
+  end
+
   pipeline :browser_authenticated do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -390,7 +396,7 @@ defmodule ReactiveProxyWeb.Router do
 
   # JSON:API - authenticated
   scope "/api/json" do
-    pipe_through [:api]
+    pipe_through [:api, :hide_disabled_features]
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
   end
@@ -519,7 +525,7 @@ defmodule ReactiveProxyWeb.Router do
   end
 
   scope "/api" do
-    pipe_through [:api]
+    pipe_through [:api, :hide_disabled_features]
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
   end

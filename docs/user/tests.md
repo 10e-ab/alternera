@@ -2,19 +2,18 @@
 title: Tests
 section: Testing
 order: 20
-summary: Mocks, spies and probes — the tests list, the editor, executions and version history.
+summary: Mocks and spies — the tests list, the editor, executions and version history.
 verified: "0.1.0"
 ---
 
 A **test** is a stored request/response pair with matching conditions and
-assertions. The proxy keeps three kinds, all on the
+assertions. The proxy keeps two kinds, both on the
 [**Test Management**](app:/tests) page (`/tests`):
 
 | Type      | What it does                                                                 | Runs when                                   |
 |-----------|------------------------------------------------------------------------------|---------------------------------------------|
 | **Mock**  | Answers a matching request from the stored response, without an upstream    | Live traffic matches its conditions         |
 | **Spy**   | Forwards a matching request unchanged and checks assertions on the exchange | Live traffic matches its conditions         |
-| **Probe** | Sends its own request through the proxy and checks assertions on the answer | You press **Run Probe**                     |
 
 Mocks and spies are covered in detail on
 [Mocks and spies](mocks.md#mock-responses). This page is about the
@@ -22,12 +21,10 @@ machinery they share.
 
 ## The tests list
 
-The page has up to four tabs:
-[**Mocks & Spies**](app:/tests?tests_tab=mocks_spies), **Probes** (only
-when the installation runs with `PROBES_ENABLED=true`), **Scenarios**
-(only with `SCENARIOS_ENABLED=true`) and
+The page has two tabs:
+[**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) and
 [**Executions**](app:/tests?tests_tab=executions). The header carries
-**Export** (a ZIP of every test in the tenant, all types) and
+**Export** (a ZIP of every test in the tenant) and
 [**Import**](app:/import) — see
 [Import and export](import-export.md#exporting).
 
@@ -37,8 +34,7 @@ Enabled, Disabled), **Priority** (High 1–50, Normal 51–150, Low >150)
 and, on the combined tab, **Type** (Mocks, Spies). The panel collapses
 to a bar that shows how many filters are active, with **Clear** and
 **Refresh** beside it. On the combined tab **New** opens a menu with
-[**New Mock**](app:/tests/new) and **New Spy**; the Probes tab has
-**New Probe**. Clicking
+[**New Mock**](app:/tests/new) and **New Spy**. Clicking
 a label in a test's expanded details adds a `key: value` chip under
 **Labels:** that narrows the list to tests carrying it; each further
 label narrows it more. × on a chip removes that one and **Clear all**
@@ -64,7 +60,7 @@ failures, check staleness for the group (the first and third belong to the
 all**, the last with a confirmation. A leaf shows a status dot, a
 **Mock** or **Spy** chip, the name, the **Update** and **Error** /
 **Failed** badges, an execution count and the description; its hover
-icons are check staleness, add to scenario, enable or disable, version
+icons are check staleness, enable or disable, version
 history (gated by `version_history`), edit and delete. The tree always
 shows every matching test.
 
@@ -105,8 +101,7 @@ Each table row expands into **Test Details** with the test's **ID**
 with a **Review** button per candidate, and a collapsed **Recent
 Executions** section listing the last ten. The **Actions** menu holds
 **Enable** / **Disable**, **Edit**, **History** (gated by
-`version_history`), **Run Probe** (probes), **Delete**, **Add to
-Scenario** (when scenarios are enabled) and, on mocks, **Check Staleness** (the `test_staleness` feature, which
+`version_history`), **Delete** and, on mocks, **Check Staleness** (the `test_staleness` feature, which
 needs no licence). The tree's expanded panel
 has the same sections but no menu; it uses the hover icons instead.
 
@@ -148,8 +143,8 @@ Exchange**).
 ### Compiled matching [pro]
 
 With the `compiled_rules` gate on — or, after a licence lapse, while a
-compiled version is still stored, when they only
-[switch back and delete](mocks.md#compiled-mocks-and-spies) — two rows above the
+compiled version is still active, when they only
+[switch back](mocks.md#compiled-mocks-and-spies) — two rows above the
 [list](app:/tests?tests_tab=mocks_spies) compile the tenant's mocks and
 spies into generated matching modules — separately,
 with a **Mock version** and a **Spy version** picker. Every member of
@@ -166,8 +161,7 @@ does not affect compiled matching until you recompile.
 
 The quickest way to a test is a recorded exchange. Open one on the
 monitor's [HTTP](app:/monitor?monitor_tab=http) tab or in
-[Search](app:/search) and use **Create Mock**, **Create Spy** or
-**Create Probe** (the last only when probes are enabled). An
+[Search](app:/search) and use **Create Mock** or **Create Spy**. An
 exchange without a recorded response, or one that did not complete, is
 refused with a message saying there is nothing to build a test from.
 The editor opens pre-filled:
@@ -179,7 +173,6 @@ The editor opens pre-filled:
   headers](#creating-tests-with-headers). If the recorded request
   already had a test-id header its value is adopted, so the test
   matches the traffic it came from; otherwise a UUID is generated.
-  Probes get no conditions — they are not matched against traffic.
 - **Name** and **Description** — `METHOD url-without-query` and
   "Created from exchange <id>".
 - **Labels** — `host`, `method`, `test-seq` when the request carried
@@ -189,10 +182,7 @@ The editor opens pre-filled:
   original coding is prefilled in **Serve compressed as** so the mock
   can be re-compressed when served
   ([Compressed bodies](mocks.md#compressed-bodies)).
-- **Assertions** — a probe asserts the recorded status code, so it is
-  runnable the moment it exists. Mocks and spies start with none.
-- **Target** — a probe's **Target URL** and **HTTP Method** are the
-  recorded ones.
+- **Assertions** — none to begin with.
 
 ### Making the mock answer ordinary traffic
 
@@ -337,7 +327,7 @@ The left column holds the identity and matching fields:
 | **Linked Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message |
 | **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key. Gated by `variables` |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
-| **Priority**           | 1 to 1000 in the form, default 100; lower wins. Not shown for probes                    |
+| **Priority**           | 1 to 1000 in the form, default 100; lower wins                                          |
 | **Enabled**            | Disabled tests never match and never run                                                |
 | Labels                 | **Key** / **Value** pairs; **Add** or Enter adds one, × removes it. The list groups and filters by them |
 
@@ -369,14 +359,8 @@ check, or **Mismatch** with the value the exchange actually has. Typing a header
 value; a JSONPath or XPath fills in the extracted value, or shows the
 parse error inline.
 
-A probe shows **Request Configuration** instead: **Target URL**, **HTTP
-Method** (GET, POST, PUT, PATCH, DELETE), **Timeout (ms)** (default
-30000, 1000 to 300000 in the form), **Request Headers** and **Query
-Parameters** (each with an **Add** button), and **Request Body**.
-
 The middle column is **Mock Response** for a mock, or **Response
-Assertions** for the other types; mocks and spies also get **Request
-Assertions**. A spy keeps the status code it was created with, which
+Assertions** for a spy; both also get **Request Assertions**. A spy keeps the status code it was created with, which
 the staleness check compares against; only a mock's can be edited.
 
 ### Editing the mock response
@@ -464,14 +448,12 @@ this.
 
 ## Executions
 
-Every run of a test is recorded as an execution: a mock answering, a
-spy evaluating its assertions after the upstream replied, or a probe
-completing. The [**Executions**](app:/tests?tests_tab=executions) tab
+Every run of a test is recorded as an execution: a mock answering, or a
+spy evaluating its assertions after the upstream replied. The [**Executions**](app:/tests?tests_tab=executions) tab
 lists them, fifty per page, with filters **Test Name** (any part of the
 name, ignoring case), **Result** (All
 Results, Success, Failure, Error,
-Timeout), **Type** (All Types, Mock, Spy, and Probe when probes are
-enabled) and **Time Range** from **Last 5 minutes** to **Last 7 days**
+Timeout), **Type** (All Types, Mock, Spy) and **Time Range** from **Last 5 minutes** to **Last 7 days**
 plus **Custom Range** with **From Date** / **To Date**; the default is
 **Last 1 hour**, and **Clear** resets the other three but not the
 range. **Refresh** is disabled while the custom dates are invalid.
@@ -488,7 +470,7 @@ page past the end shows the last one.
 |--------------|---------------------------------------------------------------------------------|
 | **Time**     | When the execution was recorded, in your timezone                               |
 | **Test**     | The test's name, or the name recorded at match time once the test is deleted   |
-| **Type**     | Mock, Spy or Probe                                                              |
+| **Type**     | Mock or Spy                                                                     |
 | **Result**   | **Success**, **Failure** (an assertion did not hold), **Error**, **Timeout**    |
 | **Mode**     | **Compiled v3** or **Interpreted**; a dash on rows recorded before the mode was captured |
 | **Duration** | Matching plus execution time, with the split beneath; a mock's configured delay is shown separately in amber and is not part of the total |
@@ -502,8 +484,7 @@ with expected and actual values and a diff. A failure whose two sides
 are identical apart from whitespace says so and offers **Enable JSON
 normalization**; a real difference offers **Update assertion to match
 actual**. **View Exchange** opens the exchange in [Search](app:/search)
-and **Edit Test** opens the editor. The variables a probe substituted
-are stored with the execution but not shown.
+and **Edit Test** opens the editor.
 
 Executions are kept for the tenant's `test_executions_retention`
 number of partition periods, 0 meaning forever

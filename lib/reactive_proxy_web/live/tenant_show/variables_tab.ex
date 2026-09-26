@@ -4,15 +4,9 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   Handles environments, global variables, and environment-specific variables.
 
   License gating: while the `:variables` licensed feature is off the parent
-  hides the tab — unless the tenant still holds variables or environments.
-  Those rows block deleting the tenant, and a move back to the free-tier
-  default is never gated, so the tab then renders in a delete-only mode
-  (`@licensed == false`): the lists and their delete buttons, a notice, and
-  nothing else. Reading a variable stays licence-gated for a normal actor, so
-  that mode loads its rows unauthorized — and therefore never selects a
-  variable's `value`; keys and ids are all a delete needs. The destroy itself
-  always runs as the real actor, so the role policy decides. Every create and
-  edit handler checks the gate itself.
+  hides the tab, whatever rows the tenant still holds. Every write handler
+  checks the gate itself as well, for a licence that lapses under an open
+  page.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -178,49 +172,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end)
   end
 
-  # The two deletes are not behind `guard_licensed/2`: deleting is the one
-  # write that stays open after the licence lapses (see the moduledoc). The
-  # row is looked up the way this mode reads, then destroyed as the real
-  # actor so the role policy still decides.
   def handle_event("delete_environment", %{"id" => env_id}, socket) do
-    tenant_id = socket.assigns.tenant.id
-    current_user = socket.assigns.current_user
-
-    case Ash.get(Environment, env_id, read_opts(socket)) do
-      {:ok, env} ->
-        case Ash.destroy(env, tenant: tenant_id, actor: current_user) do
-          :ok ->
-            environments = load_environments(socket)
-            selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
-
-            env_variables =
-              if selected_env_id,
-                do: load_env_variables(socket, selected_env_id),
-                else: []
-
-            socket =
-              socket
-              |> assign(:environments_empty?, environments == [])
-              |> assign(:environments_list, environments)
-              |> Pagination.assign_page(:environments, environments, 1)
-              |> assign(:selected_env_id, selected_env_id)
-              |> assign(:all_env_variables, env_variables)
-              |> paginate_env_variables(1)
-
-            notify_parent({:success, "Environment deleted"})
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error("Failed to delete environment #{env_id}: #{inspect(error)}")
-            notify_parent({:error, "Failed to delete environment"})
-            {:noreply, socket}
-        end
-
-      {:error, error} ->
-        Logger.warning("Environment not found #{env_id}: #{inspect(error)}")
-        notify_parent({:error, "Environment not found"})
-        {:noreply, socket}
-    end
+    guard_licensed(socket, fn -> delete_environment(env_id, socket) end)
   end
 
   # Variable modal handlers
@@ -303,6 +256,53 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   def handle_event("delete_variable", %{"id" => var_id}, socket) do
+    guard_licensed(socket, fn -> delete_variable(var_id, socket) end)
+  end
+
+  # Private helpers
+
+  defp delete_environment(env_id, socket) do
+    tenant_id = socket.assigns.tenant.id
+    current_user = socket.assigns.current_user
+
+    case Ash.get(Environment, env_id, read_opts(socket)) do
+      {:ok, env} ->
+        case Ash.destroy(env, tenant: tenant_id, actor: current_user) do
+          :ok ->
+            environments = load_environments(socket)
+            selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
+
+            env_variables =
+              if selected_env_id,
+                do: load_env_variables(socket, selected_env_id),
+                else: []
+
+            socket =
+              socket
+              |> assign(:environments_empty?, environments == [])
+              |> assign(:environments_list, environments)
+              |> Pagination.assign_page(:environments, environments, 1)
+              |> assign(:selected_env_id, selected_env_id)
+              |> assign(:all_env_variables, env_variables)
+              |> paginate_env_variables(1)
+
+            notify_parent({:success, "Environment deleted"})
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to delete environment #{env_id}: #{inspect(error)}")
+            notify_parent({:error, "Failed to delete environment"})
+            {:noreply, socket}
+        end
+
+      {:error, error} ->
+        Logger.warning("Environment not found #{env_id}: #{inspect(error)}")
+        notify_parent({:error, "Environment not found"})
+        {:noreply, socket}
+    end
+  end
+
+  defp delete_variable(var_id, socket) do
     tenant_id = socket.assigns.tenant.id
 
     case Ash.get(Variable, var_id, read_opts(socket)) do
@@ -326,8 +326,6 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end
   end
 
-  # Private helpers
-
   defp notify_parent(msg) do
     send(self(), {:variables_tab_notify, msg})
   end
@@ -346,22 +344,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end
   end
 
-  # Licensed, every read runs as the user. Delete-only mode cannot: reading a
-  # variable is licence-gated for a normal actor, so the rows that must stay
-  # deletable would come back empty. The tenant page only mounts for a tenant
-  # admin or a super admin, and `variable_fields/1` keeps values out of it.
-  defp read_opts(socket) do
-    if socket.assigns.licensed do
-      [tenant: socket.assigns.tenant.id, actor: socket.assigns.current_user]
-    else
-      [tenant: socket.assigns.tenant.id, authorize?: false]
-    end
-  end
-
-  defp variable_fields(%{assigns: %{licensed: true}}),
-    do: [:id, :key, :value, :description, :is_secret]
-
-  defp variable_fields(_socket), do: [:id, :key, :description, :is_secret]
+  defp read_opts(socket),
+    do: [tenant: socket.assigns.tenant.id, actor: socket.assigns.current_user]
 
   defp create_environment(params, tenant_id, socket) do
     create_attrs = %{
@@ -565,7 +549,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       Variable
       |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
       |> Ash.Query.sort(key: :asc)
-      |> Ash.Query.select(variable_fields(socket))
+      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, read_opts(socket)) do
       {:ok, variables} ->
@@ -586,7 +570,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       Variable
       |> Ash.Query.filter(environment_id == ^environment_id)
       |> Ash.Query.sort(key: :asc)
-      |> Ash.Query.select(variable_fields(socket))
+      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, read_opts(socket)) do
       {:ok, variables} ->

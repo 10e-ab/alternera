@@ -599,8 +599,8 @@ snapshot's single writer, keeping the `persistent_term` update cost off
 the connection paths that read it.
 
 Everything below is behind one switch, `config :reactive_proxy,
-:pro_edition`: `false` in `config.exs`, `true` in the dev and test
-configs, and in a release set by `REACTIVE_PROXY_PRO=true` in
+:pro_edition`: `false` in `config.exs`, `true` in the test config,
+and in a release or in dev set by `REACTIVE_PROXY_PRO=true` in
 `runtime.exs`. It says whether the installation may hold a licence at
 all and licenses nothing by itself (`Licensing.pro_edition?/0`). With it
 off — the Free edition — `pro?()` is `false`, `license/0` is `nil` and
@@ -704,7 +704,9 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | Compiling rules and tests into versioned modules, and activating one.
   Evaluation is free and interpreted. Nothing on the proxy path checks the
   licence, so an active version keeps serving after a lapse; activating
-  `nil` and deleting a version stay open in the LiveViews and over MCP.
+  `nil` stays open in the LiveViews and over MCP, and the LiveViews show
+  their compile controls without the licence only while a version is
+  active.
 
 | `compiled_proxy_users`
 | Pinning a proxy user to rule, mock and spy versions. Clearing a pin is

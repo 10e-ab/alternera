@@ -422,15 +422,23 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp apply_action(socket, :new, params) do
-    test_type = parse_test_type(params["type"])
-    return_to = build_return_path(params)
-    {socket, selected_test} = new_test_for(socket, params, test_type)
+    case parse_test_type(params["type"]) do
+      :probe ->
+        if ReactiveProxy.Features.probes_enabled?() do
+          open_new_test_editor(socket, params, :probe)
+        else
+          # The Probes tab and every "Create Probe" button are hidden with the
+          # flag off; a hand-typed `?type=probe` must not reach the editor.
+          Logger.warning("[TestsLive] Refused new probe editor: probes feature is disabled")
 
-    socket
-    |> assign(:page_title, "New #{type_label(test_type)}")
-    |> assign(:selected_test, selected_test)
-    |> assign(:show_editor, true)
-    |> assign(:return_to, return_to)
+          socket
+          |> put_flash(:error, "Probes are not enabled")
+          |> push_navigate(to: ~p"/tests")
+        end
+
+      test_type ->
+        open_new_test_editor(socket, params, test_type)
+    end
   end
 
   defp apply_action(socket, :index, _params) do
@@ -439,6 +447,17 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:selected_test, nil)
     |> assign(:show_editor, false)
     |> assign(:return_to, nil)
+  end
+
+  defp open_new_test_editor(socket, params, test_type) do
+    return_to = build_return_path(params)
+    {socket, selected_test} = new_test_for(socket, params, test_type)
+
+    socket
+    |> assign(:page_title, "New #{type_label(test_type)}")
+    |> assign(:selected_test, selected_test)
+    |> assign(:show_editor, true)
+    |> assign(:return_to, return_to)
   end
 
   # A blank test, or one seeded from a recorded exchange when the monitor or
@@ -635,24 +654,31 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Prevent double-execution if already running this test
     running_tests = socket.assigns[:running_probes] || MapSet.new()
 
-    if MapSet.member?(running_tests, test_id) do
-      {:noreply, notify_warning(socket, "Test is already running...")}
-    else
-      current_user = socket.assigns.current_user
-      tenant_id = socket.assigns.tenant_id
-      liveview_pid = self()
+    cond do
+      # The Run button is hidden with probes off; refuse a crafted event too.
+      not ReactiveProxy.Features.probes_enabled?() ->
+        Logger.warning("[TestsLive] Refused run_probe #{test_id}: probes feature is disabled")
+        {:noreply, notify_error(socket, "Probes are not enabled")}
 
-      socket =
-        socket
-        |> assign(:running_probes, MapSet.put(running_tests, test_id))
-        |> notify_info("Running probe...")
+      MapSet.member?(running_tests, test_id) ->
+        {:noreply, notify_warning(socket, "Test is already running...")}
 
-      # Run in a Task to avoid blocking the LiveView
-      Task.start(fn ->
-        run_probe_task(test_id, tenant_id, current_user, liveview_pid)
-      end)
+      true ->
+        current_user = socket.assigns.current_user
+        tenant_id = socket.assigns.tenant_id
+        liveview_pid = self()
 
-      {:noreply, socket}
+        socket =
+          socket
+          |> assign(:running_probes, MapSet.put(running_tests, test_id))
+          |> notify_info("Running probe...")
+
+        # Run in a Task to avoid blocking the LiveView
+        Task.start(fn ->
+          run_probe_task(test_id, tenant_id, current_user, liveview_pid)
+        end)
+
+        {:noreply, socket}
     end
   end
 
@@ -1506,27 +1532,10 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_event("delete_version", %{"version" => version_str, "type" => type_str}, socket) do
-    tenant_id = socket.assigns.tenant_id
-    test_type = parse_test_type(type_str)
-    version = String.to_integer(version_str)
-
-    # If deleting the active version, switch to interpreted mode first
-    if Map.get(socket.assigns.active_versions, test_type) == version do
-      TestsStorage.set_active_version_by_type(tenant_id, test_type, nil)
-    end
-
-    case TestsStorage.delete_version_by_type(tenant_id, version, test_type) do
-      :ok ->
-        socket =
-          socket
-          |> load_compilation_status(preserve_selections: true)
-          |> notify_success("#{test_type} version #{version} deleted successfully")
-
-        {:noreply, socket}
-
-      {:error, reason} ->
-        Logger.error("Failed to delete #{test_type} version #{version}: #{inspect(reason)}")
-        {:noreply, notify_error(socket, "Failed to delete version #{version}")}
+    if compiled_tests_licensed?() do
+      delete_version(socket, parse_test_type(type_str), String.to_integer(version_str))
+    else
+      {:noreply, refuse_unlicensed(socket, "delete_version")}
     end
   end
 
@@ -2517,6 +2526,29 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp compiled_tests_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_rules)
 
+  defp delete_version(socket, test_type, version) do
+    tenant_id = socket.assigns.tenant_id
+
+    # If deleting the active version, switch to interpreted mode first
+    if Map.get(socket.assigns.active_versions, test_type) == version do
+      TestsStorage.set_active_version_by_type(tenant_id, test_type, nil)
+    end
+
+    case TestsStorage.delete_version_by_type(tenant_id, version, test_type) do
+      :ok ->
+        socket =
+          socket
+          |> load_compilation_status(preserve_selections: true)
+          |> notify_success("#{test_type} version #{version} deleted successfully")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to delete #{test_type} version #{version}: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "Failed to delete version #{version}")}
+    end
+  end
+
   defp refuse_unlicensed(socket, event) do
     Logger.warning(
       "#{event} refused for tenant #{socket.assigns.tenant_id}: compiled mocks and spies " <>
@@ -2526,15 +2558,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     notify_error(socket, @unlicensed_compile_message)
   end
 
-  # The panel stays visible without the licence while anything compiled is
-  # stored or active. Nothing on the data plane checks the licence, so an
-  # active version keeps serving after a lapse and the tenant must still be
-  # able to switch back to interpreted mode. `compiled_enabled` is left out on
-  # purpose: it defaults to true and does nothing without an active version.
-  defp show_compile_panel?(licensed, active_versions, available_versions_by_type) do
-    licensed or
-      Enum.any?(Map.values(active_versions), &(not is_nil(&1))) or
-      Enum.any?(Map.values(available_versions_by_type), &(&1 != []))
+  # The panel stays visible without the licence only while a version is
+  # active. Nothing on the data plane checks the licence, so an active version
+  # keeps serving after a lapse and the tenant must still be able to switch
+  # back to interpreted mode. Versions that are merely stored are left alone.
+  # `compiled_enabled` is left out on purpose: it defaults to true and does
+  # nothing without an active version.
+  defp show_compile_panel?(licensed, active_versions) do
+    licensed or Enum.any?(Map.values(active_versions), &(not is_nil(&1)))
   end
 
   defp reset_compile_modal(socket) do
@@ -2916,8 +2947,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   attr :licensed, :boolean,
     default: true,
     doc: """
-    false renders the lapsed mode: no Compile or Source button, and only
-    None (Interpreted) can be applied. Deleting stored versions stays.
+    false renders the lapsed mode: no Compile, Source or Delete button, and
+    only None (Interpreted) can be applied.
     """
 
   defp compile_type_row(assigns) do
@@ -2984,8 +3015,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         </select>
 
         <%!-- Activate Button (when selected differs from active). Without the
-              licence only None can be applied; the other versions stay
-              selectable so they can be deleted. --%>
+              licence only None can be applied. --%>
         <%= if @selected_version != @active_version and (@licensed or is_nil(@selected_version)) do %>
           <button
             type="button"
@@ -3020,7 +3050,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         <% end %>
 
         <%!-- Delete Version Button --%>
-        <%= if @selected_version do %>
+        <%= if @licensed && @selected_version do %>
           <button
             type="button"
             id={"delete-version-#{@type_str}"}

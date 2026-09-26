@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.JsonApi do
   """
 
   alias ReactiveProxyWeb.UserDocs.Generated.Markdown
+  alias ReactiveProxyWeb.UserDocs.Omitted
 
   @domain_titles %{
     ReactiveProxy.Accounts => "Accounts",
@@ -47,10 +48,15 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.JsonApi do
   end
 
   defp domain_section(domain) do
+    if Omitted.omitted?({:json_api_domain, domain}), do: "", else: resources_section(domain)
+  end
+
+  defp resources_section(domain) do
     resources =
       for resource <- Ash.Domain.Info.resources(domain),
           AshJsonApi.Resource in Spark.extensions(resource),
           AshJsonApi.Resource.Info.routes(resource) != [],
+          not Omitted.omitted?({:json_api_resource, resource}),
           do: resource
 
     resources = Enum.sort_by(resources, &AshJsonApi.Resource.Info.type/1)

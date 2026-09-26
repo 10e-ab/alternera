@@ -135,6 +135,15 @@ and `list_observatory_targets` and `list_observatory_schedules` on
 `ObservatoryTools`. All of them are reachable only over JSON:API and the
 UI. Adding a tool means two edits, not one.
 
+The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
+the router forwards to, drops the seven scenario tools from it while
+`Features.scenarios_enabled?/0` is false, before handing the options to
+the MCP server. `tools/list` and `tools/call` both resolve through that
+list, so with the flag off a scenario tool is neither listed nor callable;
+the flag is read on every request. `list_tests` leaves probes out of its
+result while `Features.probes_enabled?/0` is false, whatever `type` it is
+asked for.
+
 Authorization on this surface is its own layer, not the resources'. Each
 `Mcp.*Tools` module is an Ash resource with a `policies` block of its own,
 and the check that runs is `Checks.ApiKeyRole`, the role on the API key,
@@ -271,7 +280,9 @@ behind a load balancer an MCP session must stick to one node.
   back on — the sibling route or a restart is the whole recovery path,
   which is why neither end of the switch is a `log_viewer`'s to touch.
 * `WebhookController` triggers a scenario by `POST` to
-  `/api/webhooks/scenarios/:token`. Despite the name, the token is not the
+  `/api/webhooks/scenarios/:token`. While `Features.scenarios_enabled?/0`
+  is false the action answers 404 before any lookup, without touching the
+  rate limiter. Despite the name, the token is not the
   credential: the route runs through the JSON:API pipeline, so the request
   must still carry an API key or a bearer token, and a caller with the
   token alone gets 401, not a run. The token then resolves its scenario's

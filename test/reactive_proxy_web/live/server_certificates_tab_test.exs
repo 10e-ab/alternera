@@ -112,26 +112,29 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   end
 
   describe "license gating (FR-030)" do
-    test "with a certificate left, the section stays in delete-only mode", %{
+    test "with a certificate left, the tab is still hidden and the certificate kept", %{
       conn: conn,
       admin: admin,
       tenant: tenant,
       valid_suite: suite
     } do
-      # A server certificate blocks deleting the tenant, so it must stay
-      # deletable after the licence lapses: see
-      # tenant_show/reverse_sites_delete_only_test.exs for the full contract.
       cert = create_cert(tenant, suite, %{name: "Existing Cert"})
       put_reverse_proxy_feature(false)
 
       conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
+      assert {:error, {:live_redirect, %{to: to}}} = live(conn, tab_path(tenant))
+      {:ok, view, _html} = live(conn, to)
 
-      assert has_element?(view, "button[data-tab-item]", "Reverse Sites")
-      assert has_element?(view, "#server-certificates-list", "Existing Cert")
-      assert has_element?(view, "#delete-certificate-#{cert.id}")
-      refute has_element?(view, "#new-server-certificate")
-      refute has_element?(view, "#generate-server-certificate")
+      refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
+      refute has_element?(view, "#server-certificates-list")
+
+      assert {:ok, %{id: id}} =
+               Ash.get(ReactiveProxy.SSL.ServerCertificate, cert.id,
+                 tenant: tenant.id,
+                 authorize?: false
+               )
+
+      assert id == cert.id
     end
   end
 

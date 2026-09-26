@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.OpenApiPlug do
       case Jason.decode(spec_json) do
         {:ok, spec_map} ->
           spec_map
+          |> ReactiveProxyWeb.FeatureFlagRoutes.filter_open_api()
           |> Map.put("servers", [%{"url" => "/api/json", "description" => "JSON:API"}])
           |> Jason.encode!()
 

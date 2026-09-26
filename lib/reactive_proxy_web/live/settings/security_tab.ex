@@ -52,8 +52,14 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
       |> assign(:email_form, to_form(blank_email_form_data()))
       |> assign(:email_confirmation_sent_to, nil)
       |> assign(:email_enabled, ReactiveProxy.SystemSettings.email_enabled?())
+      |> assign(:email_change_licensed, email_change_licensed?())
     end
   end
+
+  # The email address is a login only on a multi-user installation; the Free
+  # tier signs its single admin in by username (see SignInLive).
+  defp email_change_licensed?,
+    do: ReactiveProxy.Licensing.feature_enabled?(:multi_user)
 
   defp blank_email_form_data do
     %{"email" => "", "current_password" => ""}
@@ -111,6 +117,18 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
   end
 
   def handle_event("change_email", %{"email_form" => params}, socket) do
+    if email_change_licensed?() do
+      change_email(socket, params)
+    else
+      Logger.warning(
+        "Refused email change for user #{socket.assigns.current_user.id}: :multi_user feature not licensed"
+      )
+
+      {:noreply, notify_error(socket, "Licensing does not cover changing your email address")}
+    end
+  end
+
+  defp change_email(socket, params) do
     current_user = socket.assigns.current_user
 
     # A phx-submit payload is whatever the client put on the socket, not what

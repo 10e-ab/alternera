@@ -83,7 +83,13 @@ app-link test below refuses a link to it.
 `reference-licensing` have no file: `lib/reactive_proxy_web/user_docs/generated/`
 emits their Markdown from the tenant resource, the MCP domain, the JSON:API
 routes and the licensing feature list. To change what they say, change the
-attribute, tool or feature description at the source.
+attribute, tool or feature description at the source. An MCP tool, a
+JSON:API resource or a licensing feature the guide must not mention is
+listed, with its reason, in `ReactiveProxyWeb.UserDocs.Omitted`; the
+generators skip it, and a whole MCP tools module or JSON:API domain can
+be listed at once. The scenario tools and routes, the two scheduled
+features and the Observatory's tools and domain are there for the same
+reason as the Scenarios, Probes and Observatory pages above.
 
 ## Links into the application
 

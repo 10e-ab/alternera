@@ -15,7 +15,8 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
       create_user: 1,
       create_membership: 2,
       create_api_key: 2,
-      assert_eventually: 2
+      assert_eventually: 2,
+      set_feature_flag: 2
     ]
 
   require Ash.Query
@@ -29,8 +30,30 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
     AuthRateLimiter.clear_all()
     on_exit(fn -> AuthRateLimiter.clear_all() end)
 
+    # Scenarios are off by default; these tests exercise the feature itself.
+    set_feature_flag(:scenarios_enabled, true)
+
     tenant = create_tenant()
     %{tenant: tenant, scenario: create_scenario(tenant), conn: with_key(conn, tenant)}
+  end
+
+  describe "with the scenarios feature off" do
+    test "a valid token is 404 and the scenario does not run", %{
+      conn: conn,
+      scenario: scenario,
+      tenant: tenant
+    } do
+      set_feature_flag(:scenarios_enabled, false)
+
+      conn = post(conn, "/api/webhooks/scenarios/#{scenario.webhook_token}")
+
+      assert json_response(conn, 404) == %{"error" => "Not found"}
+
+      assert [] ==
+               ScenarioExecution
+               |> Ash.Query.filter(scenario_id == ^scenario.id)
+               |> Ash.read!(authorize?: false, tenant: tenant.id)
+    end
   end
 
   # A tenant-bound API key for a member of `tenant`.
@@ -184,6 +207,7 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
     # checked against that one.
     ReactiveProxy.Licensing.put_test_override(:pro, true)
     ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
+    set_feature_flag(:scenarios_enabled, true)
 
     super_admin = create_user(%{is_super_admin: true})
 

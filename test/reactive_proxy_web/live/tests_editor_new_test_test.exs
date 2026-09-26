@@ -91,7 +91,22 @@ defmodule ReactiveProxyWeb.TestsEditorNewTestTest do
   end
 
   describe "a brand-new probe" do
+    test "is refused with the probes feature off: back to /tests with a flash", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      set_feature_flag(:probes_enabled, false)
+
+      assert {:error, {:live_redirect, %{to: "/tests", flash: %{"error" => error}}}} =
+               live(conn, ~p"/tests/new?type=probe")
+
+      assert error =~ "Probes are not enabled"
+      assert read_tests(tenant) == []
+    end
+
     test "keeps the target, method and timeout the form supplied", %{conn: conn, tenant: tenant} do
+      set_feature_flag(:probes_enabled, true)
+
       # `perform_save/6` filters the params through an `accepted_fields`
       # allow-list written for mocks and spies, which named none of the
       # probe-only fields. The resource refuses a probe with no `target_url`,

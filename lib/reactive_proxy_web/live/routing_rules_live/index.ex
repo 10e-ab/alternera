@@ -1090,38 +1090,24 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    # Role check only: deleting a stored version (which reverts to interpreted
-    # mode when it is the active one) moves towards the free tier, so it stays
-    # open after the compiled_rules licence lapses.
-    if compile_role?(current_user, tenant_id) do
-      version = String.to_integer(version_str)
+    cond do
+      not compile_role?(current_user, tenant_id) ->
+        Logger.warning(
+          "delete_version refused for tenant #{tenant_id}: user is not a tenant admin"
+        )
 
-      # If we're deleting the active version, switch to interpreted mode first
-      if socket.assigns.active_version == version do
-        Storage.set_active_version(tenant_id, nil)
-      end
+        {:noreply, put_flash(socket, :error, "You don't have permission to delete versions")}
 
-      case Storage.delete_version(tenant_id, version) do
-        :ok ->
-          # Reload compilation status to refresh available versions
-          # Also reset selected_version if we deleted the selected one
-          socket =
-            socket
-            |> load_compilation_status()
-            |> put_flash(:info, "Version #{version} deleted successfully")
+      not compiled_rules_licensed?() ->
+        Logger.warning(
+          "delete_version refused for tenant #{tenant_id}: compiled rules are not " <>
+            "covered by the current licence"
+        )
 
-          {:noreply, socket}
+        {:noreply, put_flash(socket, :error, @unlicensed_activation_message)}
 
-        {:error, reason} ->
-          Logger.error("Failed to delete version #{version}: #{inspect(reason)}")
-          socket = put_flash(socket, :error, "Failed to delete version #{version}")
-          {:noreply, socket}
-      end
-    else
-      Logger.warning("delete_version refused for tenant #{tenant_id}: user is not a tenant admin")
-
-      socket = put_flash(socket, :error, "You don't have permission to delete versions")
-      {:noreply, socket}
+      true ->
+        delete_version(socket, tenant_id, String.to_integer(version_str))
     end
   end
 
@@ -3053,13 +3039,35 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp compiled_rules_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_rules)
 
-  # The bar stays visible without the licence while anything compiled is
-  # stored or active. There is no data-plane licence check, so an active
-  # version keeps serving after a lapse and the tenant must still be able to
-  # switch back to interpreted mode.
-  defp show_compilation_bar?(user, tenant_id, licensed, active_version, available_versions) do
-    compile_role?(user, tenant_id) and
-      (licensed or not is_nil(active_version) or available_versions != [])
+  defp delete_version(socket, tenant_id, version) do
+    # If we're deleting the active version, switch to interpreted mode first
+    if socket.assigns.active_version == version do
+      Storage.set_active_version(tenant_id, nil)
+    end
+
+    case Storage.delete_version(tenant_id, version) do
+      :ok ->
+        # Reload compilation status to refresh available versions
+        # Also reset selected_version if we deleted the selected one
+        socket =
+          socket
+          |> load_compilation_status()
+          |> put_flash(:info, "Version #{version} deleted successfully")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to delete version #{version}: #{inspect(reason)}")
+        {:noreply, put_flash(socket, :error, "Failed to delete version #{version}")}
+    end
+  end
+
+  # The bar stays visible without the licence only while a version is active.
+  # There is no data-plane licence check, so an active version keeps serving
+  # after a lapse and the tenant must still be able to switch back to
+  # interpreted mode. Versions that are merely stored are left alone.
+  defp show_compilation_bar?(user, tenant_id, licensed, active_version) do
+    compile_role?(user, tenant_id) and (licensed or not is_nil(active_version))
   end
 
   defp log_compile_refusal(event, user, tenant_id) do
@@ -3134,8 +3142,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   attr :licensed, :boolean,
     default: true,
     doc: """
-    false renders the lapsed mode: no Compile or Source button, and only
-    None (Use Interpreted) can be applied. Deleting stored versions stays.
+    false renders the lapsed mode: no Compile, Source or Delete button, and
+    only None (Use Interpreted) can be applied.
     """
 
   def compilation_status_bar(assigns) do
@@ -3153,11 +3161,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           class="mb-3 text-sm text-amber-800 dark:text-amber-200"
         >
           <.icon name="hero-exclamation-triangle" class="h-4 w-4 mr-1 inline" />
-          <%= if @active_version do %>
-            Licensing no longer covers compiled rules. Version {@active_version} keeps serving until you switch to None (Use Interpreted).
-          <% else %>
-            Licensing no longer covers compiled rules. Rules are served interpreted; stored versions can only be deleted.
-          <% end %>
+          Licensing no longer covers compiled rules. Version {@active_version} keeps serving until you switch to None (Use Interpreted).
         </p>
         <div class="flex flex-wrap items-center gap-3">
           <button
@@ -3218,8 +3222,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 </option>
               <% end %>
             </select>
-            <%!-- Without the licence only None can be applied. The other
-                  versions stay selectable so they can be deleted. --%>
+            <%!-- Without the licence only None can be applied. --%>
             <%= if @selected_version != @active_version and (@licensed or is_nil(@selected_version)) do %>
               <button
                 type="button"
@@ -3236,7 +3239,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 <.icon name="hero-check" class="h-4 w-4 mr-1" /> Activate
               </button>
             <% end %>
-            <%= if @selected_version do %>
+            <%= if @licensed && @selected_version do %>
               <button
                 type="button"
                 id="delete-version-button"

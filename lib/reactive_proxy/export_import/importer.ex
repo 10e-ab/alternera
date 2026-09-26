@@ -318,6 +318,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
     errors = errors ++ parsed.errors ++ test_errors ++ rule_errors
     changes = test_changes ++ rule_changes
+    warnings = warnings ++ probe_skip_warnings(parsed.tests)
 
     preview = %{
       format_version: parsed.format_version,
@@ -366,6 +367,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
         cond do
           name == nil ->
             {sum, ch, ["Test missing required field: name" | errs]}
+
+          # Probes are unfinished and flagged off: the import skips them.
+          probe_refused?(test_data) ->
+            {%{sum | skip: sum.skip + 1}, ch, errs}
 
           # `:create_only` leaves a record the tenant already has exactly as
           # it is, so there is nothing to show a diff of.
@@ -736,34 +741,61 @@ defmodule ReactiveProxy.ExportImport.Importer do
     existing_by_name = Map.new(existing_tests, fn t -> {t.name, t} end)
 
     Enum.reduce(tests, results, fn test_data, acc ->
-      name = test_data["name"]
-      existing = find_existing(test_data, existing_by_id, existing_by_name)
+      if probe_refused?(test_data) do
+        Logger.warning(
+          "Import: skipping probe test #{inspect(test_data["name"])} — probes are not enabled"
+        )
 
-      case {existing, mode} do
-        {nil, _} ->
-          case create_test_from_import(test_data, tenant_id, actor) do
-            {:ok, _} ->
-              update_in(acc, [:tests, :created], &(&1 + 1))
-
-            {:error, error} ->
-              Logger.error("Failed to import test '#{name}': #{inspect(error)}")
-              update_in(acc, [:tests, :failed], &(&1 + 1))
-          end
-
-        {_existing, :create_only} ->
-          update_in(acc, [:tests, :skipped], &(&1 + 1))
-
-        {existing, :update_existing} ->
-          existing
-          |> update_test_from_import(test_data, tenant_id, actor)
-          |> count_write(acc, :tests, name)
-
-        {existing, :overwrite_all} ->
-          existing
-          |> overwrite_test_from_import(test_data, tenant_id, actor)
-          |> count_write(acc, :tests, name)
+        update_in(acc, [:tests, :skipped], &(&1 + 1))
+      else
+        existing = find_existing(test_data, existing_by_id, existing_by_name)
+        import_test(existing, mode, test_data, tenant_id, actor, acc)
       end
     end)
+  end
+
+  # Probes are an unfinished feature behind `Features.probes_enabled?/0`. With
+  # the flag off an imported probe is skipped (and counted as skipped), never
+  # created or written over an existing test: the import runs with
+  # `authorize?: false` when there is no actor, so the Test resource's probe
+  # policy cannot be relied on here.
+  defp probe_refused?(%{"type" => "probe"}), do: not ReactiveProxy.Features.probes_enabled?()
+  defp probe_refused?(_test_data), do: false
+
+  defp probe_skip_warnings(tests) do
+    case Enum.count(tests, &probe_refused?/1) do
+      0 -> []
+      n -> ["#{n} probe test(s) will be skipped: probes are not enabled"]
+    end
+  end
+
+  defp import_test(existing, mode, test_data, tenant_id, actor, acc) do
+    name = test_data["name"]
+
+    case {existing, mode} do
+      {nil, _} ->
+        case create_test_from_import(test_data, tenant_id, actor) do
+          {:ok, _} ->
+            update_in(acc, [:tests, :created], &(&1 + 1))
+
+          {:error, error} ->
+            Logger.error("Failed to import test '#{name}': #{inspect(error)}")
+            update_in(acc, [:tests, :failed], &(&1 + 1))
+        end
+
+      {_existing, :create_only} ->
+        update_in(acc, [:tests, :skipped], &(&1 + 1))
+
+      {existing, :update_existing} ->
+        existing
+        |> update_test_from_import(test_data, tenant_id, actor)
+        |> count_write(acc, :tests, name)
+
+      {existing, :overwrite_all} ->
+        existing
+        |> overwrite_test_from_import(test_data, tenant_id, actor)
+        |> count_write(acc, :tests, name)
+    end
   end
 
   defp import_rules(%{rules: rules}, tenant_id, mode, actor, results) do

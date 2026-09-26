@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
   alias ReactiveProxy.Licensing
   alias ReactiveProxyWeb.UserDocs
   alias ReactiveProxyWeb.UserDocs.Generated
+  alias ReactiveProxyWeb.UserDocs.Omitted
 
   @slugs ~w(reference-settings reference-mcp-tools reference-json-api reference-licensing)
 
@@ -78,7 +79,14 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
   describe "reference-mcp-tools" do
     test "lists every tool of the MCP domain, grouped by tools module" do
       page = page!("reference-mcp-tools")
-      tools = AshAi.Info.tools(ReactiveProxy.Mcp)
+
+      tools =
+        ReactiveProxy.Mcp
+        |> AshAi.Info.tools()
+        |> Enum.reject(
+          &(Omitted.omitted?({:mcp_tool, &1.name}) or
+              Omitted.omitted?({:mcp_tools_module, &1.resource}))
+        )
 
       assert length(h3_ids(page)) == length(tools)
 
@@ -105,9 +113,11 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
       resources =
         for domain <- ReactiveProxyWeb.AshJsonApiRouter.domains(),
+            not Omitted.omitted?({:json_api_domain, domain}),
             resource <- Ash.Domain.Info.resources(domain),
             AshJsonApi.Resource in Spark.extensions(resource),
             AshJsonApi.Resource.Info.routes(resource) != [],
+            not Omitted.omitted?({:json_api_resource, resource}),
             do: {domain, resource}
 
       assert resources != []
@@ -129,9 +139,13 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
     test "has one row per feature and marks the free-tier ones" do
       page = page!("reference-licensing")
       feature_rows = Enum.filter(rows(page.html), &(&1 =~ "<code"))
-      assert length(feature_rows) == length(Licensing.features())
 
-      for feature <- Licensing.features() do
+      features =
+        Enum.reject(Licensing.features(), &Omitted.omitted?({:licensing_feature, &1}))
+
+      assert length(feature_rows) == length(features)
+
+      for feature <- features do
         row = Enum.find(feature_rows, &(&1 =~ code(feature)))
         assert row, "no row for #{feature}"
 

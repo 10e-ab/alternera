@@ -6,8 +6,8 @@ summary: What raises a tenant notification, where it shows, and what acknowledgi
 verified: "0.1.0"
 ---
 
-A notification is the proxy telling the tenant's members that something
-needs a decision: a certificate about to expire, a CA that is no longer
+A notification is the proxy telling the people who use the tenant that
+something needs a decision: a certificate about to expire, a CA that is no longer
 active, an API key running out. Each one is a row with a severity and a
 category, shown as a banner until someone acknowledges it and listed on
 the tenant's **Notifications** tab afterwards. Toasts — the short
@@ -58,11 +58,10 @@ The **banner** sits under the header on every page. It shows the
 tenant's *pending* notifications — unacknowledged and not recovered —
 worst first, three at a time with a line counting the rest, each with
 its title, message and link, and an **Acknowledge** button, which
-acknowledges the row for everyone. Every member sees the banner for the
-tenant they are switched to; a super admin also sees the
-[installation-level rows](app:/admin?admin_tab=notifications), and a
-super admin on an installation without the `super_admin_bypass` gate
-sees only the `license` ones. It updates live: an acknowledgement in
+acknowledges the row for everyone. Everyone who uses the tenant sees
+its banner. With the `super_admin_bypass` gate a super admin also sees
+the [installation-level rows](app:/admin?admin_tab=notifications);
+without it only the `license` ones. It updates live: an acknowledgement in
 one browser removes the banner in the others.
 
 The [**Notifications**](app:/tenants/{tenant}?tenants_tab=notifications)

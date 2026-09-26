@@ -60,8 +60,22 @@ defmodule ReactiveProxyWeb.WebhookController do
   - 409 Conflict if scenario is disabled
   - 429 Too Many Requests when the client IP has exhausted its unknown-token
     attempts
+  - 404 Not Found, before any lookup, while `Features.scenarios_enabled?/0`
+    is off (Scenarios is unfinished and hidden everywhere else too)
   """
   def trigger_scenario(conn, %{"token" => token}) do
+    if ReactiveProxy.Features.scenarios_enabled?() do
+      do_trigger_scenario(conn, token)
+    else
+      Logger.warning("[WebhookController] Refused webhook trigger: scenarios feature is disabled")
+
+      conn
+      |> put_status(:not_found)
+      |> json(%{error: "Not found"})
+    end
+  end
+
+  defp do_trigger_scenario(conn, token) do
     client_ip = conn.remote_ip
 
     Logger.info(

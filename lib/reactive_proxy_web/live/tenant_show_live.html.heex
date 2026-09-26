@@ -86,7 +86,7 @@
 
           <button
             phx-click="delete_tenant"
-            data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys, certificates, reverse sites). Its proxy users and ALL recorded traffic are deleted with it. This cannot be undone."
+            data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, rules, saved searches, auth profiles, API keys, certificates, reverse sites). Its proxy users and ALL recorded traffic are deleted with it. This cannot be undone."
             class="px-3 sm:px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2 whitespace-nowrap"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
@@ -131,10 +131,8 @@
     data-palette-section="Navigation"
     class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
   >
-    <%!-- Reverse Sites, Variables and Authorization stay visible without
-          their licensed feature for as long as the tenant holds rows of that
-          kind (delete-only mode): those rows block deleting the tenant. See
-          `@lapsable_tabs` in the LiveView. --%>
+    <%!-- Reverse Sites, Variables and Authorization exist only while their
+          licensed feature is on. See `@licensed_tabs` in the LiveView. --%>
     <.reactive_tabs
       id="tenant-tabs"
       active={@active_tab}

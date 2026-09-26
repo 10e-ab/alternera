@@ -1117,8 +1117,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle create_probe - opens the editor for a test with type :probe
+  # The button is hidden with probes off; refuse a crafted event too.
   def handle_event("create_probe", %{"request_id" => request_id}, socket) do
-    {:noreply, open_test_editor(socket, request_id, :probe)}
+    if ReactiveProxy.Features.probes_enabled?() do
+      {:noreply, open_test_editor(socket, request_id, :probe)}
+    else
+      Logger.warning("[HttpTab] Refused create_probe: probes feature is disabled")
+      {:noreply, notify_error(socket, "Probes are not enabled")}
+    end
   end
 
   # Navigate to Connections tab filtered by a specific connection ID

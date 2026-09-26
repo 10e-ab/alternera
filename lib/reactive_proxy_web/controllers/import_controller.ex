@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.ImportController do
     value.
   - `overwrite_all` — matching records are replaced by the file's version: a
     field the file does not state is reset to its default or cleared, bodies
-    and probe settings included.
+    included.
 
   `include_tests`, `include_rules` and `include_settings` (`true`/`false`,
   each defaulting to `true`) pick which parts of the file are applied. The

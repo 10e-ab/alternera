@@ -9,12 +9,14 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Licensing do
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxyWeb.UserDocs.Generated.Markdown
+  alias ReactiveProxyWeb.UserDocs.Omitted
 
   @doc "The complete page, front matter included."
   @spec markdown() :: String.t()
   def markdown do
     rows =
-      for feature <- Licensing.features() do
+      for feature <- Licensing.features(),
+          not Omitted.omitted?({:licensing_feature, feature}) do
         free = if feature in Licensing.free_features(), do: "yes", else: "no"
         [Markdown.code(feature), free, Licensing.description(feature)]
       end

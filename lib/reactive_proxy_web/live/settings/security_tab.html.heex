@@ -1,4 +1,4 @@
-<div class="space-y-6">
+<div id="security-tab" class="space-y-6">
   <.reactive_section title="Change Password">
     <:action><.help_link topic={:settings_security} /></:action>
     <.form
@@ -41,7 +41,9 @@
     </.form>
   </.reactive_section>
 
-  <.reactive_section title="Change Email Address">
+  <%!-- Gated on :multi_user, like the :change_email action: the Free tier
+        signs its single admin in by username. --%>
+  <.reactive_section :if={@email_change_licensed} title="Change Email Address">
     <div class="max-w-md space-y-4">
       <p class="text-sm text-gray-500 dark:text-gray-300">
         Current address:
