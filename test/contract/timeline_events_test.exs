@@ -60,6 +60,89 @@ defmodule ReactiveProxy.Search.TimelineEventsContractTest do
     end
   end
 
+  describe "timeline zoom out" do
+    defp zoom(view, from_minutes_ago, to_minutes_ago) do
+      now = DateTime.utc_now()
+
+      render_hook(view, "timeline_zoom", %{
+        "from" => DateTime.to_iso8601(DateTime.add(now, -from_minutes_ago, :minute)),
+        "to" => DateTime.to_iso8601(DateTime.add(now, -to_minutes_ago, :minute))
+      })
+
+      assert_patch(view)
+    end
+
+    defp range_params(path) do
+      path
+      |> URI.parse()
+      |> Map.get(:query)
+      |> URI.decode_query()
+      |> Map.take(~w[time_range date_from date_to])
+    end
+
+    test "there is nothing to zoom out of before a zoom", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+
+      refute has_element?(view, "[data-timeline-unzoom]")
+    end
+
+    test "zoom out puts back the range the zoom left", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+
+      zoomed = zoom(view, 30, 20)
+      assert %{"time_range" => "custom"} = range_params(zoomed)
+      assert has_element?(view, "[data-timeline-unzoom]")
+
+      view |> element("[data-timeline-unzoom]") |> render_click()
+
+      assert range_params(assert_patch(view)) == %{"time_range" => "60"}
+      refute has_element?(view, "[data-timeline-unzoom]")
+    end
+
+    test "a zoom and a zoom out both run the search", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+
+      zoom(view, 30, 20)
+      # A search reloads its timeline for the new window.
+      assert_push_event(view, "timeline:init", %{from: zoomed_from})
+
+      view |> element("[data-timeline-unzoom]") |> render_click()
+      assert_patch(view)
+      assert_push_event(view, "timeline:init", %{from: restored_from})
+
+      {:ok, zoomed, _} = DateTime.from_iso8601(zoomed_from)
+      {:ok, restored, _} = DateTime.from_iso8601(restored_from)
+      # Back on "last 60 minutes", the window starts well before the zoom did.
+      assert DateTime.compare(restored, zoomed) == :lt
+    end
+
+    test "zoom outs step back one zoom at a time", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+
+      first = range_params(zoom(view, 50, 10))
+      _second = zoom(view, 40, 30)
+
+      view |> element("[data-timeline-unzoom]") |> render_click()
+      assert range_params(assert_patch(view)) == first
+      assert has_element?(view, "[data-timeline-unzoom]")
+
+      view |> element("[data-timeline-unzoom]") |> render_click()
+      assert range_params(assert_patch(view)) == %{"time_range" => "60"}
+      refute has_element?(view, "[data-timeline-unzoom]")
+    end
+
+    test "a range set any other way forgets the zooms", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+
+      zoom(view, 30, 20)
+      assert has_element?(view, "[data-timeline-unzoom]")
+
+      render_patch(view, "/search?time_range=15")
+
+      refute has_element?(view, "[data-timeline-unzoom]")
+    end
+  end
+
   describe "timeline hook DOM contract" do
     test "timeline chart element has required attributes", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/search")

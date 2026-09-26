@@ -206,11 +206,14 @@ Changing the graph does not rerun the search.
 
 Drag across the chart to
 zoom: the selection becomes a custom **From Date** / **To Date** range,
-written to the second, in the filters and the URL, and the search runs
-again when you press **Search**; there is no zoom-out, so pick a range
-from **Time Range** to go back. The chart can be collapsed, and its state
-is kept in the URL; collapsed, it no longer counts rows, so the status
-loses its *of M* and column sorting locks.
+written to the minute, in the filters and the URL, and the search runs
+again for it at once. After a zoom, **Zoom out** appears under the chart
+and puts back the range the zoom left, one zoom at a time, searching it
+again the same way.
+Setting the range any other way (**Time Range**, the date fields,
+**Clear**, the back button) forgets those steps. The chart can be
+collapsed, and its state is kept in the URL; collapsed, it no longer
+counts rows, so the status loses its *of M* and column sorting locks.
 
 ## Tree view
 

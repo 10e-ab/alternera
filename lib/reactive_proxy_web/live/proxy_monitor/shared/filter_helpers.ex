@@ -409,4 +409,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
     local_dt = DateTime.shift_zone!(dt, timezone)
     local_dt |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%dT%H:%M")
   end
+
+  @zoom_history_limit 20
+
+  @doc """
+  Pushes the range a timeline zoom is leaving onto the zoom-out stack.
+
+  The newest entry is first, so the Zoom out button pops the head. The stack
+  keeps the last #{@zoom_history_limit} ranges; one entry per drag is plenty,
+  and an unbounded list would grow for as long as the page stays open.
+  """
+  def push_zoom_history(history, entry) when is_list(history) do
+    [entry | Enum.take(history, @zoom_history_limit - 1)]
+  end
 end

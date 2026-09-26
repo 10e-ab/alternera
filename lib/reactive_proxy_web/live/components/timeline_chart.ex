@@ -76,6 +76,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
 
   attr :target, :any, default: nil
 
+  attr :can_unzoom, :boolean,
+    default: false,
+    doc: "Show the Zoom out button: the caller holds a range a zoom left behind."
+
+  attr :unzoom_event, :string,
+    default: "unzoom_timeline",
+    doc: "Event the Zoom out button sends, to `target` when one is given."
+
   def timeline_chart(assigns) do
     # Use provided graph_types or fall back to defaults
     graph_types = assigns[:graph_types] || @default_graph_types
@@ -247,7 +255,22 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         :if={!@collapsed}
         class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-300 flex items-center justify-between"
       >
-        <span>Drag on the chart to zoom into a time range</span>
+        <div class="flex items-center gap-2">
+          <span>Drag on the chart to zoom into a time range</span>
+          <%!-- Steps back through the ranges earlier zooms left, newest
+               first. The caller owns the stack; this only asks for a pop. --%>
+          <button
+            :if={@can_unzoom}
+            type="button"
+            phx-click={@unzoom_event}
+            phx-target={@target}
+            data-timeline-unzoom
+            title="Zoom out to the previous range"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+          >
+            <.icon name="hero-magnifying-glass-minus" class="w-3.5 h-3.5" /> Zoom out
+          </button>
+        </div>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
         <div :if={@graph not in ["requests"]} class="flex items-center gap-1">
           <%= case @graph do %>
