@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Admin do
   require Ash.Query
   require Logger
 
-  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Accounts.{SignInThrottle, User}
 
   # Single source of truth for the bootstrap admin's seeded address —
   # priv/repo/seeds.exs creates the account with this email, and
@@ -343,6 +343,9 @@ defmodule ReactiveProxy.Admin do
     |> Ash.update()
     |> case do
       {:ok, user} ->
+        # An operator resetting the password from the console must not then
+        # wait out a sign-in delay someone else's failed guesses built up.
+        SignInThrottle.clear_all()
         print_success(user, password)
         {:ok, user}
 

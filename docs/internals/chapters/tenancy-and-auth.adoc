@@ -85,6 +85,35 @@ the navbar link sends the DELETE itself. The seeds create that admin
 with an unusable random password, and the one-shot `/setup` page sets
 the first one; a completed setup or a password reset closes it.
 
+Failed password sign-ins are throttled by `Accounts.SignInThrottle`,
+applied by `Preparations.ThrottleSignIn` on `:sign_in_with_password`
+itself, so the LiveView submit and the form POST to
+`/auth/user/password/sign_in` go through the same counters. It runs after
+`FreeModeAdminSignIn`, so it counts the account actually looked up, and
+before the password check, which a throttled attempt never reaches. Two
+limits apply. An address that fails 20 times within 15 minutes is blocked
+for 15 minutes. An account that fails 5 times waits 1 second before its
+next attempt is looked at, doubling with each further failure up to 5
+minutes, and a success clears it. The account limit is a delay and never a
+lockout, because Free installations publish the `admin` username; a
+stranger failing once per window can still hold it at the 5-minute delay.
+Unknown identities are counted the same way (hashed, lower-cased), so the
+throttle reveals nothing about which accounts exist, and it answers with
+its own message rather than "incorrect password", since the password was
+not checked. A throttled attempt is not counted. The address comes from
+the socket for a LiveView submit and from AshAuthentication's
+`ash_authentication_request` context for the POST (its dispatcher replaces
+the conn's Ash context, so nothing set in the router survives), both
+resolved through `Plugs.ClientIp.resolve/2`. The counters are an ETS table
+per node, written through the process; `Admin.reset_admin_password/1`
+empties it. The proxy port's `AuthRateLimiter` is a separate table, so
+one browser's mistyped passwords never block the proxy users behind the
+same address. `SIGN_IN_THROTTLE_ENABLED=false` switches the throttle off
+for installations that limit sign-in in front of the app; any other value,
+or none, leaves it on. A limiter in front sees the LiveView's websocket
+connection, not the password attempts sent over it, so it only replaces
+the per-address limit for the form POST.
+
 Changing one's own address is the `:change_email` action, gated on the
 current password by the same `PasswordValidation` `:change_password`
 uses. The `confirm_change` add-on holds the new address in its token

@@ -41,7 +41,14 @@ instance to a network: the claim is one-shot and logged with the
 client's IP, but whoever gets there first owns the installation.
 
 After that, `/sign-in` asks for the username or email and the password,
-and you land on your account's default tenant. Changing your password
+and you land on your account's default tenant. Repeated wrong passwords
+slow sign-in down: after 5 failures for one account each further attempt
+waits longer, up to 5 minutes, and an address that fails 20 times in 15
+minutes is refused for 15 minutes. The page then says "Too many sign-in
+attempts" instead of checking the password. Resetting the admin password
+from the console clears the wait. An installation that limits sign-in
+attempts in front of Reactive Proxy can switch this off by starting the
+server with `SIGN_IN_THROTTLE_ENABLED=false`. Changing your password
 from [**Settings → Security**](app:/settings?settings_tab=security)
 signs you out of every session, including the one you did it from.
 

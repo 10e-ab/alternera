@@ -1033,6 +1033,11 @@ defmodule ReactiveProxy.Accounts.User do
       # the stock preparation runs. PRO installations are untouched.
       prepare ReactiveProxy.Accounts.Preparations.FreeModeAdminSignIn
 
+      # Per-address and per-account limits on failed attempts. After the
+      # "admin" mapping above (it counts the account actually looked up),
+      # before the password check below (a throttled attempt never reaches it).
+      prepare ReactiveProxy.Accounts.Preparations.ThrottleSignIn
+
       # validates the provided email and password and generates a token
       prepare AshAuthentication.Strategy.Password.SignInPreparation
 

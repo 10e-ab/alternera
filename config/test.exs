@@ -79,6 +79,12 @@ config :reactive_proxy, :licensing_test_overrides, true
 # (`ScopedEnv.put_test_override/2`). Compiled out in every other env.
 config :reactive_proxy, :scoped_env_test_overrides, true
 
+# The sign-in throttle's counters are node-wide, and async tests fail
+# sign-ins for the same Free-mode `admin` in parallel; they would throttle
+# each other. Tests of the throttle switch it on for their own process tree
+# with `ScopedEnv.put_test_override(:sign_in_throttle, enabled: true)`.
+config :reactive_proxy, :sign_in_throttle, enabled: false
+
 # The token fetch retries a transport error after 1s and then 2s; the retry
 # tests would sleep through all of it.
 config :reactive_proxy, ReactiveProxy.Email.OAuthToken, backoff_ms: [10, 20]

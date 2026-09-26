@@ -4,6 +4,7 @@ defmodule ReactiveProxyWeb.AuthController do
   require Logger
 
   alias AshAuthentication.{Info, TokenResource}
+  alias ReactiveProxy.Accounts.Errors.SignInThrottled
   alias ReactiveProxy.Accounts.User
 
   def success(conn, activity, user, _token) do
@@ -64,8 +65,12 @@ defmodule ReactiveProxyWeb.AuthController do
           You can confirm your account using the link we sent to you, or by resetting your password.
           """
 
-        _ ->
-          "Incorrect email or password"
+        {_, reason} ->
+          if SignInThrottled.throttled?(reason) do
+            "Too many sign-in attempts. Try again in a few minutes."
+          else
+            "Incorrect email or password"
+          end
       end
 
     conn
