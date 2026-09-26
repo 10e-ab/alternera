@@ -111,6 +111,16 @@ defmodule ReactiveProxyWeb.Layouts do
     page.
     """
 
+  attr :static_changed?, :boolean,
+    default: false,
+    doc: """
+    Whether this tab runs older JavaScript and CSS than the server, from
+    `ReactiveProxyWeb.StaticVersion`'s `:static_changed?` assign. Like
+    `default_tenant_id`, it only arrives when the page writes
+    `static_changed?={@static_changed?}` on its `<Layouts.app>` tag; the
+    `false` default is what a dead render gets.
+    """
+
   slot :inner_block, required: true
 
   def app(assigns) do
@@ -426,6 +436,8 @@ defmodule ReactiveProxyWeb.Layouts do
     >
       {length(@persistent_notifications) - persistent_banner_cap()} more notifications are not shown — acknowledge one above to see the next.
     </div>
+
+    <.new_version_strip :if={@static_changed?} />
 
     <.command_palette />
     <.docs_palette_entries />
@@ -836,6 +848,34 @@ defmodule ReactiveProxyWeb.Layouts do
   defp notification_icon(:warning), do: "hero-exclamation-triangle"
   defp notification_icon(:info), do: "hero-information-circle"
   defp notification_icon(_), do: "hero-bell"
+
+  @doc """
+  A new version was deployed while this tab was open — see
+  `ReactiveProxyWeb.StaticVersion`. Offered, not forced: the next navigation
+  reloads anyway, and a reload now would lose what is on screen.
+  """
+  def new_version_strip(assigns) do
+    ~H"""
+    <div
+      id="new-version-strip"
+      class="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm border-b bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200"
+      role="status"
+    >
+      <.icon name="hero-arrow-path" class="w-4 h-4 flex-shrink-0" />
+      <span class="font-medium">A new version of the app is available</span>
+      <span class="text-blue-700 dark:text-blue-300">
+        — reload to use it. Moving to another page loads it too.
+      </span>
+      <button
+        type="button"
+        phx-click={JS.dispatch("rp:reload")}
+        class="ml-auto px-2 py-0.5 rounded border border-blue-300 dark:border-blue-700 font-medium hover:bg-blue-100 dark:hover:bg-blue-900/40"
+      >
+        Reload
+      </button>
+    </div>
+    """
+  end
 
   @doc "How many pending notifications the banner shows at once; the rest wait behind an overflow line."
   def persistent_banner_cap, do: 3

@@ -203,6 +203,8 @@ defmodule ReactiveProxyWeb.SetupLive do
   def render(assigns) do
     ~H"""
     <main class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
+      <%!-- No <Layouts.app> here, so the new-deploy strip is rendered directly --%>
+      <Layouts.new_version_strip :if={@static_changed?} />
       <div class="flex-1 flex flex-col justify-center py-12 px-4 sm:px-6 lg:flex-none lg:px-20 xl:px-24">
         <div class="mx-auto w-full max-w-md">
           <div class="w-full py-6 mb-6 flex items-center justify-center gap-3">

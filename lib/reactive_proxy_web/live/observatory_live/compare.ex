@@ -241,6 +241,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       current_user={@current_user}
       user_tenants={@user_tenants}
       default_tenant_id={@default_tenant_id}
+      static_changed?={@static_changed?}
       current_uri={@current_uri}
       active_section={:observatory}
     >

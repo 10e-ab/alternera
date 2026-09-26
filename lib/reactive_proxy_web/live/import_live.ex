@@ -91,6 +91,7 @@ defmodule ReactiveProxyWeb.ImportLive do
       current_user={@current_user}
       user_tenants={@user_tenants}
       default_tenant_id={@default_tenant_id}
+      static_changed?={@static_changed?}
       current_uri="/import"
     >
       <div class="w-full">
