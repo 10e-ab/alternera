@@ -429,7 +429,7 @@ defmodule ReactiveProxy.TestHelpers do
   Turns a `ReactiveProxy.Features` runtime flag (`:probes_enabled`,
   `:scenarios_enabled`, `:observatory_enabled`) on or off for the calling
   test's process tree, on top of whatever feature override it already has.
-  All three are off in config/test.exs.
+  Probes and Scenarios are off in config/test.exs, the Observatory is on.
   """
   def set_feature_flag(flag, enabled?)
       when flag in [:probes_enabled, :scenarios_enabled, :observatory_enabled] and

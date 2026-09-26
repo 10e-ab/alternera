@@ -341,6 +341,17 @@ defmodule ReactiveProxyWeb.Router do
         :delete_proxy_client_cert,
         :activate_proxy_client_cert,
         :deactivate_proxy_client_cert,
+        # Reverse-proxy tools
+        :list_reverse_sites,
+        :get_reverse_site,
+        :create_reverse_site,
+        :update_reverse_site,
+        :delete_reverse_site,
+        :list_server_certificates,
+        :get_server_certificate,
+        :upload_server_certificate,
+        :generate_server_certificate,
+        :delete_server_certificate,
         # Super admin tools
         :list_tenants,
         :create_tenant,
@@ -369,6 +380,8 @@ defmodule ReactiveProxyWeb.Router do
         :run_download_test,
         :list_load_test_options,
         :run_load_test,
+        :list_observatory_targets,
+        :list_observatory_schedules,
         :list_test_runs,
         :get_test_run,
         :get_test_run_failures,
@@ -376,7 +389,18 @@ defmodule ReactiveProxyWeb.Router do
         # Session tools
         :list_my_tenants,
         :get_current_tenant,
-        :switch_tenant
+        :switch_tenant,
+        # Version history & export/import tools
+        :list_test_versions,
+        :list_rule_versions,
+        :list_settings_versions,
+        :compare_versions,
+        :export_test,
+        :export_rule,
+        :export_settings,
+        :export_all,
+        :import_validate,
+        :import_apply
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy

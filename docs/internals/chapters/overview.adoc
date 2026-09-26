@@ -205,8 +205,9 @@ forbids user-facing actors on `Scenario`, `ScenarioExecution` and on any
 `Test` write that produces a probe (the system actor is exempt, placed
 ahead of the check), existing probes and probe executions are filtered
 out of every user-facing read of `Test` and `TestExecution`, the MCP
-scenario tools are dropped from the allowlist, the JSON:API scenario
-routes answer 404 (`ReactiveProxyWeb.FeatureFlagRoutes`, a plug in front
+scenario tools are dropped from the allowlist (as the Observatory tools
+are while the Observatory is off), the JSON:API scenario routes answer
+404 (`ReactiveProxyWeb.FeatureFlagRoutes`, a plug in front
 of both JSON:API mounts) and the served OpenAPI document leaves out their
 paths and the `probe` type, the scenario webhook answers 404 and the
 importer skips probe tests.

@@ -62,29 +62,58 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
     :list_scenario_executions
   ]
 
+  # Observatory tools, hidden while the Observatory is off — the same flag that
+  # hides its tab and stops its workers, so a key cannot start a system, load
+  # or conformance run on an installation that has the Observatory switched off.
+  @observatory_tools [
+    :list_system_test_files,
+    :run_system_tests,
+    :list_conformance_suites,
+    :run_conformance_tests,
+    :run_download_test,
+    :list_load_test_options,
+    :run_load_test,
+    :list_observatory_targets,
+    :list_observatory_schedules,
+    :list_test_runs,
+    :get_test_run,
+    :get_test_run_failures,
+    :get_test_run_metrics
+  ]
+
   @doc """
   The subset of `tools` that is available right now: drops the scenario tools
-  unless `ReactiveProxy.Features.scenarios_enabled?/0`.
+  unless `ReactiveProxy.Features.scenarios_enabled?/0` and the Observatory
+  tools unless `ReactiveProxy.Features.observatory_enabled?/0`.
   """
   @spec available_tools(list(atom()) | boolean()) :: list(atom()) | boolean()
   def available_tools(tools) when is_list(tools) do
-    if ReactiveProxy.Features.scenarios_enabled?() do
-      tools
-    else
-      Enum.reject(tools, &(&1 in @scenario_tools))
-    end
+    hidden = hidden_tools()
+    Enum.reject(tools, &(&1 in hidden))
   end
 
   def available_tools(tools), do: tools
+
+  # `{feature, enabled?, tools}` for each flag that gates MCP tools.
+  defp gates do
+    [
+      {"scenarios", ReactiveProxy.Features.scenarios_enabled?(), @scenario_tools},
+      {"observatory", ReactiveProxy.Features.observatory_enabled?(), @observatory_tools}
+    ]
+  end
+
+  defp hidden_tools do
+    for {_feature, false, tools} <- gates(), tool <- tools, do: tool
+  end
 
   # AshAi answers a call to a tool outside the allowlist with a generic
   # "tool not found"; log why, so a refused call is visible server-side.
   defp log_refused_call(%{"method" => "tools/call", "params" => %{"name" => name}}, tools)
        when is_binary(name) and is_list(tools) do
-    if Enum.any?(@scenario_tools, &(Atom.to_string(&1) == name)) and
-         not ReactiveProxy.Features.scenarios_enabled?() do
+    for {feature, false, gated} <- gates(),
+        Enum.any?(gated, &(Atom.to_string(&1) == name)) do
       Logger.warning(
-        "[McpNormalizeInput] Refused MCP tool #{name}: scenarios feature is disabled"
+        "[McpNormalizeInput] Refused MCP tool #{name}: #{feature} feature is disabled"
       )
     end
 
