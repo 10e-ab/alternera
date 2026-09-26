@@ -1455,7 +1455,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # The mock answered, but its request assertions may have failed — the
       # exchange says so instead of reporting a clean mock hit.
       test_assertion_failed: Map.get(parsed, :mock_test_assertion_failed, false),
-      record_exchange: record_exchange?(state)
+      record_exchange: record_exchange?(state),
+      redact_credentials: redact_credentials?(state)
     }
 
     ctx = put_reverse_recording_ctx(ctx, state)
@@ -4626,7 +4627,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      record_exchange: record_exchange?(state)
+      record_exchange: record_exchange?(state),
+      redact_credentials: redact_credentials?(state)
     }
     |> put_reverse_recording_ctx(state)
   end
@@ -6124,7 +6126,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         tenant_id: state.tenant_id,
         client_ip: state.client_ip,
         client_protocol: parsed.version,
-        record_exchange: record_exchange?(state)
+        record_exchange: record_exchange?(state),
+        redact_credentials: redact_credentials?(state)
       },
       state
     )
@@ -6344,6 +6347,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state),
+      redact_credentials: redact_credentials?(state),
       # Recording.emit reads this to label the row AND to bypass the
       # rate-limit gate, so aborted/failed rows always reach the monitor and
       # never deduct from the tenant's rate-limit budget.
@@ -6371,6 +6375,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # every recording ctx builder so `Recording.emit/2` can skip the row.
   defp record_exchange?(state) do
     get_in(state.auth_info || %{}, [:record_exchange]) != false
+  end
+
+  # An auth-profile token fetch carries credentials both ways; the flag rides
+  # in `auth_info` like `record_exchange` and tells `Recording` to redact them.
+  defp redact_credentials?(state) do
+    get_in(state.auth_info || %{}, [:redact_credentials]) == true
   end
 
   # Feature 026 (T022): reverse-proxy recording attribution. Stamped on
@@ -6468,7 +6478,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # for streaming exchanges with parity to the legacy path.
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
-      record_exchange: record_exchange?(state)
+      record_exchange: record_exchange?(state),
+      redact_credentials: redact_credentials?(state)
     }
 
     ctx = put_reverse_recording_ctx(ctx, state)

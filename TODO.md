@@ -122,14 +122,6 @@ repositories"). Do them right after the visibility flip.
   `system_test/` and `load_test/` to the renamed API. Nothing to open
   upstream first: the two closed upstream timeout issues (#13, #39) are
   about other timeouts.
-- [ ] Code defects found by the 2026-09-06 docs audit (re-checked 2026-09-26):
-  - `tests_live/editor.ex` keeps `{__MODULE__, :local_test}` in the process
-    dictionary; it regressed through merge 4b02452b after ff78a6a2 removed it.
-  - `test_matcher.ex` moduledoc misstates the compiled fallback (it says a
-    failed compiled match falls back to interpreted matching).
-  - `CA_SERIAL_FILE` / `CA_SERIAL_BACKUP_FILE` (`config/config.exs`,
-    `config/runtime.exs`) have no consumer in `lib/`; serials are random
-    128-bit now. Dead keys.
 - [ ] Can we start fresh with one migration? (The UUIDv7/rename batch it was going to umbrella is all DONE as of 2026-09-05, so this stands on its own now.)
 
 ## Maybe/Future Ideas
@@ -173,21 +165,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
     whole large body back into memory, and there is no streaming redactor.
     Fix shape: a chunked redactor over the staged file with an overlap window
     at least as long as the longest pattern, run in the async commit task.
-  - An auth-profile token fetch records its own request body, so an OAuth2
-    grant's `client_secret` or `password` sits in `http_exchanges` in
-    cleartext on any tenant with default settings
-    (`Testing.AuthTokenFetcher` issues with `record_exchange: true`).
-    Unlike the one above this is not a gap in the redactor: the redactor is
-    simply never asked. Note that `mask_body_patterns` does not mitigate it —
-    for an HTTP body masking is a display filter and the stored bytes are
-    untouched; only `redaction_enabled` plus `redact_body_patterns`, or
-    scoping the host out, keeps it off disk. Fix shape: the internal fetch
-    knows it is carrying credentials, so redact its body at the emit site
-    rather than leaving it to tenant configuration. Listed in
-    `docs/SECURITY_AUDIT.md` §4 as OPEN.
-  - The first is documented in
-    `docs/internals/chapters/recording.adoc` ("Redaction and masking"), the
-    token fetch in `docs/internals/chapters/interception.adoc`.
+  - Documented in `docs/internals/chapters/recording.adoc` ("Redaction and
+    masking").
 
 - [ ] Verify that "Manual Cleanup" works (2026-09-09)
   - The Storage tab's **Run Cleanup Now** button

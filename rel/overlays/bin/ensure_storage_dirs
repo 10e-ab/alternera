@@ -29,8 +29,6 @@ else
     # You might want to set environment variables to use /tmp/proxy_data instead
     export SSL_CERTS_DIR="/tmp/proxy_data/ssl/certs"
     export CA_CERT_FILE="/tmp/proxy_data/ssl/ca-cert.pem"
-    export CA_SERIAL_FILE="/tmp/proxy_data/ssl/ca-cert.srl"
-    export CA_SERIAL_BACKUP_FILE="/tmp/proxy_data/ssl/ca-cert.srl.backup"
     export BODY_STORAGE_DIR="/tmp/proxy_data/body_storage"
 fi
 

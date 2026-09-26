@@ -61,6 +61,9 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
 
     * `:tenant_id` - REQUIRED. The tenant the request is attributed to.
     * `:record_exchange` - persist the request as an exchange (default `true`).
+    * `:redact_credentials` - the request carries credentials; the recorded
+      exchange has them redacted (default `false`). See
+      `ReactiveProxy.Proxy.CredentialRedaction`.
     * `:timeout` - total deadline in ms for connect + response (default
       #{@default_timeout}).
 
@@ -143,7 +146,8 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
       tenant_id when is_binary(tenant_id) and tenant_id != "" ->
         token =
           InternalAuth.issue(tenant_id,
-            record_exchange: Keyword.get(opts, :record_exchange, true)
+            record_exchange: Keyword.get(opts, :record_exchange, true),
+            redact_credentials: Keyword.get(opts, :redact_credentials, false)
           )
 
         {:ok, [{"proxy-authorization", "Internal " <> token}]}

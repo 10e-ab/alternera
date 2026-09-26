@@ -227,12 +227,18 @@ decrypted (encryption key changed?) — re-enter it on the profile"; that
 last check runs before any request goes out.
 
 Token requests go out through the proxy, attributed to the tenant, so
-they are recorded like any other exchange, and the fresh
-`Authorization` header on the replayed request is recorded with
-it. The form body of a token request carries the client secret or
-password, or the `Authorization: Basic` header does under **Basic auth
-header**. A tenant's masking lists start empty: add the header names and
-body [masking patterns](recording.md#masking) — the
+they are recorded like any other exchange — with the credentials they
+carry replaced by `[REDACTED]` before the row is stored, whatever the
+tenant's own redaction settings say: the `Authorization` header, the
+client secret, password, refresh token or client assertion in the form
+body, and the access, refresh and ID tokens in the response. Every other
+field stays, so a failed grant still shows what was asked and the
+authorization server's `error`. A body the proxy cannot read in full
+(compressed, or larger than the inline limit) is replaced whole.
+
+The fresh `Authorization` header on the replayed request is recorded
+as sent. A tenant's masking lists start empty: add the header names
+and body [masking patterns](recording.md#masking) — the
 [Settings tab's](app:/tenants/{tenant}?tenants_tab=settings) defaults
 include `authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`
 — if you keep that traffic. The proxy verifies the token endpoint's

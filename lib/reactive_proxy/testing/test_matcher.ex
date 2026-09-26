@@ -9,9 +9,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   ## Compiled Tests
 
-  When compiled tests are enabled for a tenant, this module first attempts to
-  match using the compiled BEAM module for faster pattern matching. If compiled
-  tests are disabled or the match fails, it falls back to interpreted matching.
+  When compiled tests are enabled for a tenant, this module matches with the
+  compiled BEAM module (`TestsRuntime.execute_match/3`), and the compiled
+  module's answer is final: a compiled no-match is a no-match, never a second
+  try through the interpreter. Interpreted matching runs only when there is no
+  compiled module to ask — compiled tests disabled, no active version, a proxy
+  user pinned to version 0 or to a version that no longer exists — or when the
+  compiled module raised, exited or threw.
   """
 
   require Logger
@@ -572,7 +576,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   Finds matching tests for a request.
 
   First checks the host no-match cache to skip evaluation for hosts with no matching tests.
-  Then tries compiled tests (if enabled), then falls back to interpreted matching.
+  Then matches with the compiled tests when there is a compiled module to ask,
+  and with interpreted matching when there is not (see the moduledoc).
   For mock tests, compiled matches include inline response data for fast responses.
   Returns {:ok, test, match_info} or {:error, reason}
   """

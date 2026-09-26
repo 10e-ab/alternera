@@ -31,7 +31,7 @@
 | Certificate Download Auth | **FIXED** | Added RequireAuthenticatedUser plug, moved tenant cert routes to authenticated pipeline |
 | Error leakage via `inspect/1` | **FIXED** | Nine user-facing flash messages made generic; the five sites that were not logging now record the full error with context |
 | Shared signing secrets in version control | **FIXED** | `.env.example`'s `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` are named placeholders; `config/dev.exs` no longer carries literals either — `config/runtime.exs` generates a per-checkout key into gitignored `.dev_secrets/`; `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `JWT_SECRET` removed, as nothing read them |
-| Auth-profile token fetches recorded in cleartext | **OPEN** | An OAuth2 grant's `client_secret` lands in `http_exchanges` unless the tenant configures `mask_body_patterns`, which defaults to empty. See §4. |
+| Auth-profile token fetches recorded in cleartext | **FIXED** | The fetch marks itself `redact_credentials` on its internal token; `Proxy.CredentialRedaction` redacts the `Authorization` header, the grant's credential fields and the returned tokens before the row is stored, whatever the tenant's settings. See §4. |
 
 ---
 
@@ -206,9 +206,9 @@
   when `SECRET_KEY_BASE` or `TOKEN_SIGNING_SECRET` is missing rather than
   falling back.
 
-**Auth-Profile Token Fetches Recorded in Cleartext** - OPEN
-- **Files:** `lib/reactive_proxy/testing/auth_token_fetcher.ex:195`,
-  tenant setting `mask_body_patterns`
+**Auth-Profile Token Fetches Recorded in Cleartext** - FIXED
+- **Files:** `lib/reactive_proxy/testing/auth_token_fetcher.ex`,
+  `lib/reactive_proxy/proxy/credential_redaction.ex`
 - **Finding:** `AuthTokenFetcher` issues its internal token with
   `record_exchange: true`, so the token fetch is recorded like any other
   exchange. For an OAuth2 client-credentials or password grant the request body
@@ -224,10 +224,13 @@
   `mask_body_patterns` is *not* a mitigation for this — for an HTTP body
   `DataMasker` is a display filter, so masking hides the secret in the UI and
   leaves it on disk.
-- **Fix shape:** the internal fetch knows it is carrying credentials, so redact
-  its body at the emit site rather than relying on tenant configuration.
-  Tracked in `TODO.md`; the mechanism is documented in
-  `docs/internals/chapters/interception.adoc`.
+- **Fix:** the internal fetch knows it is carrying credentials, so it says so.
+  `AuthTokenFetcher` passes `redact_credentials: true`, which rides the
+  internal token into the recording ctx, and `Streaming.Recording` applies
+  `Proxy.CredentialRedaction` before the row is stored: the `Authorization`
+  header, the credential fields of a form or JSON body and the returned tokens
+  become the redaction marker; a body it cannot read in full is replaced
+  whole. Documented in `docs/internals/chapters/interception.adoc`.
 
 **Private Keys in Repository** - NOT APPLICABLE
 - **Location:** `priv/ssl/` directory
