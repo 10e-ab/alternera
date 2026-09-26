@@ -1,38 +1,39 @@
 # Sobelow Low-Threshold Triage
 
-**Date**: 2026-08-10 (baseline extended 2026-08-11)
+**Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26)
 **Scope**: all 196 findings from the weekly low-threshold audit
-(`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62)
-**Outcome**: 194 false positives (fingerprinted in `.sobelow-skips`), 2 genuine
-vulnerabilities (fixed — see "Genuine findings").
-
-Rebasing onto the compiled-matching work (#81) re-surfaced 12 findings whose
-call sites had been rewritten — the content-based fingerprints behaving as
-intended. All 12 are instances of patterns already triaged below: allowlisted
-operator atoms (`operator in ["equals", "starts_with"]`) and the per-tenant
-compiled-module atoms in `rules_compiler.ex` / `tests_compiler.ex`, literal-key
-`get_field/2` lookups (all 15 call sites pass string literals), and the
-recorder / forwarder / `search_live` file sinks at shifted line numbers. They
-are now in the baseline, which holds 207 fingerprints.
+(`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62), then
+the 113 call sites added by 2026-09-26 (issue #87)
+**Outcome**: first pass 194 false positives and 2 genuine vulnerabilities;
+second pass 111 false positives and 2 genuine vulnerabilities. All four are
+fixed — see "Genuine findings" and "Second pass (2026-09-26)".
 
 This supersedes the 2026-02-14 scan snapshot (since deleted), whose "likely
 false positive" claims were never verified call-site by call-site.
 
 ## How the scans relate
 
-| Scan | Threshold | Fails build on | Skips honored |
+| Scan | Threshold | Fails build on | Triaged findings filtered |
 | --- | --- | --- | --- |
-| PR CI (`elixir.yml`) | medium (`.sobelow-conf`) | high | yes |
-| Weekly audit (`sobelow-audit.yml`) | low | never (opens an issue) | yes, via `.sobelow-skips` |
+| PR CI (`elixir.yml`) | medium (`.sobelow-conf`) | high | no |
+| Weekly audit (`sobelow-audit.yml`) | low | never (opens an issue) | yes, via `.sobelow-baseline` |
 
-The weekly audit had posted the same ~200 findings 13 times without triage.
-Every finding present on 2026-08-09 is now fingerprinted in `.sobelow-skips`, so
-the audit issue means "something new appeared". Fingerprints are content-based:
-rewriting a flagged call site re-surfaces it even though the file and check are
-unchanged. Regenerate the baseline only after triaging what changed:
+The weekly audit runs `scripts/sobelow_audit.exs`, which scans at low
+threshold and lists only the findings beyond `.sobelow-baseline`, so the audit
+issue means "something new appeared". The baseline keys a finding on check,
+file and variable, one line per finding, and compares counts: a triaged call
+site that moves is still accepted, a new call site of the same check on the
+same variable in the same file is one more than the baseline allows and is
+listed.
+
+Sobelow's own skip fingerprints (`--mark-skip-all` into `.sobelow-skips`, the
+first pass's mechanism) hash the line number. Any edit above a triaged call
+site made it new again, and by 2026-09-26 the audit was re-posting 216
+findings, 103 of them triaged ones that had only moved. Regenerate the baseline
+only after triaging what the diff lists:
 
 ```
-mix sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS --mark-skip-all
+elixir scripts/sobelow_audit.exs --update
 ```
 
 ## Genuine findings (fixed)
@@ -192,9 +193,10 @@ Surfaced during triage, out of scope for this pass:
   without uuid validation; reachable from `certificates_tab`'s `select_domain_cert`.
   Only public leaf certs are served, so the impact is listing another
   directory's `.pem` files.
-- Validate the tenant segment in `BodyStorage.cleanup_tenant_files/1` and
-  `Partition.Naming.storage_path/3` (both feed `rm_rf`) the way
-  `generate_file_path/4` already does.
+- Validate the tenant segment in `Partition.Naming.storage_path/3` (feeds
+  `rm_rf`) the way `generate_file_path/4` already does.
+  `BodyStorage.cleanup_tenant_files/1` and `TenantDeletion.purge_files/1` do
+  since 2026-09-26.
 - `within_storage_root?/1` compares expanded path strings, which normalises
   `..` but does not resolve symlinks. A symlink *inside* the storage root
   pointing outside it would pass containment and then be followed by
@@ -203,3 +205,70 @@ Surfaced during triage, out of scope for this pass:
   regex-sanitised — so this is a defence-in-depth gap rather than a live hole.
   Closing it means resolving the real path (walking `File.lstat/1`, or a NIF)
   before the prefix check.
+
+## Second pass (2026-09-26)
+
+The 216 findings of the 2026-09-20 scan, matched against a scan of the
+first-pass baseline commit on check, file and variable: 103 were first-pass
+findings at new line numbers, 113 were new call sites. Each of the 113 was
+traced to its origin.
+
+### 3. Conformance case patterns → h2spec flags (fixed)
+
+`run_conformance_tests` (MCP, `tenant_admin` or `test_admin`, Observatory
+enabled) took `sections` and `exclude_cases` as free strings. They travel as
+`CONFORMANCE_CASES` to the runner, which splits them on whitespace and commas,
+and `H2specRunner.h2spec_args/3` appends the tokens to h2spec's argv. A token
+starting with `-` became an h2spec flag: `-h`/`-p` pointed the run at any host
+and port reachable from the node, with the result readable in the run's
+output, and `-j` wrote the JUnit report over any file the node user can write.
+It is argv, not a shell, so no command execution.
+
+**Fix**: `Conformance.valid_case_pattern?/1` (one token, at most 128
+characters, no whitespace, comma or control character, no leading `-`). The
+MCP tool refuses a request carrying an invalid pattern, and
+`TestWorker.conformance_env/1` drops and logs any that reach it by another
+route. The other suites were not exposed: testssl allowlists its sections,
+and Autobahn, the garden and the probe use the patterns as data, not argv.
+
+### 4. Mock body path in another tenant's storage (fixed)
+
+Finding 1's containment was root-wide, but every tenant's body files share
+the root. A tenant that knew another tenant's body file path (a tenant uuid
+plus a UUIDv7 exchange id or a random mock file name, which nothing shown to
+another tenant reveals) could set it as a mock's `response_body_file_path`;
+`Testing.Test` would copy it into the tenant's own mock storage, from where it
+downloads, previews and serves.
+
+**Fix**: `BodyStorage.within_tenant_storage?/2` accepts only
+`{root}/tenants/{tenant}/` and `{root}/{tenant}/`. `Testing.Test` validates
+both body path columns against it and adopts only files that pass, and
+`TestBodyController` and the test editor preview check it before reading.
+`TestExecutor` still checks the root only: the compiled mock does not carry
+its tenant, and the write-time validation keeps new rows inside it.
+
+### False positives
+
+- **Conformance runners, `MavenRunner`, `TestWorker` (60)** — report paths
+  are `CONFORMANCE_REPORTS_DIR` (operator shell, never set by the worker) or
+  `Download.reports_dir/1`, plus `"#{suite}_#{stamp}"` from fixed suite ids and
+  a strftime stamp, plus literal file names. Report names read back come from
+  `File.ls/1` filtered by `Conformance.report_file_regex/1`. The Maven
+  protocol segment passes `Download.protocol?/1` (`http1`, `http2`). The
+  per-case file names Autobahn's `index.json` lists are now followed only when
+  they are bare file names.
+- **SQL (7)** — the interpolated fragment is a module attribute or one of two
+  literal aggregates (`COUNT(*)`, `MAX(requested_at)`); every value is bound.
+- **Atoms (17)** — built from literal lists (`@latency_groups`,
+  `@buffer_prefixes`, `@recording_buffers`, the RST_STREAM code names behind a
+  range guard) or from caller atoms that are all literals
+  (`Pagination.assign_page/5`).
+- **`ProcessTree` (4)** — `/proc/<int>/…` from an OS pid; `pgrep`/`ps` with
+  argv built from literals and integers.
+- **Storage, certificates, deletion (24)** — config roots plus UUID-cast
+  tenant segments, generated mock file names, provisioner temp names
+  (`<config path>.<unique integer>.tmp`), `SECURE_INGRESS_*` operator paths,
+  the literal cgroup root, and the user guide builder, which runs at compile
+  time over `docs/user/*.md`. The test body readers sit behind the containment
+  checks above.
+

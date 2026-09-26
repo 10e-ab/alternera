@@ -224,6 +224,24 @@ defmodule ReactiveProxy.Conformance do
 
   def valid_suite?(id), do: suite(id) != nil
 
+  @doc """
+  Whether `pattern` is usable as one case selector (`sections`, `cases`,
+  `exclude_cases`): one token of at most 128 characters, no whitespace,
+  comma or control character, and no leading `-`.
+
+  The runners split `CONFORMANCE_CASES` on whitespace and commas, and
+  `H2specRunner` appends the tokens to h2spec's argv, so a token that
+  starts with `-` is read as an h2spec flag: `-h`/`-p` retarget the run at
+  any host and port, `-j` writes the JUnit report over any file the node
+  can write. Case ids of every suite are word characters, `/`, `.`, `*`
+  and `-` inside a token, so nothing legitimate is refused.
+  """
+  def valid_case_pattern?(pattern) when is_binary(pattern) do
+    Regex.match?(~r/\A[^\s,\x00-\x1F\x7F-][^\s,\x00-\x1F\x7F]{0,127}\z/u, pattern)
+  end
+
+  def valid_case_pattern?(_pattern), do: false
+
   @doc "Default suite for triggers that don't name one."
   def default_suite_id, do: hd(@suites).id
 

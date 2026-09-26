@@ -652,7 +652,7 @@ defmodule ReactiveProxy.Testing.Test do
     with true <- Ash.Changeset.changing_attribute?(changeset, :response_body_file_path),
          true <- is_binary(path) and path != "",
          false <- owned_body_file?(path, tenant_id),
-         true <- BodyStorage.within_storage_root?(path) do
+         true <- BodyStorage.within_tenant_storage?(path, tenant_id) do
       copy_body_file_into_mock_storage(changeset, path, tenant_id)
     else
       _ -> changeset
@@ -911,17 +911,24 @@ defmodule ReactiveProxy.Testing.Test do
     )
   end
 
+  #
+  # The path must lie in THIS tenant's part of the storage root, not merely
+  # inside the root: every tenant's bodies share it, and a mock pointing at
+  # another tenant's file would copy it into this tenant's mock storage
+  # (`adopt_foreign_response_body_file/1`) and serve it.
   defp validate_body_file_path(changeset, field) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
     with true <- Ash.Changeset.changing_attribute?(changeset, field),
          path when is_binary(path) and path != "" <-
            Ash.Changeset.get_attribute(changeset, field),
-         false <- BodyStorage.within_storage_root?(path) do
+         false <- BodyStorage.within_tenant_storage?(path, tenant_id) do
       Logger.error(
-        "[Test] Rejected #{field} outside body storage root for tenant " <>
-          "#{inspect(Ash.Changeset.get_attribute(changeset, :tenant_id))}: #{path}"
+        "[Test] Rejected #{field} outside the tenant's body storage for tenant " <>
+          "#{inspect(tenant_id)}: #{path}"
       )
 
-      {:error, field: field, message: "must point inside the configured body storage directory"}
+      {:error, field: field, message: "must point inside this tenant's body storage directory"}
     else
       _ -> nil
     end

@@ -260,6 +260,21 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
       end)
     end
 
+    @tag :capture_log
+    test "a case pattern h2spec would read as a flag is refused without enqueuing" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        for args <- [
+              %{sections: ["http2/6.5", "-h"]},
+              %{exclude_cases: ["hpack -p 6379"]}
+            ] do
+          assert {:error, message} = run_tool(:run_conformance_tests, args)
+          assert to_string_error(message) =~ "Invalid case pattern"
+        end
+
+        assert all_enqueued(worker: PullWorker) == []
+      end)
+    end
+
     test "unknown suite is refused without enqueuing" do
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:error, message} = run_tool(:run_conformance_tests, %{suite: "nope"})

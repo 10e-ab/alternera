@@ -984,7 +984,10 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
   # index.json; they are HTML fragments.
   defp describer(outdir) do
     fn reportfile ->
-      with {:ok, content} <- File.read(Path.join(outdir, reportfile)),
+      # The name comes from wstest's index.json; only a bare file name in
+      # outdir is followed.
+      with true <- is_binary(reportfile) and Path.basename(reportfile) == reportfile,
+           {:ok, content} <- File.read(Path.join(outdir, reportfile)),
            {:ok, %{"description" => description}} when is_binary(description) <-
              Jason.decode(content) do
         clean_description(description)

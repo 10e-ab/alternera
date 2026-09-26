@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.TestBodyController do
   inline threshold; this is how an operator gets the whole payload. Session
   authenticated (`:browser_authenticated`), scoped to the user's current
   tenant through the `Test` read policy, and — like every reader of
-  `response_body_file_path` — gated on `BodyStorage.within_storage_root?/1`
+  `response_body_file_path` — gated on `BodyStorage.within_tenant_storage?/2`
   because the column is writable over the API.
   """
 
@@ -48,8 +48,8 @@ defmodule ReactiveProxyWeb.TestBodyController do
       test.response_storage_type != :file or not is_binary(path) or path == "" ->
         {:error, :not_file_backed}
 
-      not BodyStorage.within_storage_root?(path) ->
-        {:error, {:outside_storage_root, path}}
+      not BodyStorage.within_tenant_storage?(path, test.tenant_id) ->
+        {:error, {:outside_tenant_storage, path}}
 
       not File.regular?(path) ->
         {:error, {:file_missing, path}}
