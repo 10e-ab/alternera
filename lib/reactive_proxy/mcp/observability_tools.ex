@@ -1023,14 +1023,11 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     end
   end
 
-  # Case-insensitive text search with OR support (pipe delimiter). A list
-  # of fields matches a row when any term is found in any of them.
+  # Case-insensitive text search with OR support (pipe delimiter)
   defp apply_contains_filter(query, _field, nil), do: query
   defp apply_contains_filter(query, _field, ""), do: query
 
-  defp apply_contains_filter(query, field_or_fields, value) do
-    fields = List.wrap(field_or_fields)
-
+  defp apply_contains_filter(query, field, value) do
     terms =
       value
       |> String.split("|")
@@ -1038,17 +1035,15 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       |> Enum.reject(&(&1 == ""))
       |> Enum.map(&escape_like/1)
 
-    case {terms, fields} do
-      {[], _} ->
+    case terms do
+      [] ->
         query
 
-      {[single], [field]} ->
+      [single] ->
         Ash.Query.do_filter(query, [{field, [ilike: "%#{single}%"]}])
 
-      _ ->
-        or_filters =
-          for term <- terms, field <- fields, do: %{field => %{"ilike" => "%#{term}%"}}
-
+      multiple ->
+        or_filters = Enum.map(multiple, fn term -> %{field => %{"ilike" => "%#{term}%"}} end)
         Ash.Query.do_filter(query, or: or_filters)
     end
   end
