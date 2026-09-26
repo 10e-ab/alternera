@@ -53,6 +53,11 @@ defmodule ReactiveProxyWeb.SearchCacheMaskingChangeTest do
 
     change_masking(ctx.tenant)
 
+    # Only a fresh query can find this row; the held rows predate it. (Reading
+    # `search_loading` right after the switch raced a fast search to its end.)
+    later =
+      ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://maskchange.example.test/b"})
+
     render_click(view, "switch_search_type", %{"tab" => "http"})
     # Back on its own filters, but searched afresh rather than re-cut from
     # the held rows.
@@ -61,9 +66,9 @@ defmodule ReactiveProxyWeb.SearchCacheMaskingChangeTest do
     back = assigns(view)
     assert back.type_cache == %{}
     assert back.filters["url"] == "maskchange.example.test"
-    assert back.search_loading or back.search_ref != nil
     wait_until(view, &settled?/1)
     assert_row_rendered(view, ctx.ex.id)
+    assert_row_rendered(view, later.id)
   end
 
   test "a page reopened after a masking change searches again", ctx do
