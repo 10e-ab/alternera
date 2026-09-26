@@ -89,28 +89,66 @@ const TimelineChart = {
   // line, and at the densities these windows reach — twelve hours is 720
   // minutes across a plot a few hundred pixels wide — the dots pack tighter
   // than they are wide, merge into a band and hide the line they were drawn
-  // on. They are not cheap either: a 7-day window at four series measured
-  // 80,746 SVG nodes and 2.5s to render with markers, against 118 nodes and
-  // 0.36s without.
+  // on.
   //
-  // Two kinds of point are still marked, both through `markers.discrete`, so
-  // that a handful of dots mean something instead of every bucket meaning
-  // nothing: an isolated measurement, which has no neighbour to draw a
-  // segment to and would otherwise render as nothing at all, and the
-  // provisional current minute, which is an estimate rather than a reading.
-  markerConfig(series) {
-    return {
-      size: 0,
-      strokeWidth: 0,
-      discrete: series ? this.discreteMarkers(series) : []
-    };
+  // `showNullDataPoints` is ApexCharts' own exception to that: on by default,
+  // it draws a dot on every point that follows a null, which on a gapping
+  // series is every segment start after a quiet minute. The lone points it was
+  // there for are marked below instead.
+  markerConfig() {
+    return { size: 0, strokeWidth: 0, showNullDataPoints: false };
   },
 
-  // Provisional entries come last on purpose: ApexCharts lets the last
-  // matching discrete entry win, so an isolated point that is also the
-  // current minute reads as provisional.
-  discreteMarkers(series) {
-    return [...this.isolatedMarkers(series), ...this.provisionalMarkers(series)];
+  // Two kinds of point are still marked, so that a handful of dots mean
+  // something instead of every bucket meaning nothing: an isolated
+  // measurement, which has no neighbour to draw a segment to and would
+  // otherwise render as nothing at all, and the provisional current minute,
+  // which is an estimate rather than a reading.
+  //
+  // They are point annotations, not `markers.discrete`. A non-empty discrete
+  // list makes ApexCharts emit a marker node for EVERY point of every series,
+  // size 0 or not, so it can style the chosen few, and it also takes the line
+  // off its fast straight-path loop. A 7-day CPU graph of 40,320 points drew
+  // 22,080 invisible markers for 492 visible ones: 44,336 nodes in all.
+  // An annotation is a node or two per dot, and is placed on the same y-axis
+  // as its line through the chart's own series-to-axis map.
+  //
+  // A series hidden from the legend takes its dots with it. ApexCharts skips
+  // an annotation only for a series in `collapsedSeriesIndices`, but a series
+  // whose axis is pinned with `showAlways` (CPU's "Normal") is hidden through
+  // `ancillaryCollapsedSeriesIndices` instead, so both are filtered here.
+  //
+  // Bars take no dots: a stacked bar has no single y to put one at.
+  pointAnnotations(series) {
+    if (!this.chart || this.getChartType(this.graphType) !== "line") return [];
+
+    const g = this.chart.w?.globals || {};
+    const axisOf = g.seriesYAxisReverseMap || [];
+    const hidden = new Set([
+      ...(g.collapsedSeriesIndices || []),
+      ...(g.ancillaryCollapsedSeriesIndices || [])
+    ]);
+
+    // Keyed by series and x so the provisional pass overwrites an isolated
+    // point at the same minute: the current minute reads as provisional.
+    const byPoint = new Map();
+    [...this.isolatedPoints(series), ...this.provisionalPoints(series)].forEach(p => {
+      if (!hidden.has(p.seriesIndex)) byPoint.set(`${p.seriesIndex}:${p.x}`, p);
+    });
+
+    return Array.from(byPoint.values(), p => ({
+      x: p.x,
+      y: p.y,
+      seriesIndex: p.seriesIndex,
+      yAxisIndex: axisOf[p.seriesIndex] ?? 0,
+      marker: {
+        size: p.size,
+        fillColor: p.fillColor,
+        strokeColor: p.strokeColor,
+        strokeWidth: p.strokeWidth
+      },
+      label: { text: undefined, borderWidth: 0, style: { background: "transparent" } }
+    }));
   },
 
   // A measured minute with a gap on either side. Drawing a line needs two
@@ -119,11 +157,11 @@ const TimelineChart = {
   // series are only sampled in the minutes that served traffic. Only the
   // gapping series can produce one; the count-shaped series are continuous by
   // construction, so they never enter the loop.
-  isolatedMarkers(series) {
+  isolatedPoints(series) {
     if (this.gapValueFor(this.graphType) !== null) return [];
 
     const colors = this.colors[this.graphType] || this.colors.requests;
-    const discrete = [];
+    const found = [];
 
     series.forEach((s, seriesIndex) => {
       const points = s.data || [];
@@ -136,17 +174,19 @@ const TimelineChart = {
         const next = points[dataPointIndex + 1];
         if ((prev && prev.y != null) || (next && next.y != null)) return;
 
-        discrete.push({
+        found.push({
           seriesIndex,
-          dataPointIndex,
+          x: p.x,
+          y: p.y,
           fillColor: color,
           strokeColor: color,
+          strokeWidth: 0,
           size: 3
         });
       });
     });
 
-    return discrete;
+    return found;
   },
 
   // Cursor-following and shared: with nothing drawn to aim at, a tooltip that
@@ -254,6 +294,7 @@ const TimelineChart = {
   clearChart() {
     this.destroyChart();
     this.rawData = {};
+    this.drawnSeries = null;
     this.provisionalTimestamps = null;
   },
 
@@ -937,7 +978,7 @@ const TimelineChart = {
       this.chart.updateOptions(
         {
           xaxis: this.buildXAxisConfig(),
-          markers: this.markerConfig(),
+          annotations: { points: [] },
           series: this.getSeriesConfig(graphType)
         },
         false,
@@ -977,10 +1018,13 @@ const TimelineChart = {
   redraw(series, animate = false) {
     if (!this.chart || !series) return;
 
+    // Kept for the legend: a toggle rebuilds the dots from what is drawn.
+    this.drawnSeries = series;
+
     this.chart.updateOptions(
       {
         xaxis: this.buildXAxisConfig(),
-        markers: this.markerConfig(series),
+        annotations: { points: this.pointAnnotations(series) },
         tooltip: this.tooltipConfig(this.graphType),
         series
       },
@@ -1003,30 +1047,35 @@ const TimelineChart = {
     });
   },
 
-  provisionalMarkers(series) {
+  // Hollow: a white centre inside a ring of the series colour. The ring needs
+  // its own stroke width; as a discrete marker this inherited the chart-wide
+  // 0 and drew a borderless white disc, which read as a hole in the line.
+  provisionalPoints(series) {
     const stamps = this.provisionalTimestamps;
     const bucketMs = this.bucketMs();
     if (!stamps || stamps.size === 0 || !bucketMs) return [];
 
     const half = bucketMs / 2;
     const colors = this.colors[this.graphType] || this.colors.requests;
-    const discrete = [];
+    const found = [];
 
     series.forEach((s, seriesIndex) => {
-      (s.data || []).forEach((p, dataPointIndex) => {
+      (s.data || []).forEach(p => {
         if (p.y == null) return;
         if (!stamps.has(this.snapToBucket(p.x - half))) return;
-        discrete.push({
+        found.push({
           seriesIndex,
-          dataPointIndex,
+          x: p.x,
+          y: p.y,
           fillColor: "#FFFFFF",
           strokeColor: colors[seriesIndex] || colors[0],
-          size: 5
+          strokeWidth: 2,
+          size: 4
         });
       });
     });
 
-    return discrete;
+    return found;
   },
 
   bucketMs() {
@@ -1571,6 +1620,16 @@ const TimelineChart = {
 
     // Toggle series visibility in ApexCharts (by series name)
     this.chart.toggleSeries(label);
+
+    // Re-send only the dots. An update without `series` leaves the collapsed
+    // state alone, and pointAnnotations now reads the toggled series as hidden.
+    if (this.drawnSeries) {
+      this.chart.updateOptions(
+        { annotations: { points: this.pointAnnotations(this.drawnSeries) } },
+        false,
+        false
+      );
+    }
 
     // Update legend button visual state
     // Find the button that triggered this (by data-series attribute)
