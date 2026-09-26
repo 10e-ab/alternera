@@ -50,28 +50,10 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   @table_types ReactiveProxy.Partition.Naming.table_types()
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id} = args}) do
-    is_manual = Map.get(args, "manual", false)
-    start_time = System.monotonic_time(:millisecond)
-
+  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id}}) do
     with {:ok, tenant} <- get_tenant(tenant_id),
-         :ok <- check_cleanup_interval(tenant, is_manual) do
-      # Cleanup partitions for each table type
-      results =
-        for table_type <- @table_types do
-          cleanup_table_type(table_type, tenant)
-        end
-
-      total_dropped = Enum.sum(results)
-      elapsed = System.monotonic_time(:millisecond) - start_time
-
-      Logger.info(
-        "Partition cleanup complete",
-        tenant_id: tenant_id,
-        dropped_partitions: total_dropped,
-        elapsed_ms: elapsed
-      )
-
+         :ok <- check_cleanup_interval(tenant) do
+      cleanup_tenant(tenant)
       :ok
     else
       {:error, :tenant_not_found} ->
@@ -103,6 +85,49 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
     _ -> {:error, :tenant_lookup_failed}
   end
 
+  @typedoc """
+  What one tenant's pass did: partitions dropped, partitions whose drop
+  failed, and dropped partitions whose body files could not all be deleted.
+  """
+  @type result :: %{
+          dropped: non_neg_integer(),
+          failed: non_neg_integer(),
+          files_failed: non_neg_integer()
+        }
+
+  @doc """
+  Drops every partition of `tenant` that its retention has expired, across
+  all table types, and deletes each dropped partition's body files.
+
+  The scheduled job calls this once the tenant's cleanup interval has
+  elapsed; a manual cleanup (`DataCleanupWorker` with `manual_trigger`)
+  calls it straight away, because a changed retention is exactly what the
+  operator wants applied now. Failures are logged where they happen and
+  counted in the result.
+  """
+  @spec cleanup_tenant(Tenant.t()) :: result()
+  def cleanup_tenant(%Tenant{} = tenant) do
+    start_time = System.monotonic_time(:millisecond)
+
+    result =
+      Enum.reduce(@table_types, %{dropped: 0, failed: 0, files_failed: 0}, fn table_type, acc ->
+        Map.merge(acc, cleanup_table_type(table_type, tenant), fn _key, a, b -> a + b end)
+      end)
+
+    Logger.info(
+      "Partition cleanup complete",
+      tenant_id: tenant.id,
+      dropped_partitions: result.dropped,
+      failed_partitions: result.failed,
+      partitions_with_file_failures: result.files_failed,
+      elapsed_ms: System.monotonic_time(:millisecond) - start_time
+    )
+
+    result
+  end
+
+  @empty_result %{dropped: 0, failed: 0, files_failed: 0}
+
   # Cleanup partitions for a specific table type
   defp cleanup_table_type(table_type, tenant) do
     # Only process if the parent table exists
@@ -113,7 +138,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
       # 0 = keep forever: automatic time-based cleanup is disabled for this
       # table, and nothing else removes its rows.
       if retention_value <= 0 do
-        0
+        @empty_result
       else
         case Manager.get_expired_periods(
                table_type,
@@ -131,11 +156,11 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
               error: inspect(reason)
             )
 
-            0
+            @empty_result
         end
       end
     else
-      0
+      @empty_result
     end
   end
 
@@ -175,13 +200,11 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   end
 
   defp cleanup_partitions(table_type, tenant_id, expired_partitions) do
-    expired_partitions
-    |> Enum.reduce(0, fn partition, count ->
-      period = partition[:period]
-
-      case drop_and_cleanup(table_type, tenant_id, partition, period) do
-        :ok -> count + 1
-        {:error, _} -> count
+    Enum.reduce(expired_partitions, @empty_result, fn partition, acc ->
+      case drop_and_cleanup(table_type, tenant_id, partition, partition[:period]) do
+        :ok -> %{acc | dropped: acc.dropped + 1}
+        :files_failed -> %{acc | dropped: acc.dropped + 1, files_failed: acc.files_failed + 1}
+        {:error, _} -> %{acc | failed: acc.failed + 1}
       end
     end)
   end
@@ -189,8 +212,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   defp drop_and_cleanup(table_type, tenant_id, _partition, %Period{} = period) do
     case Manager.drop_time_partition(table_type, tenant_id, period) do
       :ok ->
-        FileCleanup.delete_period_files(table_type, tenant_id, period)
-        :ok
+        files_result(FileCleanup.delete_period_files(table_type, tenant_id, period))
 
       {:error, reason} = error ->
         Logger.error("Failed to drop partition",
@@ -209,8 +231,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
        when not is_nil(year) do
     case Manager.drop_partition(table_type, tenant_id, year, week) do
       :ok ->
-        FileCleanup.delete_week_files(table_type, tenant_id, year, week)
-        :ok
+        files_result(FileCleanup.delete_week_files(table_type, tenant_id, year, week))
 
       {:error, reason} = error ->
         Logger.error("Failed to drop partition",
@@ -225,10 +246,12 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
     end
   end
 
-  # Skip interval check for manual cleanup
-  defp check_cleanup_interval(_tenant, true = _is_manual), do: :ok
+  # The partition is gone either way — that statement committed. A file
+  # failure (FileCleanup has logged it) makes it a partial success.
+  defp files_result(:ok), do: :ok
+  defp files_result({:error, _reason}), do: :files_failed
 
-  defp check_cleanup_interval(tenant, false = _is_manual) do
+  defp check_cleanup_interval(tenant) do
     # Cleanup-cadence tuning is the licensed `:advanced_retention` feature. On
     # the free tier the cadence is fixed at the default (1h), ignoring any stored
     # per-tenant value.

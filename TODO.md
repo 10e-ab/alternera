@@ -161,26 +161,3 @@ Ideas and features that might be worth exploring but aren't committed yet:
     at least as long as the longest pattern, run in the async commit task.
   - Documented in `docs/internals/chapters/recording.adoc` ("Redaction and
     masking").
-
-- [ ] Verify that "Manual Cleanup" works (2026-09-09)
-  - The Storage tab's **Run Cleanup Now** button
-    (`storage_tab.html.heex:69-88`, `storage_tab.ex:461` `do_trigger_cleanup_job/1`)
-    only enqueues an Oban job and immediately reports "Cleanup job has been
-    queued and will run shortly". Nothing surfaces whether the job ever ran,
-    what it deleted, or that it failed — the operator's only signal is a
-    success toast for an insert. Walk it end to end against a tenant with
-    expired data and confirm rows AND stored body files actually go.
-  - Check the uniqueness window while doing it: the insert passes
-    `unique: [period: 60]`, which overrides the worker's module-level
-    `unique: [period: {50, :minutes}]` (`data_cleanup_worker.ex:28`). Confirm
-    what a second click inside that window does — an `{:ok, job}` for a job
-    Oban deduped away would report success while doing nothing — and that a
-    manual run does not collide with, or get swallowed by, the scheduled run
-    for the same tenant (the args differ by `manual_trigger`, so it should
-    not, but that is untested).
-  - `perform/1` reads `manual_trigger` (`data_cleanup_worker.ex:52`) — confirm
-    what it changes, and whether the installation-wide passes (the system
-    notification sweep) are meant to run on a per-tenant manual trigger.
-  - Fix shape if the walk confirms the blind spot: report the finished job's
-    outcome back to the tab rather than the insert's, and say what was
-    removed.

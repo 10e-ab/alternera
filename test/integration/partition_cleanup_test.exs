@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Partition.Period
+  alias ReactiveProxy.Workers.DataCleanupWorker
   alias ReactiveProxy.Workers.PartitionCleanupWorker
 
   setup do
@@ -85,6 +86,70 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       assert partition_exists?(Naming.week_partition_name(tenant.id, year, week))
       assert partition_exists?(Naming.week_partition_name(tenant.id, year, week - 1))
       assert partition_exists?(Naming.week_partition_name(tenant.id, year, week - 2))
+    end
+  end
+
+  describe "manual cleanup (DataCleanupWorker with manual_trigger)" do
+    # Run Cleanup Now after lowering retention: the operator expects the
+    # partitions it expired to go now, not at the next three-hourly run.
+    test "drops the partitions retention expired and reports it", %{tenant: tenant} do
+      {year, week} = current_week()
+      :ok = Manager.create_week_partition(tenant.id, year, week)
+      {exp_year, exp_week} = normalize_week(year, week - 8)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+      expired_name = Naming.week_partition_name(tenant.id, exp_year, exp_week)
+
+      Phoenix.PubSub.subscribe(
+        ReactiveProxy.PubSub,
+        DataCleanupWorker.manual_cleanup_topic(tenant.id)
+      )
+
+      assert {:ok, stats} =
+               DataCleanupWorker.perform(%Oban.Job{
+                 args: %{"tenant_id" => tenant.id, "manual_trigger" => true}
+               })
+
+      refute partition_exists?(expired_name)
+      assert partition_exists?(Naming.week_partition_name(tenant.id, year, week))
+      assert stats.partitions_dropped >= 1
+      assert stats.partitions_failed == 0
+
+      tenant_id = tenant.id
+      assert_receive {:manual_cleanup_finished, ^tenant_id, {:ok, ^stats}}
+    end
+
+    test "the scheduled DataCleanupWorker run leaves partitions to their own worker", %{
+      tenant: tenant
+    } do
+      {year, week} = current_week()
+      {exp_year, exp_week} = normalize_week(year, week - 8)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+
+      Phoenix.PubSub.subscribe(
+        ReactiveProxy.PubSub,
+        DataCleanupWorker.manual_cleanup_topic(tenant.id)
+      )
+
+      assert {:ok, stats} =
+               DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert partition_exists?(Naming.week_partition_name(tenant.id, exp_year, exp_week))
+      refute Map.has_key?(stats, :partitions_dropped)
+      refute_receive {:manual_cleanup_finished, _, _}
+    end
+  end
+
+  describe "cleanup_tenant/1" do
+    test "counts what it dropped", %{tenant: tenant} do
+      {year, week} = current_week()
+      {exp_year, exp_week} = normalize_week(year, week - 8)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+
+      assert %{dropped: dropped, failed: 0, files_failed: 0} =
+               PartitionCleanupWorker.cleanup_tenant(tenant)
+
+      assert dropped >= 1
+      refute partition_exists?(Naming.week_partition_name(tenant.id, exp_year, exp_week))
     end
   end
 

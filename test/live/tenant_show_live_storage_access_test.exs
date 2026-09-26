@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.Workers.DataCleanupWorker
   alias ReactiveProxyWeb.TenantShow.StorageTab
 
   setup do
@@ -107,6 +108,27 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
       assert view
              |> element("button[phx-click='trigger_cleanup_job']")
              |> render_click()
+    end
+
+    test "shows what a finished manual cleanup removed", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=storage")
+
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        DataCleanupWorker.manual_cleanup_topic(tenant.id),
+        {:manual_cleanup_finished, tenant.id,
+         {:ok, %{partitions_dropped: 2, notifications_deleted: 0, compiled_versions_deleted: 1}}}
+      )
+
+      assert_push_event(view, "notification", %{
+        type: "success",
+        message: "Cleanup finished: removed 2 expired partitions, 1 old compiled version."
+      })
     end
 
     test "can save retention policies", %{user: user, tenant: tenant} do

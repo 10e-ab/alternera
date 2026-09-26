@@ -87,6 +87,32 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
     end
   end
 
+  describe "manual_job/1" do
+    # A manual cleanup takes a fraction of a second. Oban's default uniqueness
+    # also counts COMPLETED jobs, so a click a few seconds after a finished
+    # cleanup was refused for the rest of the minute. Only a cleanup still
+    # waiting or running may block the next one.
+    test "is unique only among jobs still waiting or running" do
+      unique =
+        "88db662f-f514-439a-b1cc-11c0c67085bb"
+        |> DataCleanupWorker.manual_job()
+        |> Ecto.Changeset.get_change(:unique)
+
+      assert Enum.sort(unique.states) == Enum.sort(Oban.Job.unique_states(:incomplete))
+      refute :completed in unique.states
+      assert unique.period == :infinity
+    end
+
+    test "carries manual_trigger" do
+      changeset = DataCleanupWorker.manual_job("88db662f-f514-439a-b1cc-11c0c67085bb")
+
+      assert Ecto.Changeset.get_change(changeset, :args) == %{
+               tenant_id: "88db662f-f514-439a-b1cc-11c0c67085bb",
+               manual_trigger: true
+             }
+    end
+  end
+
   describe "cleanup interval checking" do
     setup do
       tenant =

@@ -34,16 +34,17 @@ estimated count.
 
 ### Running cleanup by hand
 
-**Manual Cleanup** has **Run Cleanup Now**, which queues the tenant's
-data cleanup job at once instead of waiting for its hourly schedule; the
-queue accepts one such job per minute, and a second click inside the
-minute says so. The job
-sweeps acknowledged and resolved notifications older than 30 days and
-prunes compiled rule, mock and spy versions past the **Compiled
-versions to keep** setting, keeping the active version and any a proxy
-user is pinned to; it does not drop partitions, which is the partition
-cleanup worker's job below. The `trigger_data_cleanup` MCP tool queues
-the same job. **Refresh Stats** on this card reloads the database
+**Manual Cleanup** has **Run Cleanup Now**, which applies the retention
+policies at once instead of at the next scheduled run — the one to press
+after lowering a retention. The job drops every partition the retention
+has expired, with its stored bodies, exactly as the partition cleanup
+worker below would; sweeps acknowledged and resolved notifications older
+than 30 days; and prunes compiled rule, mock and spy versions past the
+**Compiled versions to keep** setting, keeping the active version and
+any a proxy user is pinned to. When it finishes, the page says what it
+removed and reloads the figures, or says what failed. A click while a
+cleanup is still waiting or running starts no second one and says so.
+The `trigger_data_cleanup` MCP tool queues the same job. **Refresh Stats** on this card reloads the database
 figures only, without re-analysing the tables, so a stale estimate
 stays stale.
 

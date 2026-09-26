@@ -66,7 +66,16 @@ pinned to it (<<boot-and-supervision>>).
   `cleanup_interval_hours` has elapsed since its last successful run, so
   the hourly tick only sets the resolution. The storage tab's button and
   the `trigger_data_cleanup` MCP tool enqueue the same job with
-  `manual_trigger`, which bypasses that gate.
+  `manual_trigger` (`DataCleanupWorker.manual_job/1`, unique only among
+  incomplete jobs, so a finished cleanup never blocks the next click),
+  which bypasses that gate and first runs
+  `PartitionCleanupWorker.cleanup_tenant/1`, so a lowered retention
+  applies at once rather than at the next three-hourly tick. A manual run
+  broadcasts its outcome, the dropped, failed and file-failed partition
+  counts beside the notification and version counts, on
+  `DataCleanupWorker.manual_cleanup_topic/1`; `TenantShowLive` subscribes
+  and reports it. The partition worker keys its own interval on its
+  completed Oban jobs, so a manual run does not move its schedule.
 
 | `Workers.OrphanSweepWorker`
 | every minute

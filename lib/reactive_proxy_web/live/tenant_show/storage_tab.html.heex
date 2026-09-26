@@ -74,7 +74,7 @@
             Manual Cleanup
           </h2>
           <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
-            Trigger an immediate cleanup job for this tenant based on the configured retention policies. The job will run in the background.
+            Apply the retention policies now instead of at the next scheduled run: drops the partitions they have expired, with their stored bodies, and removes old notifications and compiled versions. The job runs in the background and reports what it removed when it finishes.
           </p>
           <div class="flex gap-3">
             <button
