@@ -596,14 +596,16 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     else
       session_id = session_attrs.session_id
 
-      # Build a minimal session struct for in-memory tracking
-      session = %{
-        id: session_attrs.id,
-        session_id: session_id,
-        tenant_id: session_attrs.tenant_id,
-        upstream_url: session_attrs.upstream_url,
-        connected_at: session_attrs.connected_at
-      }
+      # The full new-session payload, not a subset: every connect and close
+      # update merges into this map and broadcasts the result, and the
+      # monitor's Sessions tab renders it as the row. A five-key map made
+      # the first live update crash the monitor on `session.upstream_host`.
+      # The two recording-gap fields are not columns the raw insert sets, so
+      # they are added here at their resource defaults.
+      session =
+        session_attrs
+        |> new_session_payload()
+        |> Map.merge(%{messages_recording_skipped: 0, recording_stopped_reason: nil})
 
       {:noreply, put_in(state, [:sessions, session_id], session)}
     end
@@ -1147,14 +1149,23 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
            ]
          ) do
       {:ok, _} ->
-        # Build updated session map for broadcast
+        # The counters mirror the UPDATE's COALESCE: a nil keeps what the
+        # session already holds, a value replaces it. Leaving them out
+        # broadcast the tracked session's zeros as the closed row's totals.
+        counters =
+          attrs
+          |> Map.take([:bytes_sent, :bytes_received, :messages_sent, :messages_received])
+          |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
         updated_session =
-          Map.merge(session, %{
+          session
+          |> Map.merge(%{
             status: "closed",
             disconnected_at: now,
             close_code: attrs[:close_code],
             close_reason: attrs[:close_reason]
           })
+          |> Map.merge(counters)
 
         broadcast_session_updated(updated_session)
         {:ok, updated_session}

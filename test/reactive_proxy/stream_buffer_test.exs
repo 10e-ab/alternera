@@ -331,14 +331,20 @@ defmodule ReactiveProxy.StreamBufferTest do
       :telemetry.detach("test-subscriber-added")
     end
 
-    test "applies options correctly - active_tab" do
+    # The WebSocket Sessions tab renders sessions. Subscribing with it active
+    # used to activate the messages stream instead, so a freshly mounted
+    # monitor on that tab never received a live session.
+    test "active_tab activates the streams that tab renders" do
       assert :ok =
-               StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self(),
-                 active_tab: :websocket
+               StreamBuffer.subscribe([:websocket_sessions, :websocket_messages], self(),
+                 active_tab: "websocket"
                )
 
-      # Implementation should only activate websocket_messages stream
-      # For now, just verify it accepts the option
+      StreamBuffer.add_message(:websocket_messages, {:new_message, %{id: 1}})
+      StreamBuffer.add_message(:websocket_sessions, {:websocket_session_created, %{id: 2}})
+
+      assert_receive {:stream_batch, :websocket_sessions, _batch}, 2000
+      refute_receive {:stream_batch, :websocket_messages, _batch}, 300
     end
 
     test "applies options correctly - paused" do

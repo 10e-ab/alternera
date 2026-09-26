@@ -93,6 +93,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
       assert payload.disconnected_at == nil
       assert payload.close_code == nil
     end
+
+    # Every connect and close update the recorder broadcasts is this map with
+    # the change merged in. It used to hold five keys, and the first live
+    # update crashed the monitor's Sessions tab on `session.upstream_host`.
+    test "the session the recorder tracks, which updates are merged into, carries them too",
+         %{tenant: tenant} do
+      attrs = session_attrs(tenant, %{})
+
+      {:noreply, state} =
+        WebSocketRecorder.handle_cast({:register_session, attrs}, %{sessions: %{}})
+
+      tracked = state.sessions[attrs.session_id]
+      missing = Enum.reject(@display_fields, &Map.has_key?(tracked, &1))
+
+      assert missing == [],
+             "the tracked session is missing #{inspect(missing)}, which the tab reads"
+
+      assert tracked.messages_recording_skipped == 0
+      assert tracked.recording_stopped_reason == nil
+    end
+  end
+
+  describe "the close update the recorder broadcasts" do
+    # The raw close UPDATE runs on TrafficRepo, in this process.
+    @describetag :use_traffic_repo
+
+    # The tracked session starts with zeroed counters. The close wrote the
+    # real totals to the row but broadcast only the close fields, so the live
+    # row showed a closed session with 0 messages and 0 bytes.
+    test "carries the session's final counters", %{tenant: tenant} do
+      attrs = session_attrs(tenant, %{})
+
+      {1, _} =
+        ReactiveProxy.TrafficRepo.insert_all("websocket_sessions", [
+          WebSocketRecorder.build_db_record(attrs, attrs.connected_at)
+        ])
+
+      {:noreply, state} =
+        WebSocketRecorder.handle_cast({:register_session, attrs}, %{sessions: %{}})
+
+      :ets.insert(
+        :websocket_recorder_counters,
+        {attrs.session_id, 0, 12_000, 3_400, 25, 15, tenant.id, attrs.id}
+      )
+
+      stream = ReactiveProxy.StreamTypes.websocket_sessions(tenant.id)
+      :ok = ReactiveProxy.StreamBuffer.subscribe([stream], self())
+      on_exit(fn -> ReactiveProxy.StreamBuffer.unsubscribe(self()) end)
+
+      {:noreply, _state} =
+        WebSocketRecorder.handle_cast({:record_close, attrs.session_id, 1000, "normal"}, state)
+
+      assert_receive {:stream_batch, ^stream,
+                      %{messages: [{:websocket_session_updated, closed}]}},
+                     2000
+
+      assert closed.status == "closed"
+      assert closed.bytes_sent == 12_000
+      assert closed.bytes_received == 3_400
+      assert closed.messages_sent == 25
+      assert closed.messages_received == 15
+    end
   end
 
   describe "the raw row the buffered path inserts" do

@@ -176,6 +176,8 @@ defmodule ReactiveProxy.StreamBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.StreamTypes
+
   @stream_types [
     :http_exchanges,
     :websocket_sessions,
@@ -1349,23 +1351,18 @@ defmodule ReactiveProxy.StreamBuffer do
     }
   end
 
+  # The tab-to-stream mapping is `StreamTypes.base_streams_for_tab/1`'s, the
+  # same one the monitor uses when a tab switch or a resume narrows delivery.
+  # This module kept a copy of its own, and the two drifted: both sent the
+  # WebSocket Sessions tab the messages stream, and the copy here decided what
+  # a freshly mounted monitor received.
   defp filter_streams_by_tab(stream_types, active_tab) do
-    # Map tabs to their relevant BASE stream types (using string keys to match LiveView)
-    tab_base_streams = %{
-      "http" => ["http_exchanges", "rate_limit_stats"],
-      "websocket" => ["websocket_messages"],
-      "websocket_messages" => ["websocket_messages"],
-      "ssl_errors" => ["certificate_errors"],
-      "passthrough" => ["passthrough_stats"],
-      "connections" => ["inbound_connections", "outbound_connections"],
-      "metrics" => ["metrics_snapshots", "pool_stats"]
-    }
+    relevant_base_streams =
+      active_tab |> StreamTypes.base_streams_for_tab() |> Enum.map(&Atom.to_string/1)
 
-    relevant_base_streams = Map.get(tab_base_streams, active_tab, [])
-
-    if not Map.has_key?(tab_base_streams, active_tab) && active_tab do
+    if relevant_base_streams == [] do
       Logger.warning(
-        "[StreamBuffer] Unknown tab '#{active_tab}' in filter_streams_by_tab, not filtering streams"
+        "[StreamBuffer] Unknown tab '#{active_tab}' in filter_streams_by_tab, delivering no streams"
       )
     end
 

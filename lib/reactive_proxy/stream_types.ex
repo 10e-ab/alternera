@@ -128,7 +128,10 @@ defmodule ReactiveProxy.StreamTypes do
   def base_streams_for_tab(tab) do
     case tab do
       "http" -> [:http_exchanges, :rate_limit_stats]
-      "websocket" -> [:websocket_messages]
+      # The Sessions tab renders sessions. It used to activate the messages
+      # stream instead, which the monitor ignores on this tab, so StreamBuffer
+      # never delivered a session and the tab never updated live.
+      "websocket" -> [:websocket_sessions]
       "websocket_messages" -> [:websocket_messages]
       "ssl_errors" -> [:certificate_errors]
       "passthrough" -> [:passthrough_stats]
