@@ -1018,7 +1018,7 @@ const TimelineChart = {
   redraw(series, animate = false) {
     if (!this.chart || !series) return;
 
-    // Kept for the legend: a toggle rebuilds the dots from what is drawn.
+    // Kept whole for the legend: a toggle redraws from it.
     this.drawnSeries = series;
 
     this.chart.updateOptions(
@@ -1026,11 +1026,27 @@ const TimelineChart = {
         xaxis: this.buildXAxisConfig(),
         annotations: { points: this.pointAnnotations(series) },
         tooltip: this.tooltipConfig(this.graphType),
-        series
+        series: this.withoutHiddenSeries(series)
       },
       false,
       animate
     );
+  },
+
+  // A series hidden from the legend has to stay hidden when fresh data lands.
+  // ApexCharts keeps two lists: a series whose axis is pinned with
+  // `showAlways` (CPU's "Normal", "Ports") goes into
+  // `ancillaryCollapsedSeriesIndices` so its axis stays up, every other one
+  // into `collapsedSeriesIndices`. The legend toggle empties both, but an
+  // update carrying `series` re-empties only the second
+  // (Series.emptyCollapsedSeries), so the pinned series was drawn again on
+  // the next append while its legend button still read hidden. The hook
+  // empties that one itself; an empty series still leaves its axis standing.
+  withoutHiddenSeries(series) {
+    const hidden = this.chart?.w?.globals?.ancillaryCollapsedSeriesIndices || [];
+    if (hidden.length === 0) return series;
+
+    return series.map((s, i) => (hidden.includes(i) ? { ...s, data: [] } : s));
   },
 
   // The server may append the still-unflushed current minute so the chart and
@@ -1621,15 +1637,12 @@ const TimelineChart = {
     // Toggle series visibility in ApexCharts (by series name)
     this.chart.toggleSeries(label);
 
-    // Re-send only the dots. An update without `series` leaves the collapsed
-    // state alone, and pointAnnotations now reads the toggled series as hidden.
-    if (this.drawnSeries) {
-      this.chart.updateOptions(
-        { annotations: { points: this.pointAnnotations(this.drawnSeries) } },
-        false,
-        false
-      );
-    }
+    // Redraw from the whole series. An update records the data it carries as
+    // what a hidden series is restored to, and redraw sends a pinned hidden
+    // series empty, so a series shown again comes back with nothing until data
+    // is sent again; this sends it now. The dots follow in the same render:
+    // pointAnnotations drops those of the series just hidden.
+    if (this.drawnSeries) this.redraw(this.drawnSeries);
 
     // Update legend button visual state
     // Find the button that triggered this (by data-series attribute)
