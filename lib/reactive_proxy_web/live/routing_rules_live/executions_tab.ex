@@ -50,7 +50,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
      |> assign(:rules_time_range, 60)
      |> assign(:rules_custom_range, false)
      |> assign(:rules_filters, default_filters())
-     |> assign(:filter_form, to_form(default_filters()))
      |> assign(:rules_active_filter_count, 0)
      |> assign(:loading, false)
      |> assign(:filter_errors, %{})
@@ -178,7 +177,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       socket
       |> assign(:initialized, true)
       |> assign(:rules_filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
       |> assign(:rules_active_filter_count, count_active_filters(initial_filters))
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:rules_time_range, initial_time_range)
@@ -274,7 +272,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     socket =
       socket
       |> assign(:rules_filters, normalized_filters)
-      |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:rules_active_filter_count, active_count)
       |> assign(:rules_page, 1)
       |> load_rule_executions()
@@ -367,7 +364,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
     socket
     |> assign(:rules_filters, initial_filters)
-    |> assign(:filter_form, to_form(initial_filters))
     |> assign(:rules_active_filter_count, 0)
     |> assign(:filter_errors, %{})
     |> assign(:rules_page, 1)

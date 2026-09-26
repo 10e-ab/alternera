@@ -14,7 +14,6 @@
     toggle_event="toggle_filters"
     clear_event="clear_filters"
     filter_event="filter_change"
-    filter_form={@filter_form}
     target={@myself}
     filter_errors={@filter_errors}
     paused={@paused}
@@ -145,18 +144,15 @@
 
     <%!-- Type Filter --%>
     <div>
-      <% type_options =
-        [
-          {"All Types", "all"},
-          {"Mock", "mock"},
-          {"Spy", "spy"}
-        ] ++ if(@probes_enabled, do: [{"Probe", "probe"}], else: []) %>
+      <%!-- The options are an expression over @probes_enabled, not a template
+           local: a local is never change-tracked, so the whole select was
+           re-sent on every render of the form. --%>
       <.reactive_filter_select
         label="Type"
         name="type"
         value={@filters["type"] || "all"}
         default="all"
-        options={type_options}
+        options={type_options(@probes_enabled)}
       />
     </div>
 

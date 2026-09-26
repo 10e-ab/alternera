@@ -62,14 +62,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
        "type" => "all",
        "test_name" => ""
      })
-     |> assign(
-       :filter_form,
-       to_form(%{
-         "result" => "all",
-         "type" => "all",
-         "test_name" => ""
-       })
-     )
      |> assign(:filters_collapsed, false)
      |> assign(:active_filter_count, 0)
      |> assign(:filter_errors, %{})
@@ -231,7 +223,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
     socket
     |> assign(:filters, filters)
-    |> assign(:filter_form, to_form(filters))
     |> assign(:active_filter_count, count_active_filters(filters))
     |> assign(:time_range, time_range)
     |> assign(:date_from, date_from)
@@ -501,7 +492,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     socket =
       socket
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:current_page, 1)
       |> load_executions()
@@ -516,7 +506,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     socket =
       socket
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, 0)
       |> assign(:current_page, 1)
       |> load_executions()
@@ -1031,6 +1020,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   def format_type(:spy), do: "Spy"
   def format_type(:probe), do: "Probe"
   def format_type(type), do: to_string(type)
+
+  # Probes are listed only when the tenant has them switched on.
+  defp type_options(probes_enabled?) do
+    [{"All Types", "all"}, {"Mock", "mock"}, {"Spy", "spy"}] ++
+      if probes_enabled?, do: [{"Probe", "probe"}], else: []
+  end
 
   defdelegate format_timestamp(ts, tz), to: FormatHelpers
   defdelegate get_timezone_abbreviation(tz), to: FormatHelpers

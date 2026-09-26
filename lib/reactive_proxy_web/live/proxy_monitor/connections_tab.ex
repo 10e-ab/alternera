@@ -68,7 +68,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:conn_time_range, 60)
      |> assign(:conn_custom_range, false)
      |> assign(:conn_filters, default_filters())
-     |> assign(:conn_filter_form, to_form(default_filters()))
      |> assign(:conn_active_filter_count, 0)
      |> assign(:has_next_page, false)
      |> assign(:conn_displayed_count, 0)
@@ -238,7 +237,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:conn_filters, filters)
-      |> assign(:conn_filter_form, to_form(filters))
       |> assign(:conn_active_filter_count, count_active_filters(filters, initial_params.subtab))
       |> assign(:filter_errors, initial_filter_errors)
 
@@ -312,7 +310,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
         socket
         |> assign(:conn_filters, filters)
-        |> assign(:conn_filter_form, to_form(filters))
         |> assign(:conn_active_filter_count, count_active_filters(filters, socket.assigns.subtab))
         |> assign(:conn_page, 1)
         |> load_connections()
@@ -529,7 +526,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket =
       socket
       |> assign(:conn_filters, filters)
-      |> assign(:conn_filter_form, to_form(filters))
       |> assign(:conn_active_filter_count, active_count)
       |> assign(:filter_errors, filter_errors)
 
@@ -638,7 +634,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     socket
     |> assign(:conn_filters, filters)
-    |> assign(:conn_filter_form, to_form(filters))
     |> assign(:conn_active_filter_count, 0)
     |> assign(:filter_errors, %{})
     |> assign(:conn_page, 1)

@@ -105,7 +105,6 @@
           toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="update_filters"
-          filter_form={@filter_form}
         >
           <.reactive_filter_text_input
             label="Name/Description"
@@ -134,13 +133,19 @@
             options={[{"All", "all"}, {"Yes", "yes"}, {"No", "no"}]}
           />
           <:action>
-            <.link
-              patch={editor_path(@current_uri, ~p"/routing-rules/new")}
+            <%!-- A plain <a> with the attributes `.link patch` renders: its
+                 `{@rest}` spread cannot be diffed apart from the href, which
+                 follows the current URL, so the class was re-sent on every
+                 tree toggle and filter change. --%>
+            <a
+              href={editor_path(@current_uri, ~p"/routing-rules/new")}
+              data-phx-link="patch"
+              data-phx-link-state="push"
               class="inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md whitespace-nowrap hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
               <span class="hidden sm:inline">New Rule</span>
-            </.link>
+            </a>
           </:action>
         </.reactive_filter_panel>
 
@@ -282,7 +287,6 @@
             <.labels_tree_nodes
               nodes={@labels_tree}
               expanded={@labels_expanded}
-              depth={0}
               node_bulk_running={@node_bulk_running}
             />
           <% end %>

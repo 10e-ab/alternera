@@ -41,7 +41,6 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
   attr :rules_filters, :map, default: %{}
-  attr :filter_form, :any, default: %{}
   attr :rules_active_filter_count, :integer, default: 0
   attr :return_to, :string, default: nil
   attr :filters_collapsed, :boolean, default: false
@@ -167,9 +166,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           </button>
         </div>
 
-        <.form
+        <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
+             its attributes, fused into one dynamic that is re-sent whenever
+             anything inside the form changes. --%>
+        <form
           :if={!@filters_collapsed}
-          for={Map.get(assigns, :filter_form, %{})}
           phx-change="update_rules_filters"
           phx-debounce="300"
           phx-target={@target}
@@ -386,7 +387,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               </button>
             </div>
           </div>
-        </.form>
+        </form>
       </div>
 
       <%!-- Scan cap indicator --%>

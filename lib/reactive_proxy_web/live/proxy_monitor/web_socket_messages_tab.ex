@@ -54,7 +54,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
      socket
      |> assign(:initialized, false)
      |> assign(:ws_message_filters, default_filters())
-     |> assign(:ws_message_filter_form, to_form(default_filters()))
      |> assign(:ws_active_filter_count, 0)
      |> assign(:ws_messages_displayed_count, 0)
      |> assign(:has_next_page, false)
@@ -150,7 +149,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     socket =
       socket
       |> assign(:ws_message_filters, filters)
-      |> assign(:ws_message_filter_form, to_form(filters))
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
@@ -177,7 +175,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:ok,
      socket
      |> assign(:ws_message_filters, filters)
-     |> assign(:ws_message_filter_form, to_form(filters))
      |> assign(:ws_messages_page, 1)
      |> load_websocket_messages()}
   end
@@ -264,7 +261,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       # local set is authoritative and pushes changes back to the URL.
       |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> assign(:ws_message_filters, filters_with_time_range)
-      |> assign(:ws_message_filter_form, to_form(filters_with_time_range))
       |> assign(:ws_active_filter_count, count_active_filters(filters_with_time_range))
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
@@ -323,7 +319,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         socket
         |> assign(:ws_message_filter_ref, nil)
         |> assign(:ws_message_filters, filters)
-        |> assign(:ws_message_filter_form, to_form(filters))
         |> assign(:date_from, date_from)
         |> assign(:date_to, date_to)
         |> assign(:filter_errors, %{})
@@ -362,7 +357,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         socket =
           socket
           |> assign(:ws_message_filters, filters)
-          |> assign(:ws_message_filter_form, to_form(filters))
           |> assign(:filter_errors, filter_errors)
           |> assign(:ws_message_filter_timer, timer)
           |> assign(:ws_message_filter_ref, ref)
@@ -577,7 +571,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
     socket
     |> assign(:ws_message_filters, cleared_filters)
-    |> assign(:ws_message_filter_form, to_form(cleared_filters))
     |> assign(:ws_active_filter_count, 0)
     |> assign(:ws_messages_page, 1)
     |> assign(:filter_errors, %{})
@@ -835,7 +828,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     socket =
       socket
       |> assign(:ws_message_filters, filters)
-      |> assign(:ws_message_filter_form, to_form(filters))
       |> assign(:ws_active_filter_count, active_count)
       |> assign(:ws_messages_page, 1)
       |> assign(:ws_message_filter_timer, nil)

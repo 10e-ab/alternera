@@ -185,9 +185,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
           <% end %>
         <% end %>
         <%!-- Custom action buttons --%>
-        <%= for action <- @action do %>
-          {render_slot(action)}
-        <% end %>
+        {render_slot(@action)}
       </div>
     </div>
     """

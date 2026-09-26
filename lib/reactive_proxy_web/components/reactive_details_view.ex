@@ -1147,9 +1147,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         >
           <span>{@title}</span>
           <div class="flex items-center gap-3">
-            <%= for subtitle <- @subtitle do %>
-              {render_slot(subtitle)}
-            <% end %>
+            {render_slot(@subtitle)}
             <.icon
               id={"#{@id}-chevron"}
               name="hero-chevron-down"

@@ -23,7 +23,6 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         toggle_event="toggle_filters"
         clear_event="clear_filters"
         filter_event="update_filters"
-        filter_form={@filter_form}
         target={@myself}
       >
         <.reactive_filter_text_input
@@ -51,7 +50,6 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         toggle_event="toggle_filters"
         clear_event="clear_filters"
         filter_event="filter_change"
-        filter_form={@filter_form}
         target={@myself}
       >
         <%!-- Filter inputs --%>
@@ -92,8 +90,6 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
   attr :filter_event, :string,
     default: "update_filters",
     doc: "Event name for filter changes (phx-change)"
-
-  attr :filter_form, :any, required: true, doc: "The filter form (from to_form/1)"
 
   attr :target, :any,
     default: nil,
@@ -206,9 +202,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         </button>
         <%!-- Optional collapsed controls (e.g. time range select) --%>
         <%= if @collapsed do %>
-          <%= for extra <- @collapsed_extra do %>
-            {render_slot(extra)}
-          <% end %>
+          {render_slot(@collapsed_extra)}
         <% end %>
         <%!-- Item count (right side) --%>
         <span
@@ -287,16 +281,17 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           </button>
           <%!-- Action buttons in collapsed view (skip when pause/refresh attrs are used to avoid duplicates) --%>
           <%= if is_nil(@pause_event) and is_nil(@refresh_event) do %>
-            <%= for action <- @action do %>
-              {render_slot(action)}
-            <% end %>
+            {render_slot(@action)}
           <% end %>
         </div>
       </div>
 
-      <.form
+      <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
+           its attributes, fused into one dynamic that is re-sent whenever
+           anything inside the form changes (every filter change, every
+           keystroke in a text filter). --%>
+      <form
         :if={!@collapsed}
-        for={@filter_form}
         phx-change={@filter_event}
         phx-target={@target}
         id={@id}
@@ -336,12 +331,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
               <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
               <span class="hidden sm:inline">Clear</span>
             </button>
-            <%= for action <- @action do %>
-              {render_slot(action)}
-            <% end %>
+            {render_slot(@action)}
           </div>
         </div>
-      </.form>
+      </form>
     </div>
     """
   end

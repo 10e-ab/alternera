@@ -1735,7 +1735,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp apply_http_filters_update(socket, true, filters, url_params) do
     # Note: Data loading removed - HttpTab handles its own data loading
-    # Parent only syncs URL params; HttpTab owns filter_form, expanded_rows, etc.
+    # Parent only syncs URL params; HttpTab owns its filter state, expanded_rows, etc.
     current_uri = build_current_uri(url_params)
 
     socket

@@ -262,8 +262,10 @@
     <%!-- Content --%>
     <%= unless @filters_collapsed do %>
       <div class="p-4">
-        <.form
-          for={@conn_filter_form}
+        <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
+             its attributes, fused into one dynamic that is re-sent whenever
+             anything inside the form changes. --%>
+        <form
           phx-change="update_conn_filters"
           phx-target={@myself}
           id="conn-filter-form"
@@ -457,7 +459,7 @@
               </button>
             </:action>
           </.reactive_filter_action_bar>
-        </.form>
+        </form>
       </div>
     <% end %>
   </div>

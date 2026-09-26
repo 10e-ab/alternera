@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Testing.TestsRuntime
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
+  alias ReactiveProxyWeb.Components.ReactiveExpandableTree
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
@@ -53,7 +54,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:total_count, 0)
      |> assign(:displayed_count, 0)
      |> assign(:filters, %{"enabled" => "all", "priority" => "all", "name" => ""})
-     |> assign(:filter_form, to_form(%{"enabled" => "all", "priority" => "all", "name" => ""}))
      |> assign(:active_filter_count, 0)
      |> assign(:filters_collapsed, false)
      |> assign(:expanded_rows, MapSet.new())
@@ -568,7 +568,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket
     |> assign(:filters, filters)
-    |> assign(:filter_form, to_form(filters))
     |> assign(:active_filter_count, count_active_filters(filters))
     |> assign(:view_mode, if(params["tests_view"] == "table", do: :table, else: :labels))
     |> assign(:group_by_keys, parse_comma_list(params["tests_group_by"]))
@@ -763,7 +762,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket =
       socket
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_filter_count)
       |> assign(:current_page, 1)
       |> load_tests()
@@ -789,7 +787,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket =
       socket
       |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:current_page, 1)
       |> load_tests()
@@ -4201,7 +4198,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :nodes, :list, required: true
   attr :expanded, :any, required: true
   attr :myself, :any, required: true
-  attr :depth, :integer, default: 0
   attr :scenarios_enabled, :boolean, default: false
   attr :staleness_checking, :any, default: MapSet.new()
   attr :node_bulk_running, :any, default: MapSet.new()
@@ -4212,375 +4208,406 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def labels_tree_nodes(assigns) do
     ~H"""
     <.reactive_expandable_tree
-      nodes={@nodes}
-      expanded={@expanded}
-      depth={@depth}
-      node_bulk_running={@node_bulk_running}
+      entries={
+        tree_entries(
+          @nodes,
+          @expanded,
+          @node_bulk_running,
+          @staleness_checking,
+          @expanded_sections,
+          @test_executions
+        )
+      }
+      renderer={__MODULE__}
+      ctx={%{myself: @myself, scenarios_enabled: @scenarios_enabled, timezone: @timezone}}
       target={@myself}
+    />
+    """
+  end
+
+  # A leaf carries only its own slice of the shared sets: a leaf that read
+  # `@staleness_checking` or `@test_executions` whole was re-sent whenever
+  # any other test's entry in them changed.
+  defp tree_entries(
+         nodes,
+         expanded,
+         node_bulk_running,
+         staleness_checking,
+         expanded_sections,
+         test_executions
+       ) do
+    ReactiveExpandableTree.entries(
+      nodes,
+      expanded,
+      node_bulk_running,
+      fn group ->
+        %{updates: updates_count(group.children), failures: failures_count(group.children)}
+      end,
+      fn test, expanded? ->
+        %{
+          staleness_checking?: MapSet.member?(staleness_checking, test.id),
+          expanded_sections: if(expanded?, do: Map.take(expanded_sections, [test.id]), else: %{}),
+          test_executions: if(expanded?, do: Map.take(test_executions, [test.id]), else: %{})
+        }
+      end
+    )
+  end
+
+  defp unused_group_keys(available_keys, group_by_keys),
+    do: Enum.reject(available_keys, &(&1 in group_by_keys))
+
+  defp all_enabled?(node), do: node.enabled_count == node.total_count and node.total_count > 0
+
+  @doc false
+  def tree_node_actions(assigns) do
+    ~H"""
+    <button
+      :if={
+        ReactiveProxy.Licensing.feature_enabled?(:test_staleness) and
+          @node.updates > 0
+      }
+      type="button"
+      phx-click="node_review_updates"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      aria-label={"Review updates in group #{@node.group.key}: #{@node.group.value}"}
+      title="Review the pending updates in this group"
+      class="inline-flex items-center text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
     >
-      <:node_actions :let={node}>
-        <% group = node.group %>
-        <% node_busy = node.busy? %>
-        <% all_enabled = node.enabled_count == node.total_count and node.total_count > 0 %>
-        <% all_disabled = node.enabled_count == 0 %>
-        <% node_updates = updates_count(group.children) %>
-        <% node_failures = failures_count(group.children) %>
-        <% staleness_running =
-          MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :staleness)) %>
-        <% enable_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :enable)) %>
-        <% disable_running =
-          MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :disable)) %>
-        <% delete_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :delete)) %>
+      <.icon name="hero-clipboard-document-check" class="h-4 w-4" />
+    </button>
+    <button
+      :if={@node.failures > 0}
+      type="button"
+      phx-click="node_review_failures"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      aria-label={"Review failures in group #{@node.group.key}: #{@node.group.value}"}
+      title="Review the failing mocks in this group"
+      class="inline-flex items-center text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+    >
+      <.icon name="hero-x-circle" class="h-4 w-4" />
+    </button>
+    <button
+      :if={ReactiveProxy.Licensing.feature_enabled?(:test_staleness)}
+      type="button"
+      phx-click="node_check_staleness"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      disabled={@node.busy?}
+      aria-label={"Check staleness for all tests in group #{@node.group.key}: #{@node.group.value}"}
+      title="Check staleness for all tests in this group"
+      class={[
+        "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
+        @node.busy? && "cursor-default opacity-60"
+      ]}
+    >
+      <.icon
+        name="hero-arrow-path-rounded-square"
+        class={["h-4 w-4", "staleness" in @node.running && "animate-spin"]}
+      />
+    </button>
+    <button
+      type="button"
+      phx-click="node_enable_tests"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      disabled={@node.busy? or all_enabled?(@node)}
+      aria-label={"Enable all tests in group #{@node.group.key}: #{@node.group.value}"}
+      title={
+        if all_enabled?(@node),
+          do: "All tests already enabled",
+          else: "Enable all tests in this group"
+      }
+      class={[
+        "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
+        (@node.busy? or all_enabled?(@node)) && "cursor-default opacity-60"
+      ]}
+    >
+      <.icon
+        name={if "enable" in @node.running, do: "hero-arrow-path", else: "hero-play-circle"}
+        class={["h-4 w-4", "enable" in @node.running && "animate-spin"]}
+      />
+    </button>
+    <button
+      type="button"
+      phx-click="node_disable_tests"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      disabled={@node.busy? or @node.enabled_count == 0}
+      aria-label={"Disable all tests in group #{@node.group.key}: #{@node.group.value}"}
+      title={
+        if @node.enabled_count == 0,
+          do: "All tests already disabled",
+          else: "Disable all tests in this group"
+      }
+      class={[
+        "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
+        (@node.busy? or @node.enabled_count == 0) && "cursor-default opacity-60"
+      ]}
+    >
+      <.icon
+        name={if "disable" in @node.running, do: "hero-arrow-path", else: "hero-pause-circle"}
+        class={["h-4 w-4", "disable" in @node.running && "animate-spin"]}
+      />
+    </button>
+    <button
+      type="button"
+      phx-click="node_delete_tests"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      disabled={@node.busy?}
+      data-confirm={"Delete all #{@node.group.count} tests under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
+      aria-label={"Delete all tests in group #{@node.group.key}: #{@node.group.value}"}
+      title="Delete all tests in this group"
+      class={[
+        "inline-flex items-center text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300",
+        @node.busy? && "cursor-default opacity-60"
+      ]}
+    >
+      <.icon
+        name={if "delete" in @node.running, do: "hero-arrow-path", else: "hero-trash"}
+        class={["h-4 w-4", "delete" in @node.running && "animate-spin"]}
+      />
+    </button>
+    """
+  end
+
+  @doc false
+  def tree_node_badges(assigns) do
+    ~H"""
+    <span
+      :if={@node.failures > 0}
+      phx-click="toggle_labels_node"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/60"
+      title={"#{@node.failures} mock(s) in this group are failing"}
+    >
+      <.icon name="hero-x-circle" class="w-3 h-3" />{@node.failures}
+    </span>
+    <span
+      :if={@node.updates > 0}
+      phx-click="toggle_labels_node"
+      phx-target={@ctx.myself}
+      phx-value-path={@node.group.path}
+      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/60"
+      title={"#{@node.updates} mock(s) in this group have updates to review"}
+    >
+      <.icon name="hero-exclamation-circle" class="w-3 h-3" />{@node.updates}
+    </span>
+    """
+  end
+
+  @doc false
+  def tree_leaf(assigns) do
+    ~H"""
+    <%!-- `main-row-content` with `data-row-id`, `data-expanded` and
+             `data-expand-label` is what the command palette reads to offer
+             the row as "Expand: <name>", the name the table view gives it. --%>
+    <div
+      class="main-row-content flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
+      style={"padding-left: #{@depth * 20 + 12}px"}
+      phx-click="toggle_tree_expand"
+      phx-target={@ctx.myself}
+      phx-value-path={@path}
+      phx-value-test-id={@item.id}
+      data-tree-node="leaf"
+      data-row-id={@path}
+      data-expanded={@expanded? && "true"}
+      data-expand-label={@item.name}
+      aria-label={"Expand test: #{@item.name}"}
+    >
+      <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
+        <.icon
+          name="hero-chevron-right"
+          class={
+                "delayed-spin w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                  if(@expanded?, do: "rotate-90", else: "")
+              }
+        />
+        <span class={[
+          "w-2 h-2 rounded-full flex-shrink-0",
+          @item.enabled && "bg-green-500",
+          !@item.enabled && "bg-gray-300 dark:bg-gray-600"
+        ]} />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class={[
+              "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
+              @item.type == :mock &&
+                "bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300",
+              @item.type == :spy &&
+                "bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300",
+              @item.type not in [:mock, :spy] &&
+                "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+            ]}>
+              {case @item.type do
+                :mock -> "Mock"
+                :spy -> "Spy"
+                _ -> "?"
+              end}
+            </span>
+            <span class="text-sm text-gray-900 dark:text-white truncate">
+              {@item.name || "Unnamed Test"}
+            </span>
+            <%= if @item.update_available do %>
+              <span
+                class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                title="Update available - newer exchange found"
+              >
+                <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
+              </span>
+            <% end %>
+            <%= if @item.enabled and @item.last_execution_result in [:error, :failure] do %>
+              <button
+                type="button"
+                phx-click="show_latest_execution"
+                phx-target={@ctx.myself}
+                phx-value-test-id={@item.id}
+                aria-label={"View latest execution: #{@item.name}"}
+                class={[
+                  "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
+                  @item.last_execution_result == :error &&
+                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                  @item.last_execution_result == :failure &&
+                    "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                ]}
+                title="View latest execution details"
+              >
+                <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
+                {if @item.last_execution_result == :error, do: "Error", else: "Failed"}
+              </button>
+            <% end %>
+            <span
+              :if={@item.match_count && @item.match_count > 0}
+              class="text-xs text-gray-600 dark:text-gray-300 tabular-nums flex-shrink-0"
+            >
+              {@item.match_count} executions
+            </span>
+          </div>
+          <div
+            :if={@item.description && @item.description != ""}
+            class="text-xs text-gray-500 dark:text-gray-300 truncate"
+          >
+            {@item.description}
+          </div>
+        </div>
+      </div>
+      <%!-- pl-3 keeps the first action clear of a long, truncated URL,
+               which otherwise runs straight into the icon. --%>
+      <div
+        class="flex items-center gap-3 sm:gap-2 pl-3 basis-full justify-end sm:basis-auto sm:justify-start"
+        phx-click="noop"
+        phx-target={@ctx.myself}
+      >
         <button
           :if={
-            ReactiveProxy.Licensing.feature_enabled?(:test_staleness) and
-              node_updates > 0
+            @item.type == :mock and
+              ReactiveProxy.Licensing.feature_enabled?(:test_staleness)
           }
-          type="button"
-          phx-click="node_review_updates"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          aria-label={"Review updates in group #{group.key}: #{group.value}"}
-          title="Review the pending updates in this group"
-          class="inline-flex items-center text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
-        >
-          <.icon name="hero-clipboard-document-check" class="h-4 w-4" />
-        </button>
-        <button
-          :if={node_failures > 0}
-          type="button"
-          phx-click="node_review_failures"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          aria-label={"Review failures in group #{group.key}: #{group.value}"}
-          title="Review the failing mocks in this group"
-          class="inline-flex items-center text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-        >
-          <.icon name="hero-x-circle" class="h-4 w-4" />
-        </button>
-        <button
-          :if={ReactiveProxy.Licensing.feature_enabled?(:test_staleness)}
-          type="button"
-          phx-click="node_check_staleness"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          disabled={node_busy}
-          aria-label={"Check staleness for all tests in group #{group.key}: #{group.value}"}
-          title="Check staleness for all tests in this group"
+          phx-click="check_staleness"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          aria-label={"Check staleness: #{@item.name}"}
+          disabled={@state.staleness_checking?}
           class={[
-            "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
-            node_busy && "cursor-default opacity-60"
+            "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
+            @state.staleness_checking? && "cursor-default opacity-60"
           ]}
+          title="Check staleness"
         >
           <.icon
             name="hero-arrow-path-rounded-square"
-            class={["h-4 w-4", staleness_running && "animate-spin"]}
+            class={[
+              "h-4 w-4",
+              @state.staleness_checking? && "animate-spin"
+            ]}
           />
         </button>
         <button
-          type="button"
-          phx-click="node_enable_tests"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          disabled={node_busy or all_enabled}
-          aria-label={"Enable all tests in group #{group.key}: #{group.value}"}
-          title={
-            if all_enabled,
-              do: "All tests already enabled",
-              else: "Enable all tests in this group"
+          :if={@ctx.scenarios_enabled}
+          phx-click="show_add_to_scenario"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          aria-label={"Add to scenario: #{@item.name}"}
+          title="Add to scenario"
+          class="text-purple-600 hover:text-purple-900 dark:text-purple-400 dark:hover:text-purple-300"
+        >
+          <.icon name="hero-plus-circle" class="h-4 w-4" />
+        </button>
+        <button
+          phx-click="toggle_enabled"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          aria-label={
+            if @item.enabled,
+              do: "Disable test: #{@item.name}",
+              else: "Enable test: #{@item.name}"
           }
           class={[
-            "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
-            (node_busy or all_enabled) && "cursor-default opacity-60"
+            "cursor-pointer",
+            @item.enabled &&
+              "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
+            !@item.enabled &&
+              "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
           ]}
+          title={if @item.enabled, do: "Disable", else: "Enable"}
         >
           <.icon
-            name={if enable_running, do: "hero-arrow-path", else: "hero-play-circle"}
-            class={["h-4 w-4", enable_running && "animate-spin"]}
+            name={if @item.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+            class="h-4 w-4"
           />
         </button>
         <button
-          type="button"
-          phx-click="node_disable_tests"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          disabled={node_busy or all_disabled}
-          aria-label={"Disable all tests in group #{group.key}: #{group.value}"}
-          title={
-            if all_disabled,
-              do: "All tests already disabled",
-              else: "Disable all tests in this group"
-          }
-          class={[
-            "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
-            (node_busy or all_disabled) && "cursor-default opacity-60"
-          ]}
+          :if={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
+          phx-click="show_history"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          aria-label={"Version history: #{@item.name}"}
+          title="Version history"
+          class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
         >
-          <.icon
-            name={if disable_running, do: "hero-arrow-path", else: "hero-pause-circle"}
-            class={["h-4 w-4", disable_running && "animate-spin"]}
-          />
+          <.icon name="hero-clock" class="h-4 w-4" />
         </button>
         <button
-          type="button"
-          phx-click="node_delete_tests"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          disabled={node_busy}
-          data-confirm={"Delete all #{group.count} tests under #{group.key}: #{group.value}? This cannot be undone."}
-          aria-label={"Delete all tests in group #{group.key}: #{group.value}"}
-          title="Delete all tests in this group"
-          class={[
-            "inline-flex items-center text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300",
-            node_busy && "cursor-default opacity-60"
-          ]}
+          phx-click="edit_test"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          aria-label={"Edit test: #{@item.name}"}
+          class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+          title="Edit"
         >
-          <.icon
-            name={if delete_running, do: "hero-arrow-path", else: "hero-trash"}
-            class={["h-4 w-4", delete_running && "animate-spin"]}
-          />
+          <.icon name="hero-pencil" class="h-4 w-4" />
         </button>
-      </:node_actions>
-      <:node_badges :let={node}>
-        <% group = node.group %>
-        <% node_updates = updates_count(group.children) %>
-        <% node_failures = failures_count(group.children) %>
-        <span
-          :if={node_failures > 0}
-          phx-click="toggle_labels_node"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/60"
-          title={"#{node_failures} mock(s) in this group are failing"}
+        <button
+          phx-click="delete_test"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          data-confirm="Are you sure you want to delete this test?"
+          aria-label={"Delete test: #{@item.name}"}
+          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+          title="Delete"
         >
-          <.icon name="hero-x-circle" class="w-3 h-3" />{node_failures}
-        </span>
-        <span
-          :if={node_updates > 0}
-          phx-click="toggle_labels_node"
-          phx-target={@myself}
-          phx-value-path={group.path}
-          class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/60"
-          title={"#{node_updates} mock(s) in this group have updates to review"}
-        >
-          <.icon name="hero-exclamation-circle" class="w-3 h-3" />{node_updates}
-        </span>
-      </:node_badges>
-      <:leaf :let={leaf}>
-        <% test = leaf.item %>
-        <% test_path = leaf.path %>
-        <% depth = leaf.depth %>
-        <% is_row_expanded = leaf.expanded? %>
-        <div>
-          <%!-- `main-row-content` with `data-row-id`, `data-expanded` and
-               `data-expand-label` is what the command palette reads to offer
-               the row as "Expand: <name>", the name the table view gives it. --%>
-          <div
-            class="main-row-content flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
-            style={"padding-left: #{depth * 20 + 12}px"}
-            phx-click="toggle_tree_expand"
-            phx-target={@myself}
-            phx-value-path={test_path}
-            phx-value-test-id={test.id}
-            data-tree-node="leaf"
-            data-row-id={test_path}
-            data-expanded={is_row_expanded && "true"}
-            data-expand-label={test.name}
-            aria-label={"Expand test: #{test.name}"}
-          >
-            <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
-              <.icon
-                name="hero-chevron-right"
-                class={
-                  "delayed-spin w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                    if(is_row_expanded, do: "rotate-90", else: "")
-                }
-              />
-              <span class={[
-                "w-2 h-2 rounded-full flex-shrink-0",
-                test.enabled && "bg-green-500",
-                !test.enabled && "bg-gray-300 dark:bg-gray-600"
-              ]} />
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <span class={[
-                    "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
-                    test.type == :mock &&
-                      "bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300",
-                    test.type == :spy &&
-                      "bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300",
-                    test.type not in [:mock, :spy] &&
-                      "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
-                  ]}>
-                    {case test.type do
-                      :mock -> "Mock"
-                      :spy -> "Spy"
-                      _ -> "?"
-                    end}
-                  </span>
-                  <span class="text-sm text-gray-900 dark:text-white truncate">
-                    {test.name || "Unnamed Test"}
-                  </span>
-                  <%= if test.update_available do %>
-                    <span
-                      class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-                      title="Update available - newer exchange found"
-                    >
-                      <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
-                    </span>
-                  <% end %>
-                  <%= if test.enabled and test.last_execution_result in [:error, :failure] do %>
-                    <button
-                      type="button"
-                      phx-click="show_latest_execution"
-                      phx-target={@myself}
-                      phx-value-test-id={test.id}
-                      aria-label={"View latest execution: #{test.name}"}
-                      class={[
-                        "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
-                        test.last_execution_result == :error &&
-                          "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-                        test.last_execution_result == :failure &&
-                          "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-                      ]}
-                      title="View latest execution details"
-                    >
-                      <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
-                      {if test.last_execution_result == :error, do: "Error", else: "Failed"}
-                    </button>
-                  <% end %>
-                  <span
-                    :if={test.match_count && test.match_count > 0}
-                    class="text-xs text-gray-600 dark:text-gray-300 tabular-nums flex-shrink-0"
-                  >
-                    {test.match_count} executions
-                  </span>
-                </div>
-                <div
-                  :if={test.description && test.description != ""}
-                  class="text-xs text-gray-500 dark:text-gray-300 truncate"
-                >
-                  {test.description}
-                </div>
-              </div>
-            </div>
-            <%!-- pl-3 keeps the first action clear of a long, truncated URL,
-                 which otherwise runs straight into the icon. --%>
-            <div
-              class="flex items-center gap-3 sm:gap-2 pl-3 basis-full justify-end sm:basis-auto sm:justify-start"
-              phx-click="noop"
-              phx-target={@myself}
-            >
-              <button
-                :if={
-                  test.type == :mock and
-                    ReactiveProxy.Licensing.feature_enabled?(:test_staleness)
-                }
-                phx-click="check_staleness"
-                phx-target={@myself}
-                phx-value-test-id={test.id}
-                aria-label={"Check staleness: #{test.name}"}
-                disabled={MapSet.member?(@staleness_checking, test.id)}
-                class={[
-                  "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
-                  MapSet.member?(@staleness_checking, test.id) && "cursor-default opacity-60"
-                ]}
-                title="Check staleness"
-              >
-                <.icon
-                  name="hero-arrow-path-rounded-square"
-                  class={[
-                    "h-4 w-4",
-                    MapSet.member?(@staleness_checking, test.id) && "animate-spin"
-                  ]}
-                />
-              </button>
-              <button
-                :if={@scenarios_enabled}
-                phx-click="show_add_to_scenario"
-                phx-target={@myself}
-                phx-value-test-id={test.id}
-                aria-label={"Add to scenario: #{test.name}"}
-                title="Add to scenario"
-                class="text-purple-600 hover:text-purple-900 dark:text-purple-400 dark:hover:text-purple-300"
-              >
-                <.icon name="hero-plus-circle" class="h-4 w-4" />
-              </button>
-              <button
-                phx-click="toggle_enabled"
-                phx-target={@myself}
-                phx-value-test-id={test.id}
-                aria-label={
-                  if test.enabled,
-                    do: "Disable test: #{test.name}",
-                    else: "Enable test: #{test.name}"
-                }
-                class={[
-                  "cursor-pointer",
-                  test.enabled &&
-                    "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
-                  !test.enabled &&
-                    "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-                ]}
-                title={if test.enabled, do: "Disable", else: "Enable"}
-              >
-                <.icon
-                  name={if test.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
-                  class="h-4 w-4"
-                />
-              </button>
-              <button
-                :if={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
-                phx-click="show_history"
-                phx-target={@myself}
-                phx-value-test-id={test.id}
-                aria-label={"Version history: #{test.name}"}
-                title="Version history"
-                class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-              >
-                <.icon name="hero-clock" class="h-4 w-4" />
-              </button>
-              <button
-                phx-click="edit_test"
-                phx-target={@myself}
-                phx-value-test-id={test.id}
-                aria-label={"Edit test: #{test.name}"}
-                class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-                title="Edit"
-              >
-                <.icon name="hero-pencil" class="h-4 w-4" />
-              </button>
-              <button
-                phx-click="delete_test"
-                phx-target={@myself}
-                phx-value-test-id={test.id}
-                data-confirm="Are you sure you want to delete this test?"
-                aria-label={"Delete test: #{test.name}"}
-                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                title="Delete"
-              >
-                <.icon name="hero-trash" class="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          <%!-- Expanded details --%>
-          <div
-            :if={is_row_expanded}
-            class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
-            style={"margin-left: #{depth * 20 + 12}px"}
-          >
-            <.tree_test_details
-              test={test}
-              myself={@myself}
-              expanded_sections={@expanded_sections}
-              test_executions={@test_executions}
-              timezone={@timezone}
-              scenarios_enabled={@scenarios_enabled}
-            />
-          </div>
-        </div>
-      </:leaf>
-    </.reactive_expandable_tree>
+          <.icon name="hero-trash" class="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+    <%!-- Expanded details --%>
+    <div
+      :if={@expanded?}
+      class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
+      style={"margin-left: #{@depth * 20 + 12}px"}
+    >
+      <.tree_test_details
+        test={@item}
+        myself={@ctx.myself}
+        expanded_sections={@state.expanded_sections}
+        test_executions={@state.test_executions}
+        timezone={@ctx.timezone}
+        scenarios_enabled={@ctx.scenarios_enabled}
+      />
+    </div>
     """
   end
 

@@ -130,7 +130,6 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:tenant_id, tenant_id)
       # Filter state - used for URL param handling, passed to TestsListTab
       |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:filters_collapsed, false)
       # Editor modal state - managed by parent
@@ -238,7 +237,6 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:current_uri, current_uri)
       |> assign(:active_tab, active_tab)
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_filter_count)
       |> assign(:filters_collapsed, filters_collapsed)
       |> assign(:scenarios_action, scenarios_action)

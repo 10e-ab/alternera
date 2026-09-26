@@ -6013,7 +6013,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp tree_dom_path(path), do: String.replace(path, ".", "-")
 
-  # Recursive tree renderer (mirrors labels_tree_nodes in TestsListTab). The
+  # Recursive tree renderer (the Search counterpart of ReactiveExpandableTree). The
   # group rendering is generic; a leaf's content and its expanded details
   # come from the target.
   #

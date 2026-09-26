@@ -178,7 +178,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          active_tab: "load",
          # Filters
          filters: filters,
-         filter_form: to_form(filters, as: :filters),
          filters_collapsed: false,
          active_filter_count: 0,
          filter_errors: %{},
@@ -540,7 +539,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> stream(:runs, runs, reset: true)
       |> assign(
         filters: new_filters,
-        filter_form: to_form(new_filters, as: :filters),
         active_filter_count: active_count,
         total_count: total_count,
         displayed_count: length(runs),
@@ -2638,7 +2636,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="update_filters"
-          filter_form={@filter_form}
           filter_errors={@filter_errors}
           grid_class="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6"
         >

@@ -52,7 +52,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:errors_time_range, 60)
      |> assign(:errors_custom_range, false)
      |> assign(:error_filters, default_filters())
-     |> assign(:error_filter_form, to_form(default_filters()))
      |> assign(:errors_active_filter_count, 0)
      |> assign(:filter_errors, %{})
      |> assign(:errors_displayed_count, 0)
@@ -205,7 +204,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         # local set is authoritative and pushes changes back to the URL.
         |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
         |> assign(:error_filters, initial_filters)
-        |> assign(:error_filter_form, to_form(initial_filters))
         |> assign(:errors_active_filter_count, count_active_filters(initial_filters))
         |> assign(:filter_errors, initial_filter_errors)
         |> assign(:errors_time_range, initial_time_range)
@@ -374,7 +372,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     socket =
       socket
       |> assign(:error_filters, filters)
-      |> assign(:error_filter_form, to_form(filters))
       |> assign(:errors_active_filter_count, active_count)
       |> assign(:filter_errors, filter_errors)
 
@@ -474,7 +471,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
     socket
     |> assign(:error_filters, filters)
-    |> assign(:error_filter_form, to_form(filters))
     |> assign(:errors_active_filter_count, 0)
     |> assign(:filter_errors, %{})
     |> assign(:errors_page, 1)

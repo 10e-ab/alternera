@@ -60,7 +60,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:initialized, false)
      |> assign(:ws_stats, default_stats())
      |> assign(:ws_session_filters, default_filters())
-     |> assign(:ws_session_filter_form, to_form(default_filters()))
      |> assign(:ws_session_active_filter_count, 0)
      |> assign(:ws_time_range, 60)
      |> assign(:date_from, "")
@@ -230,7 +229,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       # local set is authoritative and pushes changes back to the URL.
       |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> assign(:ws_session_filters, initial_filters)
-      |> assign(:ws_session_filter_form, to_form(initial_filters))
       |> assign(:ws_session_active_filter_count, count_active_filters(initial_filters))
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:ws_time_range, initial_time_range)
@@ -317,7 +315,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       socket =
         socket
         |> assign(:ws_session_filters, filters)
-        |> assign(:ws_session_filter_form, to_form(filters))
         |> assign(:ws_session_filter_timer, timer)
         |> assign(:ws_session_filter_ref, ref)
         |> assign(:loading, true)
@@ -472,7 +469,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     socket
     |> assign(:ws_session_filters, initial_filters)
-    |> assign(:ws_session_filter_form, to_form(initial_filters))
     |> assign(:ws_session_active_filter_count, 0)
     |> assign(:filter_errors, %{})
     |> assign(:ws_page, 1)
@@ -623,7 +619,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     socket =
       socket
       |> assign(:ws_session_filters, filters)
-      |> assign(:ws_session_filter_form, to_form(filters))
       |> assign(:ws_session_active_filter_count, active_count)
       |> assign(:ws_page, 1)
       |> assign(:ws_session_filter_timer, nil)

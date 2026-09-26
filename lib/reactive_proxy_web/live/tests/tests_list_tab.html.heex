@@ -14,7 +14,6 @@
     toggle_event="toggle_filters"
     clear_event="clear_filters"
     filter_event="update_filters"
-    filter_form={@filter_form}
     target={@myself}
   >
     <%!-- Name Filter --%>
@@ -187,8 +186,10 @@
           </button>
         </div>
       </div>
-      <% unused_keys = Enum.reject(@available_label_keys, fn k -> k in @group_by_keys end) %>
-      <%= if unused_keys != [] do %>
+      <%!-- Expressions over the assigns, not a `<% unused_keys = ... %>` local:
+           a local is not change-tracked, so every option was re-sent on every
+           render, each tree toggle included. --%>
+      <%= if unused_group_keys(@available_label_keys, @group_by_keys) != [] do %>
         <form
           id="tests-add-group-key-form"
           phx-change="add_group_key_select"
@@ -201,7 +202,12 @@
             class="px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
             <option value="">+ Add level</option>
-            <option :for={key <- unused_keys} value={key}>{key}</option>
+            <option
+              :for={key <- unused_group_keys(@available_label_keys, @group_by_keys)}
+              value={key}
+            >
+              {key}
+            </option>
           </select>
         </form>
       <% end %>
@@ -330,7 +336,6 @@
         nodes={@labels_tree}
         expanded={@labels_expanded}
         myself={@myself}
-        depth={0}
         scenarios_enabled={@scenarios_enabled}
         staleness_checking={@staleness_checking}
         node_bulk_running={@node_bulk_running}
