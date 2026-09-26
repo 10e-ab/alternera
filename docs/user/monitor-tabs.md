@@ -115,9 +115,9 @@ remainder is counted, so a large message shows a truncated prefix with
 its total size. With more than 50 rows expanded, the next live insert
 collapses them.
 
-Masking is applied to WebSocket payloads before they are written, so what
-you see is what was stored; the tenant's redaction patterns do not apply
-to WebSocket traffic. See [masking](recording.md#masking).
+The tenant's body masking patterns apply to a payload when it is shown,
+and its redaction patterns when it is written, exactly as for an HTTP
+body. See [masking](recording.md#masking).
 
 ## Connections
 

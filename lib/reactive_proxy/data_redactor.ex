@@ -7,8 +7,7 @@ defmodule ReactiveProxy.DataRedactor do
   removes sensitive data before it's stored.
   """
 
-  require Logger
-
+  alias ReactiveProxy.BodyPatterns
   alias ReactiveProxy.Settings
 
   @redacted_value "[REDACTED]"
@@ -43,7 +42,6 @@ defmodule ReactiveProxy.DataRedactor do
   def redact_headers(headers, tenant_id \\ nil)
 
   def redact_headers(headers, tenant_id) when is_map(headers) do
-    require Logger
     # Logger.debug("DataRedactor.redact_headers called with tenant_id: #{inspect(tenant_id)}")
     # Logger.debug("Headers to redact: #{inspect(headers)}")
 
@@ -181,9 +179,14 @@ defmodule ReactiveProxy.DataRedactor do
   Useful for testing or custom redaction logic.
   """
   def redact_body_with_patterns(body, patterns) when is_binary(body) and is_list(patterns) do
-    Enum.reduce(patterns, body, fn pattern, acc_body ->
-      apply_regex_redaction(acc_body, pattern)
-    end)
+    # SECURITY: a bad redaction pattern means the body is stored UNREDACTED
+    # for that pattern; the engine logs it so operators can fix the pattern.
+    BodyPatterns.substitute(
+      body,
+      patterns,
+      @redacted_value,
+      "[DataRedactor] Redaction regex failed to compile; body stored UNREDACTED."
+    )
   end
 
   def redact_body_with_patterns(body, _patterns), do: body
@@ -191,7 +194,6 @@ defmodule ReactiveProxy.DataRedactor do
   # Private helper functions
 
   defp redact_map_values(data_map, redact_keys) when is_map(data_map) and is_list(redact_keys) do
-    require Logger
     # Normalize redact keys to lowercase for case-insensitive comparison
     normalized_redact_keys = Enum.map(redact_keys, &String.downcase/1)
     # Logger.debug("Normalized redact keys: #{inspect(normalized_redact_keys)}")
@@ -225,46 +227,4 @@ defmodule ReactiveProxy.DataRedactor do
   end
 
   defp redact_map_values(data_map, _redact_keys), do: data_map
-
-  defp apply_regex_redaction(body, pattern) when is_binary(body) and is_binary(pattern) do
-    case compile_regex_pattern(pattern) do
-      {:ok, regex} ->
-        Regex.replace(regex, body, fn match ->
-          # Try to preserve the structure by only replacing the value part
-          cond do
-            # Handle key=value format (URL encoded)
-            String.contains?(match, "=") ->
-              [key, _value] = String.split(match, "=", parts: 2)
-              "#{key}=#{@redacted_value}"
-
-            # Handle JSON format "key": "value"
-            String.contains?(match, ":") ->
-              case String.split(match, ":", parts: 2) do
-                [key, _value] -> "#{String.trim(key)}: \"#{@redacted_value}\""
-                _ -> @redacted_value
-              end
-
-            # Default case - replace entire match
-            true ->
-              @redacted_value
-          end
-        end)
-
-      {:error, reason} ->
-        # SECURITY: a bad redaction pattern means the body is stored UNREDACTED.
-        # Never let this fail silently — surface it so operators can fix the pattern.
-        Logger.warning(
-          "[DataRedactor] Redaction regex failed to compile; body stored UNREDACTED. " <>
-            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
-        )
-
-        body
-    end
-  end
-
-  defp apply_regex_redaction(body, _pattern), do: body
-
-  defp compile_regex_pattern(pattern) when is_binary(pattern) do
-    Regex.compile(pattern)
-  end
 end

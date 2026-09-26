@@ -34,9 +34,28 @@ repositories"). Do them right after the visibility flip.
     never drops — so today the whole node blocks together)? What would depth
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
-- [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
+- [x] Should we "copy" claude codes command-k: Press "Tab" for actions?
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
 - [ ] Manually test body transformers
+- [ ] Wire `allow_filter_on_masked_data` into search. Today it is stored but
+  unread, so any text search matches masked values as stored, and a viewer
+  can confirm a hidden value by searching for it and reading the row count.
+  A first cut is on branch `masked-search-filter-gate` (SQL strip of masked
+  header/param keys, `regexp_replace` of mask patterns over bodies, Postgres
+  validation of patterns). Held back 2026-09-26 because it is not sound yet:
+  - The monitor HTTP and WebSocket Messages tabs match LIVE rows in memory
+    on raw values (`exchange_passes_filters?/4`, `message_passes_filters?/3`)
+    — the most-used screen stays an oracle.
+  - The JSON:API `api_read`/`search` actions on `HttpExchange` have their own
+    ungated filter copy (`PrepareSearchFilters`) and return the values
+    unmasked anyway — part of the API masking gap in the item below.
+  - Postgres and PCRE disagree on valid patterns: `\b` is a word boundary in
+    Elixir and a backspace in Postgres, so `\btoken=\w+` masks on screen,
+    passes validation and strips nothing in search. Header/param gating is
+    exact (key names, no regex); body gating can only be best-effort.
+  - Cost unmeasured: one `regexp_replace` per pattern per row on top of the
+    full-scan `ILIKE`; the HTTP tab times out at 5s.
+  - Default `false` narrows search for every tenant with mask lists on deploy.
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
   - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
     two web surfaces apply *different halves* of `DataMasker`:
@@ -51,14 +70,26 @@ repositories"). Do them right after the visibility flip.
     edit the value, and saving `**********` would write the mask into the test.
     Any role/flag has to decide which of these two rules it gates, or unify them
     first.
-  - ⚠️ **MCP and JSON:API return everything unmasked.** No `DataMasker` under
-    `lib/reactive_proxy/mcp/` except `proxy_tools.ex`, and none in the
-    controllers — so an API/MCP caller reads exchange and test headers, query
-    params and bodies in the clear on surfaces where the web UI would mask them.
-    That is the real gap this item names, and it is larger than the UI role: a
-    reader token today sees strictly more than a logged-in user does.
+  - ⚠️ **The test surfaces return everything unmasked** (re-surveyed
+    2026-09-25). The MCP exchange tools (`proxy_tools.ex`:
+    `search_http_proxy_logs`, `get_http_exchange_body`) DO apply the tenant's
+    configured lists and body patterns, and `search_websocket_messages` masks
+    the preview it returns. What is in the clear is a TEST's request headers
+    and body: the MCP `get_test`/`list_tests` tools and the JSON:API `test`
+    resource carry no `DataMasker` at all, so an API/MCP caller reads on
+    those surfaces what the web editor would render as a password input.
+    That is the gap this item names, and it is larger than the UI role: a
+    reader token today sees strictly more of a test than a logged-in user
+    does. A role/flag also has to accept that `masking_enabled` is hardcoded
+    `true` in the monitor and search LiveViews — it is an assign, not a
+    tenant setting, so the toggle already has its hook point.
   - Scope note: masking never affects storage. What is stored is `DataRedactor`'s
-    call, made once before the exchange row is written — see the
+    call, made once before the exchange row is written — and, since
+    2026-09-25, once per text WebSocket frame in `WebSocketRecorder`, which
+    until then ran `DataMasker.mask_body/2` at write time instead (masked
+    values were unrecoverable, the preview still carried them, redaction
+    never applied). Both substitutions now share `ReactiveProxy.BodyPatterns`;
+    the WebSocket tab and MCP mask at display time like the HTTP tab. See the
     create-from-exchange item above for why the testing code holds no policy of
     its own. One EMISSION policy now exists alongside them: the tenant setting
     `strip_mock_response_headers` (default `["set-cookie"]`, backfilled to
@@ -83,7 +114,7 @@ repositories"). Do them right after the visibility flip.
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
-- [ ] Can we make the send email part of users a configurable option?
+- [x] Can we make the send email part of users a configurable option?
 
 ## Proxy/Backend
 

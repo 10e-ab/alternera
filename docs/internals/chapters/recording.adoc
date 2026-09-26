@@ -329,8 +329,11 @@ Two mechanisms with different guarantees. `DataRedactor` runs before
 storage and permanently removes matches from headers, query parameters and
 bodies according to the tenant's `redact_*` settings; what it removes is
 gone. `DataMasker` runs when data is displayed and hides matches according
-to `mask_*` settings; the stored value is intact, and
-`allow_filter_on_masked_data` decides whether searches may still match it.
+to `mask_*` settings; the stored value is intact. Search does not know
+about masking: every text filter is a SQL `ILIKE` over the stored
+columns, so a search matches a masked value as stored. The tenant setting
+`allow_filter_on_masked_data` is saved, cached and exported, but no
+search path reads it.
 Tests created from exchanges store credentials as recorded, because
 probes replay those request headers; the policy for that is redaction, not
 stripping.
@@ -363,21 +366,30 @@ When it goes back, what happens depends on the tee's result:
   bytes the upstream sent. A truncated *compressed* prefix is kept as-is
   for a related reason: it cannot be inflated, so it cannot be searched.
 
-WebSocket message payloads take a different route through both
-mechanisms. `DataRedactor` is never consulted, so `redact_body_patterns`
-do not apply to them. `DataMasker` is, but not at display time:
-`WebSocketRecorder`'s `store_payload/4` masks a printable payload according
-to the tenant's `mask_*` settings *before* choosing inline or file storage,
-so the masked form is what is written and the original is not kept. This
-is the one place where masking is destructive rather than a display
-filter. The `payload_preview` column is generated from the unmasked
-prefix, so a value masked out of the payload can still appear in the
-preview. The row's `is_masked` flag is never set by the recorder and is
+WebSocket message payloads follow the same split. `WebSocketRecorder`
+runs `DataRedactor.redact_body/2` over a printable (text) payload once,
+in `record_message_async/7`, before the `payload_preview` prefix is cut
+and before `store_payload/4` chooses inline or file storage, so the
+preview, the inline text and a spilled file all hold the redacted form
+and no size ceiling exempts them. A binary frame is stored as sent: the
+patterns are written for text. Masking is applied when a payload is
+shown, never when it is written: the messages tab's `prepare_row/2` and
+`fetch_message_payload/2` run `DataMasker.mask_body/2` over
+`payload_preview` and `payload_text` for every row it streams, expands or
+copies, and the MCP `search_websocket_messages` tool masks the preview it
+returns. The row's `is_masked` flag is never set by the recorder and is
 always false. Body redaction is therefore complete for HTTP bodies up to
-the ceiling, absent above it, and for WebSocket traffic replaced by
-storage-time masking. A tenant that must keep a secret off disk entirely
-should keep it out of the recorded traffic by scope, through
-`ignored_hosts` or `record_selected`.
+the ceiling, absent above it, and complete for text WebSocket payloads.
+A tenant that must keep a secret off disk entirely should keep it out of
+the recorded traffic by scope, through `ignored_hosts` or
+`record_selected`.
+
+Both substitutions share one regex engine, `ReactiveProxy.BodyPatterns`:
+`DataMasker` and `DataRedactor` hand it their pattern list and their token
+(the mask value, `[REDACTED]`, or `""` for search filtering) and it does
+the matching, the shape-preserving replacement and the invalid-pattern
+warning. A pattern that does not compile is skipped, and the warning
+names the pattern and says what happened to the body.
 
 Whether an exchange is recorded at all is decided per tenant and host by
 `ProxyHelpers.should_ignore_host?/2`: `recording_mode` is `record_all`
