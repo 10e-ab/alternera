@@ -616,8 +616,6 @@ defmodule ReactiveProxyWeb.SystemController do
       "http_exchanges_retention",
       "websocket_sessions_retention",
       "rule_executions_retention",
-      "max_http_exchanges_storage_mb",
-      "max_websocket_messages_storage_mb",
       "compiled_versions_to_keep",
       "http1_pool_timeout_ms",
       "http1_idle_timeout_ms",

@@ -11,6 +11,18 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   rule/mock/spy module versions (`ReactiveProxy.CompiledVersionPruner`,
   bounded by the tenant's `compiled_versions_to_keep`).
 
+  ## Manual runs
+
+  A job with `manual_trigger: true` (`manual_job/1`) — the Storage tab's
+  **Run Cleanup Now** and the MCP `trigger_data_cleanup` tool — skips the
+  interval check and
+  first applies retention through `PartitionCleanupWorker.cleanup_tenant/1`,
+  because that is what an operator pressing the button after changing
+  retention expects; the scheduled partition cleanup would otherwise take up
+  to three hours. Its outcome is broadcast on `manual_cleanup_topic/1` as
+  `{:manual_cleanup_finished, tenant_id, {:ok, stats} | {:error, message}}`,
+  which the tenant page shows.
+
   ## Safety Features
   - Idempotent operations (safe to retry)
   - Strict tenant isolation
@@ -37,6 +49,27 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
+  alias ReactiveProxy.Workers.PartitionCleanupWorker
+
+  @doc """
+  The job for a manual cleanup of `tenant_id`.
+
+  Unique only among jobs still waiting or running (`states: :incomplete`): a
+  second request while one is pending is refused (`conflict?: true` on
+  insert), but once it has finished the next one runs. Oban's default also
+  counts completed jobs, which refused a click for a minute after a cleanup
+  that took a fraction of a second.
+  """
+  @spec manual_job(String.t()) :: Ecto.Changeset.t()
+  def manual_job(tenant_id) do
+    new(%{tenant_id: tenant_id, manual_trigger: true},
+      unique: [period: :infinity, states: :incomplete]
+    )
+  end
+
+  @doc "The PubSub topic a manual cleanup of `tenant_id` reports its outcome on."
+  @spec manual_cleanup_topic(String.t()) :: String.t()
+  def manual_cleanup_topic(tenant_id), do: "manual_cleanup:#{tenant_id}"
 
   @doc """
   Main entry point for Oban jobs.
@@ -54,13 +87,14 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
     with {:ok, tenant} <- get_tenant(tenant_id),
          :ok <- check_cleanup_interval(tenant, is_manual),
-         {:ok, stats} <- cleanup_tenant_data(tenant) do
+         {:ok, stats} <- run_cleanup(tenant, is_manual) do
       duration = System.monotonic_time(:second) - start_time
 
       # Record cleanup statistics
       record_cleanup_stats(tenant_id, stats, duration, :success)
 
       Logger.info("Completed data cleanup for tenant #{tenant_id}: #{inspect(stats)}")
+      if is_manual, do: broadcast_manual_result(tenant_id, {:ok, stats})
       {:ok, stats}
     else
       {:skipped, reason} ->
@@ -74,6 +108,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       {:error, reason} = error ->
         duration = System.monotonic_time(:second) - start_time
         Logger.error("Failed to cleanup tenant #{tenant_id}: #{inspect(reason)}")
+
+        if is_manual,
+          do: broadcast_manual_result(tenant_id, {:error, "Cleanup failed: #{inspect(reason)}"})
 
         record_cleanup_stats(
           tenant_id,
@@ -247,6 +284,37 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end
   end
 
+  # A manual run applies retention now; the scheduled one leaves partitions to
+  # PartitionCleanupWorker's own cadence.
+  defp run_cleanup(tenant, true = _is_manual) do
+    partitions = PartitionCleanupWorker.cleanup_tenant(tenant)
+
+    with {:ok, stats} <- cleanup_tenant_data(tenant) do
+      {:ok,
+       Map.merge(stats, %{
+         partitions_dropped: partitions.dropped,
+         partitions_failed: partitions.failed,
+         partitions_with_file_failures: partitions.files_failed
+       })}
+    end
+  end
+
+  defp run_cleanup(tenant, false = _is_manual), do: cleanup_tenant_data(tenant)
+
+  defp broadcast_manual_result(tenant_id, result) do
+    case Phoenix.PubSub.broadcast(
+           ReactiveProxy.PubSub,
+           manual_cleanup_topic(tenant_id),
+           {:manual_cleanup_finished, tenant_id, result}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to report manual cleanup of tenant #{tenant_id}: #{inspect(reason)}")
+    end
+  end
+
   defp cleanup_tenant_data(tenant) do
     stats = %{
       files_deleted: 0,
@@ -259,9 +327,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # is handled by PartitionCleanupWorker which drops entire partitions instantly.
     #
     # DataCleanupWorker only handles non-partitioned cleanup tasks.
-    with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
-         {:ok, stats} <- prune_compiled_versions(tenant, stats) do
-      enforce_storage_limits(tenant, stats)
+    with {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
+      prune_compiled_versions(tenant, stats)
     end
   end
 
@@ -344,11 +411,6 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   defp prune_compiled_versions(tenant, stats) do
     {:ok, %{rules: rules, mock: mocks, spy: spies}} = CompiledVersionPruner.prune_tenant(tenant)
     {:ok, Map.put(stats, :compiled_versions_deleted, rules + mocks + spies)}
-  end
-
-  defp enforce_storage_limits(_tenant, stats) do
-    # Size-based cleanup not yet implemented - see TODO.md "Maybe/Future Ideas"
-    {:ok, stats}
   end
 
   defp record_cleanup_stats(tenant_id, stats, duration, status, error_details \\ nil) do

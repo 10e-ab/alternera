@@ -104,8 +104,8 @@ staleness knobs) and apply the rest, as described under
 An `update_tenant_<group>` tool changes only the fields the call names.
 A field set to `null` is cleared where an empty field has a meaning of
 its own: no limit for a rate limit or the connection quota, the global
-default for the pool and storage tuning, the storage caps, the cleanup
-cadence and the monitor scan cap. On any other field a `null` is ignored.
+default for the pool and storage tuning, the cleanup cadence and the
+monitor scan cap. On any other field a `null` is ignored.
 
 ## Tools
 
@@ -121,6 +121,8 @@ The full list, with every argument, is generated from the code on
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
 | Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
+| Reverse proxy             | `list_reverse_sites`, `create_reverse_site`, `upload_server_certificate`         | Reads any role; writes `tenant_admin`        |
+| Version history, export and import | `list_test_versions`, `compare_versions`, `export_all`, `import_apply`  | Any tenant role; `import_apply` `tenant_admin` |
 | Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 

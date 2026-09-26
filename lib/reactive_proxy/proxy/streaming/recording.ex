@@ -72,6 +72,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.BodyTee
+  alias ReactiveProxy.Proxy.CredentialRedaction
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
@@ -714,7 +715,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       client_ip: Map.get(ctx, :client_ip),
       client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
       tenant_id: tenant_id_str,
-      request_headers: regular |> headers_to_map() |> DataRedactor.redact_headers(ctx.tenant_id),
+      request_headers:
+        regular
+        |> headers_to_map()
+        |> DataRedactor.redact_headers(ctx.tenant_id)
+        |> redact_credential_headers(ctx),
       query_params: DataRedactor.redact_query_params(query_params, ctx.tenant_id),
       # No body yet — broadcasting before the upload is read is the whole
       # point. A monitor body filter therefore can't match a pending row; the
@@ -1007,6 +1012,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       regular
       |> headers_to_map()
       |> DataRedactor.redact_headers(ctx.tenant_id)
+      |> redact_credential_headers(ctx)
 
     query_params = DataRedactor.redact_query_params(query_params, ctx.tenant_id)
 
@@ -1021,6 +1027,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       resp_regular
       |> headers_to_map()
       |> DataRedactor.redact_headers(ctx.tenant_id)
+      |> redact_credential_headers(ctx)
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
 
@@ -1048,11 +1055,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
      request_body_truncated?} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
       |> realize_body_if_needed(ctx.tenant_id, sync_view?, false)
+      |> redact_credential_body(ctx, request_headers_map)
 
     {response_body, response_tee_size, response_body_storage0, response_content_type_for_storage,
      response_body_truncated?} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
       |> realize_body_if_needed(ctx.tenant_id, sync_view?, acc.response_decompressed?)
+      |> redact_credential_body(ctx, decoded_headers(response_headers_map, acc))
 
     # `response_body_size` records the on-the-wire size. `response_wire_size`
     # sums the raw payload bytes on every capture path (plus uncaptured bridge
@@ -1463,6 +1472,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         {content, original_size, nil, ct, Map.get(storage, :is_truncated, false) == true}
     end
   end
+
+  # An auth-profile token fetch (`ctx.redact_credentials`, carried on its
+  # internal token) has its credentials redacted before the row is stored,
+  # whatever the tenant's own redaction settings say.
+  defp redact_credential_headers(headers, %{redact_credentials: true}),
+    do: CredentialRedaction.redact_headers(headers)
+
+  defp redact_credential_headers(headers, _ctx), do: headers
+
+  defp redact_credential_body(result, %{redact_credentials: true}, headers),
+    do: CredentialRedaction.redact_recorded_body(result, headers)
+
+  defp redact_credential_body(result, _ctx, _headers), do: result
+
+  # A body decompressed at capture time is plaintext although the head still
+  # names its coding.
+  defp decoded_headers(headers, %Accumulator{response_decompressed?: true}),
+    do: Map.reject(headers, fn {name, _} -> String.downcase(name) == "content-encoding" end)
+
+  defp decoded_headers(headers, _acc), do: headers
 
   defp staged_too_large?(storage) do
     (Map.get(storage, :size) || 0) > Defaults.max_decompressed_body_bytes()

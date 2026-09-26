@@ -395,7 +395,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp maybe_internal_token_auth(headers, client_ip) do
     with true <- loopback?(client_ip),
          token when is_binary(token) <- internal_token(headers),
-         {:ok, %{tenant_id: tenant_id, record_exchange: record_exchange}} <-
+         {:ok, %{tenant_id: tenant_id, record_exchange: record_exchange} = payload} <-
            InternalAuth.consume(token) do
       {:ok, nil,
        %{
@@ -407,6 +407,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          # Threaded into the recording ctx so the caller can opt the replay
          # out of being persisted as a new exchange.
          record_exchange: record_exchange,
+         # An auth-profile token fetch: `Streaming.Recording` redacts the
+         # credentials it carries before the row is stored.
+         redact_credentials: Map.get(payload, :redact_credentials, false),
          mock_version: nil,
          spy_version: nil,
          rule_version: nil

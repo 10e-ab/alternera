@@ -34,31 +34,34 @@ estimated count.
 
 ### Running cleanup by hand
 
-**Manual Cleanup** has **Run Cleanup Now**, which queues the tenant's
-data cleanup job at once instead of waiting for its hourly schedule; the
-queue accepts one such job per minute, and a second click inside the
-minute says so. The job
-sweeps acknowledged and resolved notifications older than 30 days and
-prunes compiled rule, mock and spy versions past the **Compiled
-versions to keep** setting, keeping the active version and any a proxy
-user is pinned to; it does not drop partitions, which is the partition
-cleanup worker's job below. The `trigger_data_cleanup` MCP tool queues
-the same job. **Refresh Stats** on this card reloads the database
+**Manual Cleanup** has **Run Cleanup Now**, which applies the retention
+policies at once instead of at the next scheduled run — the one to press
+after lowering a retention. The job drops every partition the retention
+has expired, with its stored bodies, exactly as the partition cleanup
+worker below would; sweeps acknowledged and resolved notifications older
+than 30 days; and prunes compiled rule, mock and spy versions past the
+**Compiled versions to keep** setting, keeping the active version and
+any a proxy user is pinned to. When it finishes, the page says what it
+removed and reloads the figures, or says what failed. A click while a
+cleanup is still waiting or running starts no second one and says so.
+The `trigger_data_cleanup` MCP tool queues the same job. **Refresh Stats** on this card reloads the database
 figures only, without re-analysing the tables, so a stale estimate
 stays stale.
 
 ### Deleting stored body files
 
-**Storage Cleanup** shows **Storage Usage** for body files on disk:
+**Stored Body Files** shows **Storage Usage** for body files on disk:
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
 Bodies above the inline threshold (64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) from a domain listed under
 [Large Payload File Storage](tenant-settings.md#recording) are written to
 files; everything else is stored inline in the database or truncated,
-so many tenants show zero here. **Clean Up Storage** opens **Confirm Storage Cleanup**, and **Delete All Files**
-deletes every body file of the tenant. It removes files only — the
-exchange rows stay, with their body pointers dangling — and it cannot be
-undone. This card's own **Refresh Stats** re-reads the file figures.
+so many tenants show zero here. **Delete Body Files…** opens **Delete
+Stored Body Files?**, and **Delete All Body Files** deletes every HTTP and
+WebSocket body file of the tenant, whatever its age; mock bodies are not
+touched. It removes files only — the exchange rows stay, with their body
+pointers dangling — and it cannot be undone. To remove old data instead,
+lower the retention and use **Run Cleanup Now**. This card's own **Refresh Stats** re-reads the file figures.
 
 ### Reading the database figures
 
@@ -145,12 +148,10 @@ table, runs on the default cadence and treats the interval as weekly,
 and the tab goes back to the single field and shows those effective
 values.
 
-### Storage caps and the cleanup worker
+### The cleanup worker
 
-The two storage caps in megabytes on the same settings group are stored
-and shown but not enforced: size-based cleanup is not implemented.
-
-Expiry itself is done by the partition cleanup worker, which runs every
+Expiry is time-based only: there is no cap on how much a tenant
+stores. It is done by the partition cleanup worker, which runs every
 three hours over every enabled tenant, and on each tenant only when its
 cleanup interval has elapsed since the worker's last completed run for
 it (so a cadence below three hours is effectively three). For every

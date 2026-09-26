@@ -125,33 +125,30 @@ through `ash_ai`; the tool implementations are grouped by area under
 Declaring a tool in the domain is not enough to expose it. The router
 passes an explicit `tools:` allowlist to the MCP server, and `ash_ai`
 filters the domain's tools down to that list, so a tool absent from the
-router's list is unreachable however completely it is implemented. Today
-the domain declares 133 tools and the allowlist names 110. The whole
-`ReverseProxyTools` group (reverse sites and server certificates) and the
-whole `VersionTools` group (version history, export and import) are
-written but not wired, twenty tools between them, and three more are
-missing one at a time: `update_tenant_reverse_proxy` on `SettingsTools`,
-and `list_observatory_targets` and `list_observatory_schedules` on
-`ObservatoryTools`. All of them are reachable only over JSON:API and the
-UI. Adding a tool means two edits, not one.
+router's list is unreachable however completely it is implemented. Adding
+a tool therefore means two edits, not one, and a third in
+`docs/MCP_README.md`: `McpToolAllowlistTest` fails while a declared tool
+is neither routed nor named in its `@unrouted` map with a reason, and
+while the README's tables and the allowlist disagree. Today the domain
+declares 135 tools and routes every one of them. Before the test existed
+22 sat unrouted, among them the whole `ReverseProxyTools` and
+`VersionTools` groups, with policies and tests but no client able to call
+them.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
-`Features.scenarios_enabled?/0` is false, before handing the options to
-the MCP server. `tools/list` and `tools/call` both resolve through that
-list, so with the flag off a scenario tool is neither listed nor callable;
-the flag is read on every request. `list_tests` leaves probes out of its
+`Features.scenarios_enabled?/0` is false, and the thirteen Observatory
+tools while `Features.observatory_enabled?/0` is false, before handing the
+options to the MCP server. `tools/list` and `tools/call` both resolve
+through that list, so with a flag off its tools are neither listed nor
+callable; the flags are read on every request. `list_tests` leaves probes out of its
 result while `Features.probes_enabled?/0` is false, whatever `type` it is
 asked for.
 
 Authorization on this surface is its own layer, not the resources'. Each
 `Mcp.*Tools` module is an Ash resource with a `policies` block of its own,
 and the check that runs is `Checks.ApiKeyRole`, the role on the API key,
-where a `super_admin` key satisfies every clause. `VersionTools`, though
-unrouted, carries the same shape (a system bypass, reads for every tenant
-role, `import_apply` for `tenant_admin` only), so allowlisting one of its
-tools is the two-edit change it is for every other group and not a policy
-decision made by omission. Several groups (`AdminTools`, `SettingsTools`, `CertificateTools`,
+where a `super_admin` key satisfies every clause. Several groups (`AdminTools`, `SettingsTools`, `CertificateTools`,
 `ObservabilityTools`, `ReverseProxyTools`, `VersionTools`) then perform
 the underlying read or write with `authorize?: false`, so the resource's
 policies do not run at all on this path; that is why licence gates are

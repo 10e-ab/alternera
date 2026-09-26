@@ -38,9 +38,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
     {:ok, _pid} =
       CertificateManager.start_test_instance(
         ca_cert_file: Path.join(ca_dir, "ca-cert.pem"),
-        ssl_certs_dir: certs_dir,
-        ca_serial_file: Path.join(ca_dir, "ca-cert.srl"),
-        ca_serial_backup_file: Path.join(ca_dir, "ca-cert.srl.backup")
+        ssl_certs_dir: certs_dir
       )
 
     # Create a test user and tenant using TestHelpers

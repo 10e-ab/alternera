@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.SSL.TenantCertificate
 
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Workers.DataCleanupWorker
 
   # Tab components
   alias ReactiveProxyWeb.TenantShow.{
@@ -127,6 +128,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # Attach visibility hook for hibernation support
     socket =
       if connected?(socket) do
+        # "Run Cleanup Now" answers when the job has finished, not when it
+        # was queued.
+        Phoenix.PubSub.subscribe(
+          ReactiveProxy.PubSub,
+          DataCleanupWorker.manual_cleanup_topic(tenant.id)
+        )
+
         socket
         |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
         |> then(fn s ->
@@ -772,6 +780,22 @@ defmodule ReactiveProxyWeb.TenantShowLive do
        |> assign(:default_partition_rows, default_rows)
        |> assign(:interval_transition, transition)
        |> assign(:stats, %{socket.assigns.stats | exchange_count: exchange_count})}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # A manual cleanup of this tenant finished: say what it removed and reload
+  # the storage figures it changed.
+  def handle_info({:manual_cleanup_finished, tenant_id, result}, socket) do
+    if socket.assigns.tenant.id == tenant_id do
+      send(self(), {:load_storage_tab_data, tenant_id})
+
+      case StorageTab.cleanup_result_message(result) do
+        {:success, message} -> {:noreply, notify_success(socket, message)}
+        {:warning, message} -> {:noreply, notify_warning(socket, message)}
+        {:error, message} -> {:noreply, notify_error(socket, message)}
+      end
     else
       {:noreply, socket}
     end

@@ -164,8 +164,6 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "outbound_connections_retention" => tenant.outbound_connections_retention
       },
       "storage" => %{
-        "max_http_exchanges_storage_mb" => tenant.max_http_exchanges_storage_mb,
-        "max_websocket_messages_storage_mb" => tenant.max_websocket_messages_storage_mb,
         "cleanup_interval_hours" => tenant.cleanup_interval_hours,
         "compiled_versions_to_keep" => tenant.compiled_versions_to_keep,
         "body_max_size_bytes" => tenant.body_max_size_bytes,

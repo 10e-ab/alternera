@@ -352,14 +352,16 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
           |> assign(:show_cleanup_confirmation, false)
           |> load_storage_stats()
 
-        notify_parent({:success, "Stored body files cleaned up successfully"})
+        notify_parent({:success, "Stored body files deleted"})
         {:noreply, socket}
 
       {:error, reason} ->
-        Logger.error("Failed to cleanup storage for tenant #{tenant_id}: #{inspect(reason)}")
+        Logger.error(
+          "Failed to delete stored body files for tenant #{tenant_id}: #{inspect(reason)}"
+        )
 
         socket = assign(socket, :show_cleanup_confirmation, false)
-        notify_parent({:error, "Failed to cleanup storage: #{inspect(reason)}"})
+        notify_parent({:error, "Failed to delete stored body files: #{inspect(reason)}"})
         {:noreply, socket}
     end
   end
@@ -386,7 +388,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     |> put_compiled_versions_to_keep(params)
   end
 
-  # Not part of :advanced_retention — a storage cap like max_*_storage_mb.
+  # Not part of :advanced_retention — a storage cap, like the body limits.
   # An empty input means "leave unchanged" (the attribute is not nullable).
   defp put_compiled_versions_to_keep(update_params, params) do
     case parse_integer_field(params["compiled_versions_to_keep"]) do
@@ -462,19 +464,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp do_trigger_cleanup_job(socket) do
     tenant = socket.assigns.tenant
 
-    case DataCleanupWorker.new(
-           %{tenant_id: tenant.id, manual_trigger: true},
-           unique: [period: 60]
-         )
-         |> Oban.insert() do
+    case tenant.id |> DataCleanupWorker.manual_job() |> Oban.insert() do
       {:ok, %Oban.Job{conflict?: true}} ->
-        Logger.info("Cleanup job for tenant #{tenant.id} already queued within the last minute")
-        notify_parent({:info, "A cleanup job was already queued less than a minute ago"})
+        Logger.info("Cleanup job for tenant #{tenant.id} is already waiting or running")
+        notify_parent({:info, "A cleanup is already running — its result will show here"})
         {:noreply, socket}
 
       {:ok, job} ->
         Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
-        notify_parent({:success, "Cleanup job has been queued and will run shortly"})
+        notify_parent({:info, "Cleanup started — the result will show here when it finishes"})
         {:noreply, socket}
 
       {:error, changeset} ->
@@ -532,6 +530,55 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       _ -> socket
     end
   end
+
+  @doc """
+  The flash for a finished manual cleanup
+  (`DataCleanupWorker`'s `{:manual_cleanup_finished, _, result}`): what it
+  removed, and at warning or error level when part of it failed.
+  """
+  @spec cleanup_result_message({:ok, map()} | {:error, String.t()}) ::
+          {:success | :warning | :error, String.t()}
+  def cleanup_result_message({:error, message}), do: {:error, message}
+
+  def cleanup_result_message({:ok, stats}) do
+    removed =
+      [
+        {Map.get(stats, :partitions_dropped, 0), "expired partition"},
+        {Map.get(stats, :notifications_deleted, 0), "old notification"},
+        {Map.get(stats, :compiled_versions_deleted, 0), "old compiled version"}
+      ]
+      |> Enum.filter(fn {count, _} -> count > 0 end)
+      |> Enum.map(fn {count, noun} -> pluralize(count, noun) end)
+
+    summary =
+      case removed do
+        [] -> "Cleanup finished: nothing had expired."
+        parts -> "Cleanup finished: removed #{Enum.join(parts, ", ")}."
+      end
+
+    failed = Map.get(stats, :partitions_failed, 0)
+    files_failed = Map.get(stats, :partitions_with_file_failures, 0)
+
+    cond do
+      failed > 0 ->
+        {:error,
+         summary <>
+           " #{pluralize(failed, "expired partition")} could not be dropped; " <>
+           "the error log has the reason."}
+
+      files_failed > 0 ->
+        {:warning,
+         summary <>
+           " Some stored bodies of #{pluralize(files_failed, "dropped partition")} " <>
+           "could not be deleted; the error log has the reason."}
+
+      true ->
+        {:success, summary}
+    end
+  end
+
+  defp pluralize(1, noun), do: "1 #{noun}"
+  defp pluralize(count, noun), do: "#{count} #{noun}s"
 
   defp notify_parent(msg) do
     send(self(), {:storage_tab_notify, msg})

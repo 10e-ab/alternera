@@ -573,16 +573,15 @@ is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
 
 `compiled_versions_to_keep` (compiled rule/mock/spy versions kept per kind by
 `DataCleanupWorker` → `CompiledVersionPruner`; the active and any
-proxy-user-pinned versions are always kept; 0 = keep all) is a storage cap like
-`max_*_storage_mb` and is **not** gated.
+proxy-user-pinned versions are always kept; 0 = keep all) is a storage cap and
+is **not** gated.
 
 Uniformity is enforced by the **worker**, not by forcing all columns equal: when
 `:advanced_retention` is off, `PartitionCleanupWorker.get_retention/3` reads
 `http_exchanges_retention` for every table and ignores the per-table columns —
 so a downgraded pro tenant's leftover per-table values simply never take effect
 (nothing is clamped or dropped; non-destructive). `0` short-circuits cleanup for
-that table (keep forever); the size-based `max_*_storage_mb` caps
-(`DataCleanupWorker`) still apply as a separate backstop.
+that table (keep forever), and nothing else removes its rows.
 
 **Enforcement:**
 - Data layer: `lib/reactive_proxy/accounts/tenant.ex` — `ChangingAnyAttribute +
@@ -593,7 +592,7 @@ that table (keep forever); the size-based `max_*_storage_mb` caps
   config (0 = keep forever; negatives still rejected).
 - MCP: `lib/reactive_proxy/mcp/settings_tools.ex` — `gate_licensed_fields(attrs,
   :update_retention)` strips the gated per-table + cleanup fields (keeps
-  `http_exchanges_retention` + storage caps).
+  `http_exchanges_retention` + `compiled_versions_to_keep`).
 - Runtime: `lib/reactive_proxy/workers/partition_cleanup_worker.ex` —
   `get_retention/3` (canonical value when unlicensed), the `retention_value <= 0`
   skip, and `check_cleanup_interval/2` (fixed 1h cadence when unlicensed).

@@ -553,6 +553,20 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
                Authenticator.authenticate(headers, "127.0.0.1")
     end
 
+    test "carries redact_credentials, off unless the token asks for it" do
+      token = InternalAuth.issue("tenant-from-token", redact_credentials: true)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{redact_credentials: true}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{redact_credentials: false}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
     test "the token wins over loopback IP attribution", %{tenant: tenant} do
       # Map 127.0.0.1 to a real tenant via IP auth; the token must still take
       # precedence and name its own tenant, not the IP-mapped one.

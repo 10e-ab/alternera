@@ -1818,7 +1818,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :spy_version,
             # Internal-token replays may opt out of being recorded; the flag
             # rides into the codec's recording ctx.
-            :record_exchange
+            :record_exchange,
+            # A credential-carrying internal fetch (auth-profile token).
+            :redact_credentials
           ])
           |> Map.put(:inbound_connection_id, inbound_connection_id)
 

@@ -39,9 +39,7 @@ You can override the configuration using environment variables:
 - `BODY_STORAGE_DIR` - Directory for storing large request/response bodies
 - `MCP_EXPORT_DIR` - Root directory for MCP `save_to_file` exports
 
-`CA_SERIAL_FILE` and `CA_SERIAL_BACKUP_FILE` are still accepted by the
-configuration but nothing reads them: leaf certificates get a random 128-bit
-serial, so there is no serial file.
+There is no CA serial file: leaf certificates get a random 128-bit serial.
 
 Example:
 ```bash

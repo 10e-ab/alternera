@@ -44,6 +44,9 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
         assert params["client_id"] == "demo"
         assert params["client_secret"] == "s3cret"
         assert params["scope"] == "openid"
+        # Recorded, with the credentials it carries redacted.
+        assert req.opts[:record_exchange] == true
+        assert req.opts[:redact_credentials] == true
         Stub.json(%{"access_token" => "tok-1", "expires_in" => 60})
       end)
 

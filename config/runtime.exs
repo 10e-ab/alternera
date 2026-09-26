@@ -186,12 +186,6 @@ storage_paths = [
   ca_cert_file:
     System.get_env("CA_CERT_FILE") ||
       Application.get_env(:reactive_proxy, :storage_paths)[:ca_cert_file],
-  ca_serial_file:
-    System.get_env("CA_SERIAL_FILE") ||
-      Application.get_env(:reactive_proxy, :storage_paths)[:ca_serial_file],
-  ca_serial_backup_file:
-    System.get_env("CA_SERIAL_BACKUP_FILE") ||
-      Application.get_env(:reactive_proxy, :storage_paths)[:ca_serial_backup_file],
   body_storage_dir:
     System.get_env("BODY_STORAGE_DIR") ||
       Application.get_env(:reactive_proxy, :storage_paths)[:body_storage_dir],

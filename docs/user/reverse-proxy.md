@@ -145,7 +145,10 @@ exchange appear whenever the installation has the listeners enabled.
 The MCP tools are `list_reverse_sites`, `get_reverse_site`,
 `create_reverse_site`, `update_reverse_site` (a `hostnames` value
 replaces the whole set) and `delete_reverse_site`, plus
-`update_tenant_reverse_proxy` for the switch and the cap; the JSON:API
+`update_tenant_reverse_proxy` for the switch and the cap, and
+`list_server_certificates`, `get_server_certificate`,
+`upload_server_certificate`, `generate_server_certificate` and
+`delete_server_certificate` for the certificates; the JSON:API
 routes live under `/tenants/:tenant_id/reverse-sites`, with
 `/:id/enable` and `/:id/disable`.
 

@@ -814,7 +814,7 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :trigger_data_cleanup, ReactiveProxy.Mcp.MetricsTools, :trigger_data_cleanup do
-      description "Trigger manual data cleanup for the current tenant. Rate-limited to once per 60s."
+      description "Apply retention now for the current tenant: drop expired partitions, remove old notifications and compiled versions. One at a time per tenant."
     end
 
     # Session tools

@@ -4802,6 +4802,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           client_protocol: "HTTP/2",
           upstream_protocol: refusal.upstream_protocol,
           record_exchange: record_exchange?(state),
+          redact_credentials: redact_credentials?(state),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -6397,7 +6398,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       stream_id: sid,
       multiplexed?: state.streams_total > 1,
       client_protocol: "HTTP/2",
-      record_exchange: record_exchange?(state)
+      record_exchange: record_exchange?(state),
+      redact_credentials: redact_credentials?(state)
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction
@@ -6474,7 +6476,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         tenant_id: state.tenant_id,
         client_ip: state.client_ip,
         client_protocol: "HTTP/2",
-        record_exchange: record_exchange?(state)
+        record_exchange: record_exchange?(state),
+        redact_credentials: redact_credentials?(state)
       },
       state
     )
@@ -6485,6 +6488,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # the recording ctx builders so `Recording.emit/2` can skip the row.
   defp record_exchange?(state) do
     get_in(Map.get(state, :auth_info) || %{}, [:record_exchange]) != false
+  end
+
+  # An auth-profile token fetch carries credentials both ways; the flag rides
+  # in `auth_info` like `record_exchange` and tells `Recording` to redact them.
+  defp redact_credentials?(state) do
+    get_in(Map.get(state, :auth_info) || %{}, [:redact_credentials]) == true
   end
 
   defp build_spy_test_info(%{spy_info: spy_info, spy_result: spy_result})

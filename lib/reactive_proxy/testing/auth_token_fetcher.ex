@@ -198,7 +198,10 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
     case InternalHttpClient.request("POST", token_url, headers, body,
            tenant_id: tenant_id,
-           record_exchange: true
+           record_exchange: true,
+           # The body carries the client secret, password or refresh token,
+           # the header a Basic client credential and the response the tokens.
+           redact_credentials: true
          ) do
       {:ok, response} ->
         {:ok, response}

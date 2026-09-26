@@ -162,8 +162,11 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
       description """
       Trigger a manual data cleanup job for the current tenant.
 
-      Queues an Oban job that removes data older than the configured retention
-      periods. Rate-limited to once per 60 seconds per tenant.
+      Queues an Oban job that applies the retention periods now: drops the
+      partitions they have expired (with their stored bodies) and removes old
+      notifications and compiled versions. While a cleanup of the tenant is
+      still waiting or running, another request returns status
+      "already_running" instead of queuing a second one.
       """
 
       run fn _input, context ->
@@ -174,11 +177,11 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
             throw({:error, "Tenant context required"})
           end
 
-          case DataCleanupWorker.new(
-                 %{tenant_id: tenant_id, manual_trigger: true},
-                 unique: [period: 60]
-               )
-               |> Oban.insert() do
+          case tenant_id |> DataCleanupWorker.manual_job() |> Oban.insert() do
+            {:ok, %Oban.Job{conflict?: true} = job} ->
+              Logger.info("MCP: cleanup for tenant #{tenant_id} is already waiting or running")
+              {:ok, %{status: "already_running", job_id: job.id, tenant_id: tenant_id}}
+
             {:ok, job} ->
               Logger.info("MCP: manually triggered cleanup job #{job.id} for tenant #{tenant_id}")
               {:ok, %{status: "queued", job_id: job.id, tenant_id: tenant_id}}

@@ -44,9 +44,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
     storage_paths = [
       ca_cert_file: Path.join(ca_dir, "ca-cert.pem"),
-      ssl_certs_dir: certs_dir,
-      ca_serial_file: Path.join(ca_dir, "ca-cert.srl"),
-      ca_serial_backup_file: Path.join(ca_dir, "ca-cert.srl.backup")
+      ssl_certs_dir: certs_dir
     ]
 
     on_exit(fn -> File.rm_rf!(ca_dir) end)

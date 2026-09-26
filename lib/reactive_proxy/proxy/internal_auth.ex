@@ -38,7 +38,11 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
   # Sweep cadence for abandoned (issued-but-not-consumed) tokens.
   @sweep_interval_ms 60_000
 
-  @type payload :: %{tenant_id: String.t(), record_exchange: boolean()}
+  @type payload :: %{
+          tenant_id: String.t(),
+          record_exchange: boolean(),
+          redact_credentials: boolean()
+        }
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -52,6 +56,8 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
   Options:
     * `:record_exchange` — whether the replayed request should be recorded as
       a new exchange (default `true`).
+    * `:redact_credentials` — the request carries credentials (an auth-profile
+      token fetch): the recorded exchange has them redacted (default `false`).
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -98,7 +104,8 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
 
     payload = %{
       tenant_id: tenant_id,
-      record_exchange: Keyword.get(opts, :record_exchange, true) != false
+      record_exchange: Keyword.get(opts, :record_exchange, true) != false,
+      redact_credentials: Keyword.get(opts, :redact_credentials, false) == true
     }
 
     :ets.insert(@table, {token, payload, expires_at})

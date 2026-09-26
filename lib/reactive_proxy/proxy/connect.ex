@@ -1713,7 +1713,9 @@ defmodule ReactiveProxy.Proxy.Connect do
                 :mock_version,
                 :spy_version,
                 # Internal-token replays may opt out of being recorded.
-                :record_exchange
+                :record_exchange,
+                # A credential-carrying internal fetch (auth-profile token).
+                :redact_credentials
               ])
 
             ctx = %{
