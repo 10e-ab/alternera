@@ -579,7 +579,10 @@ defmodule ReactiveProxyWeb.Router do
     sign_in_route live_view: ReactiveProxyWeb.SignInLive,
                   reset_path: "/reset",
                   auth_routes_prefix: "/auth",
-                  on_mount: [{ReactiveProxyWeb.LiveUserAuth, :live_no_user}],
+                  on_mount: [
+                    {ReactiveProxyWeb.StaticVersion, :default},
+                    {ReactiveProxyWeb.LiveUserAuth, :live_no_user}
+                  ],
                   overrides: [
                     ReactiveProxyWeb.AuthOverrides,
                     AshAuthentication.Phoenix.Overrides.Default

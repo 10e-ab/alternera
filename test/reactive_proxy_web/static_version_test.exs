@@ -53,18 +53,24 @@ defmodule ReactiveProxyWeb.StaticVersionTest do
     end
   end
 
+  describe "the sign-in page" do
+    setup :put_manifest
+
+    # Its own live session, which `sign_in_route` builds; the hook is listed
+    # there separately.
+    test "offers a reload when the tab's files are older", %{conn: conn} do
+      create_user(%{is_super_admin: true})
+      conn = put_connect_params(conn, %{"_track_static" => tracked("old1111")})
+      {:ok, lv, _html} = live(conn, "/sign-in")
+
+      assert has_element?(lv, "#new-version-strip")
+    end
+  end
+
   describe "a page" do
-    # What `phx.digest` gives PROD: the plain path to the digested one.
+    setup :put_manifest
+
     setup %{conn: conn} do
-      Phoenix.Config.put(ReactiveProxyWeb.Endpoint, :cache_static_manifest_latest, %{
-        "assets/js/app.js" => "assets/js/app-new0000.js",
-        "assets/css/app.css" => "assets/css/app-new0000.css"
-      })
-
-      on_exit(fn ->
-        Phoenix.Config.put(ReactiveProxyWeb.Endpoint, :cache_static_manifest_latest, nil)
-      end)
-
       tenant = create_tenant()
 
       user =
@@ -108,6 +114,18 @@ defmodule ReactiveProxyWeb.StaticVersionTest do
 
       assert {:error, {:redirect, %{to: "/docs?page=index"}}} = live(conn, "/docs?page=index")
     end
+  end
+
+  # What `phx.digest` gives PROD: the plain path to the digested one.
+  defp put_manifest(_context) do
+    Phoenix.Config.put(ReactiveProxyWeb.Endpoint, :cache_static_manifest_latest, %{
+      "assets/js/app.js" => "assets/js/app-new0000.js",
+      "assets/css/app.css" => "assets/css/app-new0000.css"
+    })
+
+    on_exit(fn ->
+      Phoenix.Config.put(ReactiveProxyWeb.Endpoint, :cache_static_manifest_latest, nil)
+    end)
   end
 
   defp tracked(digest) do

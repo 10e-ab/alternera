@@ -199,6 +199,8 @@ defmodule ReactiveProxyWeb.SignInLive do
   def render(assigns) do
     ~H"""
     <main class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
+      <%!-- No <Layouts.app> here, so the new-deploy strip is rendered directly --%>
+      <Layouts.new_version_strip :if={@static_changed?} />
       <%= if @free_mode? do %>
         <%!-- This markup intentionally mirrors the AshAuthentication component
         styling from ReactiveProxyWeb.AuthOverrides (raw inputs rather than

@@ -316,7 +316,7 @@ resizes, and a shadow root cannot be observed.
 
 `core_components.ex` provides the `<.input>`, `<.icon>` and layout
 components every page uses, and `Layouts.app` wraps every template
-except the change-password and setup pages; its `static_changed?`
+except the sign-in, change-password and setup pages; its `static_changed?`
 attribute shows the new-deploy strip (<<web-new-deploys>>). Two
 LiveView behaviours are worth knowing before touching a form. A flash set
 inside a LiveComponent only reaches the parent if the same branch also
@@ -354,9 +354,10 @@ decides from that result and two connect params the client sends,
 
 `Layouts.app` is a function component and does not see socket assigns, so
 every page passes `static_changed?={@static_changed?}` on its tag;
-`ChangePasswordLive` and `SetupLive`, which do not use the layout, render
-the strip themselves. `SignInLive` is in its own live session and has no
-check. Dev and test have no cache manifest, so `static_changed?/1` is
+`ChangePasswordLive`, `SetupLive` and `SignInLive`, which do not use the
+layout, render the strip themselves. `SignInLive` is in the live session
+`sign_in_route` builds, whose `on_mount` list names `StaticVersion` ahead
+of `LiveUserAuth`. Dev and test have no cache manifest, so `static_changed?/1` is
 always false there.
 
 === The user guide

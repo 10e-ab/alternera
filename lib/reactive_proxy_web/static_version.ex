@@ -27,8 +27,9 @@ defmodule ReactiveProxyWeb.StaticVersion do
 
   The banner reaches the page through `Layouts.app`'s `static_changed?`
   attribute, which every page passes from the `:static_changed?` assign set
-  here. The two pages without that layout, `ChangePasswordLive` and
-  `SetupLive`, render `Layouts.new_version_strip/1` themselves.
+  here. The pages without that layout, `ChangePasswordLive`, `SetupLive` and
+  `SignInLive` (whose `sign_in_route` lists this hook itself), render
+  `Layouts.new_version_strip/1` themselves.
 
   Dev and test have no cache manifest, so `static_changed?/1` is always false
   there and none of this shows.
