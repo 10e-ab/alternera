@@ -599,8 +599,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # `MaskedSearch.config/1` raises when it hits a bad *legacy* pattern
     # (one saved before that check existed): it may not exist for this
     # tenant, and `resolve/2` already logs failures, so the result is
-    # ignored. `after_action` so it only runs once the update has actually
-    # committed.
+    # ignored. `after_action` so it runs only for an update that got past the
+    # validations and the write (inside the same transaction, so a failed
+    # write never resolves anything).
     change fn changeset, _context ->
              Ash.Changeset.after_action(changeset, fn changeset, tenant ->
                if Ash.Changeset.changing_attribute?(changeset, :mask_body_patterns) do
