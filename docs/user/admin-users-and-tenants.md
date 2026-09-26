@@ -9,9 +9,9 @@ licensed: multi_user
 
 The [**Admin Panel**](app:/admin) (`/admin`, the **Admin** link in the
 navigation bar, shortcut `G A`) manages the installation as a whole:
-every user account, every tenant, the installation's own notifications,
+every tenant, every user account, the installation's own notifications,
 the licence key and, with the `multi_user` feature, outbound email, on
-five tabs (`?admin_tab=users`, `tenants`, `notifications`, `license`,
+five tabs (`?admin_tab=tenants`, `users`, `notifications`, `license`,
 `system`). It opens only for a super admin on an
 installation where the `super_admin_bypass` feature is licensed; anyone
 else is sent to the monitor with "You must be a super admin to access

@@ -31,8 +31,8 @@
       on_change="switch_tab"
       class="border-none mb-0"
     >
-      <:tab id="users" label="Users" />
       <:tab id="tenants" label="Tenants" />
+      <:tab id="users" label="Users" />
       <:tab id="notifications" label="Notifications" />
       <:tab :if={@pro_edition} id="license" label="License" />
       <:tab :if={@system_tab?} id="system" label="System" />

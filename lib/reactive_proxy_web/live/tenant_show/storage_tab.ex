@@ -352,14 +352,16 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
           |> assign(:show_cleanup_confirmation, false)
           |> load_storage_stats()
 
-        notify_parent({:success, "Stored body files cleaned up successfully"})
+        notify_parent({:success, "Stored body files deleted"})
         {:noreply, socket}
 
       {:error, reason} ->
-        Logger.error("Failed to cleanup storage for tenant #{tenant_id}: #{inspect(reason)}")
+        Logger.error(
+          "Failed to delete stored body files for tenant #{tenant_id}: #{inspect(reason)}"
+        )
 
         socket = assign(socket, :show_cleanup_confirmation, false)
-        notify_parent({:error, "Failed to cleanup storage: #{inspect(reason)}"})
+        notify_parent({:error, "Failed to delete stored body files: #{inspect(reason)}"})
         {:noreply, socket}
     end
   end

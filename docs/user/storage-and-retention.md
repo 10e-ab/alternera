@@ -50,16 +50,18 @@ stays stale.
 
 ### Deleting stored body files
 
-**Storage Cleanup** shows **Storage Usage** for body files on disk:
+**Stored Body Files** shows **Storage Usage** for body files on disk:
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
 Bodies above the inline threshold (64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) from a domain listed under
 [Large Payload File Storage](tenant-settings.md#recording) are written to
 files; everything else is stored inline in the database or truncated,
-so many tenants show zero here. **Clean Up Storage** opens **Confirm Storage Cleanup**, and **Delete All Files**
-deletes every body file of the tenant. It removes files only — the
-exchange rows stay, with their body pointers dangling — and it cannot be
-undone. This card's own **Refresh Stats** re-reads the file figures.
+so many tenants show zero here. **Delete Body Files…** opens **Delete
+Stored Body Files?**, and **Delete All Body Files** deletes every HTTP and
+WebSocket body file of the tenant, whatever its age; mock bodies are not
+touched. It removes files only — the exchange rows stay, with their body
+pointers dangling — and it cannot be undone. To remove old data instead,
+lower the retention and use **Run Cleanup Now**. This card's own **Refresh Stats** re-reads the file figures.
 
 ### Reading the database figures
 

@@ -394,7 +394,7 @@
     <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
       <div class="px-4 py-5 sm:p-6">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-          Storage Cleanup <.help_link topic={:storage} />
+          Stored Body Files <.help_link topic={:storage} />
         </h2>
 
         <%!-- Storage Statistics --%>
@@ -432,8 +432,8 @@
 
         <%= if @can_manage_tenant_data do %>
           <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
-            Delete all large body files stored on disk for this tenant.
-            This only removes files, not database records. This action cannot be undone.
+            Delete every body file stored on disk for this tenant, whatever its age.
+            The recorded exchanges stay, but their bodies can no longer be opened. This cannot be undone.
           </p>
         <% end %>
 
@@ -449,7 +449,7 @@
               data-palette-action
               class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
             >
-              <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Clean Up Storage
+              <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete Body Files…
             </button>
           <% end %>
 
@@ -686,19 +686,20 @@
     <% end %>
   </div>
 
-  <%!-- Storage Cleanup Confirmation Modal --%>
+  <%!-- Delete Stored Body Files confirmation --%>
   <.reactive_modal
     id="storage-cleanup-modal"
     show={@show_cleanup_confirmation}
-    title="Confirm Storage Cleanup"
+    title="Delete Stored Body Files?"
     on_cancel="cancel_cleanup"
     on_cancel_target={@myself}
     size="sm"
   >
     <:body>
       <p class="text-sm text-gray-600 dark:text-gray-300 mb-6">
-        This will permanently delete all stored HTTP request and response body files for this tenant.
-        This action cannot be undone.
+        Permanently deletes every HTTP and WebSocket body file stored on disk for this tenant,
+        whatever its age. The recorded exchanges stay, but their bodies can no longer be opened.
+        Mock bodies are not affected. This cannot be undone.
       </p>
       <div class="flex justify-end space-x-3">
         <button
@@ -715,7 +716,7 @@
           phx-target={@myself}
           class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
         >
-          Delete All Files
+          Delete All Body Files
         </button>
       </div>
     </:body>
