@@ -20,6 +20,8 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
   @form "#users-filter-form"
   @table "#admin-users-table"
   @by_email %{"user_sort_by" => "email", "user_sort_dir" => "asc"}
+  # Tenants is the panel's default tab, so every URL here names this one.
+  @users_tab %{"admin_tab" => "users"}
 
   setup %{conn: conn} do
     uid = System.unique_integer([:positive])
@@ -44,11 +46,11 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
     } do
       session =
         conn
-        |> visit("/admin")
+        |> visit(page(%{}))
         |> within(@form, &fill_in(&1, "Search Users", with: prefix))
 
       assert rows(session) == default_order(u, [:alpha, :bravo, :charlie])
-      assert_url(session, "/admin", query_params: %{"user" => prefix})
+      assert_url(session, "/admin", query_params: tab(%{"user" => prefix}))
     end
 
     test "a deep link shows the same rows and fills the box in", %{
@@ -83,7 +85,7 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
 
       assert rows(session) == first_page(admin)
       assert u.other.id in rows(session)
-      assert_url(session, "/admin", query_params: %{})
+      assert_url(session, "/admin", query_params: tab(%{}))
       assert_has(session, ~s(#{@form} input[name="user_search"][value=""]))
     end
   end
@@ -102,13 +104,13 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
       assert rows(session) == ids(u, [:alpha, :bravo, :charlie])
 
       sorted = Map.put(@by_email, "user", prefix)
-      assert_url(session, "/admin", query_params: sorted)
+      assert_url(session, "/admin", query_params: tab(sorted))
 
       session = within(session, @form, &fill_in(&1, "Search Users", with: "#{prefix}-b"))
       assert rows(session) == ids(u, [:bravo])
 
       searched = Map.put(sorted, "user", "#{prefix}-b")
-      assert_url(session, "/admin", query_params: searched)
+      assert_url(session, "/admin", query_params: tab(searched))
 
       reloaded = visit(conn, page(Map.put(sorted, "user", prefix)))
       assert rows(reloaded) == ids(u, [:alpha, :bravo, :charlie])
@@ -124,7 +126,8 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
       assert rows(session) == ids(u, [:charlie, :bravo, :alpha])
 
       assert_url(session, "/admin",
-        query_params: %{"user" => prefix, "user_sort_by" => "email", "user_sort_dir" => "desc"}
+        query_params:
+          tab(%{"user" => prefix, "user_sort_by" => "email", "user_sort_dir" => "desc"})
       )
     end
   end
@@ -139,7 +142,7 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
 
       session =
         conn
-        |> visit("/admin")
+        |> visit(page(%{}))
         |> within(@form, &fill_in(&1, "Search Users", with: search))
         |> click_button("Next")
 
@@ -152,7 +155,7 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
 
       session
       |> assert_has(~s(#{@form} input[name="user_search"][value="#{search}"]))
-      |> assert_url("/admin", query_params: paged)
+      |> assert_url("/admin", query_params: tab(paged))
 
       reloaded = visit(conn, page(paged))
       assert rows(reloaded) == on_page_2
@@ -161,11 +164,11 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
       # Back to page 1 is the default, so the page leaves the URL.
       back = click_button(reloaded, "Previous")
       assert rows(back) == extra |> default_order() |> Enum.take(20)
-      assert_url(back, "/admin", query_params: searched)
+      assert_url(back, "/admin", query_params: tab(searched))
 
       # A new search starts from the top again.
       session = within(session, @form, &fill_in(&1, "Search Users", with: "#{search}-2"))
-      assert_url(session, "/admin", query_params: %{"user" => "#{search}-2"})
+      assert_url(session, "/admin", query_params: tab(%{"user" => "#{search}-2"}))
       assert rows(session) == extra |> Enum.take(-2) |> default_order()
     end
 
@@ -175,7 +178,7 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
       conn
       |> visit(page(%{"user" => prefix, "user_page" => "2"}))
       |> click_button("[data-col-id=user]", "User")
-      |> assert_url("/admin", query_params: Map.put(@by_email, "user", prefix))
+      |> assert_url("/admin", query_params: tab(Map.put(@by_email, "user", prefix)))
       |> assert_has("span", text: "Page 1")
     end
 
@@ -189,7 +192,9 @@ defmodule ReactiveProxyWeb.Features.AdminUsersTest do
     end
   end
 
-  defp page(params), do: "/admin?" <> URI.encode_query(params)
+  defp page(params), do: "/admin?" <> URI.encode_query(tab(params))
+
+  defp tab(params), do: Map.merge(@users_tab, params)
 
   defp rows(session), do: visible_row_ids(session, @table)
 

@@ -74,7 +74,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     } do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, _view, html} = live(conn, "/admin")
+      {:ok, _view, html} = live(conn, "/admin?admin_tab=users")
 
       # Should show both users
       assert html =~ to_string(admin_user.email)
@@ -86,7 +86,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     test "switches to users tab", %{conn: conn, admin_user: admin_user} do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       # Click users tab
       view
@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     test "opens add user modal", %{conn: conn, admin_user: admin_user} do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       # Click add user button
       view
@@ -119,7 +119,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     test "creates new user", %{conn: conn, admin_user: admin_user} do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       # Open add user modal
       view
@@ -149,7 +149,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     test "validates user creation form", %{conn: conn, admin_user: admin_user} do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       # Open modal
       view
@@ -178,7 +178,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     test "validates password confirmation", %{conn: conn, admin_user: admin_user} do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       view
       |> element("[phx-click='show_create_user_modal']")
@@ -207,7 +207,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     } do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       view
       |> element("[phx-click='show_create_user_modal']")
@@ -243,7 +243,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
 
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, _html} = live(conn, "/admin")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
 
       # Search for "alice"
       view
@@ -271,7 +271,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
 
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, html} = live(conn, "/admin")
+      {:ok, view, html} = live(conn, "/admin?admin_tab=users")
 
       assert stream_row_count(html, "users") == 20
       assert html =~ "Page 1"

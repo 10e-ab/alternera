@@ -39,7 +39,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   # Memory check interval
   @memory_check_interval 30_000
 
-  @default_tab "users"
+  @default_tab "tenants"
 
   @impl true
   def mount(_params, _session, socket) do

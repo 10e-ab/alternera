@@ -79,7 +79,7 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
     # A direct link lands on the default tab rather than on an empty page.
     {:ok, view, _html} = live(conn, @license_path)
     refute has_element?(view, @license_tab)
-    assert has_element?(view, "#admin-users-table")
+    assert has_element?(view, "#admin-tenants-table")
   end
 
   test "the tab is reachable from the tab bar", %{conn: conn} do
