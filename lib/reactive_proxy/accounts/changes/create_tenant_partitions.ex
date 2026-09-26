@@ -8,6 +8,14 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
   Creates:
   - Tenant partitions for all partitioned table types
   - Week partitions for the current week and 4 weeks ahead
+
+  Runs in an `after_transaction` hook, after the tenant row is committed. By
+  default the DDL is spawned as a task so it does not block the request that
+  created the tenant. The seeds set `provision_sync: true` in the changeset
+  context to run it inline instead: `mix run priv/repo/seeds.exs` exits as
+  soon as the script ends, and a queued task never ran, so the primary tenant
+  of a fresh install had no partitions and its traffic landed in the catch-all
+  default partition (see `GenerateTenantCa` for the same race on the CA).
   """
 
   use Ash.Resource.Change
@@ -23,24 +31,36 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
 
   @impl true
   def change(changeset, _opts, _context) do
-    Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
+    Ash.Changeset.after_transaction(changeset, fn changeset, result ->
+      with {:ok, tenant} <- result do
+        create_partitions(tenant, sync?(changeset))
+      end
+
+      result
+    end)
+  end
+
+  # Inline, in the calling process: the seeds path. Under the SQL sandbox
+  # the DDL runs on the owning connection, so a test can assert on it.
+  defp create_partitions(tenant, true) do
+    create_partitions_for_tenant(tenant.id, Tenant.effective_partition_interval(tenant))
+  end
+
+  # Spawned, so the request that created the tenant is not held up by ~70
+  # DDL statements. Skipped under the sandbox: a spawned task does not inherit
+  # the sandbox connection, and tenant fixtures come with partitions.
+  defp create_partitions(tenant, false) do
+    unless using_sandbox_pool?() do
       tenant_id = tenant.id
       interval = Tenant.effective_partition_interval(tenant)
 
-      # Skip async partition creation in test environment (sandbox mode)
-      # Tests use pre-existing tenant fixtures with partitions already created
-      # Spawned tasks don't inherit the sandbox connection, causing ownership errors
-      unless using_sandbox_pool?() do
-        # Run partition creation asynchronously to not block tenant creation
-        # but log any errors that occur
-        Task.start(fn ->
-          create_partitions_for_tenant(tenant_id, interval)
-        end)
-      end
-
-      {:ok, tenant}
-    end)
+      Task.start(fn ->
+        create_partitions_for_tenant(tenant_id, interval)
+      end)
+    end
   end
+
+  defp sync?(changeset), do: Map.get(changeset.context, :provision_sync, false) == true
 
   defp using_sandbox_pool? do
     repo_config = Application.get_env(:reactive_proxy, ReactiveProxy.Repo, [])
