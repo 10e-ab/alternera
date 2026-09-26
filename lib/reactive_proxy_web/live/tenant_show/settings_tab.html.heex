@@ -339,6 +339,23 @@
                   </code>
                 <% end %>
               </div>
+              <%!-- A pattern saved before the syntax check existed: the screen
+                    masks what it matches, search may not exclude it. --%>
+              <div
+                :if={@mask_pattern_problems != []}
+                id="mask-pattern-problems"
+                role="alert"
+                class="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100"
+              >
+                <p class="font-medium">
+                  Search cannot keep what these patterns mask out of its results. Edit the list and save it; the form names what to change.
+                </p>
+                <ul class="mt-1 list-disc pl-4 space-y-0.5">
+                  <li :for={{pattern, reason} <- @mask_pattern_problems}>
+                    <code>{pattern}</code> — {reason}
+                  </li>
+                </ul>
+              </div>
             <% else %>
               <span class="text-gray-600 dark:text-gray-300 italic">
                 None configured

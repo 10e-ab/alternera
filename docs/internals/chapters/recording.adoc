@@ -413,8 +413,12 @@ The masked forms:
   keep a part of a match the way `BodyPatterns.substitute/4` does;
 * the URL, where a filter reads it whole (the all-fields box, the
   advanced `url` `eq`/`not_eq`), has masked query-param values blanked by
-  a pattern built from the literal names. Every other URL filter matches
-  the path only.
+  a pattern built from the names, each character matching itself or its
+  percent-encoding per UTF-8 byte and a space also `+`, because
+  `DataMasker.mask_url_query/2` decodes a name with
+  `URI.decode_www_form/1` before comparing it and so masks `tok%65n=` on
+  screen.
+  Every other URL filter matches the path only.
 
 The same predicates exist three times and must agree, because the first
 one that matches a stored value is the whole oracle again: as Ash
@@ -440,8 +444,14 @@ a leading `^`. It refuses `\b` (a backspace in Postgres), `\S \D \W`
 lookarounds, backreferences and POSIX classes.
 `Tenant.validate_body_patterns/2` applies it and a Postgres probe when
 `mask_body_patterns` changes. A pattern saved before the check is still
-applied, with a warning, and one Postgres rejects is dropped from the
-strip with a warning. `MaskedSearchSyntaxTest` is a property test that
+applied, and one Postgres rejects is dropped from the strip; both are
+logged, and `MaskedSearch.config/1` raises a tenant-scoped `:security`
+notification (`masked_search_pattern:<tenant id>`, once per problem list
+per node) that links to the Data Masking card, which lists the same
+patterns from `MaskedSearch.pattern_problems/1`. A Tenant `after_action`
+resolves the notification when `mask_body_patterns` is saved, which the
+validation only allows once every pattern passes.
+`MaskedSearchSyntaxTest` is a property test that
 runs the admitted patterns through both engines over generated bodies and
 asserts that every span `Regex` masks lies inside a span Postgres
 removes.

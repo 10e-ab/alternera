@@ -57,6 +57,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     default: nil,
     doc: "Target for phx-click events (e.g., @myself for LiveComponent)"
 
+  # The URL goes into attributes here without its query string (`display_url/1`,
+  # as the visible text): a masked query-param value would otherwise reach the
+  # browser in every row's markup. The host and domain events only ever read
+  # the host out of the URL (`Settings.extract_host_from_input/1`), and the
+  # palette scope is a label.
   def actions_dropdown(assigns) do
     ~H"""
     <div
@@ -65,7 +70,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
       class="relative actions-dropdown"
       data-palette-section="Actions"
-      data-palette-scope={@exchange.url}
+      data-palette-scope={display_url(@exchange.url)}
       data-no-expand="true"
     >
       <button
@@ -144,7 +149,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="add_host_to_ignore"
-            phx-value-url={@exchange.url}
+            phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
@@ -156,7 +161,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="ignore_domain"
-            phx-value-url={@exchange.url}
+            phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
@@ -170,7 +175,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="stop_recording_host"
-            phx-value-url={@exchange.url}
+            phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this host? Future requests will be passed through without recording."
@@ -182,7 +187,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="stop_recording_domain"
-            phx-value-url={@exchange.url}
+            phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to stop recording this domain? All subdomains will be passed through without recording."
@@ -196,7 +201,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="add_host_to_file_storage"
-            phx-value-url={@exchange.url}
+            phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add this host to file storage domains? Large payloads will be saved to files instead of being truncated."
@@ -211,7 +216,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="add_domain_to_file_storage"
-            phx-value-url={@exchange.url}
+            phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
             data-confirm="Are you sure you want to add this domain to file storage domains? Large payloads for all subdomains will be saved to files instead of being truncated."
