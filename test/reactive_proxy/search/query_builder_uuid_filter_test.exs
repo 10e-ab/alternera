@@ -19,17 +19,22 @@ defmodule ReactiveProxy.Search.QueryBuilderUuidFilterTest do
   @other "0199a1a0-0000-7000-8000-0000000000cc"
 
   describe "validate_uuid_filter/1" do
-    test "accepts blank and one full uuid, surrounding whitespace ignored" do
+    test "accepts blank and one full uuid in either case" do
       assert QueryBuilder.validate_uuid_filter(nil) == :ok
       assert QueryBuilder.validate_uuid_filter("") == :ok
-      assert QueryBuilder.validate_uuid_filter("   ") == :ok
       assert QueryBuilder.validate_uuid_filter(@inbound) == :ok
-      assert QueryBuilder.validate_uuid_filter(" #{String.upcase(@inbound)} ") == :ok
+      assert QueryBuilder.validate_uuid_filter(String.upcase(@inbound)) == :ok
     end
 
-    test "refuses a fragment and a | list of full uuids" do
+    # Not trimmed: the monitor tabs share this validator and their own
+    # filters cast the raw value, so a padded id they accepted would match
+    # nothing (or, for the proxy-user filter, everything).
+    test "refuses a fragment, a | list of full uuids and surrounding whitespace" do
       assert QueryBuilder.validate_uuid_filter("0199a1a0") == {:error, "Must be a valid UUID"}
       assert QueryBuilder.validate_uuid_filter("zzz") == {:error, "Must be a valid UUID"}
+
+      assert QueryBuilder.validate_uuid_filter(" #{@inbound} ") ==
+               {:error, "Must be a valid UUID"}
 
       assert QueryBuilder.validate_uuid_filter("#{@inbound}|#{@other}") ==
                {:error, "Must be a valid UUID"}
@@ -45,32 +50,37 @@ defmodule ReactiveProxy.Search.QueryBuilderUuidFilterTest do
       %{tenant: tenant, mine: mine, other: other}
     end
 
-    test "a full id finds its row, trimmed and in either case", ctx do
+    test "a full id finds its row in either case", ctx do
       assert matched(ctx.tenant, &QueryBuilder.apply_id_filter(&1, ctx.mine.id)) == ["mine"]
 
-      padded = " #{String.upcase(ctx.mine.id)} "
-      assert matched(ctx.tenant, &QueryBuilder.apply_id_filter(&1, padded)) == ["mine"]
+      upper = String.upcase(ctx.mine.id)
+      assert matched(ctx.tenant, &QueryBuilder.apply_id_filter(&1, upper)) == ["mine"]
 
-      assert matched(ctx.tenant, &QueryBuilder.apply_connection_id_filter(&1, " #{@inbound} ")) ==
+      assert matched(ctx.tenant, &QueryBuilder.apply_connection_id_filter(&1, @inbound)) ==
                ["mine"]
     end
 
     test "blank is a no-op", ctx do
-      assert matched(ctx.tenant, &QueryBuilder.apply_id_filter(&1, "  ")) == ["mine", "other"]
+      assert matched(ctx.tenant, &QueryBuilder.apply_id_filter(&1, "")) == ["mine", "other"]
 
-      assert matched(ctx.tenant, &QueryBuilder.apply_connection_id_filter(&1, "  ")) ==
+      assert matched(ctx.tenant, &QueryBuilder.apply_connection_id_filter(&1, "")) ==
                ["mine", "other"]
     end
 
     test "a value the validator refuses matches no rows", ctx do
       fragment = String.slice(ctx.mine.id, 0, 8)
 
-      for value <- [fragment, "#{ctx.mine.id}|#{ctx.other.id}", "zzz"] do
+      for value <- [fragment, "#{ctx.mine.id}|#{ctx.other.id}", " #{ctx.mine.id} ", "zzz"] do
         assert QueryBuilder.validate_uuid_filter(value) != :ok
         assert matched(ctx.tenant, &QueryBuilder.apply_id_filter(&1, value)) == []
       end
 
-      for value <- [String.slice(@inbound, -8, 8), "#{@inbound}|#{@other}", "zzz"] do
+      for value <- [
+            String.slice(@inbound, -8, 8),
+            "#{@inbound}|#{@other}",
+            " #{@inbound} ",
+            "zzz"
+          ] do
         assert QueryBuilder.validate_uuid_filter(value) != :ok
         assert matched(ctx.tenant, &QueryBuilder.apply_connection_id_filter(&1, value)) == []
       end

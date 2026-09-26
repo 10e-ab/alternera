@@ -114,7 +114,8 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
 
   # A malformed id shows validate_filters/1's message and matches nothing.
   defp apply_id_filter(query, value) when is_binary(value) and value != "" do
-    case Ecto.UUID.cast(String.trim(value)) do
+    # Untrimmed, as `validate_filters/1`'s `validate_uuid_filter/1` reads it.
+    case Ecto.UUID.cast(value) do
       {:ok, uuid} -> Ash.Query.filter(query, id == ^uuid)
       :error -> Ash.Query.filter(query, false)
     end

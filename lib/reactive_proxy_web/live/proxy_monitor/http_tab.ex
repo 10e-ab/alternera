@@ -1701,7 +1701,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # `QueryBuilder.apply_id_filter/2` and `apply_connection_id_filter/2` take
-  # one full UUID, trimmed; a value that is not one matches no row (the panel
+  # one full UUID as given; a value that is not one matches no row (the panel
   # shows its error and does not load, so that arm is the query's mirror
   # rather than a path the tab reaches). The connection id matches EITHER
   # connection column.
@@ -1716,18 +1716,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end)
   end
 
-  defp uuid_filter_matches?(nil, _match?), do: true
+  defp uuid_filter_matches?(value, _match?) when value in [nil, ""], do: true
 
   defp uuid_filter_matches?(value, match?) do
-    case String.trim(value) do
-      "" ->
-        true
-
-      trimmed ->
-        case Ecto.UUID.cast(trimmed) do
-          {:ok, wanted} -> match?.(wanted)
-          :error -> false
-        end
+    case Ecto.UUID.cast(value) do
+      {:ok, wanted} -> match?.(wanted)
+      :error -> false
     end
   end
 

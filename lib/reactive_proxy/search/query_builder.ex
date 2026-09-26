@@ -1017,28 +1017,23 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   @doc """
   Filter a uuid attribute to one full UUID.
 
-  The value is trimmed and must pass `Ecto.UUID.cast/1`, the rule
+  The value must pass `Ecto.UUID.cast/1` as given, the rule
   `validate_uuid_filter/1` shows its message for; anything else — a
-  fragment, a `|` list — matches no rows rather than being searched or
-  dropped, so the results never contradict the field's error. Blank is a
-  no-op.
+  fragment, a `|` list, surrounding whitespace — matches no rows rather
+  than being searched or dropped, so the results never contradict the
+  field's error. Blank is a no-op.
 
   ## Examples
 
       apply_uuid_filter(query, :session_id, "550e8400-e29b-41d4-a716-446655440000")
   """
   def apply_uuid_filter(query, _field, nil), do: query
+  def apply_uuid_filter(query, _field, ""), do: query
 
   def apply_uuid_filter(query, field, value) do
-    case String.trim(value) do
-      "" ->
-        query
-
-      trimmed ->
-        case Ecto.UUID.cast(trimmed) do
-          {:ok, uuid} -> filter(query, ^ref(field) == ^uuid)
-          :error -> filter(query, false)
-        end
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} -> filter(query, ^ref(field) == ^uuid)
+      :error -> filter(query, false)
     end
   end
 
@@ -1072,20 +1067,14 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_connection_id_filter(query, ""), do: query
 
   def apply_connection_id_filter(query, id) do
-    case String.trim(id) do
-      "" ->
-        query
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        filter(query, inbound_connection_id == ^uuid or outbound_connection_id == ^uuid)
 
-      trimmed ->
-        case Ecto.UUID.cast(trimmed) do
-          {:ok, uuid} ->
-            filter(query, inbound_connection_id == ^uuid or outbound_connection_id == ^uuid)
-
-          # Matches nothing, like `apply_uuid_filter/3`: the field shows
-          # `validate_uuid_filter/1`'s error, so the results must not ignore it.
-          :error ->
-            filter(query, false)
-        end
+      # Matches nothing, like `apply_uuid_filter/3`: the field shows
+      # `validate_uuid_filter/1`'s error, so the results must not ignore it.
+      :error ->
+        filter(query, false)
     end
   end
 
@@ -1252,9 +1241,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   @doc """
   Validate a UUID filter string. Returns `:ok` or `{:error, message}`.
 
-  One full UUID, surrounding whitespace ignored; a fragment or a `|` list
+  One full UUID as given; a fragment, a `|` list or surrounding whitespace
   is refused. `apply_uuid_filter/3` and `apply_connection_id_filter/2`
-  apply the same rule, so a refused value matches no rows.
+  apply the same rule, so a refused value matches no rows. The monitor
+  tabs' own filters cast the raw value too, so this must not trim unless
+  every caller's filter does.
 
   ## Examples
 
@@ -1266,15 +1257,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def validate_uuid_filter(""), do: :ok
 
   def validate_uuid_filter(id) do
-    case String.trim(id) do
-      "" ->
-        :ok
-
-      trimmed ->
-        case Ecto.UUID.cast(trimmed) do
-          {:ok, _} -> :ok
-          :error -> {:error, "Must be a valid UUID"}
-        end
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> :ok
+      :error -> {:error, "Must be a valid UUID"}
     end
   end
 

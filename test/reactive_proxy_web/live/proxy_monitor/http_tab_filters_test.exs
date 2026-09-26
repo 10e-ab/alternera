@@ -165,11 +165,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
   describe "id filter" do
     # `QueryBuilder.apply_id_filter/2` takes one full uuid, the rule the
     # panel validates: a fragment or a `|` list matches no row.
-    test "matches the full id, in either case, trimmed" do
+    test "matches the full id in either case" do
       exchange = make_exchange(%{id: "01a0be53-59cb-7f36-8459-f00205aba1b1"})
 
       assert passes?(exchange, %{"id" => "01a0be53-59cb-7f36-8459-f00205aba1b1"})
-      assert passes?(exchange, %{"id" => " 01A0BE53-59CB-7F36-8459-F00205ABA1B1 "})
+      assert passes?(exchange, %{"id" => "01A0BE53-59CB-7F36-8459-F00205ABA1B1"})
+      refute passes?(exchange, %{"id" => " 01a0be53-59cb-7f36-8459-f00205aba1b1 "})
       refute passes?(exchange, %{"id" => "01a0be53-59cb-7f36-8459-f00205aba1b2"})
     end
 
@@ -214,10 +215,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
       refute passes?(exchange, %{"connection_id" => String.slice(@inbound, 0, 8)})
     end
 
-    test "surrounding whitespace is ignored" do
+    test "surrounding whitespace is refused, as the validator refuses it" do
       exchange = make_exchange(%{inbound_connection_id: @inbound})
 
-      assert passes?(exchange, %{"connection_id" => "  #{@inbound} "})
+      refute passes?(exchange, %{"connection_id" => "  #{@inbound} "})
     end
   end
 
