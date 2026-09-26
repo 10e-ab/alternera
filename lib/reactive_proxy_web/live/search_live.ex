@@ -345,7 +345,6 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:skip_search, false)
         |> assign(:url_params, params)
         |> assign(:filters, filters)
-        |> assign(:filter_form, to_form(filters))
         |> assign(:active_filter_count, count_active_filters(filters, target))
         |> assign(:current_uri, build_uri_with_all_params("/search", params, filters))
         |> assign(:search_mode, changes.new_search_mode)
@@ -452,7 +451,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(:url_params, params)
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:filter_errors, validate_search_filters(filters, target))
       |> assign(:active_filter_count, active_count)
       |> assign(:current_uri, current_uri)
@@ -577,7 +575,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       # lands inside this event builds the same URL and skips its own patch.
       |> assign(:url_params, url_params)
       |> assign(:current_uri, path)
-      |> assign(:filter_form, to_form(filters))
       |> load_and_filter_data()
       |> push_patch(to: path, replace: true)
 
@@ -608,7 +605,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:filters, normalized_filters)
-      |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_errors, validate_search_filters(normalized_filters, target))
       |> assign(:current_uri, current_uri)
@@ -658,7 +654,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:deep_link_time_range, nil)
       |> assign(:url_params, new_url_params)
       |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
       |> assign(:filter_errors, %{})
       |> assign(:active_filter_count, 0)
       |> assign(:current_uri, path)
@@ -747,7 +742,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:filters, updated_filters)
-      |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
       |> assign(
         :active_filter_count,
         count_active_filters(updated_filters, socket.assigns.target)
@@ -1465,7 +1459,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:filters, updated_filters)
-      |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
       |> assign(:skip_search, true)
 
     {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
@@ -1867,7 +1860,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:skip_search, true)
 
     # Build new URL and patch
@@ -4134,7 +4126,6 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket
     |> assign(:filters, filters)
-    |> assign(:filter_form, to_form(filters))
     |> assign(:filter_errors, %{})
     |> assign(:active_filter_count, 0)
     |> assign(:deep_link_time_range, nil)
@@ -4420,7 +4411,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(snapshot.assigns)
       |> assign(:filters, filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:error_message, nil)
       |> assign(:search_loading, false)
       |> assign(:search_ref, nil)
@@ -5267,7 +5257,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp assign_search_state(socket, filters, params, active_count) do
     socket
     |> assign(:filters, filters)
-    |> assign(:filter_form, to_form(filters))
     |> assign(:filter_errors, validate_search_filters(filters, socket.assigns.target))
     |> assign(:active_filter_count, active_count)
     |> assign(:search_mode, Map.get(params, "search_tab", "simple"))
@@ -6028,7 +6017,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # group rendering is generic; a leaf's content and its expanded details
   # come from the target.
   #
-  # It renders entries from `tree_entries/4`, not the nodes and the expansion
+  # It renders entries from `tree_entries/5`, not the nodes and the expansion
   # sets. Each node used to read `@expanded`, `@expanded_exchanges` and
   # `@exchange_details` itself, as `<% x = ... %>` locals inside the loop, so
   # every toggle changed an assign every node depended on and every node was
@@ -6101,22 +6090,25 @@ defmodule ReactiveProxyWeb.SearchLive do
                 </span>
               </span>
             </button>
-            <div :if={is_expanded} class="pb-1 space-y-0.5">
-              <.search_tree_nodes
-                target={@target}
-                entries={children}
-                depth={@depth + 1}
-                trail={@trail ++ ["#{group.key}: #{group.value}"]}
-                timezone={@timezone}
-                masking_enabled={@masking_enabled}
-                mask_headers={@mask_headers}
-                mask_query_params={@mask_query_params}
-                tenant_id={@tenant_id}
-                recording_mode={@recording_mode}
-                probes_enabled={@probes_enabled}
-                search_mode={@search_mode}
-              />
-            </div>
+            <%!-- A component per expanded group, not a recursive call: see
+                 `ReactiveProxyWeb.Search.TreeLevel`. --%>
+            <.live_component
+              :if={is_expanded}
+              module={ReactiveProxyWeb.Search.TreeLevel}
+              id={"search-tree-level-#{tree_dom_path(group.path)}"}
+              target={@target}
+              entries={children}
+              depth={@depth + 1}
+              trail={@trail ++ ["#{group.key}: #{group.value}"]}
+              timezone={@timezone}
+              masking_enabled={@masking_enabled}
+              mask_headers={@mask_headers}
+              mask_query_params={@mask_query_params}
+              tenant_id={@tenant_id}
+              recording_mode={@recording_mode}
+              probes_enabled={@probes_enabled}
+              search_mode={@search_mode}
+            />
           </div>
         <% {:exchange, exchange, exchange_path, is_exchange_expanded, details, return_to} -> %>
           <div>

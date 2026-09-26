@@ -25,7 +25,6 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       |> assign(:target, assigns.target)
       |> assign(:query_structure, assigns.query_structure)
       |> assign(:filters, assigns.filters)
-      |> assign(:filter_form, assigns.filter_form)
       |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)
       |> assign(:timezone, assigns.timezone)
       |> assign(:displayed_count, assigns.displayed_count)
@@ -274,8 +273,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
     {:noreply,
      socket
-     |> assign(:filters, merged)
-     |> assign(:filter_form, to_form(merged))}
+     |> assign(:filters, merged)}
   end
 
   @impl true
@@ -311,8 +309,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
     {:noreply,
      socket
-     |> assign(:filters, updated_filters)
-     |> assign(:filter_form, to_form(updated_filters))}
+     |> assign(:filters, updated_filters)}
   end
 
   @impl true

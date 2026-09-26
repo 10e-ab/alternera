@@ -146,33 +146,24 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     doc: "A field catalogue's supported_fields/0 map"
 
   def query_group(assigns) do
-    conditions = Map.get(assigns.query, "conditions", [])
-    require Logger
-
-    Logger.debug(
-      "[AdvancedSearch] query_group rendering with #{length(conditions)} conditions: #{inspect(conditions)}"
-    )
-
-    assigns =
-      assigns
-      |> assign(:combinator, Map.get(assigns.query, "combinator", "and"))
-      |> assign(:not_flag, Map.get(assigns.query, "not", false))
-      |> assign(:enabled, Map.get(assigns.query, "enabled", true))
-      |> assign(:conditions, conditions)
-      |> assign(:groups, Map.get(assigns.query, "groups", []))
-      |> assign(:is_root, assigns.depth == 0)
-
+    # No derived assigns: the template reads `@query["..."]` directly. A
+    # function component gets a fresh assigns map on every call, so values
+    # assigned here were always marked changed, and every keystroke in a
+    # condition re-sent the whole group header. Written as nested accesses,
+    # LiveView can tell that a keystroke changed a condition's value and
+    # nothing the header reads.
     ~H"""
     <div
       class={[
         "query-group rounded-lg p-4 transition-opacity",
         @depth > 0 && "mt-3 border-l-4 max-w-fit",
-        @enabled && @combinator == "and" && @depth > 0 &&
+        @query["enabled"] != false && (@query["combinator"] || "and") == "and" && @depth > 0 &&
           "border-blue-400 bg-blue-50 dark:bg-blue-900/20",
-        @enabled && @combinator == "or" && @depth > 0 &&
+        @query["enabled"] != false && @query["combinator"] == "or" && @depth > 0 &&
           "border-green-400 bg-green-50 dark:bg-green-900/20",
-        !@enabled && @depth > 0 && "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
-        @is_root && "border border-gray-200 dark:border-gray-700"
+        @query["enabled"] == false && @depth > 0 &&
+          "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
+        @depth == 0 && "border border-gray-200 dark:border-gray-700"
       ]}
       id={"group-#{@path}"}
     >
@@ -180,17 +171,19 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <div class="flex items-center gap-3 mb-3">
         <%!-- Enable/disable checkbox (not for root) --%>
         <label
-          :if={!@is_root}
+          :if={@depth > 0}
           class="flex items-center cursor-pointer"
-          title={if @enabled, do: "Disable this group", else: "Enable this group"}
+          title={if @query["enabled"] != false, do: "Disable this group", else: "Enable this group"}
         >
           <input
             type="checkbox"
-            checked={@enabled}
+            checked={@query["enabled"] != false}
             phx-click="toggle_group_enabled"
             phx-value-path={@path}
             phx-target={@target}
-            aria-label={if @enabled, do: "Disable this group", else: "Enable this group"}
+            aria-label={
+              if @query["enabled"] != false, do: "Disable this group", else: "Enable this group"
+            }
             class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
           />
         </label>
@@ -204,12 +197,12 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             phx-target={@target}
             class={[
               "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
-              @combinator == "and" &&
+              (@query["combinator"] || "and") == "and" &&
                 "bg-blue-600 text-white hover:bg-blue-700",
-              @combinator == "or" && "bg-green-700 text-white hover:bg-green-800"
+              @query["combinator"] == "or" && "bg-green-700 text-white hover:bg-green-800"
             ]}
           >
-            {String.upcase(@combinator)}
+            {String.upcase(@query["combinator"] || "and")}
           </button>
 
           <%!-- NOT toggle button --%>
@@ -220,12 +213,12 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             phx-target={@target}
             class={[
               "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
-              @not_flag && "bg-red-600 text-white shadow-sm",
-              !@not_flag &&
+              @query["not"] && "bg-red-600 text-white shadow-sm",
+              !@query["not"] &&
                 "bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
             ]}
             title={
-              if @not_flag,
+              if @query["not"],
                 do: "Click to remove NOT (negate group)",
                 else: "Click to add NOT (negate entire group)"
             }
@@ -236,7 +229,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
         <%!-- Remove group button (not for root) --%>
         <button
-          :if={!@is_root}
+          :if={@depth > 0}
           type="button"
           phx-click="remove_group"
           phx-value-path={@path}
@@ -255,7 +248,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         data-group-path={@path}
       >
         <.condition_row
-          :for={{condition, idx} <- Enum.with_index(@conditions)}
+          :for={{condition, idx} <- Enum.with_index(@query["conditions"] || [])}
           condition={condition}
           path={@path}
           index={idx}
@@ -265,9 +258,9 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       </div>
 
       <%!-- Nested groups --%>
-      <div :if={@groups != []} class="mt-3">
+      <div :if={(@query["groups"] || []) != []} class="mt-3">
         <.query_group
-          :for={{group, idx} <- Enum.with_index(@groups)}
+          :for={{group, idx} <- Enum.with_index(@query["groups"] || [])}
           query={group}
           path={build_group_path(@path, idx)}
           depth={@depth + 1}
@@ -314,35 +307,19 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     doc: "A field catalogue's supported_fields/0 map"
 
   def condition_row(assigns) do
-    assigns =
-      assigns
-      |> assign(:field, Map.get(assigns.condition, "field", "url"))
-      |> assign(:operator, Map.get(assigns.condition, "operator", "contains"))
-      |> assign(:value, Map.get(assigns.condition, "value", ""))
-      |> assign(:enabled, Map.get(assigns.condition, "enabled", true))
-
-    # Get field configuration
-    field_config = Map.get(assigns.fields, assigns.field, %{operators: [], type: :string})
-
-    # Debug logging
-    require Logger
-    Logger.debug("Field: #{assigns.field}, Config: #{inspect(field_config)}")
-
-    assigns =
-      assigns
-      |> assign(:field_config, field_config)
-      |> assign(:available_operators, field_config[:operators] || [])
-      |> assign(:field_type, field_config[:type] || :string)
-      |> assign(:enum_values, field_config[:values] || [])
-      |> assign(:value_labels, field_config[:value_labels] || %{})
-
+    # No derived assigns, for the reason given in `query_group/1`: the
+    # template reads `@condition["..."]` and looks the field's configuration
+    # up inline, so a keystroke in the value re-renders the value input and
+    # not the field and operator selects. Their options carry their own
+    # `selected` for the same reason.
     ~H"""
     <div
       class={[
         "condition-row flex flex-wrap items-center gap-2 p-3 rounded-md border transition-colors cursor-grab active:cursor-grabbing",
-        @enabled &&
+        @condition["enabled"] != false &&
           "bg-gray-50 dark:bg-gray-800 border-gray-300 dark:border-gray-700 hover:border-gray-400 dark:hover:border-gray-600",
-        !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
+        @condition["enabled"] == false &&
+          "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
       ]}
       data-condition-index={@index}
       data-condition-path={@path}
@@ -367,16 +344,24 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <%!-- Enable/disable checkbox --%>
       <label
         class="flex-shrink-0 flex items-center cursor-pointer no-drag"
-        title={if @enabled, do: "Disable this condition", else: "Enable this condition"}
+        title={
+          if @condition["enabled"] != false,
+            do: "Disable this condition",
+            else: "Enable this condition"
+        }
       >
         <input
           type="checkbox"
-          checked={@enabled}
+          checked={@condition["enabled"] != false}
           phx-click="toggle_condition_enabled"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          aria-label={if @enabled, do: "Disable this condition", else: "Enable this condition"}
+          aria-label={
+            if @condition["enabled"] != false,
+              do: "Disable this condition",
+              else: "Enable this condition"
+          }
           class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
         />
       </label>
@@ -398,17 +383,17 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
           <option
-            :for={{field_key, field_info} <- @fields}
+            :for={{field_key, label, selected?} <- field_options(@fields, @condition["field"])}
             value={field_key}
-            selected={field_key == @field}
+            selected={selected?}
           >
-            {field_info.label}
+            {label}
           </option>
         </select>
       </form>
 
       <%!-- Operator selector (hidden if only one operator) --%>
-      <%= if length(@available_operators) > 1 do %>
+      <%= if length(operators(@fields, @condition["field"])) > 1 do %>
         <form
           id={"condition-operator-form-#{@path}-#{@index}"}
           phx-change="update_condition_operator"
@@ -425,18 +410,21 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           >
             <option
-              :for={op <- @available_operators}
-              value={to_string(op)}
-              selected={to_string(op) == @operator}
+              :for={
+                {op, selected?} <-
+                  operator_options(@fields, @condition["field"], @condition["operator"])
+              }
+              value={op}
+              selected={selected?}
             >
-              {QueryBuilder.operator_label(to_string(op))}
+              {QueryBuilder.operator_label(op)}
             </option>
           </select>
         </form>
       <% end %>
 
       <%!-- Value input --%>
-      <%= if @field_type == :json and @operator in ["eq", "not_eq"] do %>
+      <%= if field_type(@fields, @condition["field"]) == :json and operator(@condition["operator"]) in ["eq", "not_eq"] do %>
         <%!-- Two-field input for headers/query_params with eq/not_eq --%>
         <form
           id={"condition-value-kv-form-#{@path}-#{@index}"}
@@ -452,7 +440,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               type="text"
               name="key"
               aria-label="Condition key"
-              value={if is_map(@value), do: Map.get(@value, "key", ""), else: ""}
+              value={condition_value(@condition["value"], "key", "")}
               placeholder="Key (optional)"
               class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
@@ -461,15 +449,15 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               type="text"
               name="value_field"
               aria-label="Condition value"
-              value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
+              value={condition_value(@condition["value"], "value", @condition["value"] || "")}
               placeholder="Value (optional)"
               class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           </div>
         </form>
       <% else %>
-        <%= if @field_type == :enum do %>
-          <%= if @operator in ["in", "not_in"] do %>
+        <%= if field_type(@fields, @condition["field"]) == :enum do %>
+          <%= if operator(@condition["operator"]) in ["in", "not_in"] do %>
             <%!-- Multi-select for 'in' and 'not_in' operators --%>
             <form
               id={"condition-value-multi-form-#{@path}-#{@index}"}
@@ -488,11 +476,11 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
                 size="3"
               >
                 <option
-                  :for={val <- @enum_values}
+                  :for={val <- field_config(@fields, @condition["field"])[:values] || []}
                   value={val}
-                  selected={val in parse_multi_value(@value)}
+                  selected={val in parse_multi_value(@condition["value"] || "")}
                 >
-                  {Map.get(@value_labels, val, val)}
+                  {Map.get(field_config(@fields, @condition["field"])[:value_labels] || %{}, val, val)}
                 </option>
               </select>
             </form>
@@ -514,8 +502,12 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
                 class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
               >
                 <option value="">Select...</option>
-                <option :for={val <- @enum_values} value={val} selected={val == @value}>
-                  {Map.get(@value_labels, val, val)}
+                <option
+                  :for={val <- field_config(@fields, @condition["field"])[:values] || []}
+                  value={val}
+                  selected={val == (@condition["value"] || "")}
+                >
+                  {Map.get(field_config(@fields, @condition["field"])[:value_labels] || %{}, val, val)}
                 </option>
               </select>
             </form>
@@ -532,11 +524,18 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             <input type="hidden" name="path" value={@path} />
             <input type="hidden" name="index" value={@index} />
             <input
-              type={if @field_type == :integer, do: "number", else: "text"}
+              type={
+                if field_type(@fields, @condition["field"]) == :integer, do: "number", else: "text"
+              }
               name="value"
               aria-label="Condition value"
-              value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
-              placeholder={get_placeholder(@field_type, @operator)}
+              value={condition_value(@condition["value"], "value", @condition["value"] || "")}
+              placeholder={
+                get_placeholder(
+                  field_type(@fields, @condition["field"]),
+                  operator(@condition["operator"])
+                )
+              }
               class="w-full h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           </form>
@@ -629,6 +628,27 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     </div>
     """
   end
+
+  # Field-configuration lookups for `condition_row/1`, called inline so they
+  # re-run only when `@fields` or the condition's field changes.
+  defp field_config(fields, field),
+    do: Map.get(fields, field || "url", %{operators: [], type: :string})
+
+  defp field_type(fields, field), do: field_config(fields, field)[:type] || :string
+  defp operators(fields, field), do: field_config(fields, field)[:operators] || []
+  defp operator(op), do: op || "contains"
+
+  defp field_options(fields, field) do
+    for {key, info} <- fields, do: {key, info.label, key == (field || "url")}
+  end
+
+  defp operator_options(fields, field, op) do
+    for o <- operators(fields, field), o = to_string(o), do: {o, o == operator(op)}
+  end
+
+  # A key/value condition holds a map; any other holds the value itself.
+  defp condition_value(value, key, _fallback) when is_map(value), do: Map.get(value, key, "")
+  defp condition_value(_value, _key, fallback), do: fallback
 
   # Helper function to build group path
   defp build_group_path("", idx), do: "groups.#{idx}"

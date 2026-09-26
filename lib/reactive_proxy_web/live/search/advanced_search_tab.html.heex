@@ -259,8 +259,11 @@
             </button>
           </:action_buttons>
           <:time_range_filter>
-            <.form
-              for={@filter_form}
+            <%!-- A plain <form>, not <.form>: see the filter form in
+                  simple_search_tab.html.heex. The results line lives in
+                  here too, and each timeline chunk re-sent the form's
+                  attributes with it. --%>
+            <form
               phx-change="update_filters"
               phx-submit="advanced_search"
               phx-target={@myself}
@@ -342,16 +345,15 @@
                       <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
                       <span class="hidden sm:inline">Clear</span>
                     </button>
-                    <% cancel_active = @timeline_loading or @search_loading %>
                     <button
                       type="button"
-                      phx-click={cancel_active && "cancel_search"}
-                      disabled={!cancel_active}
+                      phx-click={(@timeline_loading or @search_loading) && "cancel_search"}
+                      disabled={not (@timeline_loading or @search_loading)}
                       aria-label="Cancel Search"
                       title="Cancel Search"
                       class={[
                         "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap",
-                        if(cancel_active,
+                        if(@timeline_loading or @search_loading,
                           do: "bg-gray-600 text-white hover:bg-gray-700",
                           else:
                             "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
@@ -382,7 +384,7 @@
                   </div>
                 </div>
               </div>
-            </.form>
+            </form>
           </:time_range_filter>
         </.advanced_search>
       </div>

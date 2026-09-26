@@ -279,16 +279,15 @@
             </:left_content>
             <:action>
               <div data-palette-section="Actions" class="flex items-center gap-2">
-                <% cancel_active = @timeline_loading or @search_loading %>
                 <button
                   type="button"
-                  phx-click={cancel_active && "cancel_search"}
-                  disabled={!cancel_active}
+                  phx-click={(@timeline_loading or @search_loading) && "cancel_search"}
+                  disabled={not (@timeline_loading or @search_loading)}
                   aria-label="Cancel Search"
                   title="Cancel Search"
                   class={[
                     "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap",
-                    if(cancel_active,
+                    if(@timeline_loading or @search_loading,
                       do: "bg-gray-600 text-white hover:bg-gray-700",
                       else:
                         "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
