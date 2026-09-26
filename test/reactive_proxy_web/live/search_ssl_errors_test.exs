@@ -102,12 +102,17 @@ defmodule ReactiveProxyWeb.SearchSslErrorsTest do
     refute render(view) =~ "api-beta.example.test"
   end
 
+  # Not hex: the query still runs the value as an ILIKE fragment, and a hex
+  # one like "abc" is inside ~0.7% of random uuids, which failed this test
+  # whenever the fixture connection's id happened to contain it.
   test "a connection id that is not a full uuid is refused, not searched", ctx do
     {:ok, view, _html} =
-      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&inbound_connection_id=abc")
+      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&inbound_connection_id=zzz")
 
     Process.sleep(100)
-    refute render(view) =~ "phone-gamma.example.test"
+    html = render(view)
+    assert html =~ "Must be a valid UUID"
+    refute html =~ "phone-gamma.example.test"
   end
 
   test "an error_id link fills the id and derives a range around the error", ctx do

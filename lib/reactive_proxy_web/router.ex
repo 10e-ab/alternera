@@ -194,7 +194,8 @@ defmodule ReactiveProxyWeb.Router do
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
 
-    ash_authentication_live_session :authenticated_routes do
+    ash_authentication_live_session :authenticated_routes,
+      on_mount: [{ReactiveProxyWeb.StaticVersion, :default}] do
       # in each liveview, add one of the following at the top of the module:
       #
       # If an authenticated user must be present:
@@ -578,7 +579,10 @@ defmodule ReactiveProxyWeb.Router do
     sign_in_route live_view: ReactiveProxyWeb.SignInLive,
                   reset_path: "/reset",
                   auth_routes_prefix: "/auth",
-                  on_mount: [{ReactiveProxyWeb.LiveUserAuth, :live_no_user}],
+                  on_mount: [
+                    {ReactiveProxyWeb.StaticVersion, :default},
+                    {ReactiveProxyWeb.LiveUserAuth, :live_no_user}
+                  ],
                   overrides: [
                     ReactiveProxyWeb.AuthOverrides,
                     AshAuthentication.Phoenix.Overrides.Default

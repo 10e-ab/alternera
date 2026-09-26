@@ -2419,6 +2419,8 @@ topbar.config({
   },
   shadowColor: "rgba(0, 0, 0, .3)",
 });
+// The "new version" strip's Reload — see ReactiveProxyWeb.StaticVersion.
+window.addEventListener("rp:reload", () => window.location.reload());
 window.addEventListener("phx:page-loading-start", (_info) => topbar.show(300));
 window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());
 
