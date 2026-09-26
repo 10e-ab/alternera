@@ -3,7 +3,7 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
   Generates and activates a default per-tenant MITM CA.
 
   This is what makes the invariant "an active tenant always has an active CA"
-  true by construction. It is invoked from an `after_action` hook on tenant
+  true by construction. It is invoked from an `after_transaction` hook on tenant
   creation (`ReactiveProxy.Accounts.Changes.GenerateTenantCa`) so a new tenant
   is born with its own CA instead of leaning on a shared installation-wide
   default CA. It reuses the exact generate → encrypt → persist → activate path

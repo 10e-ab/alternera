@@ -2206,7 +2206,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @tenant_child_tables ["cleanup_stats"]
 
   # How long to wait for the tenant's CA to be provisioned before deleting it.
-  # `GenerateTenantCa` provisions via `Task.start` in an after_action hook, so
+  # `GenerateTenantCa` provisions via `Task.start` in an after_transaction hook, so
   # a tenant deleted moments after creation (a test that failed early, and its
   # on_exit) can race it: the sweep finds no certificate row, the task inserts
   # one, and the tenant delete then fails on the FK. Only young tenants wait —
