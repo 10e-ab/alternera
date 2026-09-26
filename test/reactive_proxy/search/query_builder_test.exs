@@ -105,7 +105,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -117,7 +122,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -129,7 +139,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       filter = query.filter |> inspect() |> String.replace(~r/\e\[[\d;]*m/, "")
       assert filter =~ "response_time_us > 500000"
       refute filter =~ "response_time_us > 500)"
@@ -143,7 +158,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -157,7 +177,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -170,7 +195,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -182,7 +212,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -196,7 +231,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -217,7 +257,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -243,7 +288,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -255,7 +305,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -267,7 +322,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -279,7 +339,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -291,7 +356,12 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
@@ -303,18 +373,27 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
         ]
       }
 
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      assert {:ok, query} =
+               QueryBuilder.build_query(
+                 QueryBuilder.search_stored_values(HttpExchange),
+                 query_structure
+               )
+
       assert %Ash.Query{} = query
     end
 
     test "returns query for nil query structure" do
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, nil)
+      assert {:ok, query} =
+               QueryBuilder.build_query(QueryBuilder.search_stored_values(HttpExchange), nil)
+
       assert %Ash.Query{} = query
       assert query.resource == HttpExchange
     end
 
     test "returns query for empty map" do
-      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, %{})
+      assert {:ok, query} =
+               QueryBuilder.build_query(QueryBuilder.search_stored_values(HttpExchange), %{})
+
       assert %Ash.Query{} = query
       assert query.resource == HttpExchange
     end

@@ -313,7 +313,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     url = MaskedSearch.ash_url(masked(query), Ash.Expr.ref(:url))
 
     if negated?(operator, negate) do
-      filter(query, is_nil(url) or ^url != ^value)
+      filter(query, is_nil(^url) or ^url != ^value)
     else
       filter(query, ^url == ^value)
     end
@@ -1685,11 +1685,15 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   @doc """
   Make every sensitive filter applied to `query` afterwards honour the
-  tenant's masking — the header, query-param and body scans search the
-  stripped forms `ReactiveProxy.Search.MaskedSearch` builds while
+  tenant's masking — the header, query-param, body and whole-URL scans
+  match the masked forms `ReactiveProxy.Search.MaskedSearch` builds while
   `allow_filter_on_masked_data` is off. Call it once, before the filters, at
-  every entry point that searches exchanges for a tenant; a query that never
-  passes through here searches the columns as stored.
+  every entry point that searches exchanges for a tenant.
+
+  The gate fails CLOSED: building a sensitive predicate on a query that went
+  through neither this nor `search_stored_values/1` raises, so a new entry
+  point that forgets it is a loud error rather than a silent oracle — the
+  very bug the setting exists to close.
 
   Key-existence conditions (`headers` / `query_params` with a key and no
   value) are not gated: a masked header is shown with its name and a hidden
@@ -1703,10 +1707,31 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     |> Ash.Query.put_context(:masked_search, MaskedSearch.config(tenant_id))
   end
 
-  # The strip configuration `gate_masked_search/2` stored on the query, or
-  # nil (search the columns as stored).
-  defp masked(%Ash.Query{context: context}), do: Map.get(context, :masked_search)
-  defp masked(_query), do: nil
+  @doc """
+  Deliberately search the stored values, masked or not — the explicit
+  opposite of `gate_masked_search/2`, for callers that are not answering a
+  viewer (tests of the filters themselves, internal lookups).
+  """
+  @spec search_stored_values(Ash.Query.t() | module()) :: Ash.Query.t()
+  def search_stored_values(query) do
+    query
+    |> Ash.Query.new()
+    |> Ash.Query.put_context(:masked_search, nil)
+  end
+
+  # The masking configuration stored on the query by `gate_masked_search/2`
+  # (nil when the tenant's searches match stored values) or by
+  # `search_stored_values/1` (nil). A query that went through neither is a
+  # caller bug that would silently search raw values, so it raises.
+  defp masked(%Ash.Query{context: %{masked_search: cfg}}), do: cfg
+
+  defp masked(query) do
+    raise ArgumentError,
+          "a header, query-param, body or whole-URL filter was built on a query that " <>
+            "went through neither QueryBuilder.gate_masked_search/2 nor " <>
+            "QueryBuilder.search_stored_values/1; searching it would match masked " <>
+            "values. Query: #{inspect(query, limit: 3)}"
+  end
 
   @doc """
   Filter by HTTP methods.

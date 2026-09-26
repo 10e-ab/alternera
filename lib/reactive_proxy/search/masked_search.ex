@@ -450,9 +450,16 @@ defmodule ReactiveProxy.Search.MaskedSearch do
 
   # Whether a saved pattern can go into a query. Remembered per pattern once
   # it is known good; a failure is re-probed next time, since a transient DB
-  # error must not pin a good pattern as bad. A pattern outside the supported
-  # syntax (saved before the check existed) is still used — a best-effort
-  # strip beats none — but said out loud once.
+  # error must not pin a good pattern as bad.
+  #
+  # `:persistent_term` is deliberate: this runs for every gated search, and
+  # reads there are free. A `put` costs a global GC pass, but happens once per
+  # distinct pattern string ever seen on the node — tenant admins' saved mask
+  # patterns, a small and slow-changing set — and entries are never evicted.
+  # If pattern churn ever makes that set large, move this to an ETS table.
+  #
+  # A pattern outside the supported syntax (saved before the check existed)
+  # is still used — a best-effort strip beats none — but said out loud once.
   defp usable_pattern?(pattern) when is_binary(pattern) do
     key = {__MODULE__, :usable, pattern}
 

@@ -104,8 +104,27 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
       assert count(QueryBuilder.apply_body_filter(gated(t), @secret_body), t) == 1
     end
 
-    test "a query that never passed through the gate searches the stored values", %{tenant: t} do
-      assert count(QueryBuilder.apply_headers_filter(HttpExchange, "sekrit"), t) == 1
+    test "the gate fails closed: an ungated sensitive filter raises", %{tenant: _t} do
+      assert_raise ArgumentError, ~r/gate_masked_search/, fn ->
+        QueryBuilder.apply_headers_filter(HttpExchange, "sekrit")
+      end
+
+      assert_raise ArgumentError, fn -> QueryBuilder.apply_body_filter(HttpExchange, "x") end
+      assert_raise ArgumentError, fn -> QueryBuilder.apply_all_filter(HttpExchange, "x") end
+
+      # build_query/2 turns any raise into an error tuple: a failed search,
+      # never a raw one.
+      assert {:error, _} =
+               QueryBuilder.build_query(HttpExchange, %{
+                 "conditions" => [
+                   %{"field" => "headers", "operator" => "contains", "value" => "sekrit"}
+                 ]
+               })
+    end
+
+    test "search_stored_values/1 is the explicit way to match stored values", %{tenant: t} do
+      stored = QueryBuilder.search_stored_values(HttpExchange)
+      assert count(QueryBuilder.apply_headers_filter(stored, "sekrit"), t) == 1
     end
   end
 
