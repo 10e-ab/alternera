@@ -360,6 +360,26 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
       assert is_nil(SystemNotifications.fetch_active(ref, opts))
     end
 
+    test "names a pattern failing both checks by the reason the settings card shows",
+         %{tenant: t} do
+      # `a++` fails the syntax check and Postgres; the card's reason
+      # (`pattern_problems/1`) is the syntax one, and so must the notification's.
+      good = ~s("password":\\s*"[^"]*")
+      SettingsCache.update_tenant_settings_sync(t.id, %{t | mask_body_patterns: ["a++", good]})
+      [{"a++", card_reason}] = MaskedSearch.pattern_problems(["a++"])
+
+      assert %{body_patterns: [^good]} = MaskedSearch.config(t.id)
+
+      assert %{message: message} =
+               SystemNotifications.fetch_active(
+                 MaskedSearch.pattern_notification_reference(t.id),
+                 tenant_id: t.id,
+                 category: :security
+               )
+
+      assert message =~ "a++ — " <> card_reason
+    end
+
     test "pattern_problems/1 names each pattern the validation would refuse", %{tenant: _t} do
       good = ~s("password":\\s*"[^"]*")
 

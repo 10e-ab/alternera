@@ -525,14 +525,23 @@ defmodule ReactiveProxy.Search.MaskedSearch do
             :persistent_term.put(key, status)
             status
 
-          {_syntax, {:error, reason}} ->
+          {syntax, {:error, postgres_reason}} ->
             # SECURITY: the spans this pattern masks stay searchable until
             # it is fixed.
             Logger.warning(
               "[MaskedSearch] Mask pattern is not a valid Postgres regex and is NOT " <>
                 "excluded from search; fix it under Data Masking Settings. " <>
-                "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+                "pattern=#{inspect(pattern)}, reason=#{inspect(postgres_reason)}"
             )
+
+            # The reason the notification carries is the one the settings
+            # card shows (`check_mask_pattern/1`): the syntax check's when
+            # it fails, Postgres's own otherwise.
+            reason =
+              case syntax do
+                :ok -> postgres_reason
+                {:error, syntax_reason} -> syntax_reason
+              end
 
             {:dropped, reason}
         end
