@@ -779,9 +779,16 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         params = put_or_drop_param(params, "search_type", search_type_param(target))
 
+        # A snapshot outdated by a masking change still gives its URL, so the
+        # type comes back on its own filters, but handle_params/3 does not
+        # restore it (current_snapshots/2), and this time it searches.
+        stale? =
+          Map.has_key?(socket.assigns.type_cache, target.id()) and
+            not Map.has_key?(current_snapshots(socket.assigns.type_cache, socket), target.id())
+
         {:noreply,
          socket
-         |> assign(:skip_search, true)
+         |> assign(:skip_search, not stale?)
          |> push_patch(to: build_uri_with_all_params("/search", params, filters))}
 
       {:ok, _same} ->
@@ -4105,9 +4112,11 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:search_type, target.id())
         |> assign(:url_params, url_params)
 
-      case Map.pop(socket.assigns.type_cache, target.id()) do
-        {nil, _cache} ->
-          reset_for_new_type(socket, target, params, kept_range)
+      case Map.pop(current_snapshots(socket.assigns.type_cache, socket), target.id()) do
+        {nil, cache} ->
+          socket
+          |> assign(:type_cache, cache)
+          |> reset_for_new_type(target, params, kept_range)
 
         {snapshot, cache} ->
           socket
@@ -4189,9 +4198,33 @@ defmodule ReactiveProxyWeb.SearchLive do
         assigns: Map.take(assigns, @type_snapshot_keys),
         url_params: assigns.url_params,
         rows: length(assigns.accumulated_results),
-        cached_at: System.monotonic_time()
+        cached_at: System.monotonic_time(),
+        masking: masking_fingerprint(assigns.current_tenant_id)
       }
     end
+  end
+
+  # The rows in a snapshot were masked for display when they were loaded
+  # (WebSocketMessageLoader.prepare_row/2, DataMasker), and which rows a
+  # search matched depends on allow_filter_on_masked_data. So a snapshot is
+  # only restored while the tenant's masking is what it was when the
+  # snapshot was taken; after a change the type searches afresh. Settings
+  # reads are served from SettingsCache.
+  defp masking_fingerprint(tenant_id) do
+    :erlang.phash2({
+      Settings.get_mask_headers(tenant_id),
+      Settings.get_mask_query_params(tenant_id),
+      Settings.get_mask_body_patterns(tenant_id),
+      Settings.get_allow_filter_on_masked_data(tenant_id)
+    })
+  end
+
+  # The snapshots still valid under the tenant's current masking.
+  defp current_snapshots(snapshots, _socket) when map_size(snapshots) == 0, do: snapshots
+
+  defp current_snapshots(snapshots, socket) do
+    fingerprint = masking_fingerprint(socket.assigns.current_tenant_id)
+    Map.filter(snapshots, fn {_type, snapshot} -> snapshot[:masking] == fingerprint end)
   end
 
   # -- Cross-process results cache (`ResultCache`) --
@@ -4235,7 +4268,9 @@ defmodule ReactiveProxyWeb.SearchLive do
   # the stale snapshot is left to be overwritten. Either way the other types'
   # snapshots go into `type_cache` for the strip.
   defp restore_from_result_cache(socket, params) do
-    case ResultCache.fetch(socket.assigns.result_cache_key) do
+    fetched = ResultCache.fetch(socket.assigns.result_cache_key)
+
+    case %{fetched | snapshots: current_snapshots(fetched.snapshots, socket)} do
       %{snapshots: snapshots} when map_size(snapshots) == 0 ->
         {socket, params}
 
