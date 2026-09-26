@@ -371,18 +371,25 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     use Ash.Resource.Preparation
     require Logger
 
+    alias ReactiveProxy.Search.MaskedSearch
     alias ReactiveProxy.Search.QueryBuilder
 
     def prepare(query, _opts, _context) do
       import Ash.Query
 
+      # The header, query-param and body filters match the masked forms of
+      # the columns while the tenant's allow_filter_on_masked_data is off,
+      # as every other search does (MaskedSearch). The response itself is
+      # not masked here — that gap belongs to API masking, not to search.
+      masked = MaskedSearch.config(get_argument(query, :tenant_id))
+
       query
       |> apply_method_filter(get_argument(query, :methods))
       |> apply_status_filter(get_argument(query, :status))
       |> apply_url_filter(get_argument(query, :url_contains))
-      |> apply_query_params_filter(get_argument(query, :query_params_contain))
-      |> apply_headers_filter(get_argument(query, :headers_contain))
-      |> apply_body_filter(get_argument(query, :body_contains))
+      |> apply_query_params_filter(get_argument(query, :query_params_contain), masked)
+      |> apply_headers_filter(get_argument(query, :headers_contain), masked)
+      |> apply_body_filter(get_argument(query, :body_contains), masked)
       |> apply_client_protocol_filter(get_argument(query, :client_protocol))
       |> apply_termination_filter(get_argument(query, :termination))
       |> apply_termination_phase_filter(get_argument(query, :termination_phase))
@@ -434,51 +441,40 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       QueryBuilder.apply_url_path_filter(query, [url_filter], Ash.Expr.ref(:url))
     end
 
-    defp apply_query_params_filter(query, nil), do: query
-    defp apply_query_params_filter(query, ""), do: query
+    defp apply_query_params_filter(query, nil, _masked), do: query
+    defp apply_query_params_filter(query, "", _masked), do: query
 
-    defp apply_query_params_filter(query, params_filter) do
-      import Ash.Query
+    defp apply_query_params_filter(query, params_filter, masked) do
       pattern = "%#{String.downcase(params_filter)}%"
-      filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+
+      Ash.Query.filter(
+        query,
+        ^MaskedSearch.ash_json_ilike(masked, Ash.Expr.ref(:query_params), :query_params, pattern)
+      )
     end
 
-    defp apply_headers_filter(query, nil), do: query
-    defp apply_headers_filter(query, ""), do: query
+    defp apply_headers_filter(query, nil, _masked), do: query
+    defp apply_headers_filter(query, "", _masked), do: query
 
-    defp apply_headers_filter(query, headers_filter) do
-      import Ash.Query
+    defp apply_headers_filter(query, headers_filter, masked) do
       pattern = "%#{String.downcase(headers_filter)}%"
+      req = MaskedSearch.ash_json_ilike(masked, Ash.Expr.ref(:request_headers), :headers, pattern)
 
-      filter(
-        query,
-        fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
-          ^pattern,
-          response_headers,
-          ^pattern
-        )
-      )
+      resp =
+        MaskedSearch.ash_json_ilike(masked, Ash.Expr.ref(:response_headers), :headers, pattern)
+
+      Ash.Query.filter(query, ^req or ^resp)
     end
 
-    defp apply_body_filter(query, nil), do: query
-    defp apply_body_filter(query, ""), do: query
+    defp apply_body_filter(query, nil, _masked), do: query
+    defp apply_body_filter(query, "", _masked), do: query
 
-    defp apply_body_filter(query, body_filter) do
-      import Ash.Query
+    defp apply_body_filter(query, body_filter, masked) do
       pattern = "%#{body_filter}%"
+      req = MaskedSearch.ash_body_ilike(masked, Ash.Expr.ref(:request_text_body), pattern)
+      resp = MaskedSearch.ash_body_ilike(masked, Ash.Expr.ref(:response_text_body), pattern)
 
-      filter(
-        query,
-        fragment(
-          "(? ILIKE ? OR ? ILIKE ?)",
-          request_text_body,
-          ^pattern,
-          response_text_body,
-          ^pattern
-        )
-      )
+      Ash.Query.filter(query, ^req or ^resp)
     end
 
     defp apply_client_protocol_filter(query, nil), do: query

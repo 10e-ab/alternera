@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Search.MaskedSearch
 
   # Load-test correlation tags, as search field -> the request-header keys
   # that carry them.
@@ -302,6 +303,19 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       filter(query, not (^matches))
     else
       filter(query, ^matches)
+    end
+  end
+
+  # `eq`/`not_eq` compare the whole URL; the values of masked query params
+  # are blanked in it first, so a guessed value never equals the stored one.
+  defp apply_field_condition(query, "url", operator, value, negate)
+       when operator in ["eq", "not_eq"] do
+    url = MaskedSearch.ash_url(masked(query), Ash.Expr.ref(:url))
+
+    if negated?(operator, negate) do
+      filter(query, is_nil(url) or ^url != ^value)
+    else
+      filter(query, ^url == ^value)
     end
   end
 
@@ -664,16 +678,17 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # Body field handler (request_body, response_body)
   defp apply_body_field(query, field, operator, value, negate) do
     pattern = "%#{escape_like_pattern(value)}%"
+    matches = MaskedSearch.ash_body_ilike(masked(query), Ash.Expr.ref(field), pattern)
 
     case {operator, negate} do
       {"contains", false} ->
-        filter(query, ilike(^Ash.Expr.ref(field), ^pattern))
+        filter(query, ^matches)
 
       {"contains", true} ->
-        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
+        filter(query, not (^matches))
 
       {"not_contains", _} ->
-        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
+        filter(query, not (^matches))
 
       _ ->
         query
@@ -889,38 +904,40 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     end
   end
 
-  defp apply_headers_contains(query, {req, resp}, needle, should_negate) do
-    pattern = "%#{String.downcase(needle)}%"
+  defp apply_headers_contains(query, columns, needle, should_negate) do
+    matches = headers_ilike(query, columns, "%#{String.downcase(needle)}%")
 
     if should_negate do
-      filter(
-        query,
-        not fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          ^req,
-          ^pattern,
-          ^resp,
-          ^pattern
-        )
-      )
+      filter(query, not (^matches))
     else
-      filter(
-        query,
-        fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          ^req,
-          ^pattern,
-          ^resp,
-          ^pattern
-        )
-      )
+      filter(query, ^matches)
     end
   end
 
-  # Headers equality - handles key/value combinations
+  # Either column of a header-shaped pair ILIKE the pattern, matched against
+  # its masked form (MaskedSearch). Trailers are header fields and are masked
+  # by the same list.
+  defp headers_ilike(query, {req, resp}, pattern) do
+    cfg = masked(query)
+
+    expr(
+      ^MaskedSearch.ash_json_ilike(cfg, req, :headers, pattern) or
+        ^MaskedSearch.ash_json_ilike(cfg, resp, :headers, pattern)
+    )
+  end
+
+  # Headers equality - handles key/value combinations. A value compared
+  # under a masked key never matches (the screen cannot confirm it); key
+  # existence is not gated, because the screen shows a masked header's name.
   defp apply_headers_eq(query, columns, %{"key" => key, "value" => val}, negate)
        when is_binary(key) and key != "" and is_binary(val) and val != "" do
-    apply_headers_key_value_filter(query, columns, String.downcase(key), val, negate)
+    key = String.downcase(key)
+
+    if MaskedSearch.masked_key?(masked(query), :headers, key) do
+      masked_value_condition(query, negate)
+    else
+      apply_headers_key_value_filter(query, columns, key, val, negate)
+    end
   end
 
   defp apply_headers_eq(query, columns, %{"key" => key, "value" => _}, negate)
@@ -938,6 +955,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   defp apply_headers_eq(query, _columns, _value, _negate), do: query
+
+  # `key = value` under a masked key: no row can be confirmed to hold the
+  # value, so the positive form matches nothing and the negated form
+  # everything — both what the screen, showing the mask token, would say.
+  defp masked_value_condition(query, false), do: filter(query, fragment("FALSE"))
+  defp masked_value_condition(query, true), do: query
 
   # Load-test correlation tags. These live in the REQUEST headers only — a
   # response never carries them — so unlike the generic `headers` field they
@@ -1135,31 +1158,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     )
   end
 
-  defp apply_headers_value_search(query, {req, resp}, val, negate) do
-    pattern = "%#{val}%"
+  defp apply_headers_value_search(query, columns, val, negate) do
+    matches = headers_ilike(query, columns, "%#{val}%")
 
     if negate do
-      filter(
-        query,
-        not fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          ^req,
-          ^pattern,
-          ^resp,
-          ^pattern
-        )
-      )
+      filter(query, not (^matches))
     else
-      filter(
-        query,
-        fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          ^req,
-          ^pattern,
-          ^resp,
-          ^pattern
-        )
-      )
+      filter(query, ^matches)
     end
   end
 
@@ -1185,13 +1190,23 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   defp apply_query_params_contains(query, needle, should_negate) do
-    pattern = "%#{String.downcase(needle)}%"
+    matches = params_ilike(query, "%#{String.downcase(needle)}%")
 
     if should_negate do
-      filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+      filter(query, not (^matches))
     else
-      filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+      filter(query, ^matches)
     end
+  end
+
+  # `query_params` ILIKE the pattern, matched against its masked form.
+  defp params_ilike(query, pattern) do
+    MaskedSearch.ash_json_ilike(
+      masked(query),
+      Ash.Expr.ref(:query_params),
+      :query_params,
+      pattern
+    )
   end
 
   # The needle for a `contains` scan over headers or query params, or `:none`
@@ -1226,7 +1241,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # Query params equality - handles key/value combinations
   defp apply_query_params_eq(query, %{"key" => key, "value" => val}, negate)
        when is_binary(key) and key != "" and is_binary(val) and val != "" do
-    apply_query_params_key_value_filter(query, key, val, negate)
+    if MaskedSearch.masked_key?(masked(query), :query_params, key) do
+      masked_value_condition(query, negate)
+    else
+      apply_query_params_key_value_filter(query, key, val, negate)
+    end
   end
 
   defp apply_query_params_eq(query, %{"key" => key, "value" => _}, negate)
@@ -1278,13 +1297,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   defp apply_query_params_value_search(query, val, true) do
-    pattern = "%#{val}%"
-    filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    filter(query, not (^params_ilike(query, "%#{val}%")))
   end
 
   defp apply_query_params_value_search(query, val, false) do
-    pattern = "%#{val}%"
-    filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+    filter(query, ^params_ilike(query, "%#{val}%"))
   end
 
   # Helper to parse boolean values
@@ -1667,6 +1684,31 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # They accept a query and filter value, returning the modified query.
 
   @doc """
+  Make every sensitive filter applied to `query` afterwards honour the
+  tenant's masking — the header, query-param and body scans search the
+  stripped forms `ReactiveProxy.Search.MaskedSearch` builds while
+  `allow_filter_on_masked_data` is off. Call it once, before the filters, at
+  every entry point that searches exchanges for a tenant; a query that never
+  passes through here searches the columns as stored.
+
+  Key-existence conditions (`headers` / `query_params` with a key and no
+  value) are not gated: a masked header is shown with its name and a hidden
+  value, so whether the key is present reveals nothing the screen does not.
+  """
+  @spec gate_masked_search(Ash.Query.t() | module(), Ash.UUID.t() | String.t() | nil) ::
+          Ash.Query.t()
+  def gate_masked_search(query, tenant_id) do
+    query
+    |> Ash.Query.new()
+    |> Ash.Query.put_context(:masked_search, MaskedSearch.config(tenant_id))
+  end
+
+  # The strip configuration `gate_masked_search/2` stored on the query, or
+  # nil (search the columns as stored).
+  defp masked(%Ash.Query{context: context}), do: Map.get(context, :masked_search)
+  defp masked(_query), do: nil
+
+  @doc """
   Filter by HTTP methods.
 
   ## Examples
@@ -1836,37 +1878,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       [] ->
         query
 
-      [first | rest] ->
-        fp = "%#{String.downcase(escape_like_pattern(first))}%"
-
-        initial =
-          expr(
-            fragment(
-              "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-              request_headers,
-              ^fp,
-              response_headers,
-              ^fp
-            )
-          )
-
-        combined =
-          Enum.reduce(rest, initial, fn term, acc ->
-            p = "%#{String.downcase(escape_like_pattern(term))}%"
-
-            expr(
-              ^acc or
-                fragment(
-                  "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-                  request_headers,
-                  ^p,
-                  response_headers,
-                  ^p
-                )
-            )
-          end)
-
-        filter(query, ^combined)
+      terms ->
+        filter(query, ^any_term(terms, &headers_ilike(query, @header_columns, &1), true))
     end
   end
 
@@ -1885,20 +1898,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   def apply_query_params_filter(query, search_str) do
     case parse_or_terms(search_str) do
-      [] ->
-        query
-
-      [first | rest] ->
-        fp = "%#{String.downcase(escape_like_pattern(first))}%"
-        initial = expr(fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^fp))
-
-        combined =
-          Enum.reduce(rest, initial, fn term, acc ->
-            p = "%#{String.downcase(escape_like_pattern(term))}%"
-            expr(^acc or fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^p))
-          end)
-
-        filter(query, ^combined)
+      [] -> query
+      terms -> filter(query, ^any_term(terms, &params_ilike(query, &1), true))
     end
   end
 
@@ -1917,40 +1918,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   def apply_body_filter(query, search_str) do
     case parse_or_terms(search_str) do
-      [] ->
-        query
-
-      [first | rest] ->
-        fp = "%#{escape_like_pattern(first)}%"
-
-        initial =
-          expr(
-            fragment(
-              "(? ILIKE ? OR ? ILIKE ?)",
-              request_text_body,
-              ^fp,
-              response_text_body,
-              ^fp
-            )
-          )
-
-        combined =
-          Enum.reduce(rest, initial, fn term, acc ->
-            p = "%#{escape_like_pattern(term)}%"
-
-            expr(
-              ^acc or
-                fragment(
-                  "(? ILIKE ? OR ? ILIKE ?)",
-                  request_text_body,
-                  ^p,
-                  response_text_body,
-                  ^p
-                )
-            )
-          end)
-
-        filter(query, ^combined)
+      [] -> query
+      terms -> filter(query, ^any_term(terms, &bodies_ilike(query, &1), false))
     end
   end
 
@@ -1972,54 +1941,47 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       [] ->
         query
 
-      [first | rest] ->
-        fp = "%#{escape_like_pattern(first)}%"
+      terms ->
+        # The URL is matched whole here, query string included, so the values
+        # of masked query params are blanked in it first (MaskedSearch.ash_url).
+        url = MaskedSearch.ash_url(masked(query), Ash.Expr.ref(:url))
 
-        initial =
-          expr(
-            fragment(
-              "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
-              method,
-              ^fp,
-              url,
-              ^fp,
-              request_headers,
-              ^fp,
-              response_headers,
-              ^fp,
-              request_text_body,
-              ^fp,
-              response_text_body,
-              ^fp
-            )
+        filter(
+          query,
+          ^any_term(
+            terms,
+            fn p ->
+              expr(
+                fragment("? ILIKE ?", method, ^p) or fragment("? ILIKE ?", ^url, ^p) or
+                  ^headers_ilike(query, @header_columns, p) or ^bodies_ilike(query, p)
+              )
+            end,
+            false
           )
-
-        combined =
-          Enum.reduce(rest, initial, fn term, acc ->
-            p = "%#{escape_like_pattern(term)}%"
-
-            expr(
-              ^acc or
-                fragment(
-                  "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
-                  method,
-                  ^p,
-                  url,
-                  ^p,
-                  request_headers,
-                  ^p,
-                  response_headers,
-                  ^p,
-                  request_text_body,
-                  ^p,
-                  response_text_body,
-                  ^p
-                )
-            )
-          end)
-
-        filter(query, ^combined)
+        )
     end
+  end
+
+  # OR of `build.(like_pattern)` over the terms. Header and query-param scans
+  # have always downcased the term (`downcase?`); body and all-fields scans
+  # have not. Neither matters to ILIKE, which folds case itself.
+  defp any_term([first | rest], build, downcase?) do
+    Enum.reduce(rest, build.(like_term(first, downcase?)), fn term, acc ->
+      expr(^acc or ^build.(like_term(term, downcase?)))
+    end)
+  end
+
+  defp like_term(term, true), do: "%#{String.downcase(escape_like_pattern(term))}%"
+  defp like_term(term, false), do: "%#{escape_like_pattern(term)}%"
+
+  # Either text body ILIKE the pattern, matched against its masked form.
+  defp bodies_ilike(query, pattern) do
+    cfg = masked(query)
+
+    expr(
+      ^MaskedSearch.ash_body_ilike(cfg, Ash.Expr.ref(:request_text_body), pattern) or
+        ^MaskedSearch.ash_body_ilike(cfg, Ash.Expr.ref(:response_text_body), pattern)
+    )
   end
 
   @doc """

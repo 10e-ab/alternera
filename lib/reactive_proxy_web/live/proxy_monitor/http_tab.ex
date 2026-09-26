@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
+  alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -1532,12 +1533,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     else
       # Check if exchange passes filters
       passes_filters =
-        exchange_passes_filters?(
-          exchange,
-          socket.assigns.filters,
-          socket.assigns.filters_lowercase,
-          window
-        )
+        live_row_passes_filters?(socket, exchange, window)
 
       if socket.assigns.http_page == 1 and passes_filters do
         # Convert to minimal map and insert directly
@@ -1563,12 +1559,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # Check if exchange passes filters BEFORE stripping fields
     # This allows filtering on body/headers which aren't kept in the minimal map
     passes_filters =
-      exchange_passes_filters?(
-        exchange,
-        socket.assigns.filters,
-        socket.assigns.filters_lowercase,
-        window
-      )
+      live_row_passes_filters?(socket, exchange, window)
 
     # Convert to minimal map to reduce memory usage
     # Note: expanded_rows contains string IDs (from phx-value-id)
@@ -1623,12 +1614,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       # Only stream updates when on page 1 - otherwise just count new messages
       if socket.assigns.http_page == 1 do
         # Check if exchange passes current filters before inserting
-        if exchange_passes_filters?(
-             exchange,
-             socket.assigns.filters,
-             socket.assigns.filters_lowercase,
-             window
-           ) do
+        if live_row_passes_filters?(socket, exchange, window) do
           # New pending request - insert at top
           socket
           |> maybe_trim_expanded_state()
@@ -1641,6 +1627,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         update(socket, :new_messages_count, &(&1 + 1))
       end
     end
+  end
+
+  # A live row is matched in memory, not in SQL, so it must first be masked
+  # the way the SQL predicates mask a stored row (MaskedSearch) — otherwise a
+  # header, query-param or body filter would admit a live row on the strength
+  # of a value the screen hides. Only the copy used for matching is masked;
+  # the row that is streamed is the one received. Rows are masked only while
+  # a content filter is set.
+  defp live_row_passes_filters?(socket, exchange, window) do
+    filters_lc = socket.assigns.filters_lowercase
+
+    exchange =
+      if content_filtered?(filters_lc) do
+        MaskedSearch.mask_for_matching(exchange, MaskedSearch.config(socket.assigns.tenant_id))
+      else
+        exchange
+      end
+
+    exchange_passes_filters?(exchange, socket.assigns.filters, filters_lc, window)
+  end
+
+  defp content_filtered?(filters_lc) do
+    Enum.any?([:body_terms, :headers_terms, :query_params_terms], &Map.get(filters_lc, &1))
   end
 
   @doc """
@@ -2531,6 +2540,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp exchange_list_query(from_date, to_date, filters, current_user, _paused_at) do
     HttpExchange
+    |> QueryBuilder.gate_masked_search(current_user && current_user.current_tenant_id)
     |> apply_date_range_filter(from_date, to_date)
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)

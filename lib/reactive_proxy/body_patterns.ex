@@ -41,6 +41,29 @@ defmodule ReactiveProxy.BodyPatterns do
   def substitute(body, _patterns, _token, _warning), do: body
 
   @doc """
+  Remove every match of every pattern from `body`, key and all — the form
+  `ReactiveProxy.Search.MaskedSearch` searches, which Postgres produces with
+  `regexp_replace(body, pattern, '', 'g')`. Unlike `substitute/4` it keeps
+  nothing of the match, because the SQL side cannot.
+  """
+  @spec remove(binary(), [binary()], String.t()) :: binary()
+  def remove(body, patterns, invalid_pattern_warning)
+      when is_binary(body) and is_list(patterns) do
+    Enum.reduce(patterns, body, fn pattern, acc ->
+      case compile(pattern) do
+        {:ok, regex} ->
+          Regex.replace(regex, acc, "")
+
+        {:error, reason} ->
+          warn(invalid_pattern_warning, pattern, reason)
+          acc
+      end
+    end)
+  end
+
+  def remove(body, _patterns, _warning), do: body
+
+  @doc """
   Whether any pattern matches `body`. An invalid pattern counts as no match
   and logs `invalid_pattern_warning`.
   """

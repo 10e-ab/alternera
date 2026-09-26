@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   require Logger
 
+  alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Settings.Defaults
 
   # Focused field groups for specific update actions
@@ -1922,14 +1923,46 @@ defmodule ReactiveProxy.Accounts.Tenant do
   # pattern that fails to compile causes the body to be stored UNREDACTED
   # (a security gap). Validating here means the settings UI surfaces the compile
   # error instead of the operator discovering it via leaked data.
+  #
+  # Mask patterns are also run by Postgres: while `allow_filter_on_masked_data`
+  # is off, `ReactiveProxy.Search.MaskedSearch` removes their matches from the
+  # bodies a search scans with `regexp_replace`, and Postgres's regex dialect
+  # is not PCRE. A changed mask pattern must use the syntax on which Postgres
+  # matches at least what the screen masks, and Postgres must accept it —
+  # otherwise the difference would stay searchable. Checked only when the
+  # list changes: the Postgres probe is a round trip.
   def validate_body_patterns(changeset, _context) do
     mask = Ash.Changeset.get_attribute(changeset, :mask_body_patterns)
     redact = Ash.Changeset.get_attribute(changeset, :redact_body_patterns)
 
-    with :ok <- validate_pattern_list(mask, :mask_body_patterns) do
-      validate_pattern_list(redact, :redact_body_patterns)
+    with :ok <- validate_pattern_list(mask, :mask_body_patterns),
+         :ok <- validate_pattern_list(redact, :redact_body_patterns) do
+      if Ash.Changeset.changing_attribute?(changeset, :mask_body_patterns) do
+        validate_postgres_pattern_list(mask, :mask_body_patterns)
+      else
+        :ok
+      end
     end
   end
+
+  defp validate_postgres_pattern_list(patterns, field) when is_list(patterns) do
+    Enum.reduce_while(patterns, :ok, fn pattern, :ok ->
+      case MaskedSearch.check_mask_pattern(pattern) do
+        :ok ->
+          {:cont, :ok}
+
+        {:error, reason} ->
+          {:halt,
+           {:error,
+            field: field,
+            message:
+              "pattern #{inspect(pattern)} cannot be used to keep masked values " <>
+                "out of search: #{reason}"}}
+      end
+    end)
+  end
+
+  defp validate_postgres_pattern_list(_patterns, _field), do: :ok
 
   defp validate_pattern_list(patterns, field) when is_list(patterns) do
     Enum.reduce_while(patterns, :ok, fn pattern, :ok ->

@@ -246,6 +246,33 @@
                   Allow filtering on masked data
                 </span>
               </label>
+              <div
+                id="masked-search-note"
+                class="mt-2 rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800"
+              >
+                <div class="flex">
+                  <.icon
+                    name="hero-information-circle"
+                    class="h-5 w-5 flex-shrink-0 text-blue-400 dark:text-blue-300"
+                  />
+                  <div class="ml-3 flex-1 text-sm text-blue-700 dark:text-blue-400">
+                    <h3 class="font-medium text-blue-800 dark:text-blue-300">
+                      Searching masked data
+                    </h3>
+                    <p class="mt-2">
+                      <strong>Off (default):</strong>
+                      every search and filter skips masked header and query parameter values and the body text the patterns above match: in Search, on the monitor tabs, over MCP and over the API. Nobody can confirm a hidden value by searching for it.
+                    </p>
+                    <p class="mt-1">
+                      <strong>This costs search time.</strong>
+                      A body search has to apply every body pattern to each candidate row, so it can take several times as long, most on long time ranges and short search terms. Turn this on only if everyone who can search may see the hidden values.
+                    </p>
+                    <p class="mt-1 text-xs text-blue-600 dark:text-blue-300">
+                      Body patterns run in the database for search, so they are limited to syntax it reads the same way: no <code>\b</code>, <code>$</code>, <code>\S \D \W</code>, lazy quantifiers, lookarounds or backreferences.
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <%= if @error do %>

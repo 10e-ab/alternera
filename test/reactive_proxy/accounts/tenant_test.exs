@@ -313,6 +313,31 @@ defmodule ReactiveProxy.Accounts.TenantTest do
       assert Exception.message(error) =~ "invalid regex pattern"
     end
 
+    # While allow_filter_on_masked_data is off, search strips mask patterns
+    # with Postgres regexp_replace, so a mask pattern must use the syntax on
+    # which Postgres matches at least what the screen masks.
+    test "rejects a mask_body_pattern Postgres would read differently", %{tenant: tenant} do
+      for {pattern, reason} <- [{"a++", "possessive"}, {~S<\btoken=\w+>, "backspace"}] do
+        result =
+          tenant
+          |> Ash.Changeset.for_update(:update_masking, %{mask_body_patterns: [pattern]})
+          |> Ash.update(authorize?: false)
+
+        assert {:error, %Ash.Error.Invalid{} = error} = result
+        assert Exception.message(error) =~ "cannot be used to keep masked values out of search"
+        assert Exception.message(error) =~ reason
+      end
+    end
+
+    test "redact_body_patterns are not held to the Postgres dialect", %{tenant: tenant} do
+      {:ok, updated} =
+        tenant
+        |> Ash.Changeset.for_update(:update_masking, %{redact_body_patterns: ["a++"]})
+        |> Ash.update(authorize?: false)
+
+      assert updated.redact_body_patterns == ["a++"]
+    end
+
     test "accepts empty pattern lists", %{tenant: tenant} do
       {:ok, updated} =
         tenant

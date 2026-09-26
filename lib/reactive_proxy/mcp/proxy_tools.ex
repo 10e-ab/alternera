@@ -300,6 +300,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       QueryGuards.apply_scan_cap(from_date, to_date, tenant_id, "http_exchanges", filter_count)
 
     HttpExchange
+    |> QueryBuilder.gate_masked_search(tenant_id)
     |> apply_request_id_filter(arguments[:request_id])
     |> QueryBuilder.apply_date_range_filter(from_date, to_date)
     |> sort(id: :desc)
@@ -355,7 +356,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         id: exchange.id,
         timestamp: exchange.requested_at,
         method: exchange.method,
-        url: exchange.url,
+        # The screen shows no query string; MCP returns it with the values of
+        # masked params replaced, as `headers` and `query_params` are.
+        url: DataMasker.mask_url_query(exchange.url, tenant_id),
         headers: masked_headers,
         query_params: masked_query_params,
         client_ip: exchange.client_ip,

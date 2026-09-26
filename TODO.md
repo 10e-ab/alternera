@@ -37,25 +37,45 @@ repositories"). Do them right after the visibility flip.
 - [x] Should we "copy" claude codes command-k: Press "Tab" for actions?
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
 - [ ] Manually test body transformers
-- [ ] Wire `allow_filter_on_masked_data` into search. Today it is stored but
-  unread, so any text search matches masked values as stored, and a viewer
-  can confirm a hidden value by searching for it and reading the row count.
-  A first cut is on branch `masked-search-filter-gate` (SQL strip of masked
-  header/param keys, `regexp_replace` of mask patterns over bodies, Postgres
-  validation of patterns). Held back 2026-09-26 because it is not sound yet:
-  - The monitor HTTP and WebSocket Messages tabs match LIVE rows in memory
-    on raw values (`exchange_passes_filters?/4`, `message_passes_filters?/3`)
-    — the most-used screen stays an oracle.
-  - The JSON:API `api_read`/`search` actions on `HttpExchange` have their own
-    ungated filter copy (`PrepareSearchFilters`) and return the values
-    unmasked anyway — part of the API masking gap in the item below.
-  - Postgres and PCRE disagree on valid patterns: `\b` is a word boundary in
-    Elixir and a backspace in Postgres, so `\btoken=\w+` masks on screen,
-    passes validation and strips nothing in search. Header/param gating is
-    exact (key names, no regex); body gating can only be best-effort.
-  - Cost unmeasured: one `regexp_replace` per pattern per row on top of the
-    full-scan `ILIKE`; the HTTP tab times out at 5s.
-  - Default `false` narrows search for every tenant with mask lists on deploy.
+- [x] Wire `allow_filter_on_masked_data` into search. Done 2026-09-26 on
+  `masked-search-filter-gate` (`ReactiveProxy.Search.MaskedSearch`). Default
+  stays `false` (decided): every search treats a masked value as absent.
+  How the blockers that held the first cut back were resolved:
+  - Live rows in the HTTP and WebSocket Messages tabs are masked with
+    `MaskedSearch.mask_for_matching/2` before the in-memory match.
+  - `HttpExchange.PrepareSearchFilters` (JSON:API `search`/`api_read`) is
+    gated; its RESPONSES are still unmasked — that stays with the role item.
+  - Regex dialect: `MaskedSearch.check_pattern_syntax/1` admits only syntax
+    on which Postgres matches at least what `Regex` masks (no `\b`, `$`,
+    `\S\D\W`, lazy quantifiers, lookarounds, backreferences); enforced at
+    save; `MaskedSearchSyntaxTest` is a cross-engine property test.
+  - Cost: raw-first predicates (`raw ILIKE p AND masked ILIKE p`). Measured
+    on a 13k-exchange / 37 MB tenant-day: body search 0.6 s plain, 4.4 s
+    masking every row, 0.75–2.0 s raw-first. The settings card has an info
+    box on the cost; docs say it too.
+  - Also closed on the way: the all-fields box and advanced `url eq` matched
+    the whole URL, so a masked query-param value in the query string was
+    searchable; the search timeline's URL filter matched the whole URL while
+    the results matched the path.
+  - MCP, same day: `search_http_proxy_logs` returned `url` with its query
+    string raw (while masking `query_params` beside it), and
+    `search_websocket_sessions` returned `upstream_url` raw AND its `url`
+    filter matched the whole URL. Both now return URLs through
+    `DataMasker.mask_url_query/2` (masked param values → mask token), and the
+    sessions `url` filter matches `MaskedSearch.ash_url/2` while the switch is
+    off. The MCP search filters, `get_http_exchange_body` and
+    `search_websocket_messages` were already gated/masked.
+- [ ] Masking leftovers found while gating search (2026-09-26):
+  - Every HTTP row puts the FULL URL, query string included, in HTML
+    attributes (`phx-value-url`, `data-palette-scope` in
+    `http_exchange_components.ex`) although the visible text drops the query
+    string — a masked query-param value reaches the browser.
+  - A mask pattern saved before `check_pattern_syntax/1` existed is still
+    applied best-effort with a warning; nothing forces it to be re-saved.
+  - A URL that spells a masked param's name percent-encoded (`tok%65n=`) IS
+    masked in output (`DataMasker.mask_url_query/2` decodes names) but is NOT
+    blanked by the SQL side (`MaskedSearch.ash_url/2` matches literal names),
+    so a whole-URL filter can still match such a value.
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
   - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
     two web surfaces apply *different halves* of `DataMasker`:
@@ -80,7 +100,17 @@ repositories"). Do them right after the visibility flip.
     those surfaces what the web editor would render as a password input.
     That is the gap this item names, and it is larger than the UI role: a
     reader token today sees strictly more of a test than a logged-in user
-    does. A role/flag also has to accept that `masking_enabled` is hardcoded
+    does. Re-checked 2026-09-26 from the MCP side: `get_test`/`list_tests`
+    (callable by a `log_viewer` key) return a mock's `response_headers` and
+    `response_text_body` in the clear, and `create_test_from_exchange`
+    (`test_admin`) copies a recorded response into a mock minus only
+    `strip_mock_response_headers` — so a test-admin key can launder a value
+    the exchange view masks: copy the exchange into a mock, read the mock.
+    The web editor hides sensitive headers behind a reveal toggle but shows
+    the body as stored. Masking the read side is easy; the catch is the
+    round trip — a caller that edits and sends a test back would write the
+    mask token into it (why the editor uses a reveal toggle). Decide this
+    with the reveal role. A role/flag also has to accept that `masking_enabled` is hardcoded
     `true` in the monitor and search LiveViews — it is an assign, not a
     tenant setting, so the toggle already has its hook point.
   - Scope note: masking never affects storage. What is stored is `DataRedactor`'s

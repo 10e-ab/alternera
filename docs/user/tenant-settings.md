@@ -174,13 +174,40 @@ the exchange is stored.
 [**Data Masking Settings**](app:/tenants/{tenant}?tenants_tab=settings)
 takes header names, query parameter names and body regex patterns, one
 per line, with the installation's defaults as placeholders and a **Load
-Defaults** button that fills the three boxes from them; the switch
-**Allow filtering on masked data** is stored but nothing reads it in
-this build, so a search matches masked values as stored. Masking applies
+Defaults** button that fills the three boxes from them. Masking applies
 to what the monitor and search display, with one limit the card's own
 note spells out: a body stored on disk (above the installation's inline
 threshold, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is shown as a
 1 KB preview that is not masked.
+
+The switch **Allow filtering on masked data** decides whether a search
+may still match the hidden values. Off, the default, every search and
+filter treats a masked value as absent: the header, query-parameter and
+body filters of [search](search.md) and its timeline, the all-fields box,
+a URL compared whole, the filters of the monitor's HTTP and WebSocket
+Messages tabs (live rows included), the MCP search tools and the API's
+exchange search. Nobody can confirm a hidden value by searching for it
+and reading the row count. A masked header's *name* still matches, since
+the screen shows it; the text a body pattern matches is left out whole,
+key included. On, a search matches the stored values whether they are
+shown or not.
+
+Off costs search time, which the card's info box says too. A body search
+applies every body pattern to each row that contains the search term, so
+it takes longer the more rows contain the term: measured on a busy
+tenant's day of traffic with the default patterns, about as long as
+before for a distinctive term and about three times as long for a single
+letter. Header and query-parameter searches cost less. Turn the switch
+on only when everyone who can search the tenant may see the hidden
+values.
+
+Because the database applies the body patterns for search, a body
+pattern is limited to regular-expression syntax the database reads the
+way the screen does: literals, `.`, character classes such as `[^"]` and
+`[^&\s]`, `\s \d \w`, groups, `|`, greedy `* + ? {n,m}`, a leading
+`(?i)` and a leading `^`. The form refuses anything else and names what
+it found: `\b`, `$`, `\S \D \W`, lazy quantifiers such as `*?`,
+lookarounds and backreferences. The shipped defaults fit.
 
 **Data Redaction Settings** has the same three lists behind **Enable
 permanent data redaction**. While the switch is off the lists are

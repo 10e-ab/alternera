@@ -329,11 +329,12 @@ tenant admins: masked headers, masked query parameters and body
 patterns) are replaced by the mask token when displayed, in red
 monospace so a masked value is recognisable as one. Masking changes only
 what is shown: the exchange is stored in full, and anyone with access to
-the data can still read the original values, and a search matches the
-stored values, masked or not: **Allow filtering on masked data** is
-stored but not yet read (see [tenant settings](tenant-settings.md#masking)).
-Use masking to keep tokens and personal data out of screenshots and off
-shared screens.
+the data can still read the original values. **Allow filtering on masked
+data** ([tenant settings](tenant-settings.md#masking))
+decides whether a search may still match the hidden values; off, the
+default, every search treats them as absent, at some cost in search
+time. Use masking to keep tokens and personal
+data out of screenshots and off shared screens.
 
 WebSocket message payloads are masked the same way, when they are shown
 on the [**WebSocket Messages**](app:/monitor?monitor_tab=websocket_messages)

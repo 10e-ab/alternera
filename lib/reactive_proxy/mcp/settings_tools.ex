@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :allow_filter_on_masked_data, :boolean do
-        description "Allow filtering on masked data"
+        description "Whether searches may match masked header, query-param and body values (default false: they are skipped)"
       end
 
       argument :redaction_enabled, :boolean do
