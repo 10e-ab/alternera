@@ -165,6 +165,8 @@ const TimelineChart = {
   },
 
   mounted() {
+    this.chartEl = this.shadowContainer();
+
     // Subscribe to server events
     this.handleEvent("timeline:init", (config) => this.handleInit(config));
     this.handleEvent("timeline:data", (data) => this.handleData(data));
@@ -183,6 +185,32 @@ const TimelineChart = {
     // stops at the last bucket that happened to arrive and drifts behind the
     // tiles until traffic resumes, then jumps several minutes at once.
     this.tickTimer = setInterval(() => this.tickWindow(), this.TICK_INTERVAL_MS);
+  },
+
+  // The chart draws inside a shadow root, out of reach of the page's
+  // stylesheet. Every SVG node ApexCharts creates is otherwise matched
+  // against all of app.css, and a chart is thousands of nodes. No page rule
+  // targets the chart: its colours are all options, and ApexCharts puts its
+  // own stylesheet into the root when it finds itself in one.
+  //
+  // Two divs, not one: ApexCharts watches the chart element's *parent* for
+  // resizes, and a shadow root is not an element a ResizeObserver can watch.
+  // The root is reused because attachShadow throws on a second call, and a
+  // hook can mount again on the same element (a reconnect keeps an ignored
+  // element). The chart div is found by marker, not position: ApexCharts
+  // prepends its <style> to the root, so the first child is not ours.
+  shadowContainer() {
+    const root = this.el.shadowRoot || this.el.attachShadow({ mode: "open" });
+    const existing = root.querySelector("[data-timeline-chart]");
+    if (existing) return existing;
+
+    const wrapper = document.createElement("div");
+    wrapper.style.cssText = "width: 100%; height: 100%;";
+    const chart = document.createElement("div");
+    chart.setAttribute("data-timeline-chart", "");
+    wrapper.appendChild(chart);
+    root.appendChild(wrapper);
+    return chart;
   },
 
   // The server's own answer, read from an attribute rather than a push.
@@ -759,7 +787,7 @@ const TimelineChart = {
     };
 
     // Create chart instance
-    this.chart = new ApexCharts(this.el, options);
+    this.chart = new ApexCharts(this.chartEl, options);
     this.chart.render();
   },
 

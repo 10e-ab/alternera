@@ -199,11 +199,12 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       <div :if={!@collapsed} class="relative">
         <%!-- Chart Area --%>
         <div class="px-4 py-2 relative">
-          <%!-- Rendered empty on purpose. ApexCharts appends its canvas to
-               this element and never clears it first on a render, and
-               LiveView never removes a child of a phx-update="ignore"
-               element, so a server-rendered child here pushed the chart
-               below it and out of the box, over the search form.
+          <%!-- Rendered empty on purpose. The hook draws into a shadow root
+               attached to this element, and a light-DOM child of a host
+               without a slot is never displayed at all. LiveView also never
+               removes a child of a phx-update="ignore" element, and before
+               the shadow root a placeholder here pushed the chart below it
+               and out of the box, over the search form.
                `data-has-data` is still patched on an ignored element, and
                the hook clears the chart when it turns false.
                Clipped sideways only: a tooltip on a tall bar extends below
