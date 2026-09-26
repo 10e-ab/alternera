@@ -403,6 +403,27 @@ defmodule ReactiveProxy.DataMasker do
   def mask_record_body(record), do: record
 
   @doc """
+  A WebSocket session with its upgrade request's `headers` and
+  `query_params` masked for display by the tenant's configured lists, the
+  rule the HTTP exchange view applies. A field that is not a map (not
+  loaded, nil) is left alone.
+  """
+  def mask_session_for_display(%{} = session, tenant_id) do
+    session
+    |> mask_map_field(:headers, &mask_headers(&1, tenant_id))
+    |> mask_map_field(:query_params, &mask_query_params(&1, tenant_id))
+  end
+
+  def mask_session_for_display(session, _tenant_id), do: session
+
+  defp mask_map_field(record, key, mask_fun) do
+    case Map.get(record, key) do
+      %{} = value when not is_struct(value) -> Map.put(record, key, mask_fun.(value))
+      _ -> record
+    end
+  end
+
+  @doc """
   Get displayable body content for UI, handling all storage types.
   Applies masking for inline text bodies only.
   Accepts an optional tenant_id for multi-tenant support.

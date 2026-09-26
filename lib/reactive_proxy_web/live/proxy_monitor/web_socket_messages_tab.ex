@@ -1427,7 +1427,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     message
     |> cache_session_url()
     |> mask_payload_for_display(tenant_id)
+    |> mask_session_for_display(tenant_id)
   end
+
+  # The expanded row shows the session's upgrade headers and query params;
+  # mask them the way the Sessions tab and the HTTP view do.
+  defp mask_session_for_display(%{session: %{} = session} = message, tenant_id)
+       when not is_struct(session, Ash.NotLoaded) do
+    %{message | session: DataMasker.mask_session_for_display(session, tenant_id)}
+  end
+
+  defp mask_session_for_display(message, _tenant_id), do: message
 
   # Applies the tenant's mask_body_patterns to the text forms of the payload.
   # `payload_binary` is left alone, as `DataMasker.mask_record_body/1` leaves

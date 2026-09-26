@@ -1793,8 +1793,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     value == DataMasker.mask_value()
   end
 
-  # Returns CSS classes for a value, with special styling for masked values
-  defp masked_value_class(value) do
+  @doc """
+  CSS classes for a key/value list value: red monospace when it is the mask
+  token, so a masked value is recognisable as one. Shared with the
+  WebSocket views.
+  """
+  def masked_value_class(value) do
     if masked_value?(value) do
       "font-mono text-red-600 dark:text-red-400"
     else
