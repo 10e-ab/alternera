@@ -79,7 +79,9 @@ defmodule ReactiveProxyWeb.UserDocs do
   # Mix asks this before every compile.
   def __mix_recompile__?, do: Builder.discover_files(@docs_dir) != @paths
 
-  @light_style :tango_style
+  # Every token colour in xcode_style is at least 5:1 on its background;
+  # tango's yellow (attribute names, flags) was 2.4:1.
+  @light_style :xcode_style
   @dark_style :one_dark_style
 
   # The generators are called here, in the module body, so a change to a

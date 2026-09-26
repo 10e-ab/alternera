@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.ChangePasswordLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
+    <main class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
       <div class="flex-1 flex flex-col justify-center py-12 px-4 sm:px-6 lg:flex-none lg:px-20 xl:px-24">
         <div class="mx-auto w-full max-w-md">
           <div class="w-full py-6 mb-6 flex items-center justify-center gap-3">
@@ -92,7 +92,7 @@ defmodule ReactiveProxyWeb.ChangePasswordLive do
           </div>
 
           <div class="bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8">
-            <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Change password</h2>
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Change password</h1>
 
             <form id="change-password-form" phx-submit="submit" class="space-y-4">
               <div
@@ -131,7 +131,7 @@ defmodule ReactiveProxyWeb.ChangePasswordLive do
           </div>
         </div>
       </div>
-    </div>
+    </main>
     """
   end
 end

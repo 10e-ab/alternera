@@ -138,12 +138,12 @@ defmodule ReactiveProxyWeb.ImportLive do
                     Drop a .yaml or .zip file here, or
                     <label
                       for={@uploads.import_file.ref}
-                      class="text-indigo-600 hover:text-indigo-500 cursor-pointer font-medium"
+                      class="text-indigo-600 hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer font-medium"
                     >
                       browse
                     </label>
                   </p>
-                  <p class="text-xs text-gray-400">Max 50MB</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">Max 50MB</p>
                 </div>
               </div>
 

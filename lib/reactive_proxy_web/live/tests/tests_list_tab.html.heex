@@ -160,7 +160,7 @@
   <div class="flex flex-wrap items-center justify-between gap-y-2 mb-3">
     <%!-- Group-by key selector (labels view only) --%>
     <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
-      <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
+      <span class="text-sm text-gray-600 dark:text-gray-300">Organize by:</span>
       <div id="group-by-keys" phx-hook="SortableGroupBy" class="flex flex-wrap items-center gap-2">
         <div
           :for={key <- @group_by_keys}
@@ -247,7 +247,7 @@
         <.icon name="hero-x-circle" class="w-4 h-4" />
         Review {@failing_count} failure{if @failing_count == 1, do: "", else: "s"}
       </button>
-      <span class="text-xs text-gray-500 dark:text-gray-300">View:</span>
+      <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
       <div class="inline-flex rounded-md shadow-sm">
         <button
           type="button"

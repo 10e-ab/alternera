@@ -69,7 +69,10 @@ export default {
     if (theme === this.renderedTheme) return;
     this.renderedTheme = theme;
 
-    mermaid.initialize({ startOnLoad: false, theme, securityLevel: "strict" });
+    // The dark theme draws edge labels #ccc on #585858, 4.4:1, under
+    // WCAG AA's 4.5:1; gray-700 behind them gives 7.6:1.
+    const themeVariables = theme === "dark" ? { edgeLabelBackground: "#374151" } : {};
+    mermaid.initialize({ startOnLoad: false, theme, themeVariables, securityLevel: "strict" });
 
     try {
       const id = `${this.el.id}-svg-${Date.now()}`;

@@ -1019,6 +1019,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   phx-change="add_condition"
                   phx-target={@myself}
                   name="condition_type"
+                  aria-label="Add match condition"
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add condition...</option>
@@ -1280,6 +1281,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   phx-change="add_transformation"
                   phx-target={@myself}
                   name="request_transformation_type"
+                  aria-label="Add request transformation"
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add transformation...</option>
@@ -1503,6 +1505,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   phx-change="add_response_transformation"
                   phx-target={@myself}
                   name="response_transformation_type"
+                  aria-label="Add response transformation"
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add transformation...</option>
@@ -1714,10 +1717,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
       <div class="grid grid-cols-1 gap-4">
         <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label
+            for="rule-override-retry-policy"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
             Retry Policy
           </label>
           <select
+            id="rule-override-retry-policy"
             name="routing_rule[metadata][retry_policy]"
             disabled={!@licensed?}
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
@@ -1739,11 +1746,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         </div>
 
         <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label
+            for="rule-override-timeout-ms"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
             Timeout (milliseconds)
           </label>
           <input
             type="number"
+            id="rule-override-timeout-ms"
             name="routing_rule[metadata][timeout_ms]"
             value={@overrides[:timeout_ms] || ""}
             min={@timeout_min}
@@ -1755,10 +1766,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         </div>
 
         <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label
+            for="rule-override-protocol-preference"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
             Protocol Preference
           </label>
           <select
+            id="rule-override-protocol-preference"
             name="routing_rule[metadata][protocol_preference]"
             disabled={!@licensed?}
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"

@@ -198,7 +198,7 @@ defmodule ReactiveProxyWeb.SignInLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
+    <main class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
       <%= if @free_mode? do %>
         <%!-- This markup intentionally mirrors the AshAuthentication component
         styling from ReactiveProxyWeb.AuthOverrides (raw inputs rather than
@@ -221,7 +221,7 @@ defmodule ReactiveProxyWeb.SignInLive do
             </div>
 
             <div class="bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8">
-              <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Sign in</h2>
+              <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Sign in</h1>
 
               <.form
                 for={@form}
@@ -311,7 +311,7 @@ defmodule ReactiveProxyWeb.SignInLive do
           gettext_fn={@gettext_fn}
         />
       <% end %>
-    </div>
+    </main>
     """
   end
 end

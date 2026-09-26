@@ -193,9 +193,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
     ~H"""
     <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
       <div class="flex items-center justify-between mb-3">
-        <h3 class="text-sm font-medium text-gray-900 dark:text-white">
+        <h2 class="text-sm font-medium text-gray-900 dark:text-white">
           {@title}
-        </h3>
+        </h2>
         <span class={[
           "inline-flex items-center px-2 py-1 rounded-full text-xs font-medium",
           @badge_color

@@ -99,9 +99,9 @@
       <div class="px-4 py-5 sm:p-6">
         <div class="flex items-center justify-between mb-4">
           <div>
-            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               User Details
-            </h3>
+            </h2>
           </div>
           <%!-- Offered on your OWN account too. A single-super-admin
                 installation has nobody else to do it for you, and when email is
@@ -271,9 +271,9 @@
       <div class="px-4 py-5 sm:p-6">
         <div class="flex items-center justify-between mb-4">
           <div>
-            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               Account Status
-            </h3>
+            </h2>
           </div>
         </div>
 
@@ -319,9 +319,9 @@
 
         <%= if @user.id != @current_user.id do %>
           <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-            <h4 class="text-sm font-medium text-gray-900 dark:text-white mb-3">
+            <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-3">
               Actions
-            </h4>
+            </h3>
             <div class="flex flex-wrap gap-3">
               <button
                 phx-click="toggle_super_admin"
@@ -390,9 +390,9 @@
       <div class="px-4 py-5 sm:p-6">
         <div class="flex items-center justify-between mb-4">
           <div>
-            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               Tenant Memberships
-            </h3>
+            </h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
               Tenants this user belongs to
             </p>
@@ -415,14 +415,14 @@
                 )
               ]}>
                 <div class="flex-1 min-w-0">
-                  <h4 class="text-sm font-medium text-gray-900 dark:text-white truncate">
+                  <h3 class="text-sm font-medium text-gray-900 dark:text-white truncate">
                     <.link
                       navigate={"/tenants/#{membership.tenant.id}#{@query_string}"}
                       class="hover:text-blue-600 dark:hover:text-blue-400"
                     >
                       {membership.tenant.name}
                     </.link>
-                  </h4>
+                  </h3>
                   <div class="flex items-center gap-2 mt-1">
                     <.reactive_badge color="blue" variant="small">
                       {Layouts.format_role(membership.role)}

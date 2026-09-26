@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.SetupLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
+    <main class="min-h-screen bg-gray-100 dark:bg-slate-900 flex flex-col">
       <div class="flex-1 flex flex-col justify-center py-12 px-4 sm:px-6 lg:flex-none lg:px-20 xl:px-24">
         <div class="mx-auto w-full max-w-md">
           <div class="w-full py-6 mb-6 flex items-center justify-center gap-3">
@@ -228,7 +228,7 @@ defmodule ReactiveProxyWeb.SetupLive do
           </div>
 
           <div class="bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8">
-            <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">First-run setup</h2>
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">First-run setup</h1>
 
             <form id="setup-form" phx-change="validate" phx-submit="submit" class="space-y-4">
               <%!-- The Free edition holds no key: no field, and a key in the
@@ -360,7 +360,7 @@ defmodule ReactiveProxyWeb.SetupLive do
           </p>
         </div>
       </div>
-    </div>
+    </main>
     """
   end
 end

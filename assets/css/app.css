@@ -592,7 +592,10 @@
 .docs-prose ul { @apply list-disc pl-6; }
 .docs-prose ol { @apply list-decimal pl-6; }
 .docs-prose li { @apply my-1; }
-.docs-prose a { @apply link link-primary; }
+/* Neither theme's primary reaches WCAG AA's 4.5:1 for body text on the
+   card: orange-500 is 2.8:1 on white, the dark indigo 3.2:1 on gray-800.
+   The same hues a few steps further from the card do. */
+.docs-prose a { @apply link text-orange-700 dark:text-indigo-300; }
 /* An app: link (UserDocs.Builder) jumps into the application; a plain link
    opens another page of the guide. The arrow is what tells them apart. */
 .docs-prose a.docs-app-link::after {
@@ -630,6 +633,12 @@
 /* Makeup sets the background per theme; keep our box model on top of it. */
 .docs-prose pre.highlight code {
   @apply bg-transparent p-0;
+}
+/* one_dark's red (#E06C75: tags, attributes, class and other names) is
+   4.38:1 on its #282c34 background; this lighter step of it is 5.5:1. The
+   selector outranks UserDocs.stylesheet/0's `[data-theme=dark] .highlight .na`. */
+[data-theme=dark] .docs-prose .highlight :is(.nc, .nx, .na, .nt) {
+  color: #e8878f;
 }
 .docs-prose pre.mermaid {
   @apply bg-gray-100 dark:bg-gray-900 flex justify-center whitespace-pre-wrap;

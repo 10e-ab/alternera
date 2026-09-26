@@ -4388,7 +4388,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     ~H"""
     <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Labels</h4>
+      <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Labels</h3>
 
       <%= if @sorted_labels != [] do %>
         <div class="flex flex-wrap gap-1.5 mb-3">
@@ -4449,9 +4449,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     ~H"""
     <%= if to_string(Map.get(@test, :type)) == "probe" do %>
       <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
           Request Configuration
-        </h4>
+        </h3>
 
         <div class="space-y-4">
           <div>

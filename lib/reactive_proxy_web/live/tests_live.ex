@@ -3076,9 +3076,9 @@ defmodule ReactiveProxyWeb.TestsLive do
             <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
           </span>
         <% @active_version -> %>
-          <span class="text-xs text-gray-400">v{@active_version} active</span>
+          <span class="text-xs text-gray-600 dark:text-gray-400">v{@active_version} active</span>
         <% true -> %>
-          <span class="text-xs text-gray-400">Not compiled</span>
+          <span class="text-xs text-gray-600 dark:text-gray-400">Not compiled</span>
       <% end %>
     </div>
     """
