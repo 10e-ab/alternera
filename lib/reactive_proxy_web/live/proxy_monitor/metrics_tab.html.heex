@@ -154,6 +154,7 @@
     scope={__MODULE__.timeline_scope(@timeline_graph)}
     empty_message="No metrics in this window. Metrics are saved every minute."
     target={@myself}
+    can_unzoom={@zoom_history != []}
   />
 
   <%!-- ============================================================

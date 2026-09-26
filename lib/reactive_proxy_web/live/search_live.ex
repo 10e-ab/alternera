@@ -302,6 +302,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
 
+    socket = forget_zoom_history_on_range_change(socket, params)
+
     filters = load_filters_from_params(params, socket.assigns.filters)
     changes = detect_param_changes(params, filters, socket)
     search_filters_collapsed = params["search_filters_collapsed"] == "true"
@@ -1702,7 +1704,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       from_formatted = FilterHelpers.format_datetime_local(from, timezone)
       to_formatted = FilterHelpers.format_datetime_local(to, timezone)
 
-      # Update filters and URL but don't auto-search — user must click Search
+      # The zoom runs the search: the patched range reaches handle_params
+      # without the skip flag, so the results and the chart reload for the
+      # selected window, as the Metrics tab's zoom does.
       existing_params = socket.assigns[:url_params] || %{}
 
       new_params =
@@ -1713,10 +1717,41 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       path = build_uri_with_all_params("/search", new_params, %{})
       Logger.info("[Timeline] Patching to: #{path}")
-      {:noreply, socket |> assign(:skip_search, true) |> push_patch(to: path)}
+
+      {:noreply,
+       socket
+       |> assign(
+         :zoom_history,
+         FilterHelpers.push_zoom_history(
+           socket.assigns.zoom_history,
+           url_time_range(existing_params)
+         )
+       )
+       |> assign(:zoom_target, url_time_range(new_params))
+       |> push_patch(to: path)}
     else
       _ ->
         Logger.error("[Timeline] Invalid zoom timestamps: from=#{from_str}, to=#{to_str}")
+        {:noreply, socket}
+    end
+  end
+
+  # Back to the range the last zoom left, searched again like the zoom itself.
+  def handle_event("unzoom_timeline", _params, socket) do
+    case socket.assigns.zoom_history do
+      [previous | rest] ->
+        new_params =
+          (socket.assigns[:url_params] || %{})
+          |> Map.drop(@time_range_keys)
+          |> Map.merge(previous)
+
+        {:noreply,
+         socket
+         |> assign(:zoom_history, rest)
+         |> assign(:zoom_target, previous)
+         |> push_patch(to: build_uri_with_all_params("/search", new_params, %{}))}
+
+      [] ->
         {:noreply, socket}
     end
   end
@@ -2874,8 +2909,14 @@ defmodule ReactiveProxyWeb.SearchLive do
       "[Timeline] batch finished: #{length(buckets)} buckets, has_more=#{next_continuation != nil}"
     )
 
+    # Describes this load only: the first batch starts it afresh, later ones
+    # add to it. OR'd across loads, a load that found nothing inherited the
+    # previous one's `true`, and the "no data" overlay and the chart hook, which
+    # both read it, then showed an empty chart instead of the overlay.
+    has_data = buckets != [] or (not is_first and socket.assigns.timeline_has_data)
+
     socket
-    |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
+    |> assign(:timeline_has_data, has_data)
     |> assign(:timeline_count_accumulator, running_count)
     # Keep :loading until at least one non-empty bucket arrives — avoids flashing
     # "Showing 5 of 0 results" when the most recent buckets are empty and older
@@ -4396,6 +4437,29 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Timeline functions
 
+  # The range half of the URL, as a zoom-out stack entry. Blank values are
+  # dropped so a range written as "" and one left out compare equal.
+  defp url_time_range(params) do
+    params
+    |> Map.take(@time_range_keys)
+    |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+  end
+
+  # A zoom and a zoom out both land here through push_patch carrying exactly
+  # the range they wrote. Any other range — the Time Range select, typed dates,
+  # Clear, the back button, a pasted link — means the ranges on the stack no
+  # longer lead back to where the user is, so the stack goes.
+  defp forget_zoom_history_on_range_change(socket, params) do
+    if socket.assigns.zoom_history != [] and
+         url_time_range(params) != socket.assigns.zoom_target do
+      socket
+      |> assign(:zoom_history, [])
+      |> assign(:zoom_target, nil)
+    else
+      socket
+    end
+  end
+
   # Load timeline data for the current graph type (from socket assigns) —
   # the expand path. While a search is still in flight its results have not
   # landed yet, so the stats defer exactly as they do for a new search rather
@@ -5084,6 +5148,11 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp assign_timeline_state(socket, params) do
     socket
+    # Ranges earlier zooms left, newest first, for the Zoom out button, and
+    # the range the last zoom or zoom out wrote to the URL (see
+    # forget_zoom_history_on_range_change/2).
+    |> assign(:zoom_history, [])
+    |> assign(:zoom_target, nil)
     |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
     |> assign(:timeline_graph, params["timeline_graph"] || "requests")
     |> assign(:timeline_loading, false)

@@ -89,28 +89,66 @@ const TimelineChart = {
   // line, and at the densities these windows reach — twelve hours is 720
   // minutes across a plot a few hundred pixels wide — the dots pack tighter
   // than they are wide, merge into a band and hide the line they were drawn
-  // on. They are not cheap either: a 7-day window at four series measured
-  // 80,746 SVG nodes and 2.5s to render with markers, against 118 nodes and
-  // 0.36s without.
+  // on.
   //
-  // Two kinds of point are still marked, both through `markers.discrete`, so
-  // that a handful of dots mean something instead of every bucket meaning
-  // nothing: an isolated measurement, which has no neighbour to draw a
-  // segment to and would otherwise render as nothing at all, and the
-  // provisional current minute, which is an estimate rather than a reading.
-  markerConfig(series) {
-    return {
-      size: 0,
-      strokeWidth: 0,
-      discrete: series ? this.discreteMarkers(series) : []
-    };
+  // `showNullDataPoints` is ApexCharts' own exception to that: on by default,
+  // it draws a dot on every point that follows a null, which on a gapping
+  // series is every segment start after a quiet minute. The lone points it was
+  // there for are marked below instead.
+  markerConfig() {
+    return { size: 0, strokeWidth: 0, showNullDataPoints: false };
   },
 
-  // Provisional entries come last on purpose: ApexCharts lets the last
-  // matching discrete entry win, so an isolated point that is also the
-  // current minute reads as provisional.
-  discreteMarkers(series) {
-    return [...this.isolatedMarkers(series), ...this.provisionalMarkers(series)];
+  // Two kinds of point are still marked, so that a handful of dots mean
+  // something instead of every bucket meaning nothing: an isolated
+  // measurement, which has no neighbour to draw a segment to and would
+  // otherwise render as nothing at all, and the provisional current minute,
+  // which is an estimate rather than a reading.
+  //
+  // They are point annotations, not `markers.discrete`. A non-empty discrete
+  // list makes ApexCharts emit a marker node for EVERY point of every series,
+  // size 0 or not, so it can style the chosen few, and it also takes the line
+  // off its fast straight-path loop. A 7-day CPU graph of 40,320 points drew
+  // 22,080 invisible markers for 492 visible ones: 44,336 nodes in all.
+  // An annotation is a node or two per dot, and is placed on the same y-axis
+  // as its line through the chart's own series-to-axis map.
+  //
+  // A series hidden from the legend takes its dots with it. ApexCharts skips
+  // an annotation only for a series in `collapsedSeriesIndices`, but a series
+  // whose axis is pinned with `showAlways` (CPU's "Normal") is hidden through
+  // `ancillaryCollapsedSeriesIndices` instead, so both are filtered here.
+  //
+  // Bars take no dots: a stacked bar has no single y to put one at.
+  pointAnnotations(series) {
+    if (!this.chart || this.getChartType(this.graphType) !== "line") return [];
+
+    const g = this.chart.w?.globals || {};
+    const axisOf = g.seriesYAxisReverseMap || [];
+    const hidden = new Set([
+      ...(g.collapsedSeriesIndices || []),
+      ...(g.ancillaryCollapsedSeriesIndices || [])
+    ]);
+
+    // Keyed by series and x so the provisional pass overwrites an isolated
+    // point at the same minute: the current minute reads as provisional.
+    const byPoint = new Map();
+    [...this.isolatedPoints(series), ...this.provisionalPoints(series)].forEach(p => {
+      if (!hidden.has(p.seriesIndex)) byPoint.set(`${p.seriesIndex}:${p.x}`, p);
+    });
+
+    return Array.from(byPoint.values(), p => ({
+      x: p.x,
+      y: p.y,
+      seriesIndex: p.seriesIndex,
+      yAxisIndex: axisOf[p.seriesIndex] ?? 0,
+      marker: {
+        size: p.size,
+        fillColor: p.fillColor,
+        strokeColor: p.strokeColor,
+        strokeWidth: p.strokeWidth
+      },
+      label: { text: undefined, borderWidth: 0, style: { background: "transparent" } }
+    }));
   },
 
   // A measured minute with a gap on either side. Drawing a line needs two
@@ -119,11 +157,11 @@ const TimelineChart = {
   // series are only sampled in the minutes that served traffic. Only the
   // gapping series can produce one; the count-shaped series are continuous by
   // construction, so they never enter the loop.
-  isolatedMarkers(series) {
+  isolatedPoints(series) {
     if (this.gapValueFor(this.graphType) !== null) return [];
 
     const colors = this.colors[this.graphType] || this.colors.requests;
-    const discrete = [];
+    const found = [];
 
     series.forEach((s, seriesIndex) => {
       const points = s.data || [];
@@ -136,17 +174,19 @@ const TimelineChart = {
         const next = points[dataPointIndex + 1];
         if ((prev && prev.y != null) || (next && next.y != null)) return;
 
-        discrete.push({
+        found.push({
           seriesIndex,
-          dataPointIndex,
+          x: p.x,
+          y: p.y,
           fillColor: color,
           strokeColor: color,
+          strokeWidth: 0,
           size: 3
         });
       });
     });
 
-    return discrete;
+    return found;
   },
 
   // Cursor-following and shared: with nothing drawn to aim at, a tooltip that
@@ -165,6 +205,8 @@ const TimelineChart = {
   },
 
   mounted() {
+    this.chartEl = this.shadowContainer();
+
     // Subscribe to server events
     this.handleEvent("timeline:init", (config) => this.handleInit(config));
     this.handleEvent("timeline:data", (data) => this.handleData(data));
@@ -185,8 +227,47 @@ const TimelineChart = {
     this.tickTimer = setInterval(() => this.tickWindow(), this.TICK_INTERVAL_MS);
   },
 
+  // The chart draws inside a shadow root, out of reach of the page's
+  // stylesheet. Every SVG node ApexCharts creates is otherwise matched
+  // against all of app.css, and a chart is thousands of nodes. No page rule
+  // targets the chart: its colours are all options, and ApexCharts puts its
+  // own stylesheet into the root when it finds itself in one.
+  //
+  // Two divs, not one: ApexCharts watches the chart element's *parent* for
+  // resizes, and a shadow root is not an element a ResizeObserver can watch.
+  // The root is reused because attachShadow throws on a second call, and a
+  // hook can mount again on the same element (a reconnect keeps an ignored
+  // element). The chart div is found by marker, not position: ApexCharts
+  // prepends its <style> to the root, so the first child is not ours.
+  shadowContainer() {
+    const root = this.el.shadowRoot || this.el.attachShadow({ mode: "open" });
+    const existing = root.querySelector("[data-timeline-chart]");
+    if (existing) return existing;
+
+    const wrapper = document.createElement("div");
+    wrapper.style.cssText = "width: 100%; height: 100%;";
+    const chart = document.createElement("div");
+    chart.setAttribute("data-timeline-chart", "");
+    wrapper.appendChild(chart);
+    root.appendChild(wrapper);
+    return chart;
+  },
+
+  // The server's own answer, read from an attribute rather than a push.
+  //
+  // "No data" is a server-rendered overlay beside this element and the chart
+  // is ApexCharts' inside it, so the two have different owners and can drift:
+  // a chart left over from the previous search, or ApexCharts' own "No data
+  // in this window" text, would sit under an overlay that says the same thing
+  // in other words. Attributes are patched even on a phx-update="ignore"
+  // element, and LiveView runs this after every patch that reaches it, so the
+  // overlay's own condition is what clears the chart.
   updated() {
-    // Handle DOM updates if needed
+    if (this.serverSaysEmpty()) this.clearChart();
+  },
+
+  serverSaysEmpty() {
+    return this.el.dataset.hasData === "false";
   },
 
   destroyed() {
@@ -195,11 +276,26 @@ const TimelineChart = {
       this.tickTimer = null;
     }
 
-    // Cleanup chart instance
-    if (this.chart) {
-      this.chart.destroy();
-      this.chart = null;
-    }
+    this.destroyChart();
+  },
+
+  // ApexCharts 7's destroy() also cancels the redraw its resize handler has
+  // queued; 5 left it running, and it mounted an empty SVG over the chart
+  // that replaced this one.
+  destroyChart() {
+    if (!this.chart) return;
+
+    this.chart.destroy();
+    this.chart = null;
+  },
+
+  // Drop the drawing and the points behind it, but keep `config`: the window a
+  // later push draws into is still the one the last init described.
+  clearChart() {
+    this.destroyChart();
+    this.rawData = {};
+    this.drawnSeries = null;
+    this.provisionalTimestamps = null;
   },
 
   getChartType(graphType) {
@@ -679,17 +775,14 @@ const TimelineChart = {
           speed: 300
         },
         events: {
-          selection: function(chartContext, { xaxis }) {
+          // The range arrives in axis values as drawn. ApexCharts 5 reported
+          // bar-chart selections off by the bar padding (apexcharts.js#2718)
+          // and this handler added it back; 7 maps the pointer from the plot
+          // origin itself, so the correction would now shift every zoom.
+          selection: function(_chartContext, { xaxis }) {
             if (xaxis && xaxis.min && xaxis.max) {
-              // ApexCharts bug: bar charts report wrong selection coordinates
-              // We need to correct using barPadForNumericAxis
-              // See: https://github.com/apexcharts/apexcharts.js/issues/2718
-              const barPad = chartContext.w.globals.barPadForNumericAxis || 0;
-              const correctedMin = xaxis.min + barPad;
-              const correctedMax = xaxis.max + barPad;
-
-              const selectedFrom = new Date(correctedMin).toISOString();
-              const selectedTo = new Date(correctedMax).toISOString();
+              const selectedFrom = new Date(xaxis.min).toISOString();
+              const selectedTo = new Date(xaxis.max).toISOString();
               self.pushEvent("timeline_zoom", { from: selectedFrom, to: selectedTo });
             }
           }
@@ -735,7 +828,7 @@ const TimelineChart = {
     };
 
     // Create chart instance
-    this.chart = new ApexCharts(this.el, options);
+    this.chart = new ApexCharts(this.chartEl, options);
     this.chart.render();
   },
 
@@ -866,16 +959,23 @@ const TimelineChart = {
 
     // Recreate chart if graph type changed to ensure correct formatters
     if (this.chart && this.graphType !== graphType) {
-      this.chart.destroy();
-      this.chart = null;
-      this.rawData = {};
+      this.clearChart();
     }
 
+    // Pushed events run after the patch that came with them, so the attribute
+    // already describes this window. With nothing to draw, the overlay speaks
+    // for it and no chart is made; the first push with data creates one.
     if (!this.chart) {
-      this.initChart(graphType);
+      this.graphType = graphType;
+      if (!this.serverSaysEmpty()) this.initChart(graphType);
     } else {
       // Same graph type - clear stale data and update x-axis range for new search
       this.rawData = {};
+
+      // The legend redraws from this. Left set, a toggle before the new
+      // search's first batch lands would paint the previous search's points
+      // across the new window.
+      this.drawnSeries = null;
 
       // One update, not two: an axis change followed by a separate series
       // clear renders the old points across the new range first, which reads
@@ -883,7 +983,7 @@ const TimelineChart = {
       this.chart.updateOptions(
         {
           xaxis: this.buildXAxisConfig(),
-          markers: this.markerConfig(),
+          annotations: { points: [] },
           series: this.getSeriesConfig(graphType)
         },
         false,
@@ -894,6 +994,13 @@ const TimelineChart = {
 
   handleData(data) {
     const graphType = data.graph_type || this.graphType || "requests";
+
+    // A window the server calls empty is drawn by its overlay, not by us.
+    if (this.serverSaysEmpty()) {
+      this.clearChart();
+      this.graphType = graphType;
+      return;
+    }
 
     if (!this.chart) {
       this.initChart(graphType);
@@ -916,16 +1023,35 @@ const TimelineChart = {
   redraw(series, animate = false) {
     if (!this.chart || !series) return;
 
+    // Kept whole for the legend: a toggle redraws from it.
+    this.drawnSeries = series;
+
     this.chart.updateOptions(
       {
         xaxis: this.buildXAxisConfig(),
-        markers: this.markerConfig(series),
+        annotations: { points: this.pointAnnotations(series) },
         tooltip: this.tooltipConfig(this.graphType),
-        series
+        series: this.withoutHiddenSeries(series)
       },
       false,
       animate
     );
+  },
+
+  // A series hidden from the legend has to stay hidden when fresh data lands.
+  // ApexCharts keeps two lists: a series whose axis is pinned with
+  // `showAlways` (CPU's "Normal", "Ports") goes into
+  // `ancillaryCollapsedSeriesIndices` so its axis stays up, every other one
+  // into `collapsedSeriesIndices`. The legend toggle empties both, but an
+  // update carrying `series` re-empties only the second
+  // (Series.emptyCollapsedSeries), so the pinned series was drawn again on
+  // the next append while its legend button still read hidden. The hook
+  // empties that one itself; an empty series still leaves its axis standing.
+  withoutHiddenSeries(series) {
+    const hidden = this.chart?.w?.globals?.ancillaryCollapsedSeriesIndices || [];
+    if (hidden.length === 0) return series;
+
+    return series.map((s, i) => (hidden.includes(i) ? { ...s, data: [] } : s));
   },
 
   // The server may append the still-unflushed current minute so the chart and
@@ -942,30 +1068,35 @@ const TimelineChart = {
     });
   },
 
-  provisionalMarkers(series) {
+  // Hollow: a white centre inside a ring of the series colour. The ring needs
+  // its own stroke width; as a discrete marker this inherited the chart-wide
+  // 0 and drew a borderless white disc, which read as a hole in the line.
+  provisionalPoints(series) {
     const stamps = this.provisionalTimestamps;
     const bucketMs = this.bucketMs();
     if (!stamps || stamps.size === 0 || !bucketMs) return [];
 
     const half = bucketMs / 2;
     const colors = this.colors[this.graphType] || this.colors.requests;
-    const discrete = [];
+    const found = [];
 
     series.forEach((s, seriesIndex) => {
-      (s.data || []).forEach((p, dataPointIndex) => {
+      (s.data || []).forEach(p => {
         if (p.y == null) return;
         if (!stamps.has(this.snapToBucket(p.x - half))) return;
-        discrete.push({
+        found.push({
           seriesIndex,
-          dataPointIndex,
+          x: p.x,
+          y: p.y,
           fillColor: "#FFFFFF",
           strokeColor: colors[seriesIndex] || colors[0],
-          size: 5
+          strokeWidth: 2,
+          size: 4
         });
       });
     });
 
-    return discrete;
+    return found;
   },
 
   bucketMs() {
@@ -1052,8 +1183,15 @@ const TimelineChart = {
     const graphType = data.graph_type || this.graphType || "requests";
     const bucket = data.bucket;
 
-    if (!this.chart || !bucket) {
+    if (!this.config || !bucket) {
       return;
+    }
+
+    // The chart is cleared while the window is empty, and the append that
+    // ends that (the server flips has_data with it) has to bring it back.
+    if (!this.chart) {
+      if (this.serverSaysEmpty()) return;
+      this.initChart(graphType);
     }
 
     const timestamp = new Date(bucket.t).getTime();
@@ -1503,6 +1641,13 @@ const TimelineChart = {
 
     // Toggle series visibility in ApexCharts (by series name)
     this.chart.toggleSeries(label);
+
+    // Redraw from the whole series. An update records the data it carries as
+    // what a hidden series is restored to, and redraw sends a pinned hidden
+    // series empty, so a series shown again comes back with nothing until data
+    // is sent again; this sends it now. The dots follow in the same render:
+    // pointAnnotations drops those of the series just hidden.
+    if (this.drawnSeries) this.redraw(this.drawnSeries);
 
     // Update legend button visual state
     // Find the button that triggered this (by data-series attribute)

@@ -76,6 +76,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
 
   attr :target, :any, default: nil
 
+  attr :can_unzoom, :boolean,
+    default: false,
+    doc: "Show the Zoom out button: the caller holds a range a zoom left behind."
+
+  attr :unzoom_event, :string,
+    default: "unzoom_timeline",
+    doc: "Event the Zoom out button sends, to `target` when one is given."
+
   def timeline_chart(assigns) do
     # Use provided graph_types or fall back to defaults
     graph_types = assigns[:graph_types] || @default_graph_types
@@ -198,22 +206,38 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       <%!-- Chart Container (only when expanded) --%>
       <div :if={!@collapsed} class="relative">
         <%!-- Chart Area --%>
-        <div class="px-4 py-2">
+        <div class="px-4 py-2 relative">
+          <%!-- Rendered empty on purpose. The hook draws into a shadow root
+               attached to this element, and a light-DOM child of a host
+               without a slot is never displayed at all. LiveView also never
+               removes a child of a phx-update="ignore" element, and before
+               the shadow root a placeholder here pushed the chart below it
+               and out of the box, over the search form.
+               `data-has-data` is still patched on an ignored element, and
+               the hook clears the chart when it turns false.
+               Clipped sideways only: a tooltip on a tall bar extends below
+               the box, and overflow-hidden cut its last rows off.
+               overflow-x: clip, unlike hidden, leaves the other axis
+               visible instead of turning it into a scroller. --%>
           <div
             id={@id}
             phx-hook="TimelineChart"
             phx-update="ignore"
-            class="h-44 w-full relative"
+            data-has-data={to_string(@has_data)}
+            class="h-44 w-full relative overflow-x-clip"
             style="touch-action: none;"
           >
-            <%!-- Empty state when no data --%>
-            <div
-              :if={!@has_data && !@loading}
-              class="h-full flex items-center justify-center text-sm text-gray-500 dark:text-gray-300"
-            >
-              <.icon name="hero-chart-bar" class="w-5 h-5 mr-2 opacity-50" />
-              {@empty_message}
-            </div>
+          </div>
+          <%!-- Empty state: an overlay beside the chart, not inside it, so it
+               comes and goes with the assigns like ordinary markup.
+               pointer-events-none leaves the chart's drag-zoom reachable. --%>
+          <div
+            :if={!@has_data && !@loading}
+            data-timeline-empty
+            class="absolute inset-0 px-4 py-2 flex items-center justify-center pointer-events-none text-sm text-gray-500 dark:text-gray-300"
+          >
+            <.icon name="hero-chart-bar" class="w-5 h-5 mr-2 opacity-50" />
+            {@empty_message}
           </div>
         </div>
 
@@ -231,7 +255,22 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         :if={!@collapsed}
         class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-300 flex items-center justify-between"
       >
-        <span>Drag on the chart to zoom into a time range</span>
+        <div class="flex items-center gap-2">
+          <span>Drag on the chart to zoom into a time range</span>
+          <%!-- Steps back through the ranges earlier zooms left, newest
+               first. The caller owns the stack; this only asks for a pop. --%>
+          <button
+            :if={@can_unzoom}
+            type="button"
+            phx-click={@unzoom_event}
+            phx-target={@target}
+            data-timeline-unzoom
+            title="Zoom out to the previous range"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+          >
+            <.icon name="hero-magnifying-glass-minus" class="w-3.5 h-3.5" /> Zoom out
+          </button>
+        </div>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
         <div :if={@graph not in ["requests"]} class="flex items-center gap-1">
           <%= case @graph do %>

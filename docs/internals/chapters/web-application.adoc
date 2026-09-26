@@ -187,6 +187,24 @@ provisional bucket and re-pushes it on the five-second live broadcast,
 unless the window is pinned (paused or a custom range) or narrowed to
 another node.
 
+The hook's element is rendered empty, and the "no data" state is an
+overlay beside it rather than a child of it. ApexCharts appends its
+canvas to the element on a first render without clearing it, and LiveView
+never removes a child of a `phx-update="ignore"` element, so a placeholder
+inside it pushed the chart out of its box. The element carries
+`data-has-data`, which LiveView still patches on an ignored element; the
+hook destroys the chart whenever it reads `false` and does not draw until
+it turns `true`, so the overlay and the chart cannot disagree.
+
+The hook draws into a shadow root attached to its element, so the page's
+stylesheet never matches the chart's SVG nodes. A seven-day CPU graph is
+tens of thousands of nodes, and matching them against `app.css` was most
+of its draw time. ApexCharts puts its own stylesheet into the root when it
+finds itself in one, and every chart colour is an option rather than a
+page rule, so nothing the chart needs is left outside. The chart div sits
+inside a wrapper div because ApexCharts watches its element's parent for
+resizes, and a shadow root cannot be observed.
+
 === Forms and components
 
 `core_components.ex` provides the `<.input>`, `<.icon>` and layout

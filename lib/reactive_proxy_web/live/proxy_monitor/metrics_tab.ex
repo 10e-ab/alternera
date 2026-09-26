@@ -262,6 +262,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:custom_range, false)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
+     # Ranges earlier timeline zooms left, newest first, for Zoom out.
+     |> assign(:zoom_history, [])
      |> assign(:filter_errors, %{})
      # Aggregated metrics (snapshot-backed, all instances)
      |> assign(:perf_metrics, PerformanceMetrics.empty_aggregated_metrics())
@@ -375,6 +377,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
     socket =
       socket
+      |> forget_zoom_history_unless(time_range == socket.assigns.time_range)
       |> assign(:time_range, time_range)
       |> assign(:custom_range, false)
       |> assign(:time_range_minutes, time_range)
@@ -882,6 +885,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
     socket =
       socket
+      |> assign(:zoom_history, [])
       |> assign(:time_range, :custom)
       |> assign(:custom_range, true)
       |> assign(:date_from, date_from)
@@ -901,6 +905,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
     socket =
       socket
+      |> assign(:zoom_history, [])
       |> assign(:time_range, time_range)
       |> assign(:time_range_minutes, time_range)
       |> assign(:custom_range, false)
@@ -912,6 +917,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
 
     {:noreply, socket}
+  end
+
+  def handle_event("unzoom_timeline", _params, socket) do
+    case socket.assigns.zoom_history do
+      [previous | rest] ->
+        socket =
+          socket
+          |> assign(:zoom_history, rest)
+          |> assign(previous)
+          |> assign(:filter_errors, %{})
+          |> assign(:timeline_cache, %{})
+          |> load_pool_data()
+          |> load_metrics()
+          |> load_timeline_data()
+
+        notify_parent({:url_params_changed, range_url_params(previous)})
+
+        {:noreply, socket}
+
+      [] ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("change_metrics_date_range", %{"metrics_date_from" => date_from}, socket) do
@@ -1105,6 +1132,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
       socket =
         socket
+        |> assign(
+          :zoom_history,
+          FilterHelpers.push_zoom_history(socket.assigns.zoom_history, current_range(socket))
+        )
         |> assign(:time_range, :custom)
         |> assign(:custom_range, true)
         |> assign(:date_from, date_from)
@@ -1126,12 +1157,37 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
+  # Everything that says which window the tab shows, so a zoom out puts back
+  # exactly the range the zoom left, preset or custom.
+  defp current_range(socket) do
+    Map.take(socket.assigns, [
+      :time_range,
+      :custom_range,
+      :date_from,
+      :date_to,
+      :time_range_minutes
+    ])
+  end
+
+  # The parent answers every URL patch by pushing the range back in through
+  # `set_time_range`, including the patch a zoom out itself made. That echo
+  # carries the range the tab already shows, so only a different range means
+  # the stack no longer leads back to where the user is.
+  defp range_url_params(%{time_range: :custom, date_from: date_from, date_to: date_to}),
+    do: %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}
+
+  defp range_url_params(%{time_range: minutes}), do: %{"time_range" => to_string(minutes)}
+
+  defp forget_zoom_history_unless(socket, true), do: socket
+  defp forget_zoom_history_unless(socket, false), do: assign(socket, :zoom_history, [])
+
   defp handle_date_range_change(socket, date_from, date_to) do
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
     socket =
       socket
+      |> assign(:zoom_history, [])
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)

@@ -424,9 +424,11 @@ provisional bucket and refreshed every five seconds unless the window is
 paused, a custom range is set, another node is picked or the chart is
 collapsed with its chevron (collapsing stops live appends; expanding
 reloads). Drag on the chart to zoom into a time range: the selection
-becomes a **Custom Range** in the URL, and the way back out is the
-**Time Range** select. The chosen graph and node are URL parameters, so a
-link reproduces the view.
+becomes a **Custom Range** in the URL. **Zoom out**, under the chart,
+steps back through the ranges earlier zooms left, one at a time, back to
+a preset that follows the clock again; picking a range from **Time
+Range** or typing dates forgets those steps. The chosen graph and node
+are URL parameters, so a link reproduces the view.
 
 Per-tenant snapshots follow the tenant's performance-metrics retention
 setting; installation-wide rows follow the installation default

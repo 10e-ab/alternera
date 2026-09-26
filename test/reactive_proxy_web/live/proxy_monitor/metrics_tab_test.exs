@@ -950,6 +950,86 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
   # ── T025: timeline bucket formatting ──────────────────────────────────
 
+  describe "timeline zoom out" do
+    # What the chart's drag-select pushes: an absolute UTC window.
+    defp zoom(view, from_minutes_ago, to_minutes_ago) do
+      now = DateTime.utc_now()
+
+      render_hook(view, "timeline_zoom", %{
+        "from" => DateTime.to_iso8601(DateTime.add(now, -from_minutes_ago, :minute)),
+        "to" => DateTime.to_iso8601(DateTime.add(now, -to_minutes_ago, :minute))
+      })
+
+      render_async(view)
+    end
+
+    defp zoom_out(view) do
+      view |> element("#metrics-tab [data-timeline-unzoom]") |> render_click()
+      render_async(view)
+    end
+
+    defp live_view_loaded(conn) do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+      # The mount's own window is live; consume it so the assertions below
+      # only see what zooming and zooming out push.
+      assert_push_event(view, "timeline:init", %{live: true})
+      view
+    end
+
+    test "there is nothing to zoom out of before a zoom", %{conn: conn} do
+      view = live_view_loaded(conn)
+
+      refute has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+    end
+
+    test "zoom out puts back the preset window the zoom left", %{conn: conn} do
+      view = live_view_loaded(conn)
+
+      zoom(view, 30, 20)
+      assert_push_event(view, "timeline:init", %{live: false})
+      assert has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+
+      zoom_out(view)
+
+      # Back on the preset, the window follows the clock again.
+      assert_push_event(view, "timeline:init", %{live: true})
+      refute has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+      assert has_element?(view, "#metrics-time-range-form option[value='60'][selected]")
+    end
+
+    test "zoom outs step back one zoom at a time", %{conn: conn} do
+      view = live_view_loaded(conn)
+
+      zoom(view, 50, 10)
+      assert_push_event(view, "timeline:init", %{live: false, from: first_from})
+      zoom(view, 40, 30)
+      assert_push_event(view, "timeline:init", %{live: false, from: second_from})
+      refute first_from == second_from
+
+      zoom_out(view)
+      assert_push_event(view, "timeline:init", %{live: false, from: ^first_from})
+      assert has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+
+      zoom_out(view)
+      assert_push_event(view, "timeline:init", %{live: true})
+      refute has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+    end
+
+    test "picking a range from the select forgets the zooms", %{conn: conn} do
+      view = live_view_loaded(conn)
+
+      zoom(view, 30, 20)
+      assert has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+
+      view
+      |> element("#metrics-time-range-form")
+      |> render_change(%{"time_range" => "15"})
+
+      refute has_element?(view, "#metrics-tab [data-timeline-unzoom]")
+    end
+  end
+
   describe "format_snapshots_as_buckets/2" do
     test "requests_per_sec derives the average rate and carries the peak", %{tenant: tenant} do
       snapshot =
