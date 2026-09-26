@@ -4,9 +4,9 @@ defmodule ReactiveProxyWeb.Search.ResultCacheTest do
   type is stored as, the last-type marker, and the row caps.
   """
 
-  # Serial: the cache is one named, public ETS table, and the server-wide cap
-  # evicts across every user in it, so a test that lowers the cap would evict
-  # what an async sibling just wrote.
+  # async: false — the cache is one named, public ETS table, and the
+  # server-wide cap evicts across every user in it, so a test that lowers the
+  # cap would evict what an async sibling just wrote.
   use ExUnit.Case, async: false
 
   alias ReactiveProxyWeb.Search.ResultCache
