@@ -221,6 +221,7 @@ Press **G**, then within one second a second key:
 | `G R`     | [Rules](app:/routing-rules)                      |
 | `G A`     | Admin (the same target as the link)              |
 | `G ,`     | [Settings](app:/settings)                        |
+| `G D`     | Docs (this guide)                                |
 | `G 1`–`G 9` | The first to ninth tab of the current page     |
 
 Tab buttons show their `G N` hint. Shortcuts do nothing while a field

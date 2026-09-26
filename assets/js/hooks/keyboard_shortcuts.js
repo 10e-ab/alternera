@@ -8,6 +8,7 @@
  *   G O  → /observatory
  *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
  *   G ,  → /settings
+ *   G D  → /docs
  *   G 1–9 → switch to the Nth tab on the current page
  *
  * Initialised once from app.js via initKeyboardShortcuts().
@@ -25,6 +26,7 @@ const PAGE_SHORTCUTS = {
   o: "/observatory",
   a: "/admin",
   ",": "/settings",
+  d: "/docs",
 };
 
 function isInputActive() {
