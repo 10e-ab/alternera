@@ -80,12 +80,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   @impl true
-  def update(%{websocket_message: message}, socket) do
-    # Handle real-time WebSocket message updates from parent
-    socket = handle_message_update(socket, message, id_window(socket))
-    {:ok, socket}
-  end
-
   def update(%{ws_message_batch: batch}, socket) do
     # Handle batched WebSocket message updates from parent
     socket = process_message_batch(socket, batch)
@@ -606,45 +600,54 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   defp process_message_batch(socket, batch) do
+    messages = for {:websocket_message_created, message} <- batch.messages, do: message
+
+    cond do
+      socket.assigns.paused ->
+        update(socket, :pending_updates, &(&1 + length(messages)))
+
+      # Only stream on page 1 - otherwise just count new messages
+      socket.assigns.ws_messages_page != 1 ->
+        update(socket, :new_ws_messages_count, &(&1 + length(messages)))
+
+      true ->
+        insert_newest(socket, messages)
+    end
+  end
+
+  # Only the newest page's worth of a batch is inserted, oldest of them first
+  # so the newest ends on top.
+  #
+  # A stream's `limit` is applied by the client: every insert is rendered and
+  # sent, and the rows past the limit are dropped on arrival. A burst of 100
+  # messages sent 100 rows (~124 KB) to show 20.
+  #
+  # The sort is not cosmetic. Messages are recorded in the relay processes in
+  # parallel and a batch reaches here in no particular order, so inserting it
+  # as it came kept whichever 20 happened to arrive last, in that order — a
+  # burst showed a random sample of itself. The sort is by id, a UUIDv7,
+  # because that is the order the page loads in (`sort(id: :desc)`). That
+  # holds within one batch only: a later batch still goes in above the rows
+  # on screen, even where it carries an older id. Messages are only ever
+  # created, never updated in place, so a dropped one cannot be a row
+  # already on screen.
+  defp insert_newest(socket, messages) do
     # One window for the whole batch: `id_window/1` reads the clock, and every
     # message in a batch is judged against the same reload query anyway.
     window = id_window(socket)
+    per_page = socket.assigns[:ws_messages_per_page] || @page_size
 
-    # Process each message in the batch
-    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
-      case message do
-        {:websocket_message_created, ws_message} ->
-          handle_message_update(acc_socket, ws_message, window)
+    messages
+    |> Enum.filter(&live_message_passes_filters?(socket, &1, window))
+    |> Enum.sort_by(& &1.id)
+    |> Enum.take(-per_page)
+    |> Enum.reduce(socket, fn message, acc ->
+      row = WebSocketMessageLoader.prepare_row(message, socket.assigns.tenant_id)
 
-        _ ->
-          acc_socket
-      end
+      acc
+      |> maybe_trim_expanded_state()
+      |> stream_insert(:ws_messages_stream, row, at: 0, limit: per_page)
     end)
-  end
-
-  defp handle_message_update(socket, message, window) do
-    if socket.assigns.paused do
-      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
-    else
-      # Only stream updates when on page 1 - otherwise just count new messages
-      if socket.assigns.ws_messages_page == 1 do
-        # Check if message passes current filters
-        if live_message_passes_filters?(socket, message, window) do
-          message = WebSocketMessageLoader.prepare_row(message, socket.assigns.tenant_id)
-
-          per_page = socket.assigns[:ws_messages_per_page] || @page_size
-
-          socket
-          |> maybe_trim_expanded_state()
-          |> stream_insert(:ws_messages_stream, message, at: 0, limit: per_page)
-        else
-          socket
-        end
-      else
-        # Not on page 1 - just increment the new messages counter
-        update(socket, :new_ws_messages_count, &(&1 + 1))
-      end
-    end
   end
 
   # A live message is matched in memory, so its payload preview is masked
