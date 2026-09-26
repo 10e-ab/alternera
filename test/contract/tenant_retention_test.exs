@@ -25,23 +25,6 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       %{tenant: tenant}
     end
 
-    test "storage limit attributes can be nil (meaning use system defaults)", %{tenant: tenant} do
-      # Set storage limits to nil explicitly (retention weeks have min constraint of 1)
-      tenant =
-        tenant
-        |> Ash.Changeset.for_update(:update, %{
-          max_http_exchanges_storage_mb: nil,
-          max_websocket_messages_storage_mb: nil
-        })
-        |> Ash.update!(authorize?: false)
-
-      # Reload tenant to ensure all fields are loaded (bypass authorization)
-      tenant = Ash.reload!(tenant, authorize?: false)
-
-      assert is_nil(tenant.max_http_exchanges_storage_mb)
-      assert is_nil(tenant.max_websocket_messages_storage_mb)
-    end
-
     test "can update retention policies (bypassing authorization)", %{tenant: tenant} do
       updated_tenant =
         tenant
@@ -50,9 +33,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
           websocket_sessions_retention: 3,
           rule_executions_retention: 4,
           passthrough_stats_retention: 6,
-          certificate_errors_retention: 2,
-          max_http_exchanges_storage_mb: 100,
-          max_websocket_messages_storage_mb: 50
+          certificate_errors_retention: 2
         })
         |> Ash.update!(authorize?: false)
 
@@ -61,8 +42,6 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       assert updated_tenant.rule_executions_retention == 4
       assert updated_tenant.passthrough_stats_retention == 6
       assert updated_tenant.certificate_errors_retention == 2
-      assert updated_tenant.max_http_exchanges_storage_mb == 100
-      assert updated_tenant.max_websocket_messages_storage_mb == 50
     end
 
     test "retention of 0 is valid (0 = keep forever)", %{tenant: tenant} do

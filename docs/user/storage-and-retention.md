@@ -145,12 +145,10 @@ table, runs on the default cadence and treats the interval as weekly,
 and the tab goes back to the single field and shows those effective
 values.
 
-### Storage caps and the cleanup worker
+### The cleanup worker
 
-The two storage caps in megabytes on the same settings group are stored
-and shown but not enforced: size-based cleanup is not implemented.
-
-Expiry itself is done by the partition cleanup worker, which runs every
+Expiry is time-based only: there is no cap on how much a tenant
+stores. It is done by the partition cleanup worker, which runs every
 three hours over every enabled tenant, and on each tenant only when its
 cleanup interval has elapsed since the worker's last completed run for
 it (so a cadence below three hours is effectively three). For every

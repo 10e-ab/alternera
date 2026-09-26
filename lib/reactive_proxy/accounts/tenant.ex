@@ -83,8 +83,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :performance_metrics_retention,
     :inbound_connections_retention,
     :outbound_connections_retention,
-    :max_http_exchanges_storage_mb,
-    :max_websocket_messages_storage_mb,
     :cleanup_interval_hours,
     :compiled_versions_to_keep
   ]
@@ -987,20 +985,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 0
     end
 
-    attribute :max_http_exchanges_storage_mb, :integer do
-      description "Maximum storage for HTTP exchanges in MB (0 = disable limit, null = system default)"
-      allow_nil? true
-      public? true
-      constraints min: 0
-    end
-
-    attribute :max_websocket_messages_storage_mb, :integer do
-      description "Maximum storage for WebSocket messages in MB (0 = disable limit, null = system default)"
-      allow_nil? true
-      public? true
-      constraints min: 0
-    end
-
     attribute :cleanup_interval_hours, :integer do
       description "How often to run data cleanup for this tenant (in hours). Default is 1 hour."
       allow_nil? true
@@ -1804,7 +1788,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end)
   end
 
-  @doc "Every field the `:update_retention` action accepts (retention + storage caps)."
+  @doc "Every field the `:update_retention` action accepts (retention, cleanup cadence, compiled versions kept)."
   @spec retention_fields() :: [atom()]
   def retention_fields, do: @retention_fields
 

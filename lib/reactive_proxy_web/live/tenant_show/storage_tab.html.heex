@@ -265,7 +265,7 @@
                 </div>
               <% end %>
 
-              <%!-- Not gated by :advanced_retention — a storage cap like max_*_storage_mb. --%>
+              <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <.reactive_input
                   label="Compiled versions to keep"
@@ -370,7 +370,7 @@
               </dl>
             <% end %>
 
-            <%!-- Not gated by :advanced_retention — a storage cap like max_*_storage_mb. --%>
+            <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
             <dl class="mt-4 grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
               <div>
                 <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">

@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
 
       # Verify stats structure
       # Note: All partitioned table cleanup is handled by PartitionCleanupWorker
-      # DataCleanupWorker only handles notifications and storage limits
+      # DataCleanupWorker only handles notifications and compiled versions
       assert is_integer(stats.notifications_deleted)
       assert is_integer(stats.files_deleted)
       assert is_float(stats.storage_freed_mb)

@@ -104,8 +104,8 @@ staleness knobs) and apply the rest, as described under
 An `update_tenant_<group>` tool changes only the fields the call names.
 A field set to `null` is cleared where an empty field has a meaning of
 its own: no limit for a rate limit or the connection quota, the global
-default for the pool and storage tuning, the storage caps, the cleanup
-cadence and the monitor scan cap. On any other field a `null` is ignored.
+default for the pool and storage tuning, the cleanup cadence and the
+monitor scan cap. On any other field a `null` is ignored.
 
 ## Tools
 

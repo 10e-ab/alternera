@@ -876,9 +876,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # results instead of being logged and counted as updated; the other groups
   # still land.
   defp do_import_settings(settings, tenant, actor, results) do
-    # The export's "storage" section mixes the storage CAPS
-    # (max_*_storage_mb, cleanup_interval_hours, compiled_versions_to_keep —
-    # accepted only by :update_retention) with the body-buffer tuning that
+    # The export's "storage" section mixes the cleanup settings
+    # (cleanup_interval_hours, compiled_versions_to_keep — accepted only by
+    # :update_retention) with the body-buffer tuning that
     # :update_storage_settings accepts. Sent as one block, Ash rejects the
     # whole thing with NoSuchInput and every storage setting is lost on
     # import; split it by the action that owns each key.

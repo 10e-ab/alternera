@@ -49,7 +49,7 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     streaming_bridge_h2_to_h1: :force_on,
     streaming_bridge_h1_to_h2: :disabled,
     bridge_refusal_action: :retry_on_h1,
-    # retention + storage caps
+    # retention + cleanup
     http_exchanges_retention: 2,
     websocket_sessions_retention: 3,
     rule_executions_retention: 5,
@@ -59,8 +59,6 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     performance_metrics_retention: 9,
     inbound_connections_retention: 10,
     outbound_connections_retention: 11,
-    max_http_exchanges_storage_mb: 1234,
-    max_websocket_messages_storage_mb: 567,
     cleanup_interval_hours: 12,
     compiled_versions_to_keep: 3,
     # rate limits

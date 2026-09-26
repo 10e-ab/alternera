@@ -411,20 +411,6 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       assert settings.websocket_sessions_retention == 2
       assert settings.rule_executions_retention == 1
     end
-
-    test "can configure storage limits", %{tenant: tenant} do
-      {:ok, _} =
-        SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          max_http_exchanges_storage_mb: 1000,
-          max_websocket_messages_storage_mb: 500
-        })
-
-      Process.sleep(200)
-
-      settings = get_all_settings(tenant.id)
-      assert settings.max_http_exchanges_storage_mb == 1000
-      assert settings.max_websocket_messages_storage_mb == 500
-    end
   end
 
   describe "connection pool settings" do
@@ -668,8 +654,6 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       http_exchanges_retention: tenant.http_exchanges_retention,
       websocket_sessions_retention: tenant.websocket_sessions_retention,
       rule_executions_retention: tenant.rule_executions_retention,
-      max_http_exchanges_storage_mb: tenant.max_http_exchanges_storage_mb,
-      max_websocket_messages_storage_mb: tenant.max_websocket_messages_storage_mb,
       streaming_h1_pool_size: tenant.streaming_h1_pool_size,
       http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
       http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,

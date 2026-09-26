@@ -232,8 +232,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Fields: http_exchanges_retention, websocket_sessions_retention,
       rule_executions_retention, test_executions_retention, passthrough_stats_retention,
       certificate_errors_retention, performance_metrics_retention,
-      inbound_connections_retention, outbound_connections_retention,
-      max_http_exchanges_storage_mb, max_websocket_messages_storage_mb, cleanup_interval_hours,
+      inbound_connections_retention, outbound_connections_retention, cleanup_interval_hours,
       compiled_versions_to_keep (compiled rule/mock/spy versions kept per kind by data
       cleanup; the active and proxy-user-pinned versions are always kept; 0 = keep all).
       """
@@ -272,14 +271,6 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :outbound_connections_retention, :integer do
         description "Outbound connections retention (weeks)"
-      end
-
-      argument :max_http_exchanges_storage_mb, :integer do
-        description "Max HTTP exchange storage in MB (0 = no limit, null = global default)"
-      end
-
-      argument :max_websocket_messages_storage_mb, :integer do
-        description "Max WebSocket message storage in MB (0 = no limit, null = global default)"
       end
 
       argument :cleanup_interval_hours, :integer do
@@ -618,7 +609,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
   # keeps it). That nil is a write only where nil is a state of its own: an
   # attribute that allows nil AND defaults to nil, where it reads as "no
   # limit" or "use the global default" (the rate limits, the pool and storage
-  # tuning, the storage caps, the scan cap, the connection quota). Everywhere
+  # tuning, the cleanup cadence, the scan cap, the connection quota). Everywhere
   # else a nil is dropped — `name: null` or `rate_limit_enabled: null` must
   # stay a no-op, not an error and not a write.
   defp drop_meaningless_nils(arguments) do

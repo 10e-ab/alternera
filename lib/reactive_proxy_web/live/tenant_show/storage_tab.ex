@@ -386,7 +386,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     |> put_compiled_versions_to_keep(params)
   end
 
-  # Not part of :advanced_retention — a storage cap like max_*_storage_mb.
+  # Not part of :advanced_retention — a storage cap, like the body limits.
   # An empty input means "leave unchanged" (the attribute is not nullable).
   defp put_compiled_versions_to_keep(update_params, params) do
     case parse_integer_field(params["compiled_versions_to_keep"]) do

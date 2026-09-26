@@ -152,12 +152,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Recording & Storage
 
-- [ ] **The storage caps do nothing.** `max_http_exchanges_storage_mb` and
-  `max_websocket_messages_storage_mb` are editable on the Storage tab, over MCP
-  and JSON:API, and exported/imported, but nothing in `lib/` reads them to
-  delete anything (re-checked 2026-09-26). Either implement FIFO deletion in
-  `DataCleanupWorker` when a tenant exceeds a cap, or remove the settings.
-
 - [ ] Body redaction gaps (found while documenting recording, 2026-09-05)
   - A spilled HTTP body larger than `max_decompressed_body_bytes` (32 MiB) is
     stored verbatim, unredacted: `Streaming.Recording.realize_body_if_needed/4`

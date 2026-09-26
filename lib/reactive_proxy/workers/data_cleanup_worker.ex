@@ -259,9 +259,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # is handled by PartitionCleanupWorker which drops entire partitions instantly.
     #
     # DataCleanupWorker only handles non-partitioned cleanup tasks.
-    with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
-         {:ok, stats} <- prune_compiled_versions(tenant, stats) do
-      enforce_storage_limits(tenant, stats)
+    with {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
+      prune_compiled_versions(tenant, stats)
     end
   end
 
@@ -344,11 +343,6 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   defp prune_compiled_versions(tenant, stats) do
     {:ok, %{rules: rules, mock: mocks, spy: spies}} = CompiledVersionPruner.prune_tenant(tenant)
     {:ok, Map.put(stats, :compiled_versions_deleted, rules + mocks + spies)}
-  end
-
-  defp enforce_storage_limits(_tenant, stats) do
-    # Size-based cleanup not yet implemented - see TODO.md "Maybe/Future Ideas"
-    {:ok, stats}
   end
 
   defp record_cleanup_stats(tenant_id, stats, duration, status, error_details \\ nil) do

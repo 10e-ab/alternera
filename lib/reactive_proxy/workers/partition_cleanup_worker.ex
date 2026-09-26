@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
       {retention_value, retention_interval} = get_retention(table_type, tenant, interval)
 
       # 0 = keep forever: automatic time-based cleanup is disabled for this
-      # table. Size-based caps (DataCleanupWorker) still apply separately.
+      # table, and nothing else removes its rows.
       if retention_value <= 0 do
         0
       else
