@@ -43,15 +43,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
         error
     end
   rescue
-    # `HPAX.decode/2` returns `{:error, _}` for a bad index or an over-limit
-    # dynamic-table size update, but RAISES on malformed Huffman
-    # (`FunctionClauseError` in `HPAX.Huffman.decode/1` — h2spec `hpack/5.2`
-    # sends exactly this: over-long padding, padding that is not all ones, an
-    # encoded EOS symbol). Unrescued, the exception unwound through the codec's
-    # `step/1` catch-all and closed the connection — every multiplexed stream
-    # on it, with no GOAWAY. RFC 9113 §4.3: an HPACK processing error is a
-    # CONNECTION error of type COMPRESSION_ERROR, which the callers' existing
-    # `{:error, reason}` branch now sends.
+    # Up to hpax 1.0.x `HPAX.decode/2` returned `{:error, _}` for a bad index
+    # or an over-limit dynamic-table size update, but RAISED on malformed
+    # Huffman (`FunctionClauseError` in `HPAX.Huffman.decode/1` — h2spec
+    # `hpack/5.2` sends exactly this: over-long padding, padding that is not
+    # all ones, an encoded EOS symbol). Unrescued, the exception unwound
+    # through the codec's `step/1` catch-all and closed the connection — every
+    # multiplexed stream on it, with no GOAWAY. hpax 1.1.0 returns
+    # `{:error, {:protocol_error, :invalid_huffman_encoding}}` for those too,
+    # so this rescue is a backstop for whatever the library still raises on.
+    # RFC 9113 §4.3: an HPACK processing error is a CONNECTION error of type
+    # COMPRESSION_ERROR, which the callers' `{:error, reason}` branch sends for
+    # either shape.
     e ->
       Logger.warning("[H2HpackCodecPair] HPACK decode raised: #{Exception.message(e)}")
       {:error, {:compression_error, Exception.message(e)}}
@@ -61,9 +64,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
       {:error, {:compression_error, {kind, reason}}}
   end
 
-  # `HPAX.decode/2` returns `nil` — not `""` — as the value of a static-table
-  # entry that has an empty value (index 1 `:authority`, index 58
-  # `user-agent`, …) when the client sends it in INDEXED form. Nothing forbids
+  # `HPAX.decode/2` up to 1.0.x returned `nil` — not `""` — as the value of a
+  # static-table entry that has an empty value (index 1 `:authority`, index 58
+  # `user-agent`, …) when the client sends it in INDEXED form; 1.1.0 returns
+  # `""` and the all-binary fast path below makes this a no-op. Nothing forbids
   # that: any encoder that finds a static match for name *and* value may use
   # it. Downstream every consumer treats a header value as iodata, so the
   # `nil` raised in the H2→H1 translator ("not an iodata term"), which the

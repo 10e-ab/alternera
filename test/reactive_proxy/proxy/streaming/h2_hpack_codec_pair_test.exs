@@ -52,29 +52,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
     end
 
     test "malformed Huffman returns an error tuple instead of raising (F18)" do
-      # The three shapes h2spec `hpack/5.2` sends. HPAX returns `{:error, _}` for
-      # a bad index, an over-limit table-size update and — as it turns out —
-      # Huffman padding that is not all ones, but RAISES on the other two. The
-      # unrescued raise closed the whole connection (every multiplexed stream)
-      # with no GOAWAY. The suite could not see it: a closed connection
+      # The three shapes h2spec `hpack/5.2` sends. Up to hpax 1.0.x HPAX
+      # returned `{:error, _}` for a bad index, an over-limit table-size update
+      # and Huffman padding that is not all ones, but RAISED on the other two.
+      # The unrescued raise closed the whole connection (every multiplexed
+      # stream) with no GOAWAY. The suite could not see it: a closed connection
       # satisfies its "GOAWAY(COMPRESSION_ERROR) / Connection closed" check.
-      # Either shape is now a connection error of type COMPRESSION_ERROR at the
-      # callers (RFC 9113 §4.3).
-      raising = [
+      # hpax 1.1.0 returns `{:error, {:protocol_error, :invalid_huffman_encoding}}`
+      # for all three itself; the wrapper's rescue stays as a backstop and tags
+      # anything it catches `:compression_error`. Every caller turns either
+      # shape into a connection error of type COMPRESSION_ERROR (RFC 9113 §4.3),
+      # so the assertion is on the tuple, not the tag.
+      malformed = [
         # padding longer than 7 bits
         <<0x40, 0x01, 0x61, 0x83, 0xFF, 0xFF, 0xFF>>,
         # the EOS symbol encoded explicitly
-        <<0x40, 0x01, 0x61, 0x84, 0xFF, 0xFF, 0xFF, 0xFF>>
+        <<0x40, 0x01, 0x61, 0x84, 0xFF, 0xFF, 0xFF, 0xFF>>,
+        # padding that is not all ones
+        <<0x40, 0x01, 0x61, 0x81, 0x00>>
       ]
 
-      for block <- raising do
-        assert {:error, {:compression_error, _detail}} = H2HpackCodecPair.decode(pair(), block)
+      for block <- malformed do
+        assert {:error, {tag, _detail}} = H2HpackCodecPair.decode(pair(), block)
+        assert tag in [:protocol_error, :compression_error]
       end
-
-      # HPAX detects this one itself; it must keep flowing through the same
-      # `{:error, _}` branch rather than being swallowed by the rescue.
-      assert {:error, {:protocol_error, :invalid_huffman_encoding}} =
-               H2HpackCodecPair.decode(pair(), <<0x40, 0x01, 0x61, 0x81, 0x00>>)
     end
 
     test "preserves header field byte values verbatim (no normalization)" do
