@@ -131,6 +131,19 @@ defmodule ReactiveProxy.Search.TimelineEventsContractTest do
       refute has_element?(view, "[data-timeline-unzoom]")
     end
 
+    # Clear keeps the range, so the steps back from it still lead somewhere.
+    test "Clear keeps the zooms", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+
+      zoom(view, 30, 20)
+
+      # What the search panel's Clear button sends to the page.
+      send(view.pid, :clear_simple_filters)
+      render(view)
+
+      assert has_element?(view, "[data-timeline-unzoom]")
+    end
+
     test "a range set any other way forgets the zooms", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/search?time_range=60")
 

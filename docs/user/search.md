@@ -209,11 +209,11 @@ zoom: the selection becomes a custom **From Date** / **To Date** range,
 written to the minute, in the filters and the URL, and the search runs
 again for it at once. After a zoom, **Zoom out** appears under the chart
 and puts back the range the zoom left, one zoom at a time, searching it
-again the same way.
-Setting the range any other way (**Time Range**, the date fields,
-**Clear**, the back button) forgets those steps. The chart can be
-collapsed, and its state is kept in the URL; collapsed, it no longer
-counts rows, so the status loses its *of M* and column sorting locks.
+again the same way. Setting the range any other way (**Time Range**, the
+date fields, the back button) forgets those steps; **Clear** keeps the
+range, so it keeps them too. The chart can be collapsed, and its state
+is kept in the URL; collapsed, it no longer counts rows, so the status
+loses its *of M* and column sorting locks.
 
 ## Tree view
 
