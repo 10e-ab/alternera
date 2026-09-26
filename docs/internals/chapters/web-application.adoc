@@ -208,9 +208,34 @@ the snapshot's, as an edited range does over results on screen. The cache
 is bounded by rows across the snapshots not on screen,
 `@max_accumulated_results` by default (`:proxy_defaults`,
 `:search_type_cache_max_rows`), oldest snapshot evicted first, so the page
-holds at most twice what one search could. It lives in the LiveView
-process: leaving the page drops it, which is the boundary a
-cross-process cache would move.
+holds at most twice what one search could.
+
+The same snapshots outlive the process through
+`Search.ResultCache`, a public named ETS table created at application
+start and keyed by user, tenant and browser tab. The browser tab id is
+the socket's `tab_id` connect param: `app.js` mints a UUID into
+`sessionStorage` once per tab, hands a duplicated tab (detected by a
+live marker set on `pageshow` and cleared on `pagehide`) an id of its
+own, and on a reload mints a new id and sends the old one as
+`replaced_tab_id`, which the page's `on_mount` drops. A settled search
+is written when the scan pauses or finishes and again when the stats
+land with the count; a graph loaded later writes only its buckets
+(`put_chart/3`), because rewriting the rows for every graph would copy
+every row into ETS again; a type switch writes the outgoing type as it
+stashes it, and a restore marks the type as the last one on screen. The
+first `handle_params/3` pass after a connected mount reads the tab's
+entries back (`restore_from_result_cache/2`): a bare URL reopens the
+last type on its own URL, rewriting the address during that pass; a URL
+naming a type or carrying filters restores that type only when the
+snapshot was searched with exactly those filters and mode, and runs the
+deep link otherwise; every other type goes into `type_cache` for the
+strip. Entries expire thirty minutes after they were last written or
+read, expired ones are swept on every write, and the table is bounded
+in rows, 30,000 per user and 300,000 server-wide, least recently used
+first, the server-wide cap logged. Rows in the table are the same Ash
+structs the page holds, masked at render time as they are on screen, and
+the tenant in the key keeps one tenant's rows from another tenant's
+page.
 
 The same change keeps the timeline server-side. `apply_timeline_ok/5`
 appends each batch's formatted buckets to `timeline_buckets`, keyed by

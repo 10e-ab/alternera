@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+  alias ReactiveProxyWeb.Search.ResultCache
   alias ReactiveProxyWeb.Search.Targets
   alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers
@@ -36,6 +37,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   import ReactiveProxyWeb.Components.TimelineChart
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
+  on_mount {ReactiveProxyWeb.Search.ResultCache, :drop_replaced_tab}
 
   # Page size for pagination and stream limits
   @page_size 20
@@ -199,6 +201,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
+    browser_tab_id = if connected?(socket), do: get_connect_params(socket)["tab_id"]
 
     # Load settings and filters
     timezone = (current_user && current_user.timezone) || "UTC"
@@ -255,6 +258,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:rule_executions_modal, nil)
       |> assign(:type_cache, %{})
+      |> assign(:browser_tab_id, browser_tab_id)
+      |> assign(:result_cache_key, ResultCache.key(current_user, tenant_id, browser_tab_id))
       |> assign_search_state(initial_filters, params, active_count)
       |> assign_tree_state(params)
       |> assign_pagination_state()
@@ -275,6 +280,16 @@ defmodule ReactiveProxyWeb.SearchLive do
       params
       |> flatten_filters_param()
       |> force_type_for_id_alias()
+
+    # The first pass after a connected mount: what this browser tab had on
+    # the page last time, if anything, comes back from `ResultCache` before
+    # the URL is read, and may rewrite the URL it is read from.
+    {socket, params} =
+      if socket.assigns[:initial_mount] do
+        restore_from_result_cache(socket, params)
+      else
+        {socket, params}
+      end
 
     # Check for tenant change from URL param (per-tab tenant support), then
     # for a traffic-type change — before the filters are read, because the
@@ -2659,7 +2674,8 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:search_timeout_ref, nil)
          |> finish_search_timing()
          |> start_pending_timeline()
-         |> assign(:has_more_pages, true)}
+         |> assign(:has_more_pages, true)
+         |> persist_settled_results()}
       else
         # Continue to next chunk
         send(self(), {:search_next_chunk, ref, query, tenant_id, current_user})
@@ -2695,7 +2711,9 @@ defmodule ReactiveProxyWeb.SearchLive do
         start_pending_timeline(socket)
       end
 
-    assign(socket, :total_count, length(accumulated))
+    socket
+    |> assign(:total_count, length(accumulated))
+    |> persist_settled_results()
   end
 
   defp constrain_query_to_chunk(query, chunk_from, chunk_to) do
@@ -2811,6 +2829,7 @@ defmodule ReactiveProxyWeb.SearchLive do
            |> assign(:timeline_timeout_ref, nil)
            |> finish_timeline_timing()
            |> assign(:total_count, socket.assigns.timeline_count_accumulator)
+           |> persist_settled_results()
            |> maybe_run_whole_set_sort()}
         end
 
@@ -2859,6 +2878,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_has_data, has_data)
     |> assign(:timeline_count_accumulator, running_count)
     |> hold_timeline_buckets(graph_type, formatted, is_first, next_continuation == nil)
+    |> persist_chart(next_continuation == nil)
     # Keep :loading until at least one non-empty bucket arrives — avoids flashing
     # "Showing 5 of 0 results" when the most recent buckets are empty and older
     # buckets (with the actual data) haven't loaded yet. For a truly empty result
@@ -4144,26 +4164,176 @@ defmodule ReactiveProxyWeb.SearchLive do
   # scan has nothing worth keeping. A whole-set sort replaced the accumulation
   # with one sorted query, so its page cannot be re-cut from the rows held.
   defp stash_type_results(socket) do
-    assigns = socket.assigns
+    case type_snapshot(socket.assigns) do
+      nil ->
+        socket
 
+      snapshot ->
+        ResultCache.put(socket.assigns.result_cache_key, socket.assigns.search_type, snapshot)
+
+        socket
+        |> update(:type_cache, &Map.put(&1, socket.assigns.search_type, snapshot))
+        |> evict_type_cache()
+    end
+  end
+
+  # The snapshot of the type on screen, or nil while its search is not
+  # settled. The same shape goes into `type_cache` and into `ResultCache`.
+  defp type_snapshot(assigns) do
     settled? =
       assigns.current_tenant_id != nil and assigns.chunked_search_active and
         not assigns.search_loading and not assigns.whole_set_sort_active
 
     if settled? do
-      snapshot = %{
+      %{
         assigns: Map.take(assigns, @type_snapshot_keys),
         url_params: assigns.url_params,
         rows: length(assigns.accumulated_results),
         cached_at: System.monotonic_time()
       }
+    end
+  end
+
+  # -- Cross-process results cache (`ResultCache`) --
+  #
+  # The in-process cache above dies with this LiveView, and every navigation
+  # link mounts a new one. So a settled search is also written to the ETS
+  # table `ResultCache` keeps per user, tenant and browser tab, when the scan
+  # pauses or finishes and again when the stats land with the count; a graph
+  # loaded later writes only its buckets. The first `handle_params/3` pass of
+  # the next mount reads them back: the types not on screen go into
+  # `type_cache`, and the one the page opens on is restored in place.
+
+  defp persist_settled_results(socket) do
+    case type_snapshot(socket.assigns) do
+      nil ->
+        socket
+
+      snapshot ->
+        ResultCache.put(socket.assigns.result_cache_key, socket.assigns.search_type, snapshot)
+        socket
+    end
+  end
+
+  defp persist_chart(socket, false), do: socket
+
+  defp persist_chart(socket, true) do
+    ResultCache.put_chart(
+      socket.assigns.result_cache_key,
+      socket.assigns.search_type,
+      socket.assigns.timeline_buckets
+    )
+
+    socket
+  end
+
+  # Which type the page opens on, and with what. A bare URL (no type, no
+  # deep-link filters, no expansion) reopens the type that was on screen
+  # last, on that type's own URL. A URL that names a type or carries filters
+  # is honoured: its type is restored only when the snapshot was searched
+  # with what the URL says, otherwise the deep link runs as it always did and
+  # the stale snapshot is left to be overwritten. Either way the other types'
+  # snapshots go into `type_cache` for the strip.
+  defp restore_from_result_cache(socket, params) do
+    case ResultCache.fetch(socket.assigns.result_cache_key) do
+      %{snapshots: snapshots} when map_size(snapshots) == 0 ->
+        {socket, params}
+
+      %{snapshots: snapshots, last_type: last_type} ->
+        url_target = Targets.resolve(params["search_type"])
+
+        bare? =
+          is_nil(params["search_type"]) and not deep_link_params?(params, url_target) and
+            not expansion_params?(params)
+
+        chosen =
+          if bare? and is_binary(last_type) and Map.has_key?(snapshots, last_type),
+            do: last_type,
+            else: url_target.id()
+
+        {snapshot, others} = Map.pop(snapshots, chosen)
+        socket = assign(socket, :type_cache, others)
+        restore_chosen_type(socket, params, chosen, snapshot, bare?)
+    end
+  end
+
+  defp restore_chosen_type(socket, params, _chosen, nil, _bare?), do: {socket, params}
+
+  defp restore_chosen_type(socket, params, chosen, snapshot, bare?) do
+    {:ok, target} = Targets.fetch(chosen)
+
+    cond do
+      bare? ->
+        restore_on_own_url(socket, target, snapshot)
+
+      snapshot_matches_url?(snapshot, params, target) ->
+        kept_range =
+          params
+          |> load_filters_from_params(snapshot.assigns.filters, target)
+          |> Map.take(@time_range_keys)
+
+        socket =
+          socket
+          |> switch_target_in_place(target)
+          |> restore_type_results(snapshot, kept_range)
+          |> assign(:skip_search, true)
+
+        {socket, params}
+
+      true ->
+        Logger.info("[Search] Cached #{chosen} does not match the URL, running it")
+        {socket, params}
+    end
+  end
+
+  # Restore `snapshot` and rewrite the URL to the one it was searched on. The
+  # rest of this pass reads the rewritten params, and the replace patch that
+  # follows finds nothing to do.
+  defp restore_on_own_url(socket, target, snapshot) do
+    params =
+      snapshot.url_params
+      |> Map.merge(Map.take(socket.assigns.url_params, ["tenant_id"]))
+      |> put_or_drop_param("search_type", search_type_param(target))
+      |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+
+    uri = build_uri_with_all_params("/search", params, snapshot.assigns.filters)
+    kept_range = Map.take(snapshot.assigns.filters, @time_range_keys)
+
+    socket =
+      socket
+      |> switch_target_in_place(target)
+      |> restore_type_results(snapshot, kept_range)
+      |> assign(:skip_search, true)
+      |> assign(:current_uri, uri)
+      |> push_patch(to: uri, replace: true)
+
+    {socket, Map.merge(params, snapshot.assigns.filters)}
+  end
+
+  # Point the page at `target` without the reset a switch does; the restore
+  # that follows fills everything the reset would have emptied.
+  defp switch_target_in_place(socket, target) do
+    if target == socket.assigns.target do
+      socket
+    else
+      Logger.info("[Search] Reopening on #{target.id()} from the result cache")
 
       socket
-      |> update(:type_cache, &Map.put(&1, assigns.search_type, snapshot))
-      |> evict_type_cache()
-    else
-      socket
+      |> assign(:target, target)
+      |> assign(:search_type, target.id())
     end
+  end
+
+  # The snapshot was searched with what the URL says: the same filters (time
+  # range included), the same mode and, in advanced mode, the same tree.
+  defp snapshot_matches_url?(snapshot, params, target) do
+    filters = load_filters_from_params(params, target.default_filters(), target)
+    mode = Map.get(params, "search_tab", "simple")
+
+    filters == snapshot.assigns.filters and mode == snapshot.assigns.search_mode and
+      (mode != "advanced" or
+         parse_advanced_query(params, snapshot.assigns.query_structure, target) ==
+           snapshot.assigns.query_structure)
   end
 
   # Oldest snapshots go until the rows held fit the cap.
@@ -4240,6 +4410,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       "[Search] Restored #{socket.assigns.search_type} from cache: " <>
         "#{length(socket.assigns.accumulated_results)} rows"
     )
+
+    ResultCache.put_last_type(socket.assigns.result_cache_key, socket.assigns.search_type)
 
     case replay_timeline(socket, socket.assigns.timeline_graph) do
       {:ok, socket} ->
@@ -4993,6 +5165,10 @@ defmodule ReactiveProxyWeb.SearchLive do
             |> assign(:mask_headers, mask_headers)
             |> assign(:mask_query_params, mask_query_params)
             |> assign(:recording_mode, recording_mode)
+            |> assign(
+              :result_cache_key,
+              ResultCache.key(user, tenant.id, socket.assigns[:browser_tab_id])
+            )
             |> assign(:saved_searches, saved_searches)
             |> stream(:search_results, [], reset: true)
             |> assign(:tree_exchanges, [])

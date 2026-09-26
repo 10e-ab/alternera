@@ -52,11 +52,20 @@ count and the chart, redrawn from the buckets it was drawn from if its
 stats had finished. A **Time Range** changed on another type sits above
 those results the way an edited range always does, until you press
 **Search**. Results are kept for the types not on screen up to a fixed
-number of rows, oldest dropped first, and only while you stay on the
-page: leaving for another page and coming back starts empty. A search
-still running when you switch is stopped and not kept. A link that
-carries a type's filters (a [shared search](#sharing-a-search) or a
-deep link) still runs on arrival.
+number of rows, oldest dropped first. A search still running when you
+switch is stopped and not kept.
+
+Leaving the page keeps them too. Coming back to
+[**Search**](app:/search) from another page, in the same browser tab,
+reopens the type you had on screen with everything it found, and the
+other types you searched are still in the strip; the results are held
+for the browser tab that made them, for half an hour after they were
+last used, and not shared with your other tabs. A reload starts the tab
+afresh, and a link that carries a type's filters (a
+[shared search](#sharing-a-search), a deep link or a **Back** step to an
+earlier search) restores the results if they were searched with exactly
+those filters and runs the search otherwise. Signing out or switching
+tenant reads none of them.
 
 Each type has its own simple form, advanced fields, timeline graphs,
 tree levels and saved searches; the scan, the time range, the table

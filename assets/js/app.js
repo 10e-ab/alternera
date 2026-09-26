@@ -2285,12 +2285,73 @@ const PendingTimer = {
   },
 };
 
+// One id per browser tab, so the Search page can keep its results across a
+// trip to another page without two tabs overwriting each other. sessionStorage
+// is per tab, so the id survives moving between pages, including the moves
+// that are full page loads rather than live navigation. A reload is the
+// exception: it asks for the page afresh, so it gets a new id and nothing is
+// restored, and the id it replaced is sent along so the server can drop what
+// that one held.
+//
+// A duplicated tab is the other exception. The browser copies sessionStorage
+// into it, id and all, and two open tabs sharing an id would overwrite each
+// other's results. So every page marks the tab live while it is open and
+// clears the mark as it unloads: a page that finds the mark already set was
+// copied from a tab that is still open, and takes an id of its own, without
+// handing the copied one over for dropping, since that one still belongs to
+// the original. A tab whose page died without unloading finds a stale mark
+// too, and only loses its cache for it.
+//
+// No id (storage blocked, or randomUUID missing outside a secure context)
+// just means no cache.
+const TAB_ID_KEY = "rp:tab-id";
+const TAB_LIVE_KEY = "rp:tab-live";
+
+function browserTab() {
+  try {
+    const [navigation] = performance.getEntriesByType("navigation");
+    const reloaded = navigation && navigation.type === "reload";
+    const duplicated = sessionStorage.getItem(TAB_LIVE_KEY) === "1";
+    const stored = sessionStorage.getItem(TAB_ID_KEY);
+    sessionStorage.setItem(TAB_LIVE_KEY, "1");
+    if (stored && !reloaded && !duplicated) return { id: stored, replaced: null };
+
+    const id = crypto.randomUUID();
+    sessionStorage.setItem(TAB_ID_KEY, id);
+    return { id, replaced: reloaded && !duplicated ? stored : null };
+  } catch (_e) {
+    return { id: null, replaced: null };
+  }
+}
+
+function markTabLive(live) {
+  try {
+    if (live) {
+      sessionStorage.setItem(TAB_LIVE_KEY, "1");
+    } else {
+      sessionStorage.removeItem(TAB_LIVE_KEY);
+    }
+  } catch (_e) {
+    // No storage means no cache; see browserTab().
+  }
+}
+
+// pagehide rather than unload: it also fires when the page goes into the
+// back/forward cache, and pageshow puts the mark back if it returns from there.
+window.addEventListener("pagehide", () => markTabLive(false));
+window.addEventListener("pageshow", () => markTabLive(true));
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
+const browserTabInfo = browserTab();
 const liveSocket = new LiveSocket("/live", Socket, {
   params: {
     _csrf_token: csrfToken,
+    // Left out rather than sent as null, so nothing on the server can read a
+    // "null" string as an id.
+    ...(browserTabInfo.id && { tab_id: browserTabInfo.id }),
+    ...(browserTabInfo.replaced && { replaced_tab_id: browserTabInfo.replaced }),
   },
   hooks: {
     ...colocatedHooks,
