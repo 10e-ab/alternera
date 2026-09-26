@@ -205,10 +205,11 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   def row_loads, do: [session: Loader.session_row_fields()]
 
   @impl true
-  def prepare_rows(messages) do
+  # The loader masks the payload for the tenant, as the monitor's tab does.
+  def prepare_rows(messages, tenant_id) do
     Enum.map(messages, fn message ->
       message
-      |> Loader.cache_session_url()
+      |> Loader.prepare_row(tenant_id)
       |> Map.put(:expanded, false)
     end)
   end

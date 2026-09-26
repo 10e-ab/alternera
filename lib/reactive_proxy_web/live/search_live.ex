@@ -3554,7 +3554,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: timeout) do
       {:ok, results} ->
-        {assigns.target.prepare_rows(results), nil}
+        {assigns.target.prepare_rows(results, tenant_id), nil}
 
       {:error, error} ->
         Logger.error("[Search] Failed to load requests: #{inspect(error)}")

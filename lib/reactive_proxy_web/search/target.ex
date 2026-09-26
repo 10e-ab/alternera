@@ -100,8 +100,11 @@ defmodule ReactiveProxyWeb.Search.Target do
   @callback select_fields(filters) :: [atom()]
   @doc "`Ash.Query.load/2` argument applied to every page and chunk."
   @callback row_loads() :: list()
-  @doc "Post-read per-row preparation (derived fields, `expanded: false`)."
-  @callback prepare_rows([row]) :: [row]
+  @doc """
+  Post-read per-row preparation (derived fields, `expanded: false`, and any
+  masking the tenant's settings ask for on what the row shows).
+  """
+  @callback prepare_rows([row], tenant_id) :: [row]
   @doc "The full record for an expanded row (bodies, headers, session)."
   @callback load_row_details(String.t(), actor, tenant_id) :: {:ok, row} | {:error, term()}
   @doc "The list-shaped record for re-inserting a collapsed row."
@@ -168,7 +171,7 @@ defmodule ReactiveProxyWeb.Search.Target do
       def simple_timeline_ecto(_base_query, _filters, _masked), do: :from_ash
 
       @impl true
-      def prepare_rows(rows), do: Enum.map(rows, &Map.put(&1, :expanded, false))
+      def prepare_rows(rows, _tenant_id), do: Enum.map(rows, &Map.put(&1, :expanded, false))
 
       @impl true
       def tree_error?(_row), do: false
@@ -178,7 +181,7 @@ defmodule ReactiveProxyWeb.Search.Target do
 
       defoverridable list_filter_keys: 0,
                      simple_timeline_ecto: 3,
-                     prepare_rows: 1,
+                     prepare_rows: 2,
                      tree_error?: 1,
                      log_summary: 1
     end

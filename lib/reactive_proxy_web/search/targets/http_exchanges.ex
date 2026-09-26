@@ -222,7 +222,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   end
 
   @impl true
-  def prepare_rows(exchanges) do
+  def prepare_rows(exchanges, _tenant_id) do
     Enum.map(exchanges, fn exchange ->
       exchange
       |> Map.put(:proxy_user_name, proxy_user_name(exchange))

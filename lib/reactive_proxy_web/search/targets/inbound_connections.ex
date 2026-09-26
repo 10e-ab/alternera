@@ -178,7 +178,7 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   def row_loads, do: []
 
   @impl true
-  def prepare_rows(records),
+  def prepare_rows(records, _tenant_id),
     do:
       Enum.map(records, &(&1 |> ConnectionRows.to_row(@row_fields) |> Map.put(:expanded, false)))
 
