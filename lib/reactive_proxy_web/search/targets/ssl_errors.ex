@@ -121,8 +121,8 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
   @impl true
   def build_simple_query(base_query, filters, _date_range) do
     base_query
-    |> QueryBuilder.apply_uuid_list_filter(:id, filters["id"])
-    |> QueryBuilder.apply_uuid_list_filter(
+    |> QueryBuilder.apply_uuid_filter(:id, filters["id"])
+    |> QueryBuilder.apply_uuid_filter(
       :inbound_connection_id,
       filters["inbound_connection_id"]
     )

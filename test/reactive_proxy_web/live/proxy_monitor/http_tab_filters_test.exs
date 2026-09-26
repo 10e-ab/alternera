@@ -163,23 +163,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
   end
 
   describe "id filter" do
-    # The query matches the id cast to text with ILIKE %term%, so a substring
-    # anywhere in the uuid counts, not just a prefix.
-    test "matches a substring of the id" do
+    # `QueryBuilder.apply_id_filter/2` takes one full uuid, the rule the
+    # panel validates: a fragment or a `|` list matches no row.
+    test "matches the full id, in either case, trimmed" do
       exchange = make_exchange(%{id: "01a0be53-59cb-7f36-8459-f00205aba1b1"})
 
-      assert passes?(exchange, %{"id" => "01a0be53"})
-      assert passes?(exchange, %{"id" => "f00205aba1b1"})
-      assert passes?(exchange, %{"id" => "7f36"})
-      refute passes?(exchange, %{"id" => "deadbeef"})
+      assert passes?(exchange, %{"id" => "01a0be53-59cb-7f36-8459-f00205aba1b1"})
+      assert passes?(exchange, %{"id" => " 01A0BE53-59CB-7F36-8459-F00205ABA1B1 "})
+      refute passes?(exchange, %{"id" => "01a0be53-59cb-7f36-8459-f00205aba1b2"})
     end
 
-    test "is case-insensitive and honours OR terms" do
+    test "a fragment or an OR list matches nothing" do
       exchange = make_exchange(%{id: "01a0be53-59cb-7f36-8459-f00205aba1b1"})
 
-      assert passes?(exchange, %{"id" => "01A0BE53"})
-      assert passes?(exchange, %{"id" => "deadbeef|59cb"})
-      refute passes?(exchange, %{"id" => "deadbeef|cafe"})
+      refute passes?(exchange, %{"id" => "01a0be53"})
+      refute passes?(exchange, %{"id" => "7f36"})
+
+      refute passes?(exchange, %{
+               "id" => "01a0be53-59cb-7f36-8459-f00205aba1b1|01a0be53-59cb-7f36-8459-f00205aba1b2"
+             })
     end
   end
 
@@ -202,12 +204,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
       refute passes?(exchange, %{"connection_id" => @inbound})
     end
 
-    # `QueryBuilder.apply_connection_id_filter/2` drops a non-uuid rather than
-    # narrowing on it, so the predicate must admit the row too.
-    test "a value that is not a uuid does not narrow" do
+    # `QueryBuilder.apply_connection_id_filter/2` matches no row for a value
+    # that is not one full uuid, so the predicate refuses the row too — even
+    # when the value is a fragment of its id.
+    test "a value that is not one full uuid matches nothing" do
       exchange = make_exchange(%{inbound_connection_id: @inbound})
 
-      assert passes?(exchange, %{"connection_id" => "not-a-uuid"})
+      refute passes?(exchange, %{"connection_id" => "not-a-uuid"})
+      refute passes?(exchange, %{"connection_id" => String.slice(@inbound, 0, 8)})
+    end
+
+    test "surrounding whitespace is ignored" do
+      exchange = make_exchange(%{inbound_connection_id: @inbound})
+
+      assert passes?(exchange, %{"connection_id" => "  #{@inbound} "})
     end
   end
 

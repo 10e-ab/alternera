@@ -104,8 +104,8 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   @impl true
   def build_simple_query(base_query, filters, _date_range) do
     base_query
-    |> QueryBuilder.apply_uuid_list_filter(:id, filters["id"])
-    |> QueryBuilder.apply_uuid_list_filter(:session_id, filters["session_id"])
+    |> QueryBuilder.apply_uuid_filter(:id, filters["id"])
+    |> QueryBuilder.apply_uuid_filter(:session_id, filters["session_id"])
     |> apply_url_filter(filters["url"])
     |> apply_payload_filter(filters["payload"])
     |> apply_size_filter(filters["payload_size"])

@@ -1006,46 +1006,39 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
-  Filter by request ID (supports partial matching with OR).
+  Filter by request ID: one full UUID. See `apply_uuid_filter/3`.
 
   ## Examples
 
-      apply_id_filter(query, "abc123")
-      apply_id_filter(query, "abc|def")  # match either
+      apply_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
   """
-  def apply_id_filter(query, id_filter), do: apply_uuid_list_filter(query, :id, id_filter)
+  def apply_id_filter(query, id_filter), do: apply_uuid_filter(query, :id, id_filter)
 
   @doc """
-  Filter a uuid attribute by partial match, with `|` for OR between terms.
+  Filter a uuid attribute to one full UUID.
 
-  Each term matches the id cast to text with ILIKE, so a pasted fragment
-  finds its row. Blank terms are dropped and an input that reduces to
-  nothing is a no-op. `apply_id_filter/2` is this on `:id`.
+  The value is trimmed and must pass `Ecto.UUID.cast/1`, the rule
+  `validate_uuid_filter/1` shows its message for; anything else — a
+  fragment, a `|` list — matches no rows rather than being searched or
+  dropped, so the results never contradict the field's error. Blank is a
+  no-op.
 
   ## Examples
 
-      apply_uuid_list_filter(query, :id, "abc|def")
-      apply_uuid_list_filter(query, :session_id, "0199")
+      apply_uuid_filter(query, :session_id, "550e8400-e29b-41d4-a716-446655440000")
   """
-  def apply_uuid_list_filter(query, _field, nil), do: query
-  def apply_uuid_list_filter(query, _field, ""), do: query
+  def apply_uuid_filter(query, _field, nil), do: query
 
-  def apply_uuid_list_filter(query, field, id_filter) do
-    case parse_or_terms(id_filter) do
-      [] ->
+  def apply_uuid_filter(query, field, value) do
+    case String.trim(value) do
+      "" ->
         query
 
-      [first | rest] ->
-        fp = "%#{escape_like_pattern(first)}%"
-        initial = expr(fragment("CAST(? AS TEXT) ILIKE ?", ^ref(field), ^fp))
-
-        combined =
-          Enum.reduce(rest, initial, fn term, acc ->
-            p = "%#{escape_like_pattern(term)}%"
-            expr(^acc or fragment("CAST(? AS TEXT) ILIKE ?", ^ref(field), ^p))
-          end)
-
-        filter(query, ^combined)
+      trimmed ->
+        case Ecto.UUID.cast(trimmed) do
+          {:ok, uuid} -> filter(query, ^ref(field) == ^uuid)
+          :error -> filter(query, false)
+        end
     end
   end
 
@@ -1079,9 +1072,20 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_connection_id_filter(query, ""), do: query
 
   def apply_connection_id_filter(query, id) do
-    case Ecto.UUID.cast(id) do
-      {:ok, _} -> filter(query, inbound_connection_id == ^id or outbound_connection_id == ^id)
-      :error -> query
+    case String.trim(id) do
+      "" ->
+        query
+
+      trimmed ->
+        case Ecto.UUID.cast(trimmed) do
+          {:ok, uuid} ->
+            filter(query, inbound_connection_id == ^uuid or outbound_connection_id == ^uuid)
+
+          # Matches nothing, like `apply_uuid_filter/3`: the field shows
+          # `validate_uuid_filter/1`'s error, so the results must not ignore it.
+          :error ->
+            filter(query, false)
+        end
     end
   end
 
@@ -1248,6 +1252,10 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   @doc """
   Validate a UUID filter string. Returns `:ok` or `{:error, message}`.
 
+  One full UUID, surrounding whitespace ignored; a fragment or a `|` list
+  is refused. `apply_uuid_filter/3` and `apply_connection_id_filter/2`
+  apply the same rule, so a refused value matches no rows.
+
   ## Examples
 
       validate_uuid_filter("550e8400-e29b-41d4-a716-446655440000") # :ok
@@ -1258,9 +1266,15 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def validate_uuid_filter(""), do: :ok
 
   def validate_uuid_filter(id) do
-    case Ecto.UUID.cast(id) do
-      {:ok, _} -> :ok
-      :error -> {:error, "Must be a valid UUID"}
+    case String.trim(id) do
+      "" ->
+        :ok
+
+      trimmed ->
+        case Ecto.UUID.cast(trimmed) do
+          {:ok, _} -> :ok
+          :error -> {:error, "Must be a valid UUID"}
+        end
     end
   end
 

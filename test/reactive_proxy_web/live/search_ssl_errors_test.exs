@@ -102,17 +102,26 @@ defmodule ReactiveProxyWeb.SearchSslErrorsTest do
     refute render(view) =~ "api-beta.example.test"
   end
 
-  # Not hex: the query still runs the value as an ILIKE fragment, and a hex
-  # one like "abc" is inside ~0.7% of random uuids, which failed this test
-  # whenever the fixture connection's id happened to contain it.
-  test "a connection id that is not a full uuid is refused, not searched", ctx do
-    {:ok, view, _html} =
-      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&inbound_connection_id=zzz")
+  # A hex fragment of the row's own connection id, then two full ids joined
+  # with `|`: the field takes one full uuid, so both show its error and the
+  # search they run finds nothing — never the row the fragment is part of.
+  test "a connection id that is not one full uuid is refused and matches nothing", ctx do
+    fragment = String.slice(ctx.connection.id, 0, 8)
+    other = Ecto.UUID.generate()
 
-    Process.sleep(100)
-    html = render(view)
-    assert html =~ "Must be a valid UUID"
-    refute html =~ "phone-gamma.example.test"
+    for value <- [fragment, "#{ctx.connection.id}|#{other}"] do
+      {:ok, view, _html} =
+        live(
+          log_in_user(ctx.conn, ctx.user),
+          @type_path <> "&inbound_connection_id=#{URI.encode_www_form(value)}"
+        )
+
+      settled = wait_until(view, &(&1.scan_complete and not &1.search_loading))
+
+      assert settled.filter_errors == %{inbound_connection_id: "Must be a valid UUID"}
+      assert settled.displayed_count == 0
+      refute render(view) =~ "phone-gamma.example.test"
+    end
   end
 
   test "an error_id link fills the id and derives a range around the error", ctx do
@@ -278,6 +287,22 @@ defmodule ReactiveProxyWeb.SearchSslErrorsTest do
       true ->
         Process.sleep(20)
         await(view, pred, tries - 1)
+    end
+  end
+
+  defp wait_until(view, pred, tries \\ 150) do
+    assigns = :sys.get_state(view.pid).socket.assigns
+
+    cond do
+      pred.(assigns) ->
+        assigns
+
+      tries == 0 ->
+        flunk("condition never held; search_loading=#{assigns.search_loading}")
+
+      true ->
+        Process.sleep(20)
+        wait_until(view, pred, tries - 1)
     end
   end
 
