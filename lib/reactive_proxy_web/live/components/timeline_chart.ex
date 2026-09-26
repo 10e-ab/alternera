@@ -11,6 +11,22 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   - response_time: Response time metrics over time (line chart)
   - body_size: Request/response body sizes over time (line chart)
 
+  Search timeline, WebSocket Messages type:
+  - messages: Message count over time (bar chart, same shape as `requests`)
+  - bytes: Avg/max/total payload bytes per bucket (line chart)
+
+  Search timeline, SSL Errors type:
+  - errors: Error count over time (bar chart, same shape as `requests`)
+  - error_directions: Upstream and client errors per bucket (stacked bar)
+
+  Search timeline, WebSocket Sessions type:
+  - sessions: Sessions opened per bucket (bar chart, same shape as `requests`)
+  - transfer_bytes: Bytes sent and received by those sessions (line chart)
+
+  Search timeline, Inbound and Outbound Connections types:
+  - connections: Connections opened per bucket (bar chart)
+  - transfer_bytes: Bytes sent and received by those connections, as for sessions
+
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
   - response_time: latency avg/p95/max
@@ -233,6 +249,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                pointer-events-none leaves the chart's drag-zoom reachable. --%>
           <div
             :if={!@has_data && !@loading}
+            id={"#{@id}-empty"}
             data-timeline-empty
             class="absolute inset-0 px-4 py-2 flex items-center justify-center pointer-events-none text-sm text-gray-500 dark:text-gray-300"
           >
@@ -272,8 +289,30 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           </button>
         </div>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
-        <div :if={@graph not in ["requests"]} class="flex items-center gap-1">
+        <%!-- Single-series bar charts have nothing to toggle. --%>
+        <div
+          :if={@graph not in ["requests", "messages", "errors", "sessions", "connections"]}
+          class="flex items-center gap-1"
+        >
           <%= case @graph do %>
+            <% "transfer_bytes" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Sent"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Received"
+                chart_id={@id}
+              />
+            <% "error_directions" -> %>
+              <.legend_button series="0" color="bg-[#E69F00]" label="Upstream" chart_id={@id} />
+              <.legend_button series="1" color="bg-[#0072B2]" label="Client" chart_id={@id} />
             <% "status_codes" -> %>
               <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
               <.legend_button series="1" color="bg-blue-500" label="3xx" chart_id={@id} />
@@ -416,6 +455,28 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                 color="border-[#D55E00]"
                 dash="border-solid"
                 label="Max Response"
+                chart_id={@id}
+              />
+            <% "bytes" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Avg payload"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="Max payload"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Total payload"
                 chart_id={@id}
               />
             <% "requests_per_sec" -> %>

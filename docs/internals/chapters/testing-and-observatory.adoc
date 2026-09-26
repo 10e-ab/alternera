@@ -311,8 +311,8 @@ bytes by hand and carry only run id, scenario number and mode.
 
 Four of those headers have their own Search field —
 `load_test_run_id`, `load_test_protocol`, `load_test_size` and
-`load_test_scenario` in `Search.QueryBuilder`, mapped to header keys by
-`@load_test_tag_headers`. Each compiles to one jsonb `EXISTS` over
+`load_test_scenario` in `Search.Fields.HttpExchange`, the HTTP field
+catalogue, mapped to header keys by `@load_test_tag_headers`. Each compiles to one jsonb `EXISTS` over
 `request_headers` only (a response never carries them), matching the key
 case-insensitively and the value exactly. `load_test_size` matches
 `x-load-test-payload` as well as `x-load-test-size`: the runner sent the

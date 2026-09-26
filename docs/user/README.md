@@ -116,7 +116,8 @@ Proxy users are managed on the tenant's
 - Link where it helps the reader get there: the first mention of a screen
   in a section, and every "open the X tab". Not every noun.
 - Only LiveView pages, with their own tab parameter: `/monitor`
-  (`monitor_tab`), `/search` (`search_tab`), `/tests` (`tests_tab`),
+  (`monitor_tab`), `/search` (`search_tab` for the mode, `search_type`
+  for the traffic type), `/tests` (`tests_tab`),
   `/routing-rules` (`rules_tab`), `/settings` (`settings_tab`), `/admin`
   (`admin_tab`), `/tenants/{tenant}` (`tenants_tab`), plus `/tests/new`,
   `/routing-rules/new` and `/import`; a surface in

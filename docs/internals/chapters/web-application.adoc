@@ -16,7 +16,7 @@ about the patterns the pages share, not a tour of each page.
 | Page | Module
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
-| Search (`/search`) | `SearchLive`, with `Search.QueryBuilder` and the timeline aggregation.
+| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`ReactiveProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
@@ -97,7 +97,13 @@ MCP query guards apply the same rule at the tool boundary. Admin tables, which a
 sliced by `Shared.Pagination`, except users and tenants, which page in the
 database. Search runs on `SearchRepo`, a separate three-connection pool
 with a 30-second statement timeout, set on the query as a data-layer
-context so a slow search cannot starve the main pool.
+context so a slow search cannot starve the main pool. Every search
+carries an explicit UUIDv7 id range (the time range, or the chunk's
+window), so the WebSocket and SSL error types' primary reads never
+trigger `LimitDefaultDateRange`'s 24-hour default. The two schemaless queries
+the page issues itself, the chunk boundary and the timeline base, take
+their table from the target and refuse a name outside
+`ScanCap.allowed_tables/0`.
 
 Rows that describe a span of time rather than an instant are windowed on
 that span. A WebSocket session or a proxied connection routinely outlives
@@ -109,7 +115,22 @@ The id floor still prunes weekly partitions for the common case; the
 `disconnected_at` indexes on `websocket_sessions`, `inbound_connections`
 and `outbound_connections` serve the other two branches, which would
 otherwise scan every retained partition. Message and exchange rows need
-none of this — each describes one instant and carries a fresh id.
+none of this — each describes one instant and carries a fresh id. A URL
+filter on messages does reach `websocket_sessions` through the
+`session` relationship, in every chunk and every timeline bucket, and
+that join is the cheap part of the query: the planner filters the
+tenant's sessions first and reaches the messages through the
+`session_id` index, so a selective URL costs a few milliseconds where a
+payload `ILIKE` over the same chunk costs hundreds. That is why the URL
+is not copied onto the message row. The
+Search page's `Search.Targets.WebSocketSessions`,
+`Search.Targets.InboundConnections` and `Search.Targets.OutboundConnections`
+do not widen the window: they bound on the id alone, so they list the
+rows that opened in the range, and the chunk boundary, the timeline base
+query and the table count the same rows. The user guide says so on each
+type's section. The two connection targets turn their records into the
+plain maps `ConnectionComponents` was written for, the shape the
+monitor's schemaless queries produce (`Search.Targets.ConnectionRows`).
 
 A window that ends at "now" reads `Partition.UUIDv7.now/0`, not
 `DateTime.utc_now/0`, because the window becomes id bounds and the two
@@ -166,15 +187,98 @@ so "collapse this node and everything beneath it" is a prefix operation
 over a set. Search's tree mode groups in memory over the current page of
 up to a thousand rows.
 
+=== The Search page's per-type cache
+
+A type switch on the Search page (`SearchLive.maybe_switch_target/2`)
+kills the tasks and, before it resets the type-scoped assigns, takes a
+snapshot of the outgoing type when its search has settled: a chunked
+scan that is paused or finished, not in flight and not replaced by a
+whole-set sort. The snapshot is `Map.take` of `@type_snapshot_keys`
+(filters, mode, condition tree, sort, grouping, expansion, the
+accumulated rows and the scan cursor, the count, the timeline metadata
+and buckets) plus the type's URL params, kept in the `type_cache` assign
+under the type id. A switch to a type with a snapshot restores it instead
+of resetting: the switch event patches to the snapshot's own URL with
+the kept keys (tenant, time range, panel state; not the mode) taken from
+the outgoing type, so the `handle_params/3` pass that restores reads the
+state it restores and neither a search nor a second patch is issued; the
+page is cut from the accumulated rows for the current view through
+`deliver_results/3` with `push_url: false`. The kept time range wins over
+the snapshot's, as an edited range does over results on screen. The cache
+is bounded by rows across the snapshots not on screen,
+`@max_accumulated_results` by default (`:proxy_defaults`,
+`:search_type_cache_max_rows`), oldest snapshot evicted first, so the page
+holds at most twice what one search could. A tenant switch empties it: the
+switcher navigates to the same route, so the process and its assigns
+survive and only `handle_params/3` runs, and a snapshot kept for another
+type would otherwise come back under the new tenant. A snapshot also
+records a fingerprint of the tenant's masking (`mask_headers`,
+`mask_query_params`, `mask_body_patterns` and
+`allow_filter_on_masked_data`), because its rows were masked for display
+when they were loaded and matched under that setting. Neither cache
+restores a snapshot whose fingerprint no longer matches: a switch back
+patches to the snapshot's URL, so the type keeps its filters, and
+searches afresh.
+
+The same snapshots outlive the process through
+`Search.ResultCache`, a public named ETS table created at application
+start and keyed by user, tenant and browser tab. The browser tab id is
+the socket's `tab_id` connect param: `app.js` mints a UUID into
+`sessionStorage` once per tab, hands a duplicated tab (detected by a
+live marker set on `pageshow` and cleared on `pagehide`) an id of its
+own, and on a reload mints a new id and sends the old one as
+`replaced_tab_id`, which the page's `on_mount` drops. A settled search
+is written when the scan pauses or finishes and again when the stats
+land with the count; a graph loaded later writes only its buckets
+(`put_chart/3`), because rewriting the rows for every graph would copy
+every row into ETS again; a type switch writes the outgoing type as it
+stashes it, and a restore marks the type as the last one on screen. The
+first `handle_params/3` pass after a connected mount reads the tab's
+entries back (`restore_from_result_cache/2`): a bare URL reopens the
+last type on its own URL, rewriting the address during that pass; a URL
+naming a type or carrying filters restores that type only when the
+snapshot was searched with exactly those filters and mode, and runs the
+deep link otherwise; every other type goes into `type_cache` for the
+strip. Entries expire thirty minutes after they were last written or
+read, expired ones are swept on every write, and the table is bounded
+in rows, 30,000 per user and 300,000 server-wide, least recently used
+first, the server-wide cap logged. Rows in the table are the same Ash
+structs the page holds, masked at render time as they are on screen, and
+the tenant in the key keeps one tenant's rows from another tenant's
+page.
+
+The same change keeps the timeline server-side. `apply_timeline_ok/5`
+appends each batch's formatted buckets to `timeline_buckets`, keyed by
+graph, with the `timeline:init` payload they were drawn under and a
+`complete` flag set by the last batch; a new search clears the map. A
+graph switch, expanding a collapsed chart and a restored type call
+`replay_timeline/2` first, which re-sends the init and one `replace`
+batch carrying every bucket, the shape a single-batch load has, and only
+a graph never loaded to the end is queried. A replay does not re-anchor
+a relative range, so the chart a type comes back with covers the window
+its rows were scanned in.
+
 === Timeline charts
 
 `Components.TimelineChart` renders ApexCharts through a hook for both the
-search timeline (requests, status codes, response time, body size) and the
-Metrics tab graphs. `Search.Timeline` fills the search chart one bucket at
-a time, a single count query per window, batched several buckets per task
-to amortise the message round-trip; total fill time scales with the
-number of buckets, which is the accepted trade-off for keeping each query
-fast at any range. The shared `TimelineChart` hook pads every series
+search timeline (per target: requests, status codes, response time and
+body size for HTTP; messages and bytes, the latter from
+`Search.TimelineBytes`, for WebSocket messages; sessions and bytes, the
+latter from `Search.TimelineTransferBytes`, for WebSocket sessions;
+connections and the same bytes graph for inbound and outbound
+connections; errors
+and errors by direction, the latter from `Search.TimelineErrorDirections`,
+for SSL errors) and the Metrics tab
+graphs. `Search.Timeline` fills the search chart one bucket at a time, a
+single count query per window, batched several buckets per task to
+amortise the message round-trip; total fill time scales with the number
+of buckets, which is the accepted trade-off for keeping each query fast
+at any range. The buckets count the rows the table shows: the advanced
+tree, and a target's simple filters unless it keeps a hand-written Ecto
+version (HTTP does), are converted with `Ash.Query.data_layer_query/1`,
+which carries the filter and any relationship join (a WebSocket URL
+filter reaches the session) but no preparation or policy, so the tenant
+predicate is added by hand. The shared `TimelineChart` hook pads every series
 across the whole configured window before drawing, the search timeline
 included, because ApexCharts derives bar width from the smallest gap
 between points and shifts the axis by half a bar, so a ragged series

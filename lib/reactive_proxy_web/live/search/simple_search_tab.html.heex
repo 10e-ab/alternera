@@ -207,130 +207,13 @@
           id="filter-form"
         >
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4 items-end">
-            <%!-- Method Filter --%>
-            <.reactive_filter_checkbox_group
-              label="Methods"
-              name="filters[methods][]"
-              options={[
-                "GET",
-                "POST",
-                "PUT",
-                "DELETE",
-                "PATCH",
-                "OPTIONS",
-                "HEAD",
-                "CONNECT"
-              ]}
-              selected={@filters["methods"] || []}
-            />
-            <%!-- URL Filter --%>
-            <.reactive_filter_text_input
-              label="URL"
-              name="filters[url]"
-              value={@filters["url"] || ""}
-              placeholder="google|microsoft"
-            />
-            <%!-- Body Filter --%>
-            <.reactive_filter_text_input
-              label="Body"
-              name="filters[body]"
-              value={@filters["body"] || ""}
-              placeholder="error|success"
-            />
-            <%!-- Headers Filter --%>
-            <.reactive_filter_text_input
-              label="Headers"
-              name="filters[headers]"
-              value={@filters["headers"] || ""}
-              placeholder="json|xml"
-            />
-            <%!-- Query Params Filter --%>
-            <.reactive_filter_text_input
-              label="Query Params"
-              name="filters[query_params]"
-              value={@filters["query_params"] || ""}
-              placeholder="user_id|api_key"
-            />
-            <%!-- Status Filter --%>
-            <.reactive_filter_text_input
-              label="Status"
-              name="filters[status]"
-              value={@filters["status"] || ""}
-              placeholder="200|404|5xx"
-            />
-            <%!-- Protocol (Server) Filter --%>
-            <.reactive_filter_select
-              label="Protocol (Server)"
-              name="filters[protocol]"
-              value={@filters["protocol"] || ""}
-              options={[
-                {"All", ""},
-                {"HTTP/1.x", "http1"},
-                {"HTTP/2", "http2"},
-                {"Unknown", "none"}
-              ]}
-              id="protocol-filter"
-            />
-            <%!-- Client Protocol Filter --%>
-            <.reactive_filter_select
-              label="Client Protocol"
-              name="filters[client_protocol]"
-              value={@filters["client_protocol"] || ""}
-              options={[
-                {"All", ""},
-                {"HTTP/1.x", "http1"},
-                {"HTTP/2", "http2"},
-                {"Unknown", "none"}
-              ]}
-              id="client-protocol-filter"
-            />
-            <%!-- Response Time Min --%>
-            <.reactive_filter_text_input
-              label="Min Time (ms)"
-              name="filters[response_time_min]"
-              value={@filters["response_time_min"] || ""}
-              placeholder="0"
-              type="number"
-            />
-            <%!-- Response Time Max --%>
-            <.reactive_filter_text_input
-              label="Max Time (ms)"
-              name="filters[response_time_max]"
-              value={@filters["response_time_max"] || ""}
-              placeholder="10000"
-              type="number"
-            />
-            <%!-- Request Body Size --%>
-            <.reactive_filter_text_input
-              label="Req Size"
-              name="filters[request_body_size]"
-              value={@filters["request_body_size"] || ""}
-              placeholder=">100&<1MB"
-              error={Map.get(@filter_errors, :request_body_size)}
-            />
-            <%!-- Response Body Size --%>
-            <.reactive_filter_text_input
-              label="Resp Size"
-              name="filters[response_body_size]"
-              value={@filters["response_body_size"] || ""}
-              placeholder=">100&<1MB"
-              error={Map.get(@filter_errors, :response_body_size)}
-            />
-            <%!-- ID Filter --%>
-            <.reactive_filter_text_input
-              label="Exchange ID"
-              name="filters[id]"
-              value={@filters["id"] || ""}
-              placeholder="UUID..."
-              error={Map.get(@filter_errors, :id)}
-            />
-            <%!-- Connection ID --%>
-            <.reactive_filter_text_input
-              label="Connection ID"
-              name="filters[connection_id]"
-              value={@filters["connection_id"] || ""}
-              placeholder="UUID..."
-              error={Map.get(@filter_errors, :connection_id)}
+            <%!-- The type's own fields; the time range below is shared by
+                  every type. --%>
+            <.target_component
+              target={@target}
+              fun={:simple_fields}
+              filters={@filters}
+              filter_errors={@filter_errors}
             />
             <%!-- Time Range --%>
             <.reactive_filter_select

@@ -22,10 +22,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   # stalled monitor mounts for ~1s a time on dropped checkouts.
   defp repo, do: Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
 
-  # Allowlist of tables that may be passed to scan_cap_cutoff/5.
-  # Ecto interpolates table names directly into SQL (not as bind parameters),
-  # so we guard against injection by rejecting unknown tables.
-  @allowed_tables ~w(http_exchanges websocket_sessions websocket_messages certificate_errors rule_executions)
+  # Allowlist of tables that may be passed to scan_cap_cutoff/5, and that the
+  # Search page's schemaless queries may name (allowed_tables/0). Ecto
+  # interpolates table names directly into SQL (not as bind parameters), so
+  # we guard against injection by rejecting unknown tables. The two
+  # connection tables are here for Search; the monitor's Connections tab
+  # applies no scan cap.
+  @allowed_tables ~w(http_exchanges websocket_sessions websocket_messages certificate_errors
+                     rule_executions inbound_connections outbound_connections)
+
+  @doc """
+  The traffic tables a raw, schemaless query may name. `SearchLive` checks
+  its chunk-boundary and timeline base queries against this list for the
+  same reason `scan_cap_cutoff/5` does: the name is interpolated into SQL.
+  """
+  @spec allowed_tables() :: [String.t()]
+  def allowed_tables, do: @allowed_tables
 
   @doc """
   Conditionally tighten the date range when column filters are active.

@@ -72,6 +72,7 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
   end
 
   @monitor_bar "proxy_monitor_live.html.heex"
+  @search_bar "search_live.html.heex"
   @rules_bar "routing_rules_live/index.html.heex"
   @tests_bar "tests_live.html.heex"
   @settings_bar "settings_live.html.heex"
@@ -89,6 +90,55 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "proxy_monitor_live.html.heex"
     ),
     page.(:search, ReactiveProxyWeb.SearchLive, "/search", :search, "search_live.html.heex"),
+    # ── search traffic types (the strip above the timeline) ────────────
+    tab.(
+      :search_http,
+      @search_bar,
+      "http",
+      "/search?search_type=http",
+      :search_http,
+      @search_bar
+    ),
+    tab.(
+      :search_websocket_sessions,
+      @search_bar,
+      "websocket_sessions",
+      "/search?search_type=websocket_sessions",
+      :search_websocket_sessions,
+      @search_bar
+    ),
+    tab.(
+      :search_websocket_messages,
+      @search_bar,
+      "websocket_messages",
+      "/search?search_type=websocket_messages",
+      :search_websocket_messages,
+      @search_bar
+    ),
+    tab.(
+      :search_inbound_connections,
+      @search_bar,
+      "inbound_connections",
+      "/search?search_type=inbound_connections",
+      :search_inbound_connections,
+      @search_bar
+    ),
+    tab.(
+      :search_outbound_connections,
+      @search_bar,
+      "outbound_connections",
+      "/search?search_type=outbound_connections",
+      :search_outbound_connections,
+      @search_bar
+    ),
+    tab.(
+      :search_ssl_errors,
+      @search_bar,
+      "ssl_errors",
+      "/search?search_type=ssl_errors",
+      :search_ssl_errors,
+      @search_bar
+    ),
     page.(
       :settings,
       ReactiveProxyWeb.SettingsLive,

@@ -35,6 +35,7 @@ defmodule ReactiveProxy.Search.SavedSearch do
         :query_structure,
         :search_mode,
         :simple_query,
+        :search_type,
         :tenant_id,
         :user_id,
         :shared
@@ -42,7 +43,15 @@ defmodule ReactiveProxy.Search.SavedSearch do
     end
 
     update :update do
-      accept [:name, :description, :query_structure, :search_mode, :simple_query, :shared]
+      accept [
+        :name,
+        :description,
+        :query_structure,
+        :search_mode,
+        :simple_query,
+        :search_type,
+        :shared
+      ]
     end
   end
 
@@ -105,6 +114,17 @@ defmodule ReactiveProxy.Search.SavedSearch do
     # Optional: simple search query string
     attribute :simple_query, :string do
       allow_nil? true
+    end
+
+    # The traffic type this search runs over: a Search type id
+    # (`ReactiveProxyWeb.Search.Targets.all/0`).
+    attribute :search_type, :string do
+      allow_nil? false
+      default "http"
+      public? true
+
+      description "The traffic type this search runs over: http, websocket_messages, " <>
+                    "websocket_sessions, ssl_errors, inbound_connections or outbound_connections"
     end
 
     # Track which tenant this search belongs to

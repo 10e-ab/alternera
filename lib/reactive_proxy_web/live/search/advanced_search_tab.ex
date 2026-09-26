@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   def update(assigns, socket) do
     socket =
       socket
+      |> assign(:target, assigns.target)
       |> assign(:query_structure, assigns.query_structure)
       |> assign(:filters, assigns.filters)
       |> assign(:filter_form, assigns.filter_form)
@@ -81,7 +82,10 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   @impl true
   def handle_event("add_condition", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
-    updated_query = QueryHelper.add_condition(query, path)
+
+    updated_query =
+      QueryHelper.add_condition(query, path, socket.assigns.target.catalogue().default_field())
+
     send(self(), {:update_query_structure, updated_query})
 
     socket =
@@ -107,7 +111,15 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
     query = socket.assigns.query_structure
     index = String.to_integer(index_str)
-    updated_query = QueryHelper.update_condition_field(query, path, index, field)
+
+    updated_query =
+      QueryHelper.update_condition_field(
+        query,
+        path,
+        index,
+        field,
+        socket.assigns.target.catalogue()
+      )
 
     send(self(), {:update_query_structure, updated_query})
     {:noreply, assign(socket, :query_structure, updated_query)}
@@ -364,6 +376,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           description: description,
           query_structure: socket.assigns.query_structure,
           search_mode: "advanced",
+          search_type: socket.assigns.target.id(),
           simple_query: nil,
           shared: shared
         }
@@ -378,6 +391,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           description: description,
           query_structure: socket.assigns.query_structure,
           search_mode: "advanced",
+          search_type: socket.assigns.target.id(),
           simple_query: nil,
           tenant_id: tenant_id,
           user_id: user_id,

@@ -174,7 +174,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
         description: "Filter by type (text, binary, close, ping, pong)"
 
       argument :payload, :string,
-        description: "Filter by payload content (case-insensitive, supports | for OR)"
+        description:
+          "Filter by payload content: matches the stored text or the payload preview, so a binary message's preview is searched too (case-insensitive, supports | for OR)"
 
       argument :size_min, :integer, description: "Minimum payload size in bytes"
       argument :size_max, :integer, description: "Maximum payload size in bytes"
@@ -205,6 +206,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_id_filter(query, :session_id, input.arguments[:session_id])
             query = apply_string_filter(query, :direction, input.arguments[:direction])
             query = apply_string_filter(query, :message_type, input.arguments[:message_type])
+            # A binary message carries only a preview, so the term is looked
+            # for in both columns, as the Search page does.
             query = apply_payload_filter(query, input.arguments[:payload], tenant_id)
             query = apply_min_filter(query, :payload_size, input.arguments[:size_min])
             query = apply_max_filter(query, :payload_size, input.arguments[:size_max])
@@ -949,10 +952,11 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     Ash.Query.do_filter(query, [{field, value}])
   end
 
-  # Case-insensitive text search with OR support (pipe delimiter)
-  # The payload scan honours the tenant's masking like the messages tab:
-  # masked spans are stripped before matching (MaskedSearch), so the tool
-  # cannot confirm a value it would return masked.
+  # Case-insensitive text search with OR support (pipe delimiter) over the
+  # inline text and the preview. The scan honours the tenant's masking like
+  # the messages tab: masked spans are stripped from both columns before
+  # matching (MaskedSearch), so the tool cannot confirm a value it would
+  # return masked.
   defp apply_payload_filter(query, nil, _tenant_id), do: query
   defp apply_payload_filter(query, "", _tenant_id), do: query
 
@@ -970,8 +974,15 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
       [first | rest] ->
         cfg = MaskedSearch.config(tenant_id)
-        text = Ash.Expr.ref(:payload_text)
-        term_ilike = &MaskedSearch.ash_body_ilike(cfg, text, "%#{&1}%")
+
+        term_ilike = fn term ->
+          pattern = "%#{term}%"
+
+          Ash.Expr.expr(
+            ^MaskedSearch.ash_body_ilike(cfg, Ash.Expr.ref(:payload_text), pattern) or
+              ^MaskedSearch.ash_body_ilike(cfg, Ash.Expr.ref(:payload_preview), pattern)
+          )
+        end
 
         condition =
           Enum.reduce(rest, term_ilike.(first), fn term, acc ->
@@ -1012,6 +1023,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     end
   end
 
+  # Case-insensitive text search with OR support (pipe delimiter)
   defp apply_contains_filter(query, _field, nil), do: query
   defp apply_contains_filter(query, _field, ""), do: query
 

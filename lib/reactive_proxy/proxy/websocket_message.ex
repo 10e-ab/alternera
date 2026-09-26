@@ -19,6 +19,13 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
     references do
       reference :session, on_delete: :delete, on_update: :update
+
+      # `tenant` is bound to the existing denormalized `tenant_id` column
+      # (see the relationships block) purely so policies can traverse
+      # `tenant.memberships`; it must not grow a live FK, matching
+      # `HttpExchange` — websocket_messages is a partitioned traffic table
+      # with no FK to tenants.
+      reference :tenant, ignore?: true
     end
   end
 
@@ -318,9 +325,9 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       authorize_if always()
     end
 
-    # Users with any role in the session's tenant can read messages
+    # Users with any role in the tenant can read messages
     policy action_type(:read) do
-      authorize_if expr(exists(session.tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
     end
 
     # Only system can create messages (from proxy server)
@@ -521,6 +528,18 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       allow_nil? false
       source_attribute :session_id
       description "The WebSocket session this message belongs to"
+      public? true
+    end
+
+    # Bound to the existing `tenant_id` attribute above (denormalized from
+    # session for partitioning) rather than generating a new one, matching
+    # `HttpExchange`. Lets the read policy probe `tenant.memberships`
+    # directly instead of through `session.tenant.memberships` (partitioned,
+    # RequireTimeRange-guarded `websocket_sessions`).
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      define_attribute? false
+      allow_nil? false
+      description "The tenant this message belongs to (denormalized from session)"
       public? true
     end
   end

@@ -58,8 +58,9 @@ Filters: **URL**, **Upstream Host**, **Inbound Conn ID** (every session
 on one inbound connection, as a full id) and **Status** (**Active**,
 which is connecting or connected, or **Disconnected**).
 
-An expanded session shows **Session Details** (session id and URL with
-copy buttons, status, duration, client, protocol, upstream, connect and
+An expanded session shows **Session Details** (the session's **ID**,
+which its messages carry, the recorder's session id and the URL, each
+with a copy button, status, duration, client, protocol, upstream, connect and
 disconnect times, **Close Code** and **Close Reason**, and the
 **Instance** that carried it), **Traffic** (messages and bytes per
 direction), **Headers & Metadata** (the upgrade request's query
@@ -71,6 +72,10 @@ Messages** switches to the
 [WebSocket Messages](app:/monitor?monitor_tab=websocket_messages) tab
 with the session id already in its filter.
 
+The URL is shown without its query string. Its copy button and the row's
+tooltip carry the whole URL, with the values of the query parameters the
+tenant masks replaced by the mask.
+
 Two fields appear only when recording fell behind the traffic.
 **Messages Not Recorded** counts messages the relay carried while the
 tenant's recording rate limit had flipped it into passthrough; they still
@@ -80,6 +85,13 @@ count towards the session's bytes but not towards its message counts.
 `pmd_inflate_error` (it could not be inflated) or `pmd_inflate_ceiling`
 (it exceeded the decompression ceiling). The relay is unaffected in
 both cases: only the recording stops.
+
+Sessions older than the live window are found on the
+[Search](app:/search?search_type=websocket_sessions) page's **WebSocket
+Sessions** type, described in
+[searching recorded traffic](search.md#websocket-sessions). It lists a
+session by the time it opened, where this tab also keeps one that was
+still open during the window.
 
 ## WebSocket messages
 
@@ -120,6 +132,11 @@ The tenant's body masking patterns apply to a payload when it is shown,
 and its redaction patterns when it is written, exactly as for an HTTP
 body; the session's headers and query parameters shown with a message
 are masked too. See [masking](recording.md#masking).
+
+Messages older than the live window are found on the
+[Search](app:/search?search_type=websocket_messages) page's **WebSocket
+Messages** type, described in
+[searching recorded traffic](search.md#websocket-messages).
 
 ## Connections
 
@@ -182,6 +199,14 @@ Each row ends with buttons that open the related lists filtered to that
 connection: **HTTP Traffic** on both sides, plus **WebSocket Sessions**
 and **SSL Errors** on an inbound row. From an exchange's expanded row,
 the **Show →** links under **Transport** come back the other way.
+
+Connections older than the live window are found on the Search page's
+[**Inbound Connections**](app:/search?search_type=inbound_connections)
+and [**Outbound Connections**](app:/search?search_type=outbound_connections)
+types, described in
+[searching recorded traffic](search.md#inbound-connections). They list a
+connection by the time it opened, where this tab also keeps one that was
+still open during the window.
 
 ## Passthrough
 
@@ -302,6 +327,12 @@ Client-side failures almost always mean the client does not trust the
 tenant CA; see
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca)
 and [troubleshooting HTTPS](troubleshooting-https.md#the-client-refuses-the-proxys-certificate).
+
+Errors older than the live window are found on the
+[Search](app:/search?search_type=ssl_errors) page's **SSL Errors** type,
+described in [searching recorded traffic](search.md#ssl-errors). When
+the **Max Scan Rows** cap shortens this tab's list, the notice above it
+links there.
 
 ## Metrics [pro]
 

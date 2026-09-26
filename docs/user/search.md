@@ -20,13 +20,274 @@ and there are no **Stop Recording** entries in **Record Selected** mode.
 The **Show →** links on a connection leave for the monitor's
 [Connections](app:/monitor?monitor_tab=connections) tab.
 
-The page has two modes, switched with the
+The page searches one traffic type at a time, chosen with the strip
+under the heading (see [traffic types](#traffic-types)); the rest of
+this page describes the **HTTP** type unless a section says otherwise.
+Within a type the page has two modes, switched with the
 [**Search**](app:/search?search_tab=simple) /
 [**Advanced Search**](app:/search?search_tab=advanced) tabs in the
 filter panel, and two result views, **Table** and **Tree**. Above both
 sits the timeline chart. Switching mode, view or page, sorting and
-loading a saved search all run a query; only editing a filter waits for
-**Search**.
+loading a saved search all run a query; only editing a filter, or
+switching type, waits for **Search**.
+
+## Traffic types
+
+The strip between the heading and the timeline picks what is searched:
+[**HTTP**](app:/search?search_type=http),
+[**WebSocket Sessions**](app:/search?search_type=websocket_sessions),
+[**WebSocket Messages**](app:/search?search_type=websocket_messages),
+[**Inbound Connections**](app:/search?search_type=inbound_connections),
+[**Outbound Connections**](app:/search?search_type=outbound_connections)
+or [**SSL Errors**](app:/search?search_type=ssl_errors), in the order of
+the monitor's tabs. `G 1` to `G 6` switch from the keyboard, and the
+command palette lists all six. Switching keeps the **Time Range**, the
+tenant and the collapsed state of the chart and the panel. A type you
+have not searched yet starts from an empty page over the same range,
+and nothing runs until you press **Search**. A type you searched
+earlier comes back as you left it, without a query: its filters, mode
+and condition tree, the sort, the grouping, the expanded rows, the
+rows found so far (paging on resumes the scan where it paused), the
+count and the chart, redrawn from the buckets it was drawn from if its
+stats had finished. A **Time Range** changed on another type sits above
+those results the way an edited range always does, until you press
+**Search**. Results are kept for the types not on screen up to a fixed
+number of rows, oldest dropped first. A search still running when you
+switch is stopped and not kept.
+
+Leaving the page keeps them too. Coming back to
+[**Search**](app:/search) from another page, in the same browser tab,
+reopens the type you had on screen with everything it found, and the
+other types you searched are still in the strip; the results are held
+for the browser tab that made them, for half an hour after they were
+last used, and not shared with your other tabs. A reload starts the tab
+afresh, and a link that carries a type's filters (a
+[shared search](#sharing-a-search), a deep link or a **Back** step to an
+earlier search) restores the results if they were searched with exactly
+those filters and runs the search otherwise. Signing out or switching
+tenant reads none of them.
+
+Each type has its own simple form, advanced fields, timeline graphs,
+tree levels and saved searches; the scan, the time range, the table
+mechanics and the sharing rules are the same for all of them.
+
+### HTTP exchanges
+
+The default type, and the one the rest of this page describes: the
+`/search` address without a `search_type` means HTTP, as does any link
+carrying an `exchange_id`. Rows are exchanges, with the monitor's
+columns, the **Actions** menu and the request and response detail.
+
+### WebSocket sessions
+
+[**WebSocket Sessions**](app:/search?search_type=websocket_sessions)
+searches the sessions the
+[WebSocket Sessions](app:/monitor?monitor_tab=websocket) tab of the
+monitor records, over the whole history the tenant keeps. Rows have the
+monitor's columns (**Connected At**, **URL**, **Status**, **Upstream
+Host**, **Duration**, **Messages**, **Bytes**), and a row expands into
+the same **Session Details**, **Traffic** and **Headers & Metadata**.
+The inbound connection is named without the monitor's **Show →**, and
+**View Messages** opens the
+[WebSocket Messages](#websocket-messages) type filtered to the session,
+over a custom range from the minute it connected to the minute after it
+closed.
+
+A session belongs to a range when it **opened** in it. The monitor tab
+also lists a session that opened earlier and was still open during its
+window; this type does not, so the table, the timeline and the scan
+count the same rows. To find a long-lived session, widen the range back
+to when it connected.
+
+The simple form has **URL** (matched on the path before the first `?`,
+`|` for alternatives), **Upstream Host** (text anywhere in the host, `|`
+for alternatives), **Status** (**Open**, which is connecting or
+connected, or **Closed**), **Close Code** (one code or a comma-separated
+list, such as `1006` or `1000,1011`), **Inbound Conn ID** and **Session
+ID** (one full id each, `|` refused) and **Time Range**. The session id
+is the **ID** at the top of an expanded session's details and the id
+every message of the session carries.
+
+Advanced search offers **Session ID** and **Inbound Conn ID** (equals,
+not equals, contains, does not contain), **URL** (contains and does not
+contain on the path; equals and not equals on the whole stored URL),
+**Upstream Host** and **Client IP** (contains, does not contain, equals,
+not equals), **Upstream Port** and **Close Code** (equals, not equals,
+in, not in, greater/less than or equal), **Protocol** (`ws` or `wss`),
+**Status** (`connecting`, `connected` or `closed`; equals, not equals,
+in, not in), **Close Reason** (contains, does not contain) and
+**Messages Sent**, **Messages Received**, **Bytes Sent** and **Bytes
+Received** (equals, not equals, greater/less than or equal). A negated
+condition on the close code or the close reason keeps the sessions that
+have none, which are the ones still open.
+
+The timeline plots **Sessions** (sessions opened per bucket) or
+**Bytes** (the bytes those sessions sent and received over their whole
+life, whenever they moved; the legend toggles each). **Connected At**,
+**Status** and **Upstream Host** sort the table, newest first by
+default; the tree's levels are **host** and **path** (the default
+grouping), **status** and **close code** (`(open)` for a session without
+one), its rows sort by **Time**, **Host**, **Path**, **Status**, **Close
+Code** or **Bytes**, and a group's red badge counts the sessions that
+closed with a code other than `1000` or `1001`. A link with a
+`session_id` opens this type with the id filled in and a custom range of
+one hour either side of the moment the session connected.
+
+### WebSocket messages
+
+[**WebSocket Messages**](app:/search?search_type=websocket_messages)
+searches the messages the
+[WebSocket Messages](app:/monitor?monitor_tab=websocket_messages) tab of
+the monitor records, over the whole history the tenant keeps. Rows have
+the monitor's columns (**Timestamp**, **URL**, **Direction**, **Size**,
+**Session**, **Seq**, **Payload Preview**); a row expands into the same
+**Message Details** and **Payload** panes, with **Prettify**, **Raw** and
+**Expand nested** on the payload.
+
+The simple form has **URL** (the session's URL, matched on the path
+before the first `?`, `|` for alternatives), **Payload** (text anywhere
+in the stored payload or its preview, `|` for alternatives), **Size**
+(the HTTP form's size syntax: `>100`, `>=1MB`, `<500KB` or `>100&<1MB`),
+**Session ID** and **Message ID** (one full id each, `|` refused),
+**Direction** (**Client → Server** or **Server → Client**), **Type**
+(**Text** or **Binary**) and **Time Range**. Payloads are searchable as
+far as they were stored: the inline prefix up to the installation's inline threshold
+(see the monitor tab's description), and never a binary or file-stored
+payload beyond its preview.
+
+Advanced search offers **Message ID** and **Session ID** (contains, does
+not contain, equals, not equals), **URL** (contains and does not contain
+on the path; equals and not equals on the whole stored URL), **Payload**
+(contains, does not contain), **Direction** and **Type** (equals, not
+equals, in, not in) and **Payload Size** (equals, not equals,
+greater/less than or equal, in whole bytes). Saved searches of this type
+are listed only while this type is selected, and a saved search of the
+other type cannot be loaded here.
+
+The timeline plots **Messages** (a count per bucket) or **Bytes** (the
+average, largest and total payload size per bucket); the legend toggles
+the three size series. **Timestamp**, **Direction** and **Size** sort
+the table, newest first by default; the tree's levels are **host** and
+**path** (from the session's URL, the default grouping), **direction**
+and **session** (the last characters of the session id), and its rows
+sort by **Time**, **Host**, **Path**, **Direction**, **Session** or
+**Size**. A link with a `message_id` opens this type with the id filled
+in and a custom range of one hour either side of the message, as
+`exchange_id` does for HTTP.
+
+### Inbound connections
+
+[**Inbound Connections**](app:/search?search_type=inbound_connections)
+searches the client connections the **Inbound** side of the monitor's
+[Connections](app:/monitor?monitor_tab=connections) tab records, and
+[**Outbound Connections**](#outbound-connections) the proxy's
+connections to upstreams: the monitor's two sub-tabs are two types here.
+Rows have the monitor's columns (**Connected**, **Type**, **Client IP**,
+**Target Host**, **TLS**, **To proxy**, **Handshake**, **Duration**,
+**Status**, **Close Reason**), and a row expands into the same details.
+Instead of the monitor's buttons, **HTTP Traffic**, **WebSocket
+Sessions** and **SSL Errors** are links to those Search types filtered
+to the connection, over a custom range from the minute it connected to
+the minute after it closed.
+
+A connection belongs to a range when it **opened** in it, as a
+[WebSocket session](#websocket-sessions) does; the monitor tab also
+lists one that opened earlier and was still open during its window.
+
+The simple form has **Target Host** and **Close Reason** (text anywhere
+in the value, `|` for alternatives), **Type** (**All HTTP** for HTTP,
+HTTPS and HTTP/2 together, or one type), **Status** (**Open** or
+**Closed**), **Connection ID** (the numeric id an inbound row's details
+show, or the row's full UUID, the id its exchanges, sessions and errors
+carry) and **Time Range**. The proxy user is an advanced condition
+here, not a select.
+
+Advanced search offers **Target Host**, **Client IP**, **SNI Hostname**,
+**TLS Version**, **ALPN Protocol**, **Close Initiator** and **Auth
+Method** (contains, does not contain, equals, not equals), **Close
+Reason** (the same four on the raw reason), **Connection UUID** and
+**Proxy User ID** (the same four), **Connection ID** (equals, not
+equals), **Target Port** (equals, not equals, in, not in, greater/less
+than or equal), **Type** (the stored names `http`, `https`, `http2`,
+`websocket` and `passthrough`; equals, not equals, in, not in),
+**Status** (`open` or `closed`), **TLS To Proxy** (true or false) and
+**Requests**, **Bytes Sent** and **Bytes Received** (equals, not equals,
+greater/less than or equal). A negated condition keeps the rows the
+field is empty on: "close reason does not contain idle" lists the
+connections still open.
+
+The timeline plots **Connections** (connections opened per bucket) or
+**Bytes** (what they sent and received over their whole life, as for
+sessions). **Connected**, **Type** and **Target Host** sort the table,
+newest first by default; the tree's levels are **host** and **type**
+(the default grouping), **status** and **close reason** (`(none)` while
+open), and its rows sort by **Time**, **Host**, **Type**, **Status** or
+**Bytes**. A link with a `connection_id` opens this type with the id
+filled in and, for a UUID, a custom range of one hour either side of the
+moment it connected.
+
+### Outbound connections
+
+[**Outbound Connections**](app:/search?search_type=outbound_connections)
+searches the **Outbound** side: the proxy's connections to upstreams,
+with the monitor's columns (**Connected**, **Pool**, **Host**, **Type**,
+**TLS**, **Handshake**, **Duration**, **Status**, **Close Reason**) and
+details. **HTTP Traffic** links to the HTTP type filtered to the
+connection over its span. The range rule is the inbound one.
+
+The simple form has **Host** and **Close Reason** (text, `|` for
+alternatives), **Pool** (**HTTP/1**, **HTTP/2**, **Streaming H1** or
+**Streaming H2**), **Status**, **Connection ID** (a full UUID; outbound
+rows have no numeric id) and **Time Range**. Advanced search offers
+**Host**, **TLS Version**, **ALPN Protocol**, **Server Cert Subject**,
+**GOAWAY Error**, **Close Reason** and **Connection ID** (contains, does
+not contain, equals, not equals), **Port** (equals, not equals, in, not
+in, greater/less than or equal), **Pool** (`http1`, `http2`,
+`streaming_h1_pool`, `streaming_h2_holder`; equals, not equals, in, not
+in), **Type** (`http` or `https`), **Status**, **TLS Session Resumed**
+and **Reuse Count**, **Requests**, **Bytes Sent** and **Bytes Received**.
+The graphs are the inbound ones; the tree's levels are **host** and
+**pool** (the default), **status** and **close reason**, and its rows
+sort by **Time**, **Host**, **Pool**, **Status** or **Bytes**.
+
+### SSL errors
+
+[**SSL Errors**](app:/search?search_type=ssl_errors) searches the failed
+TLS handshakes the [SSL Errors](app:/monitor?monitor_tab=ssl_errors) tab
+of the monitor records, on both legs, over the whole history the tenant
+keeps. Rows have the monitor's columns (**Timestamp**, **Direction**,
+**Host**, **Port**, **Error Type**, **Error Message**), and a row expands
+into the same **Error Details** and **Certificate Information**. The
+remedies menu (**Skip Verification for Host**, **Import Certificate**,
+**Extract Cert from Host**) and the connection's **Show →** stay on the
+monitor tab: here the expanded row names the inbound connection id
+without a button, and the fixes are made from the monitor
+([fixing an upstream error from the row](monitor-tabs.md#fixing-an-upstream-error-from-the-row)).
+
+The simple form has **Host** and **Error Message** (text anywhere in the
+value, `|` for alternatives), **Error Type** (every type the monitor
+tab lists), **Direction** (**Upstream** or **Client**), **Inbound Conn
+ID** and **Error ID** (one full id each, `|` refused) and **Time Range**.
+
+Advanced search offers **Host** (contains, does not contain, equals, not
+equals), **Error Message** (contains, does not contain), **Port**
+(equals, not equals, in, not in, greater/less than or equal), **Direction**
+and **Error Type** (equals, not equals, in, not in; the values are the
+stored names, such as `upstream`, `client_handshake`, `unknown_ca` or
+`alert_bad_certificate`) and **Error ID**, **Inbound Conn ID** and
+**HTTP Exchange ID** (equals, not equals, contains, does not contain). A
+new condition starts on **Host**, since the type has no URL.
+
+The timeline plots **Errors** (a count per bucket) or **By Direction**
+(upstream and client errors stacked per bucket; the legend toggles
+each). **Timestamp**, **Direction**, **Host**, **Port** and **Error
+Type** sort the table, newest first by default; the tree's levels are
+**host** and **error type** (the default grouping), **direction** and
+**port**, and its rows sort by **Time**, **Host**, **Error Type**,
+**Direction** or **Port**. A row's time is when the handshake failed, so
+a range finds the errors that happened in it. A link with an `error_id`
+opens this type with the id filled in and a custom range of one hour
+either side of the error.
 
 ## Simple search
 
@@ -149,6 +410,12 @@ is ignored.
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
 
+Inside a **contains** or **does not contain** value a `|` separates
+alternatives, as it does in the simple form: `login|logout` matches a
+row holding either. A negated bar value (**does not contain**, or
+**contains** under the row's **NOT**) excludes the rows where the field
+is empty, which a single-term negation keeps.
+
 The **Time Range** sits above the tree and applies to the whole query.
 **Clear** empties the tree; **Search** runs it, as the same chunked scan
 simple search uses.
@@ -207,7 +474,10 @@ days, a day beyond; the chip names it) and picks the graph from
 **Requests**, **Status Codes** (2xx to 5xx as separate series),
 **Response Time** (average, P95 and max) and **Body Size** (average and
 maximum request and response). The legend entries toggle their series.
-Changing the graph does not rerun the search.
+Changing the graph does not rerun the search, and a graph you have
+already looked at for this search is redrawn from what it loaded rather
+than counted again; so is the chart when you expand it after collapsing
+it.
 
 ### Zooming into a time range
 
@@ -265,11 +535,12 @@ address bar reproduces it for another member of the tenant:
 
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
+| `search_type`                       | `websocket_sessions`, `websocket_messages`, `inbound_connections`, `outbound_connections` or `ssl_errors`; omitted for HTTP |
 | `search_tab`                        | `simple` or `advanced`                                    |
 | the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `exchange_id`                       | One exchange, with its derived one-hour range             |
+| `exchange_id`, `session_id`, `message_id`, `connection_id`, `error_id` | One exchange, WebSocket session, WebSocket message, connection or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
 | `tenant_id`                         | The tenant; a member who opens the link is switched to it |
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |

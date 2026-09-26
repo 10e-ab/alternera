@@ -3,7 +3,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
   A WebSocket session's upgrade request headers and query params are masked
   on screen by the tenant's lists, as an HTTP exchange's are. Both the
   Sessions tab and the expanded row on the Messages tab showed them raw —
-  typically an `Authorization` header or a session cookie.
+  typically an `Authorization` header or a session cookie. The session URL
+  is shown without its query string, but a row's tooltip and the details'
+  copy button carry it whole, so a masked param's value is replaced there
+  too, on the monitor and on the Search page's WebSocket Sessions type.
   """
 
   # async: false — the LiveView process reads the application-wide settings
@@ -40,7 +43,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
         session_id: "session-#{System.unique_integer([:positive])}",
         client_ip: "127.0.0.1",
         client_port: 12_345,
-        upstream_url: "wss://app.example.test/sock",
+        upstream_url: "wss://app.example.test/sock?Token=#{@secret_param}&room=shown-param",
         upstream_host: "app.example.test",
         upstream_port: 443,
         protocol: "wss",
@@ -69,6 +72,39 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
     |> render_click()
 
     assert_masked(render(view))
+  end
+
+  test "the Sessions tab's row tooltip does not carry a masked param", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+
+    html = render(view)
+    assert html =~ "app.example.test/sock"
+    refute html =~ @secret_param
+  end
+
+  test "Search's WebSocket Sessions type masks the row and the expanded session",
+       %{conn: conn, session: session} do
+    {:ok, view, _html} =
+      live(
+        conn,
+        "/search?search_type=websocket_sessions&time_range=60&upstream_host=app.example.test"
+      )
+
+    assert wait_for(view, &(&1 =~ "app.example.test/sock"))
+    refute render(view) =~ @secret_param
+
+    render_click(view, "toggle_expand", %{"id" => session.id})
+
+    assert wait_for(view, &(&1 =~ "shown-header"))
+    assert_masked(render(view))
+  end
+
+  defp wait_for(view, pred, tries \\ 200) do
+    cond do
+      pred.(render(view)) -> true
+      tries == 0 -> false
+      true -> Process.sleep(20) && wait_for(view, pred, tries - 1)
+    end
   end
 
   test "the Messages tab masks the session shown with an expanded message",

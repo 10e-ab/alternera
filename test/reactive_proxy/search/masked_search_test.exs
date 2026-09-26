@@ -237,6 +237,60 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
     end
   end
 
+  describe "sub-expressions keep the gate" do
+    # The builder evaluates an OR branch, a nested group, a NOT and each `|`
+    # alternative on a query of its own. Each must carry the gate, or a
+    # sensitive condition there raises and the whole search fails.
+    defp built(tenant, structure) do
+      {:ok, query} = QueryBuilder.build_query(gated(tenant), structure)
+      query
+    end
+
+    defp cond(field, operator, value, extra \\ %{}),
+      do: Map.merge(%{"field" => field, "operator" => operator, "value" => value}, extra)
+
+    test "an OR branch", %{tenant: t} do
+      structure = fn needle ->
+        %{
+          "combinator" => "or",
+          "conditions" => [cond("method", "eq", "DELETE"), cond("headers", "contains", needle)]
+        }
+      end
+
+      assert count(built(t, structure.("sekrit")), t) == 0
+      assert count(built(t, structure.("visible-header")), t) == 1
+    end
+
+    test "a nested group", %{tenant: t} do
+      structure = fn needle ->
+        %{
+          "conditions" => [],
+          "groups" => [%{"conditions" => [cond("request_body", "contains", needle)]}]
+        }
+      end
+
+      assert count(built(t, structure.(@secret_body)), t) == 0
+      assert count(built(t, structure.("visible-body")), t) == 1
+    end
+
+    test "a negated group", %{tenant: t} do
+      structure = fn needle ->
+        %{"not" => true, "conditions" => [cond("query_params", "contains", needle)]}
+      end
+
+      # The masked value is absent, as on screen, so its negation matches.
+      assert count(built(t, structure.(@secret_param)), t) == 1
+      assert count(built(t, structure.("visible-param")), t) == 0
+    end
+
+    test "a bar alternative", %{tenant: t} do
+      structure = fn value -> %{"conditions" => [cond("headers", "contains", value)]} end
+
+      assert count(built(t, structure.("sekrit|nothing-here")), t) == 0
+      assert count(built(t, structure.("nothing-here|visible-header")), t) == 1
+    end
+  end
+
   describe "the timeline's Ecto copies" do
     test "match the same forms", %{tenant: t} do
       cfg = MaskedSearch.config(t.id)

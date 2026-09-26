@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Search.QueryHelper do
   - Navigating query structure paths
   """
 
-  alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxy.Search.Fields
 
   @doc """
   Returns a default empty query structure.
@@ -25,11 +25,13 @@ defmodule ReactiveProxy.Search.QueryHelper do
   end
 
   @doc """
-  Adds a new condition to the query at the specified path.
+  Adds a new `field contains ""` condition to the query at the specified
+  path. `field` is the catalogue's `default_field/0`; it defaults to `url`,
+  the field HTTP starts on.
   """
-  def add_condition(query, path) do
+  def add_condition(query, path, field \\ "url") do
     new_condition = %{
-      "field" => "url",
+      "field" => field,
       "operator" => "contains",
       "value" => "",
       "enabled" => true,
@@ -139,11 +141,20 @@ defmodule ReactiveProxy.Search.QueryHelper do
   end
 
   @doc """
-  Updates a condition field at the specified path and index.
+  Updates a condition field at the specified path and index, over the HTTP
+  exchange catalogue. See `update_condition_field/5`.
   """
-  def update_condition_field(query, path, index, field) do
+  def update_condition_field(query, path, index, field),
+    do: update_condition_field(query, path, index, field, Fields.HttpExchange)
+
+  @doc """
+  Updates a condition field at the specified path and index. The operator
+  resets to the first one `catalogue.supported_fields()` lists for the new
+  field and the value is cleared.
+  """
+  def update_condition_field(query, path, index, field, catalogue) do
     # Get default operator for the new field
-    operator = default_operator_for_field(field)
+    operator = default_operator_for_field(field, catalogue)
 
     update_condition_at(query, path, index, fn condition ->
       condition
@@ -297,9 +308,19 @@ defmodule ReactiveProxy.Search.QueryHelper do
     Map.put(data, "groups", updated_groups)
   end
 
-  # Get default operator for a field type
-  defp default_operator_for_field(field) do
-    fields = QueryBuilder.supported_fields()
+  @doc """
+  The operator a freshly-switched condition row gets for `field` in the HTTP
+  exchange catalogue. See `default_operator_for_field/2`.
+  """
+  def default_operator_for_field(field),
+    do: default_operator_for_field(field, Fields.HttpExchange)
+
+  @doc """
+  The operator a freshly-switched condition row gets: the first one the
+  catalogue lists for `field`, `"contains"` for a field it does not know.
+  """
+  def default_operator_for_field(field, catalogue) do
+    fields = catalogue.supported_fields()
     field_config = Map.get(fields, field, %{})
     operators = Map.get(field_config, :operators, [:contains])
     operators |> List.first() |> to_string()

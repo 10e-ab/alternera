@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   use Phoenix.Component
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias ReactiveProxy.Search.Fields
   alias ReactiveProxy.Search.QueryBuilder
 
   @doc """
@@ -23,6 +24,9 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     * `query` - The query structure map (required)
     * `path` - The path to this group in the query structure (default: "")
     * `depth` - Current nesting depth (default: 0)
+    * `fields` - The field catalogue's `supported_fields/0` map that fills the
+      field picker and picks each row's operators and value widget (default:
+      the HTTP exchange catalogue)
 
   ## Slots
 
@@ -50,6 +54,11 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :query, :map, required: true
   attr :path, :string, default: ""
   attr :depth, :integer, default: 0
+
+  attr :fields, :map,
+    default: Fields.HttpExchange.supported_fields(),
+    doc: "A field catalogue's supported_fields/0 map"
+
   attr :collapsed, :boolean, default: false, doc: "Whether the search builder is collapsed"
 
   attr :target, :any,
@@ -106,7 +115,13 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       </div>
 
       <div :if={!@collapsed}>
-        <.query_group query={@query} path={@path} depth={@depth} target={@target} />
+        <.query_group
+          query={@query}
+          path={@path}
+          depth={@depth}
+          target={@target}
+          fields={@fields}
+        />
 
         <%= if @time_range_filter != [] do %>
           <div class="mt-3">
@@ -125,6 +140,10 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :path, :string, required: true
   attr :depth, :integer, default: 0
   attr :target, :any, default: nil
+
+  attr :fields, :map,
+    default: Fields.HttpExchange.supported_fields(),
+    doc: "A field catalogue's supported_fields/0 map"
 
   def query_group(assigns) do
     conditions = Map.get(assigns.query, "conditions", [])
@@ -241,6 +260,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           path={@path}
           index={idx}
           target={@target}
+          fields={@fields}
         />
       </div>
 
@@ -252,6 +272,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           path={build_group_path(@path, idx)}
           depth={@depth + 1}
           target={@target}
+          fields={@fields}
         />
       </div>
 
@@ -288,6 +309,10 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :index, :integer, required: true
   attr :target, :any, default: nil
 
+  attr :fields, :map,
+    default: Fields.HttpExchange.supported_fields(),
+    doc: "A field catalogue's supported_fields/0 map"
+
   def condition_row(assigns) do
     assigns =
       assigns
@@ -297,8 +322,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       |> assign(:enabled, Map.get(assigns.condition, "enabled", true))
 
     # Get field configuration
-    fields = QueryBuilder.supported_fields()
-    field_config = Map.get(fields, assigns.field, %{operators: [], type: :string})
+    field_config = Map.get(assigns.fields, assigns.field, %{operators: [], type: :string})
 
     # Debug logging
     require Logger
@@ -374,7 +398,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
           <option
-            :for={{field_key, field_info} <- QueryBuilder.supported_fields()}
+            :for={{field_key, field_info} <- @fields}
             value={field_key}
             selected={field_key == @field}
           >

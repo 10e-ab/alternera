@@ -13,12 +13,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   require Ash.Query
   import Ash.Expr
 
-  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -485,8 +486,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
 
+    # The loader logs a failed read; the view then keeps the preview it has.
     payload =
-      case fetch_message_payload(record_id, socket.assigns.tenant_id) do
+      case WebSocketMessageLoader.fetch_payload(record_id, socket.assigns.tenant_id) do
         {:ok, content} -> %{"body_id" => body_id, "is_prettified" => false, "content" => content}
         {:error, _reason} -> %{"body_id" => body_id, "is_prettified" => false}
       end
@@ -511,20 +513,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     record_id = params["record_id"] || params["record-id"]
     tenant_id = socket.assigns.tenant_id
 
-    # Fetch the full message to get the complete payload
-    case fetch_message_payload(record_id, tenant_id) do
-      {:ok, payload} ->
-        socket =
-          push_event(socket, "update_body_display", %{
-            "body_id" => body_id,
-            "is_expanded" => true,
-            "expanded_content" => payload
-          })
+    # The hook in app.js reads `content` for the expanded view (the same key
+    # SearchLive sends); the loader logs a failed read.
+    with {:ok, payload} <- WebSocketMessageLoader.fetch_payload(record_id, tenant_id),
+         {:ok, expanded} <- prettify_with_nested(record_id, payload) do
+      socket =
+        push_event(socket, "update_body_display", %{
+          "body_id" => body_id,
+          "content" => expanded,
+          "is_expanded" => true,
+          "is_prettified" => true
+        })
 
-        {:noreply, socket}
-
-      {:error, _reason} ->
-        {:noreply, socket}
+      {:noreply, socket}
+    else
+      {:error, _reason} -> {:noreply, socket}
     end
   end
 
@@ -541,6 +544,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   # Private functions
+
+  # The button only shows on a JSON payload, so a payload that will not
+  # prettify is a defect worth a line in the log.
+  defp prettify_with_nested(record_id, payload) do
+    case JsonFormatter.prettify_json_with_nested(payload, true) do
+      {:ok, expanded} ->
+        {:ok, expanded}
+
+      :error ->
+        Logger.warning("[WS Messages] Payload of message #{record_id} is not expandable JSON")
+        {:error, :not_json}
+    end
+  end
 
   defp do_clear_ws_message_filters(socket) do
     # Preserve time range and date settings when clearing filters
@@ -614,7 +630,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       if socket.assigns.ws_messages_page == 1 do
         # Check if message passes current filters
         if live_message_passes_filters?(socket, message, window) do
-          message = prepare_row(message, socket.assigns.tenant_id)
+          message = WebSocketMessageLoader.prepare_row(message, socket.assigns.tenant_id)
 
           per_page = socket.assigns[:ws_messages_per_page] || @page_size
 
@@ -1009,8 +1025,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.limit(per_page + 1)
       |> Ash.Query.offset(offset)
-      |> Ash.Query.select(ws_message_base_fields())
-      |> Ash.Query.load(session: ws_session_fields_for_rows())
+      |> Ash.Query.select(WebSocketMessageLoader.base_fields())
+      |> Ash.Query.load(session: WebSocketMessageLoader.session_row_fields())
 
     {result, socket} = read_messages(socket, query, current_user, tenant_id)
 
@@ -1080,7 +1096,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     else
       # Cache session URLs on each message for resilient display, and mask
       # the payload for this tenant.
-      messages = Enum.map(messages, &prepare_row(&1, tenant_id))
+      messages = Enum.map(messages, &WebSocketMessageLoader.prepare_row(&1, tenant_id))
 
       # Enrich any already-expanded messages and clean stale expanded IDs.
       # The enriched rows also repopulate expanded_message_cache — collapse
@@ -1373,42 +1389,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
-  # Field selection helpers - base fields for table rows (minimal), expand fields loaded on-demand
-  defp ws_message_base_fields do
-    [
-      :id,
-      :session_id,
-      :direction,
-      :message_type,
-      :payload_size,
-      :payload_preview,
-      :is_truncated,
-      :timestamp,
-      :sequence_number
-    ]
-  end
-
-  defp ws_session_fields_for_rows do
-    [:upstream_url]
-  end
-
-  defp ws_message_expand_fields do
-    [
-      :payload_text,
-      :payload_binary,
-      :payload_storage_type,
-      :opcode,
-      :is_masked,
-      :is_compressed,
-      :is_fragmented,
-      :metadata
-    ]
-  end
-
-  defp ws_session_expand_fields do
-    [:upstream_url, :query_params, :headers]
-  end
-
   # Clear stale expanded state when it grows beyond the visible stream.
   defp maybe_trim_expanded_state(socket) do
     if MapSet.size(socket.assigns.expanded_rows) > @page_size do
@@ -1432,80 +1412,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
-  # Everything a row needs before it is streamed: the session URL cached on
-  # the map, and the payload masked for display. Masking happens here and in
-  # `fetch_message_payload/2`, never in storage — the recorder redacts, the
-  # tab masks (docs/internals/chapters/recording.adoc, "Masking").
-  defp prepare_row(message, tenant_id) do
-    message
-    |> cache_session_url()
-    |> mask_payload_for_display(tenant_id)
-    |> mask_session_for_display(tenant_id)
-  end
-
-  # The expanded row shows the session's upgrade headers and query params;
-  # mask them the way the Sessions tab and the HTTP view do.
-  defp mask_session_for_display(%{session: %{} = session} = message, tenant_id)
-       when not is_struct(session, Ash.NotLoaded) do
-    %{message | session: DataMasker.mask_session_for_display(session, tenant_id)}
-  end
-
-  defp mask_session_for_display(message, _tenant_id), do: message
-
-  # Applies the tenant's mask_body_patterns to the text forms of the payload.
-  # `payload_binary` is left alone, as `DataMasker.mask_record_body/1` leaves
-  # HTTP binary bodies alone.
-  defp mask_payload_for_display(message, tenant_id) do
-    Enum.reduce([:payload_preview, :payload_text], message, fn key, acc ->
-      case Map.get(acc, key) do
-        text when is_binary(text) -> Map.put(acc, key, DataMasker.mask_body(text, tenant_id))
-        _ -> acc
-      end
-    end)
-  end
-
-  # Cache session URL directly on the message map so it survives stream re-renders.
-  # Falls back gracefully if session is not loaded.
-  defp cache_session_url(message) do
-    url =
-      case message do
-        %{session: %{upstream_url: url}} when is_binary(url) -> url
-        %{_cached_session_url: url} when is_binary(url) -> url
-        _ -> nil
-      end
-
-    if url, do: Map.put(message, :_cached_session_url, url), else: message
-  end
-
-  # Fetch full details for a message when expanding
+  # Fetch full details for a message when expanding. A row not in the DB yet
+  # is pending — the loader has logged why — and keeps its spinner queued
+  # until the next load enriches it.
   defp fetch_or_mark_expanded(socket, message_id) do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
-    case Ash.get(WebSocketMessage, message_id, actor: current_user, tenant: tenant_id) do
+    case WebSocketMessageLoader.load_expanded(message_id, current_user, tenant_id) do
       {:ok, message} ->
-        case Ash.load(
-               message,
-               ws_message_expand_fields() ++ [session: ws_session_expand_fields()],
-               actor: current_user,
-               tenant: tenant_id
-             ) do
-          {:ok, loaded_message} ->
-            cached = prepare_row(loaded_message, tenant_id)
+        socket
+        |> update(:expanded_message_cache, &Map.put(&1, message_id, message))
+        |> stream_insert(:ws_messages_stream, message)
+        # Clear client-added queued-spinner class once data is loaded.
+        |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
 
-            socket
-            |> update(:expanded_message_cache, &Map.put(&1, message_id, cached))
-            |> stream_insert(:ws_messages_stream, Map.put(cached, :expanded, true))
-            # Clear client-added queued-spinner class once data is loaded.
-            |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
-
-          {:error, error} ->
-            Logger.warning("[WS Messages] Failed to load message details: #{inspect(error)}")
-            push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
-        end
-
-      {:error, error} ->
-        Logger.debug("[WS Messages] Message not found in DB: #{inspect(error)}")
+      {:error, _reason} ->
         push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
     end
   end
@@ -1527,42 +1449,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   # Cache-miss collapse: re-fetch the base row so the panel actually closes.
   # A row missing from the DB is genuinely pending — there the panel was
-  # never open and only the queued-spinner class needs clearing.
+  # never open and only the queued-spinner class needs clearing. The loader
+  # logs every failure, so a failed read here only clears the spinner too.
   defp restream_collapsed_from_db(socket, message_id) do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
-    result =
-      with {:ok, _uuid} <- Ecto.UUID.cast(message_id) do
-        WebSocketMessage
-        |> Ash.Query.filter(id == ^message_id)
-        |> Ash.Query.select(ws_message_base_fields())
-        |> Ash.Query.load(session: ws_session_fields_for_rows())
-        |> Ash.Query.limit(1)
-        |> Ash.read_one(actor: current_user, tenant: tenant_id)
-      end
-
-    case result do
-      {:ok, %WebSocketMessage{} = message} ->
+    case WebSocketMessageLoader.load_base(message_id, current_user, tenant_id) do
+      {:ok, message} ->
         Logger.debug(
           "[WS Messages] Collapse of #{message_id} missed the cache — re-streamed from DB"
         )
 
         socket
-        |> stream_insert(
-          :ws_messages_stream,
-          message |> prepare_row(tenant_id) |> Map.put(:expanded, false)
-        )
+        |> stream_insert(:ws_messages_stream, Map.put(message, :expanded, false))
         |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
 
-      {:error, reason} ->
-        Logger.error(
-          "[WS Messages] Failed to re-fetch message #{message_id} for collapse: #{inspect(reason)}"
-        )
-
-        push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
-
-      _pending_or_invalid ->
+      {:error, _reason} ->
         push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
     end
   end
@@ -1583,11 +1486,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
           message_id_str = to_string(message.id)
 
           if MapSet.member?(cleaned_expanded_rows, message_id_str) do
-            case load_expanded_message(message, current_user, tenant_id) do
+            case WebSocketMessageLoader.load_expanded(message_id_str, current_user, tenant_id) do
               {:ok, enriched} -> {enriched, Map.put(cache, message_id_str, enriched)}
-              # Failed loads fall back to the base row and stay out of the
-              # cache — the collapse path re-fetches from the DB instead.
-              :error -> {message, cache}
+              # Failed loads (logged by the loader) fall back to the base row
+              # and stay out of the cache — the collapse path re-fetches from
+              # the DB instead.
+              {:error, _reason} -> {message, cache}
             end
           else
             {message, cache}
@@ -1595,51 +1499,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         end)
 
       {enriched_messages, cleaned_expanded_rows, cache}
-    end
-  end
-
-  defp load_expanded_message(message, current_user, tenant_id) do
-    with {:ok, db_message} <-
-           Ash.get(WebSocketMessage, message.id, actor: current_user, tenant: tenant_id),
-         {:ok, loaded_message} <-
-           Ash.load(
-             db_message,
-             ws_message_expand_fields() ++ [session: ws_session_expand_fields()],
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-      {:ok, loaded_message |> prepare_row(tenant_id) |> Map.put(:expanded, true)}
-    else
-      {:error, error} ->
-        Logger.warning(
-          "[WS Messages] Failed to load expanded message #{message.id}: #{inspect(error)}"
-        )
-
-        :error
-    end
-  end
-
-  defp fetch_message_payload(message_id, tenant_id) do
-    case WebSocketMessage
-         |> Ash.Query.filter(id == ^message_id)
-         |> Ash.Query.select([:payload_text, :payload_binary, :payload_preview])
-         |> Ash.read_one(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
-      {:ok, nil} ->
-        {:error, :not_found}
-
-      {:ok, message} ->
-        payload =
-          cond do
-            message.payload_text -> DataMasker.mask_body(message.payload_text, tenant_id)
-            message.payload_binary -> Base.encode64(message.payload_binary)
-            true -> DataMasker.mask_body(message.payload_preview || "", tenant_id)
-          end
-
-        {:ok, payload}
-
-      {:error, reason} ->
-        Logger.error("Failed to fetch WebSocket message payload: #{inspect(reason)}")
-        {:error, reason}
     end
   end
 end

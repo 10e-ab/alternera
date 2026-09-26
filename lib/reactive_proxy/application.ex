@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Testing.VariableSubstitutor
   alias ReactiveProxyWeb.Plugs.ClientIp
+  alias ReactiveProxyWeb.Search.ResultCache
 
   @impl true
   def start(_type, _args) do
@@ -110,6 +111,7 @@ defmodule ReactiveProxy.Application do
 
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
+    ResultCache.init_cache()
 
     # Settings ETS table owned here so cached settings survive SettingsCache
     # restarts (stale-but-usable during a DB outage instead of empty)
