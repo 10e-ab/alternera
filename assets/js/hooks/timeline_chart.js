@@ -185,8 +185,21 @@ const TimelineChart = {
     this.tickTimer = setInterval(() => this.tickWindow(), this.TICK_INTERVAL_MS);
   },
 
+  // The server's own answer, read from an attribute rather than a push.
+  //
+  // "No data" is a server-rendered overlay beside this element and the chart
+  // is ApexCharts' inside it, so the two have different owners and can drift:
+  // a chart left over from the previous search, or ApexCharts' own "No data
+  // in this window" text, would sit under an overlay that says the same thing
+  // in other words. Attributes are patched even on a phx-update="ignore"
+  // element, and LiveView runs this after every patch that reaches it, so the
+  // overlay's own condition is what clears the chart.
   updated() {
-    // Handle DOM updates if needed
+    if (this.serverSaysEmpty()) this.clearChart();
+  },
+
+  serverSaysEmpty() {
+    return this.el.dataset.hasData === "false";
   },
 
   destroyed() {
@@ -195,11 +208,27 @@ const TimelineChart = {
       this.tickTimer = null;
     }
 
-    // Cleanup chart instance
-    if (this.chart) {
-      this.chart.destroy();
-      this.chart = null;
-    }
+    this.destroyChart();
+  },
+
+  // ApexCharts' destroy() does not cancel the 150ms update() its resize
+  // handler schedules. When the empty-state overlay goes away the container
+  // resizes, and that timer then fired on the dead chart and mounted an empty
+  // SVG over its replacement.
+  destroyChart() {
+    if (!this.chart) return;
+
+    clearTimeout(this.chart.w?.globals?.resizeTimer);
+    this.chart.destroy();
+    this.chart = null;
+  },
+
+  // Drop the drawing and the points behind it, but keep `config`: the window a
+  // later push draws into is still the one the last init described.
+  clearChart() {
+    this.destroyChart();
+    this.rawData = {};
+    this.provisionalTimestamps = null;
   },
 
   getChartType(graphType) {
@@ -866,13 +895,15 @@ const TimelineChart = {
 
     // Recreate chart if graph type changed to ensure correct formatters
     if (this.chart && this.graphType !== graphType) {
-      this.chart.destroy();
-      this.chart = null;
-      this.rawData = {};
+      this.clearChart();
     }
 
+    // Pushed events run after the patch that came with them, so the attribute
+    // already describes this window. With nothing to draw, the overlay speaks
+    // for it and no chart is made; the first push with data creates one.
     if (!this.chart) {
-      this.initChart(graphType);
+      this.graphType = graphType;
+      if (!this.serverSaysEmpty()) this.initChart(graphType);
     } else {
       // Same graph type - clear stale data and update x-axis range for new search
       this.rawData = {};
@@ -894,6 +925,13 @@ const TimelineChart = {
 
   handleData(data) {
     const graphType = data.graph_type || this.graphType || "requests";
+
+    // A window the server calls empty is drawn by its overlay, not by us.
+    if (this.serverSaysEmpty()) {
+      this.clearChart();
+      this.graphType = graphType;
+      return;
+    }
 
     if (!this.chart) {
       this.initChart(graphType);
@@ -1052,8 +1090,15 @@ const TimelineChart = {
     const graphType = data.graph_type || this.graphType || "requests";
     const bucket = data.bucket;
 
-    if (!this.chart || !bucket) {
+    if (!this.config || !bucket) {
       return;
+    }
+
+    // The chart is cleared while the window is empty, and the append that
+    // ends that (the server flips has_data with it) has to bring it back.
+    if (!this.chart) {
+      if (this.serverSaysEmpty()) return;
+      this.initChart(graphType);
     }
 
     const timestamp = new Date(bucket.t).getTime();

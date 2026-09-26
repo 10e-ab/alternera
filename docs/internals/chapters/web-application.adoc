@@ -187,6 +187,15 @@ provisional bucket and re-pushes it on the five-second live broadcast,
 unless the window is pinned (paused or a custom range) or narrowed to
 another node.
 
+The hook's element is rendered empty, and the "no data" state is an
+overlay beside it rather than a child of it. ApexCharts appends its
+canvas to the element on a first render without clearing it, and LiveView
+never removes a child of a `phx-update="ignore"` element, so a placeholder
+inside it pushed the chart out of its box. The element carries
+`data-has-data`, which LiveView still patches on an ignored element; the
+hook destroys the chart whenever it reads `false` and does not draw until
+it turns `true`, so the overlay and the chart cannot disagree.
+
 === Forms and components
 
 `core_components.ex` provides the `<.input>`, `<.icon>` and layout

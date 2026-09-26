@@ -68,6 +68,30 @@ defmodule ReactiveProxy.Search.TimelineEventsContractTest do
       assert has_element?(view, "#timeline-chart[phx-hook=\"TimelineChart\"]")
       assert has_element?(view, "#timeline-chart[phx-update=\"ignore\"]")
     end
+
+    # ApexCharts appends its canvas to the hook element on render and never
+    # clears it first, and LiveView never removes a child of an ignored
+    # element. A placeholder rendered inside the container therefore pushed
+    # the chart below it, over the search form, whenever no data event
+    # followed the init (a search matching nothing).
+    test "the chart container has no server-rendered children", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search")
+
+      doc = view |> render() |> LazyHTML.from_fragment()
+
+      assert doc |> LazyHTML.query("#timeline-chart") |> LazyHTML.attribute("data-has-data") ==
+               ["false"]
+
+      assert doc |> LazyHTML.query("#timeline-chart > *") |> Enum.to_list() == []
+
+      assert has_element?(
+               view,
+               "[data-timeline-empty]",
+               "No data to display. Run a search to see the timeline."
+             )
+
+      refute has_element?(view, "#timeline-chart [data-timeline-empty]")
+    end
   end
 
   # Helper functions

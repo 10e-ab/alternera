@@ -198,22 +198,33 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       <%!-- Chart Container (only when expanded) --%>
       <div :if={!@collapsed} class="relative">
         <%!-- Chart Area --%>
-        <div class="px-4 py-2">
+        <div class="px-4 py-2 relative">
+          <%!-- Rendered empty on purpose. ApexCharts appends its canvas to
+               this element and never clears it first on a render, and
+               LiveView never removes a child of a phx-update="ignore"
+               element, so a server-rendered child here pushed the chart
+               below it and out of the box, over the search form.
+               `data-has-data` is still patched on an ignored element, and
+               the hook clears the chart when it turns false. --%>
           <div
             id={@id}
             phx-hook="TimelineChart"
             phx-update="ignore"
-            class="h-44 w-full relative"
+            data-has-data={to_string(@has_data)}
+            class="h-44 w-full relative overflow-hidden"
             style="touch-action: none;"
           >
-            <%!-- Empty state when no data --%>
-            <div
-              :if={!@has_data && !@loading}
-              class="h-full flex items-center justify-center text-sm text-gray-500 dark:text-gray-300"
-            >
-              <.icon name="hero-chart-bar" class="w-5 h-5 mr-2 opacity-50" />
-              {@empty_message}
-            </div>
+          </div>
+          <%!-- Empty state: an overlay beside the chart, not inside it, so it
+               comes and goes with the assigns like ordinary markup.
+               pointer-events-none leaves the chart's drag-zoom reachable. --%>
+          <div
+            :if={!@has_data && !@loading}
+            data-timeline-empty
+            class="absolute inset-0 px-4 py-2 flex items-center justify-center pointer-events-none text-sm text-gray-500 dark:text-gray-300"
+          >
+            <.icon name="hero-chart-bar" class="w-5 h-5 mr-2 opacity-50" />
+            {@empty_message}
           </div>
         </div>
 
