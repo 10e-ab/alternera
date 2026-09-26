@@ -31,6 +31,28 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
       assert Naming.short_tenant_id("27fac2d4-abcd-1234-5678-123456789012") == "27fac2d4"
       assert Naming.short_tenant_id("5d4355c5-1111-2222-3333-444455556666") == "5d4355c5"
     end
+
+    # The short id names partition tables in DDL; eight arbitrary characters
+    # used to pass.
+    test "raises on anything but a UUID" do
+      for bad <- ["../../x", "88db662f", "88db662g-f514-439a-b1cc-11c0c67085bb", ""] do
+        assert_raise ArgumentError, fn -> Naming.short_tenant_id(bad) end
+      end
+    end
+  end
+
+  describe "tenant_uuid!/1" do
+    test "returns a UUID unchanged, hyphenated or not, any case" do
+      for id <- [@tenant_id, "88db662ff514439ab1cc11c0c67085bb", String.upcase(@tenant_id)] do
+        assert Naming.tenant_uuid!(id) == id
+      end
+    end
+
+    test "raises on a quote, a path or a short id" do
+      for bad <- ["x') OR true --", "#{@tenant_id}/..", "#{@tenant_id}'"] do
+        assert_raise ArgumentError, fn -> Naming.tenant_uuid!(bad) end
+      end
+    end
   end
 
   describe "week_string/2" do
@@ -177,6 +199,14 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
       period = Period.new(:month, {2026, 3})
       path = Naming.storage_path(:http_exchanges, @tenant_id, period)
       assert path == "#{@tenant_id}/http/m202603"
+    end
+
+    test "raises on a tenant id that is not a UUID" do
+      period = Period.new(:day, ~D[2026-03-16])
+
+      assert_raise ArgumentError, fn ->
+        Naming.storage_path(:http_exchanges, "../../etc", period)
+      end
     end
 
     test "returns nil for table types without file storage" do

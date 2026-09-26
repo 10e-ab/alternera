@@ -835,8 +835,33 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Returns a list of maps with domain name, file paths, and creation time.
   """
   def list_generated_domain_certificates(tenant_id, cert_id) do
-    cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+    case validate_cert_ids(tenant_id, cert_id) do
+      :ok -> list_domain_certificates_in(build_tenant_cert_directory(tenant_id, cert_id))
+      {:error, _reason} -> []
+    end
+  end
 
+  # The certificates tab passes `cert_id` straight from a browser event, and
+  # every per-CA entry point joins it into a path under `tenants/<tenant_id>/`
+  # — including the CA directory `get_certificate_for_domain_with_cert/3`
+  # signs with. Anything but a UUID (`../<other tenant>/certificates/cert-…`)
+  # would reach another tenant's CA; a UUID of another tenant's certificate
+  # only names a directory under this tenant that does not exist.
+  defp validate_cert_ids(tenant_id, cert_id) do
+    with {:ok, _} <- Ecto.UUID.cast(tenant_id),
+         {:ok, _} <- Ecto.UUID.cast(cert_id) do
+      :ok
+    else
+      :error ->
+        Logger.warning(
+          "[cert] refused non-UUID certificate id #{inspect(cert_id)} for tenant #{inspect(tenant_id)}"
+        )
+
+        {:error, :invalid_certificate_id}
+    end
+  end
+
+  defp list_domain_certificates_in(cert_dir) do
     if File.dir?(cert_dir) do
       cert_dir
       |> Path.join("*.pem")
@@ -879,6 +904,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Takes the display name (e.g., `*.example.com`) and converts to filename format.
   """
   def delete_domain_certificate(domain, tenant_id, cert_id) do
+    with :ok <- validate_cert_ids(tenant_id, cert_id) do
+      delete_domain_certificate_in(domain, tenant_id, cert_id)
+    end
+  end
+
+  defp delete_domain_certificate_in(domain, tenant_id, cert_id) do
     cert_name = get_cert_name_for_host(domain)
     safe_name = sanitize_filename(cert_name)
     cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
@@ -904,6 +935,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Unlike `get_certificate_for_domain/2`, this does not require the CA to be active.
   """
   def get_certificate_for_domain_with_cert(hostname, tenant_id, cert_id) do
+    with :ok <- validate_cert_ids(tenant_id, cert_id) do
+      call_get_certificate_for_cert(hostname, tenant_id, cert_id)
+    end
+  end
+
+  defp call_get_certificate_for_cert(hostname, tenant_id, cert_id) do
     GenServer.call(
       server_name(),
       {:get_certificate_for_cert, hostname, tenant_id, cert_id},

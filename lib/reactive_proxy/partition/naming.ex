@@ -241,6 +241,7 @@ defmodule ReactiveProxy.Partition.Naming do
   @spec short_tenant_id(String.t()) :: String.t()
   def short_tenant_id(tenant_id) when is_binary(tenant_id) do
     tenant_id
+    |> tenant_uuid!()
     |> String.replace("-", "")
     |> String.slice(0, 8)
   end
@@ -599,7 +600,26 @@ defmodule ReactiveProxy.Partition.Naming do
       when is_atom(table_type) and is_binary(tenant_id) do
     case get_config(table_type, :storage_subdir) do
       nil -> nil
-      subdir -> Path.join([tenant_id, subdir, Period.name_suffix(period)])
+      subdir -> Path.join([tenant_uuid!(tenant_id), subdir, Period.name_suffix(period)])
+    end
+  end
+
+  @doc """
+  Returns `tenant_id` unchanged when it is a UUID (hyphenated or 32 hex
+  digits, any case); raises `ArgumentError` otherwise.
+
+  A tenant id becomes a partition table name (`short_tenant_id/1`), a SQL
+  literal (`Manager.create_tenant_partition/2`) and an `rm_rf` path segment
+  (`storage_path/3`). Every caller passes a database uuid today; checking
+  here keeps that from being the only thing standing between a stray value
+  and those three sinks.
+  """
+  @spec tenant_uuid!(String.t()) :: String.t()
+  def tenant_uuid!(tenant_id) when is_binary(tenant_id) do
+    if Regex.match?(~r/\A[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\z/i, tenant_id) do
+      tenant_id
+    else
+      raise ArgumentError, "not a tenant uuid: #{inspect(tenant_id)}"
     end
   end
 

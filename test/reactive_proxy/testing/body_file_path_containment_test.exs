@@ -220,5 +220,34 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       refute response.body == "secret"
       assert response.body == ""
     end
+
+    # A row written before the write-time tenant check: inside the root but
+    # in another tenant's storage. The compiled mock has no tenant, so the
+    # serving tenant is what it is checked against.
+    test "a mock whose stored path is another tenant's serves an empty body", %{tenant: tenant} do
+      other_dir = Path.join(BodyStorage.storage_root(), Ecto.UUID.generate())
+      File.mkdir_p!(other_dir)
+      on_exit(fn -> File.rm_rf(other_dir) end)
+
+      foreign = Path.join(other_dir, "mock_response_1_abc.bin")
+      File.write!(foreign, "other tenant's secret")
+
+      {:ok, mock} = create_mock(tenant, %{response_text_body: "inline"})
+      store_escaping_path(mock, foreign)
+
+      assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
+      assert response.body == ""
+
+      # The tenant's own file still serves.
+      own_dir = Path.join(BodyStorage.storage_root(), tenant.id)
+      File.mkdir_p!(own_dir)
+      own = Path.join(own_dir, "mock_response_2_def.bin")
+      File.write!(own, "own body")
+      on_exit(fn -> File.rm(own) end)
+      store_escaping_path(mock, own)
+
+      assert {:ok, %{body: {:stream_file, ^own, _size}}} =
+               TestExecutor.get_test_response(mock.id, tenant.id)
+    end
   end
 end

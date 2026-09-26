@@ -144,11 +144,11 @@ LiveView findings (`observatory_live.ex`, `tenant_show_live.ex`,
 `proxy_users_tab.ex`) interpolate nothing user-supplied; browser params reach
 these queries only as bound parameters or after allowlist validation.
 
-Not exploitable today, but noted: `Manager.create_tenant_partition/2` splices a
-full `tenant_id` into `FOR VALUES IN ('...')` under only an `is_binary/1` guard,
-and `Naming.short_tenant_id/1` slices 8 characters without checking they are hex.
-Both are safe because every caller passes a DB-typed uuid. Validating once at
-the partition entrypoints would make that local rather than caller-dependent.
+`Manager.create_tenant_partition/2` splices a full `tenant_id` into
+`FOR VALUES IN ('...')`, and `Naming.short_tenant_id/1` and
+`Naming.storage_path/3` turn it into a table name and an `rm_rf` segment.
+Every caller passes a DB-typed uuid; since 2026-09-26 all three also check it
+themselves through `Naming.tenant_uuid!/1`, which raises on anything else.
 
 ### DOS.StringToAtom / DOS.BinToAtom — 47 findings
 
@@ -182,22 +182,33 @@ dir, invoked by an operator via `bin/reactive_proxy eval`. The path is fixed and
 the file is baked into the image; anyone who can rewrite it already has code
 execution.
 
-## Follow-ups not addressed here
+## Follow-ups
 
-Surfaced during triage, out of scope for this pass:
+Surfaced during the first pass. All but the last were closed on 2026-09-26:
 
-- `search_live.ex` falls back to `SystemActor` when `current_tenant` is nil,
-  which would bypass tenant scoping for an exchange fetched by id. Confirm
-  `current_tenant` is always assigned.
-- `CertificateManager.build_tenant_cert_directory/2` interpolates `cert_id`
-  without uuid validation; reachable from `certificates_tab`'s `select_domain_cert`.
-  Only public leaf certs are served, so the impact is listing another
-  directory's `.pem` files.
-- Validate the tenant segment in `Partition.Naming.storage_path/3` (feeds
-  `rm_rf`) the way `generate_file_path/4` already does.
-  `BodyStorage.cleanup_tenant_files/1` and `TenantDeletion.purge_files/1` do
-  since 2026-09-26.
-- `within_storage_root?/1` compares expanded path strings, which normalises
+- `search_live.ex` fell back to `SystemActor` when `current_tenant` is nil,
+  which it can be (the default tenant failed to load, or no membership is
+  left). It failed closed only because `HttpExchange` requires a tenant, so
+  Ash refused the read. The fallback is gone: with no tenant the body lookup
+  is refused and logged.
+- `CertificateManager.build_tenant_cert_directory/2` interpolated `cert_id`
+  without uuid validation. The first pass understated it: the certificates
+  tab's `cert_id` comes from a browser event and also reaches
+  `generate_domain_cert` and `delete_domain_cert`, and
+  `get_certificate_for_domain_with_cert/3` joins it into the directory of the
+  CA that signs. A `../<tenant>/certificates/cert-<id>` value made another
+  tenant's CA sign a leaf for any hostname, filed where the caller could list
+  it, and let the caller delete that tenant's leaves. The tab serves only the
+  certificate, never its key, so no usable MITM credential left the node.
+  `list_generated_domain_certificates/2`, `delete_domain_certificate/3` and
+  `get_certificate_for_domain_with_cert/3` now refuse a tenant or certificate
+  id that is not a UUID; another tenant's real certificate uuid only names a
+  directory under the caller's own tenant, which does not exist.
+- `Partition.Naming.storage_path/3` (feeds `rm_rf`) validates its tenant
+  segment through `Naming.tenant_uuid!/1`, as do `short_tenant_id/1` and
+  `Manager.create_tenant_partition/2`. `BodyStorage.cleanup_tenant_files/1`
+  and `TenantDeletion.purge_files/1` cast theirs.
+- Still open: `within_storage_root?/1` compares expanded path strings, which normalises
   `..` but does not resolve symlinks. A symlink *inside* the storage root
   pointing outside it would pass containment and then be followed by
   `File.read`. Nothing plants such a link today — `generate_file_path/4` only
@@ -244,8 +255,10 @@ downloads, previews and serves.
 `{root}/tenants/{tenant}/` and `{root}/{tenant}/`. `Testing.Test` validates
 both body path columns against it and adopts only files that pass, and
 `TestBodyController` and the test editor preview check it before reading.
-`TestExecutor` still checks the root only: the compiled mock does not carry
-its tenant, and the write-time validation keeps new rows inside it.
+`TestExecutor` checks it against the tenant the mock is served for (the
+compiled mock does not carry its own), both when streaming the body and when
+reading it for the execution snapshot, which covers rows written before the
+write-time check.
 
 ### False positives
 

@@ -3880,21 +3880,23 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Helper function to find record by ID and type
+  #
+  # Always as the user, in the tab's tenant. A mount can end up with no tenant
+  # (the default tenant failed to load, or no membership is left); there is
+  # nothing to read then. This used to fall back to SystemActor, which only
+  # failed closed because HttpExchange requires a tenant.
   defp find_record_by_id_and_type(record_id, type, socket) do
-    # Get tenant from socket if provided, otherwise skip tenant filtering
-    # This is used for body display which may not always have socket context
-    current_tenant = if socket, do: socket.assigns[:current_tenant], else: nil
-    tenant_id = if current_tenant, do: current_tenant.id, else: nil
-    current_user = if socket, do: socket.assigns[:current_user], else: nil
+    case socket.assigns[:current_tenant] do
+      %{id: tenant_id} ->
+        fetch_record(record_id, type, actor: socket.assigns[:current_user], tenant: tenant_id)
 
-    opts =
-      if tenant_id do
-        [actor: current_user, tenant: tenant_id]
-      else
-        # Fall back to SystemActor when there's no user context (e.g., system-level operations)
-        [actor: ReactiveProxy.SystemActor.new()]
-      end
+      _none ->
+        Logger.warning("[SearchLive] Refused body lookup for #{record_id}: no tenant selected")
+        nil
+    end
+  end
 
+  defp fetch_record(record_id, type, opts) do
     case ReactiveProxy.Proxy.HttpExchange |> Ash.get(record_id, opts) do
       {:ok, exchange} ->
         # Return the appropriate part based on type

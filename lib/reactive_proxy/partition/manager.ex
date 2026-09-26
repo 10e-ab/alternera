@@ -65,6 +65,8 @@ defmodule ReactiveProxy.Partition.Manager do
   @spec create_tenant_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
   def create_tenant_partition(table_type, tenant_id)
       when is_atom(table_type) and is_binary(tenant_id) do
+    # Spliced into the DDL below as a literal; only a uuid may get there.
+    tenant_id = Naming.tenant_uuid!(tenant_id)
     partition_name = Naming.tenant_partition_name(table_type, tenant_id)
     parent_table = Naming.parent_table(table_type)
 
