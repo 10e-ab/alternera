@@ -48,6 +48,13 @@ connection id finds inbound or outbound. A field that does not parse
 disables **Search** with "Fix validation errors first". The label of a
 field with a value turns amber and the action bar counts them.
 
+A value the tenant masks is not matched by **Headers**, **Query
+Params**, **Body** or any other text search while **Allow filtering on
+masked data** is off, its default: searching for a hidden token finds
+nothing, as the screen shows nothing. A masked header's name still
+matches. See [tenant settings](tenant-settings.md#masking), which also
+explains why such searches take longer.
+
 **Time Range** offers the last 5, 15 or 30 minutes, 1, 3, 6, 12 or 24
 hours, 3 or 7 days (default the last hour) or a **Custom Range**,
 pre-filled with the last ten hours; both dates are required, From must

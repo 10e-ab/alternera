@@ -85,7 +85,8 @@ defmodule ReactiveProxy.Search.QueryBuilderExchangeColumnsTest do
       ]
     }
 
-    {:ok, built} = QueryBuilder.build_query(HttpExchange, query)
+    {:ok, built} =
+      QueryBuilder.build_query(QueryBuilder.search_stored_values(HttpExchange), query)
 
     built
     |> TrafficQuery.all_history("test assertion: every seeded row")

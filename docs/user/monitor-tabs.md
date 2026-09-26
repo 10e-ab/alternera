@@ -63,7 +63,8 @@ copy buttons, status, duration, client, protocol, upstream, connect and
 disconnect times, **Close Code** and **Close Reason**, and the
 **Instance** that carried it), **Traffic** (messages and bytes per
 direction), **Headers & Metadata** (the upgrade request's query
-parameters and headers, and a collapsible metadata block) and a
+parameters and headers, masked by the tenant's masking lists as an HTTP
+exchange's are, and a collapsible metadata block) and a
 **Connection** line whose **Show →** opens the inbound connection on the
 [Connections](app:/monitor?monitor_tab=connections) tab. **View
 Messages** switches to the
@@ -117,7 +118,8 @@ collapses them.
 
 The tenant's body masking patterns apply to a payload when it is shown,
 and its redaction patterns when it is written, exactly as for an HTTP
-body. See [masking](recording.md#masking).
+body; the session's headers and query parameters shown with a message
+are masked too. See [masking](recording.md#masking).
 
 ## Connections
 

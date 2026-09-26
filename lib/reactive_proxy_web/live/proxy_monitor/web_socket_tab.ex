@@ -17,10 +17,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   import Ecto.Query, only: [dynamic: 1, dynamic: 2, from: 2, select: 3]
 
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
@@ -496,6 +498,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   defp handle_session_update(socket, session) do
+    session = DataMasker.mask_session_for_display(session, socket.assigns.tenant_id)
+
     if socket.assigns.paused do
       assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
     else
@@ -828,6 +832,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
 
+    # The upgrade request's headers and query params are masked for display
+    # here, once, so the stream and `loaded_rows` (reused on expansion) both
+    # carry the masked form.
+    sessions = Enum.map(sessions, &DataMasker.mask_session_for_display(&1, tenant_id))
+
     # Calculate statistics using database aggregation (efficient - no need to load all sessions)
     stats = calculate_stats_from_db(tenant_id, from_date, to_date, filters)
 
@@ -907,7 +916,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     case result do
       {:ok, %WebSocketSession{} = session} ->
-        session
+        DataMasker.mask_session_for_display(session, tenant_id)
 
       {:error, reason} ->
         Logger.error(

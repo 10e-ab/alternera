@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Search.QueryBuilderScanValueShapesTest do
 
   defp slugs(tenant, conditions) do
     {:ok, built} =
-      QueryBuilder.build_query(HttpExchange, %{
+      QueryBuilder.build_query(QueryBuilder.search_stored_values(HttpExchange), %{
         "combinator" => "and",
         "conditions" => conditions
       })
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.Search.QueryBuilderScanValueShapesTest do
     test "a list on a contains condition builds a query instead of erroring" do
       for field <- ["headers", "query_params"] do
         assert {:ok, %Ash.Query{}} =
-                 QueryBuilder.build_query(HttpExchange, %{
+                 QueryBuilder.build_query(QueryBuilder.search_stored_values(HttpExchange), %{
                    "combinator" => "and",
                    "conditions" => [condition(field, "contains", ["a", "b"])]
                  })

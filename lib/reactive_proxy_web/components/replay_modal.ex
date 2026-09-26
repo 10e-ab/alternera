@@ -1094,16 +1094,6 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   defp response_headers_for_display(_, _), do: %{}
 
-  # Same styling the exchange views use for masked values (details_kv_list
-  # value_class_fn)
-  defp masked_value_class(value) do
-    if value == DataMasker.mask_value() do
-      "font-mono text-red-600 dark:text-red-400"
-    else
-      "text-gray-600 dark:text-gray-300"
-    end
-  end
-
   defp enabled_count(rows), do: Enum.count(rows, & &1.enabled)
 
   # Matches the standard text-input styling used across the app's filter bars.

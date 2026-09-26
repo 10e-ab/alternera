@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -612,7 +613,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       # Only stream updates when on page 1 - otherwise just count new messages
       if socket.assigns.ws_messages_page == 1 do
         # Check if message passes current filters
-        if message_passes_filters?(message, socket.assigns.ws_message_filters, window) do
+        if live_message_passes_filters?(socket, message, window) do
           message = prepare_row(message, socket.assigns.tenant_id)
 
           per_page = socket.assigns[:ws_messages_per_page] || @page_size
@@ -628,6 +629,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         update(socket, :new_ws_messages_count, &(&1 + 1))
       end
     end
+  end
+
+  # A live message is matched in memory, so its payload preview is masked
+  # first the way the SQL filter masks a stored one (MaskedSearch); the
+  # message that is streamed is the one received. Only while a payload
+  # filter is set.
+  defp live_message_passes_filters?(socket, message, window) do
+    filters = socket.assigns.ws_message_filters
+
+    message =
+      if filters["payload"] in [nil, ""] do
+        message
+      else
+        MaskedSearch.mask_for_matching(message, MaskedSearch.config(socket.assigns.tenant_id))
+      end
+
+    message_passes_filters?(message, filters, window)
   end
 
   # Must cover every filter the tab offers, or live messages bypass filters
@@ -983,7 +1001,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       WebSocketMessage
       |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(cutoff))
       |> FrozenWindow.apply_ceiling(socket.assigns[:paused_at])
-      |> apply_message_filters(filters, timezone, socket.assigns[:paused_at])
+      |> apply_message_filters(filters, timezone, socket.assigns[:paused_at], tenant_id)
 
     # Build paginated query with per_page + 1 (sentinel pattern - no COUNT query needed)
     query =
@@ -1143,7 +1161,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {DateTime.add(now, -1440 * 60, :second), "1440 minutes (default)"}
   end
 
-  defp apply_message_filters(query, filters, timezone, paused_at) do
+  defp apply_message_filters(query, filters, timezone, paused_at, tenant_id) do
     query
     |> filter_by_session_id(filters["session_id"])
     |> filter_by_url(filters["url"])
@@ -1151,7 +1169,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     |> filter_by_message_type(filters["message_type"])
     |> filter_by_time_range(filters["time_range"], paused_at)
     |> filter_by_custom_date_range(filters["date_from"], filters["date_to"], timezone)
-    |> filter_by_payload(filters["payload"])
+    |> filter_by_payload(filters["payload"], MaskedSearch.config(tenant_id))
     |> filter_by_size(filters["size_min"], filters["size_max"])
   end
 
@@ -1220,40 +1238,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Filters on payload_text (full stored payload) so large payloads are searchable.
   # Falls back to payload_preview only when payload_text is nil (binary-only messages).
   # Supports OR terms separated by |.
-  defp filter_by_payload(query, payload_search)
+  # `masked` (MaskedSearch.config/1) strips the tenant's masked spans from
+  # both columns before matching, so a payload search cannot confirm a value
+  # the row shows as masked.
+  defp filter_by_payload(query, payload_search, masked)
        when is_binary(payload_search) and payload_search != "" do
-    terms = QueryBuilder.parse_or_terms(payload_search)
-
-    case terms do
+    case QueryBuilder.parse_or_terms(payload_search) do
       [] ->
         query
 
-      [single] ->
-        p = "%#{QueryBuilder.escape_like_pattern(single)}%"
-
-        Ash.Query.filter(
-          query,
-          ilike(payload_text, ^p) or ilike(payload_preview, ^p)
-        )
-
       [first | rest] ->
-        fp = "%#{QueryBuilder.escape_like_pattern(first)}%"
-
         condition =
-          Enum.reduce(
-            rest,
-            expr(ilike(payload_text, ^fp) or ilike(payload_preview, ^fp)),
-            fn term, acc ->
-              p = "%#{QueryBuilder.escape_like_pattern(term)}%"
-              expr(^acc or ilike(payload_text, ^p) or ilike(payload_preview, ^p))
-            end
-          )
+          Enum.reduce(rest, payload_ilike(masked, first), fn term, acc ->
+            expr(^acc or ^payload_ilike(masked, term))
+          end)
 
         Ash.Query.filter(query, ^condition)
     end
   end
 
-  defp filter_by_payload(query, _), do: query
+  defp filter_by_payload(query, _, _masked), do: query
+
+  defp payload_ilike(masked, term) do
+    p = "%#{QueryBuilder.escape_like_pattern(term)}%"
+
+    expr(
+      ^MaskedSearch.ash_body_ilike(masked, Ash.Expr.ref(:payload_text), p) or
+        ^MaskedSearch.ash_body_ilike(masked, Ash.Expr.ref(:payload_preview), p)
+    )
+  end
 
   defp filter_by_size(query, size_min, size_max) do
     query
@@ -1427,7 +1440,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     message
     |> cache_session_url()
     |> mask_payload_for_display(tenant_id)
+    |> mask_session_for_display(tenant_id)
   end
+
+  # The expanded row shows the session's upgrade headers and query params;
+  # mask them the way the Sessions tab and the HTTP view do.
+  defp mask_session_for_display(%{session: %{} = session} = message, tenant_id)
+       when not is_struct(session, Ash.NotLoaded) do
+    %{message | session: DataMasker.mask_session_for_display(session, tenant_id)}
+  end
+
+  defp mask_session_for_display(message, _tenant_id), do: message
 
   # Applies the tenant's mask_body_patterns to the text forms of the payload.
   # `payload_binary` is left alone, as `DataMasker.mask_record_body/1` leaves

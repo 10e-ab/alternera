@@ -19,6 +19,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
   alias ReactiveProxy.Proxy.PassthroughStats
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.Search.MaskedSearch
+  require Ash.Expr
   require Ash.Query
   require Logger
 
@@ -83,7 +85,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_id_filter(query, :session_id, input.arguments[:session_id])
             query = apply_string_filter(query, :status, input.arguments[:status])
             query = apply_string_filter(query, :upstream_host, input.arguments[:upstream_host])
-            query = apply_contains_filter(query, :upstream_url, input.arguments[:url])
+            query = apply_upstream_url_filter(query, input.arguments[:url], tenant_id)
 
             query =
               apply_contains_filter(
@@ -136,7 +138,10 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             case Ash.read(query, opts) do
               {:ok, sessions} ->
                 {:ok,
-                 %{sessions: Enum.map(sessions, &format_ws_session/1), count: length(sessions)}}
+                 %{
+                   sessions: Enum.map(sessions, &format_ws_session(&1, tenant_id)),
+                   count: length(sessions)
+                 }}
 
               {:error, error} ->
                 Logger.error("Failed to search WS sessions: #{inspect(error)}")
@@ -200,7 +205,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_id_filter(query, :session_id, input.arguments[:session_id])
             query = apply_string_filter(query, :direction, input.arguments[:direction])
             query = apply_string_filter(query, :message_type, input.arguments[:message_type])
-            query = apply_contains_filter(query, :payload_text, input.arguments[:payload])
+            query = apply_payload_filter(query, input.arguments[:payload], tenant_id)
             query = apply_min_filter(query, :payload_size, input.arguments[:size_min])
             query = apply_max_filter(query, :payload_size, input.arguments[:size_max])
 
@@ -945,6 +950,68 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
   end
 
   # Case-insensitive text search with OR support (pipe delimiter)
+  # The payload scan honours the tenant's masking like the messages tab:
+  # masked spans are stripped before matching (MaskedSearch), so the tool
+  # cannot confirm a value it would return masked.
+  defp apply_payload_filter(query, nil, _tenant_id), do: query
+  defp apply_payload_filter(query, "", _tenant_id), do: query
+
+  defp apply_payload_filter(query, value, tenant_id) do
+    terms =
+      value
+      |> String.split("|")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(&escape_like/1)
+
+    case terms do
+      [] ->
+        query
+
+      [first | rest] ->
+        cfg = MaskedSearch.config(tenant_id)
+        text = Ash.Expr.ref(:payload_text)
+        term_ilike = &MaskedSearch.ash_body_ilike(cfg, text, "%#{&1}%")
+
+        condition =
+          Enum.reduce(rest, term_ilike.(first), fn term, acc ->
+            Ash.Expr.expr(^acc or ^term_ilike.(term))
+          end)
+
+        Ash.Query.filter(query, ^condition)
+    end
+  end
+
+  # The session URL is matched whole, query string included, so the values of
+  # masked query params are blanked in it first (MaskedSearch.ash_url/2) —
+  # otherwise the filter confirms a value the tool returns masked.
+  defp apply_upstream_url_filter(query, nil, _tenant_id), do: query
+  defp apply_upstream_url_filter(query, "", _tenant_id), do: query
+
+  defp apply_upstream_url_filter(query, value, tenant_id) do
+    terms =
+      value
+      |> String.split("|")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(&escape_like/1)
+
+    case terms do
+      [] ->
+        query
+
+      [first | rest] ->
+        url = MaskedSearch.ash_url(MaskedSearch.config(tenant_id), Ash.Expr.ref(:upstream_url))
+
+        condition =
+          Enum.reduce(rest, Ash.Expr.expr(ilike(^url, ^"%#{first}%")), fn term, acc ->
+            Ash.Expr.expr(^acc or ilike(^url, ^"%#{term}%"))
+          end)
+
+        Ash.Query.filter(query, ^condition)
+    end
+  end
+
   defp apply_contains_filter(query, _field, nil), do: query
   defp apply_contains_filter(query, _field, ""), do: query
 
@@ -1061,12 +1128,13 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
   # Formatters
 
-  defp format_ws_session(s) do
+  defp format_ws_session(s, tenant_id) do
     %{
       id: s.id,
       session_id: s.session_id,
       client_ip: s.client_ip,
-      upstream_url: s.upstream_url,
+      # Masked query-param values replaced, as for an exchange's URL.
+      upstream_url: DataMasker.mask_url_query(s.upstream_url, tenant_id),
       upstream_host: s.upstream_host,
       protocol: s.protocol,
       status: s.status,

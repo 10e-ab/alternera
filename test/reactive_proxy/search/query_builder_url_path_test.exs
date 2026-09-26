@@ -169,7 +169,7 @@ defmodule ReactiveProxy.Search.QueryBuilderUrlPathTest do
   describe "the advanced query builder" do
     defp advanced(operator, value, tenant) do
       {:ok, query} =
-        QueryBuilder.build_query(HttpExchange, %{
+        QueryBuilder.build_query(QueryBuilder.search_stored_values(HttpExchange), %{
           "combinator" => "and",
           "conditions" => [%{"field" => "url", "operator" => operator, "value" => value}]
         })

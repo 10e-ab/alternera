@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
+  alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -149,6 +150,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 }
                 items={message.session.query_params}
                 id={"ws-query-params-#{message.id}"}
+                value_class_fn={&HttpExchangeComponents.masked_value_class/1}
                 label="Query Parameters"
                 copy_pair_sep="="
                 copy_line_sep="&"
@@ -161,6 +163,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 }
                 items={message.session.headers}
                 id={"ws-headers-#{message.id}"}
+                value_class_fn={&HttpExchangeComponents.masked_value_class/1}
                 label="Headers"
               />
             </.details_section>

@@ -13,7 +13,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   require Ash.Query
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.TrafficQuery
-  alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
+
+  alias ReactiveProxy.Search.{
+    MaskedSearch,
+    QueryBuilder,
+    QueryEncoder,
+    QueryHelper,
+    SavedSearch,
+    Timeline
+  }
+
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
@@ -3525,11 +3534,15 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp build_search_query(assigns, date_range) do
-    base_query = ReactiveProxy.Proxy.HttpExchange
+    # Every search honours the tenant's masking from here on (see
+    # QueryBuilder.gate_masked_search/2); the timeline gates its Ecto copies
+    # of the same filters in apply_simple_filters_to_ecto/3.
+    base_query =
+      QueryBuilder.gate_masked_search(ReactiveProxy.Proxy.HttpExchange, get_tenant_id(assigns))
 
     case assigns.search_mode do
       "advanced" -> build_advanced_query(base_query, assigns.query_structure, date_range)
-      "simple" -> {build_filtered_query(assigns.filters, date_range), nil}
+      "simple" -> {build_filtered_query(base_query, assigns.filters, date_range), nil}
     end
   end
 
@@ -3775,7 +3788,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Build a filtered query with all search filters applied at the database level
-  defp build_filtered_query(filters, date_range) do
+  defp build_filtered_query(base_query, filters, date_range) do
     import Ash.Query
     alias ReactiveProxy.Search.QueryBuilder
 
@@ -3794,7 +3807,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         @table_display_fields
       end
 
-    ReactiveProxy.Proxy.HttpExchange
+    base_query
     |> apply_date_filter(date_range)
     |> select(fields)
     |> QueryBuilder.apply_id_filter(filters["id"])
@@ -4605,14 +4618,21 @@ defmodule ReactiveProxyWeb.SearchLive do
          _from,
          _to
        ) do
-    apply_simple_filters_to_ecto(base_query, socket.assigns.filters)
+    apply_simple_filters_to_ecto(
+      base_query,
+      socket.assigns.filters,
+      MaskedSearch.config(get_tenant_id(socket.assigns))
+    )
   end
 
   defp build_advanced_timeline_query(socket, base_query, tenant_id_binary, from, to) do
     import Ecto.Query
 
     case QueryBuilder.build_query(
-           ReactiveProxy.Proxy.HttpExchange,
+           QueryBuilder.gate_masked_search(
+             ReactiveProxy.Proxy.HttpExchange,
+             get_tenant_id(socket.assigns)
+           ),
            socket.assigns.query_structure
          ) do
       {:ok, ash_query} ->
@@ -4651,7 +4671,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp apply_simple_filters_to_ecto(query, filters) do
+  # `masked` is the tenant's strip configuration (MaskedSearch.config/1) or
+  # nil; the header, query-param and body filters below search the same
+  # stripped forms the results query does, so the per-bucket counts agree
+  # with the table.
+  defp apply_simple_filters_to_ecto(query, filters, masked) do
     import Ecto.Query
 
     query
@@ -4680,7 +4704,15 @@ defmodule ReactiveProxyWeb.SearchLive do
           dyn =
             Enum.reduce(terms, dynamic([e], false), fn term, acc ->
               escaped = QueryBuilder.escape_like_pattern(term)
-              dynamic([e], ^acc or ilike(e.url, ^"%#{escaped}%"))
+
+              # Path only, as QueryBuilder.apply_url_path_filter/3 matches it
+              # for the results: the query string is not shown and may carry
+              # masked params. The delimiter rides as a parameter because a
+              # literal `?` in a fragment is a placeholder.
+              dynamic(
+                [e],
+                ^acc or fragment("split_part(?, ?, 1) ILIKE ?", e.url, "?", ^"%#{escaped}%")
+              )
             end)
 
           where(q, ^dyn)
@@ -4704,44 +4736,41 @@ defmodule ReactiveProxyWeb.SearchLive do
           dyn =
             Enum.reduce(terms, dynamic([e], false), fn term, acc ->
               escaped = QueryBuilder.escape_like_pattern(term)
-              dynamic([e], ^acc or fragment("? ::text ILIKE ?", e.query_params, ^"%#{escaped}%"))
+              p = "%#{escaped}%"
+
+              dynamic(
+                [e],
+                ^acc or ^MaskedSearch.ecto_json_ilike(masked, :query_params, :query_params, p)
+              )
             end)
 
           where(q, ^dyn)
       end
     end)
-    |> apply_if(filters["headers"], &apply_headers_filter/2)
-    |> apply_if(filters["body"], &apply_body_text_filter/2)
+    |> apply_if(filters["headers"], &apply_headers_filter(&1, &2, masked))
+    |> apply_if(filters["body"], &apply_body_text_filter(&1, &2, masked))
     |> apply_if(filters["response_time_min"], &apply_response_time_min_filter/2)
     |> apply_if(filters["response_time_max"], &apply_response_time_max_filter/2)
     |> apply_if(filters["request_body_size"], &apply_request_body_size_filter/2)
     |> apply_if(filters["response_body_size"], &apply_response_body_size_filter/2)
   end
 
-  defp apply_headers_filter(query, headers) do
+  defp apply_headers_filter(query, headers, masked) do
     import Ecto.Query
 
-    terms = QueryBuilder.parse_or_terms(headers)
-
-    case terms do
+    case QueryBuilder.parse_or_terms(headers) do
       [] ->
         query
 
       terms ->
         dyn =
           Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-            escaped = QueryBuilder.escape_like_pattern(term)
+            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
 
             dynamic(
               [e],
-              ^acc or
-                fragment(
-                  "? ::text ILIKE ? OR ? ::text ILIKE ?",
-                  e.request_headers,
-                  ^"%#{escaped}%",
-                  e.response_headers,
-                  ^"%#{escaped}%"
-                )
+              ^acc or ^MaskedSearch.ecto_json_ilike(masked, :request_headers, :headers, p) or
+                ^MaskedSearch.ecto_json_ilike(masked, :response_headers, :headers, p)
             )
           end)
 
@@ -4749,30 +4778,22 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp apply_body_text_filter(query, body) do
+  defp apply_body_text_filter(query, body, masked) do
     import Ecto.Query
 
-    terms = QueryBuilder.parse_or_terms(body)
-
-    case terms do
+    case QueryBuilder.parse_or_terms(body) do
       [] ->
         query
 
       terms ->
         dyn =
           Enum.reduce(terms, dynamic([e], false), fn term, acc ->
-            escaped = QueryBuilder.escape_like_pattern(term)
+            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
 
             dynamic(
               [e],
-              ^acc or
-                fragment(
-                  "? ILIKE ? OR ? ILIKE ?",
-                  e.request_text_body,
-                  ^"%#{escaped}%",
-                  e.response_text_body,
-                  ^"%#{escaped}%"
-                )
+              ^acc or ^MaskedSearch.ecto_body_ilike(masked, :request_text_body, p) or
+                ^MaskedSearch.ecto_body_ilike(masked, :response_text_body, p)
             )
           end)
 

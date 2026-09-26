@@ -1,0 +1,100 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
+  @moduledoc """
+  A WebSocket session's upgrade request headers and query params are masked
+  on screen by the tenant's lists, as an HTTP exchange's are. Both the
+  Sessions tab and the expanded row on the Messages tab showed them raw —
+  typically an `Authorization` header or a session cookie.
+  """
+
+  # async: false — the LiveView process reads the application-wide settings
+  # cache, not the per-test instance an async test gets, so the tenant's
+  # mask lists have to be in the global one.
+  use ReactiveProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.SettingsCache
+
+  @mask ReactiveProxy.Settings.default_mask_value()
+  @secret_header "Bearer ws-sekrit"
+  @secret_param "ws-tok-123"
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{mask_headers: ["authorization"], mask_query_params: ["token"]})
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    user =
+      create_user(%{
+        name: "WS Header Masking User",
+        current_tenant_id: tenant.id,
+        timezone: "UTC",
+        auto_pause_on_expand: false
+      })
+
+    session =
+      WebSocketSession
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        session_id: "session-#{System.unique_integer([:positive])}",
+        client_ip: "127.0.0.1",
+        client_port: 12_345,
+        upstream_url: "wss://app.example.test/sock",
+        upstream_host: "app.example.test",
+        upstream_port: 443,
+        protocol: "wss",
+        connected_at: DateTime.utc_now(),
+        headers: %{"Authorization" => @secret_header, "X-Visible" => "shown-header"},
+        query_params: %{"Token" => @secret_param, "room" => "shown-param"}
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, session: session}
+  end
+
+  defp assert_masked(html) do
+    refute html =~ @secret_header
+    refute html =~ @secret_param
+    assert html =~ @mask
+    assert html =~ "shown-header"
+    assert html =~ "shown-param"
+  end
+
+  test "the Sessions tab masks the expanded session", %{conn: conn, session: session} do
+    {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+
+    view
+    |> element("[phx-click=toggle_expand][phx-value-id='#{session.id}']")
+    |> render_click()
+
+    assert_masked(render(view))
+  end
+
+  test "the Messages tab masks the session shown with an expanded message",
+       %{conn: conn, tenant: tenant, session: session} do
+    message =
+      WebSocketMessage
+      |> Ash.Changeset.for_create(:create, %{
+        session_id: session.id,
+        direction: "client_to_server",
+        message_type: "text",
+        opcode: 1,
+        payload_size: 5,
+        payload_preview: "hello",
+        payload_text: "hello",
+        payload_storage_type: "inline_text",
+        sequence_number: 1,
+        timestamp: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+
+    view
+    |> element("[phx-click=toggle_expand][phx-value-id='#{message.id}']")
+    |> render_click()
+
+    assert_masked(render(view))
+  end
+end

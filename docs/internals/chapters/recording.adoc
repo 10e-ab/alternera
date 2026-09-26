@@ -329,11 +329,8 @@ Two mechanisms with different guarantees. `DataRedactor` runs before
 storage and permanently removes matches from headers, query parameters and
 bodies according to the tenant's `redact_*` settings; what it removes is
 gone. `DataMasker` runs when data is displayed and hides matches according
-to `mask_*` settings; the stored value is intact. Search does not know
-about masking: every text filter is a SQL `ILIKE` over the stored
-columns, so a search matches a masked value as stored. The tenant setting
-`allow_filter_on_masked_data` is saved, cached and exported, but no
-search path reads it.
+to `mask_*` settings; the stored value is intact, and
+`allow_filter_on_masked_data` decides whether searches may still match it.
 Tests created from exchanges store credentials as recorded, because
 probes replay those request headers; the policy for that is redaction, not
 stripping.
@@ -383,6 +380,71 @@ the ceiling, absent above it, and complete for text WebSocket payloads.
 A tenant that must keep a secret off disk entirely should keep it out of
 the recorded traffic by scope, through `ignored_hosts` or
 `record_selected`.
+
+Masking has one more surface than the screen: search. The rows hold the
+real values and every text filter is a SQL `ILIKE` over the stored
+columns, so an ungated search is an oracle — search for the hidden token,
+read it off the row count. The tenant setting
+`allow_filter_on_masked_data` (default `false`) gates that through
+`ReactiveProxy.Search.MaskedSearch`; `MaskedSearch.config/1` is `nil`
+when the setting is on or the tenant masks nothing, and every predicate
+below then degrades to the plain one.
+
+Every SQL predicate is `raw ILIKE p AND masked ILIKE p`. A match inside
+the masked text that does not straddle a removed span is a substring of
+the raw text, so the raw test discards nothing the masked test would
+keep except matches across a gap left by a removed span, which the
+screen never shows. It lets Postgres skip the masking work on rows that
+cannot match: on a tenant-day of 13,334 exchanges and 37 MB of text
+bodies, masking every body with the 14 default patterns took 4.4 s
+against 0.6 s for a plain body search; raw-first took 0.75 s for a term
+with no matches and 2.0 s for a one-letter term matching 5,599 rows.
+
+The masked forms:
+
+* headers, trailers and query params keep every key and blank the value
+  of each masked key (`lower(key)`, as `DataMasker` compares), so a
+  masked header's name still matches, as it is shown. A `key = value`
+  condition under a masked key matches nothing, its negation everything,
+  decided in Elixir by `MaskedSearch.masked_key?/3`; key-existence
+  conditions are not gated;
+* bodies and WebSocket payloads have every match of the mask patterns
+  removed by `regexp_replace`, key and all, because the SQL side cannot
+  keep a part of a match the way `BodyPatterns.substitute/4` does;
+* the URL, where a filter reads it whole (the all-fields box, the
+  advanced `url` `eq`/`not_eq`), has masked query-param values blanked by
+  a pattern built from the literal names. Every other URL filter matches
+  the path only.
+
+The same predicates exist three times and must agree, because the first
+one that matches a stored value is the whole oracle again: as Ash
+expressions (`QueryBuilder` through `gate_masked_search/2`, the WebSocket
+Messages tab, the MCP `search_websocket_messages` tool and
+`HttpExchange.PrepareSearchFilters` behind the JSON:API `search` and
+`api_read` actions), as Ecto dynamics (the search timeline, which counts
+buckets through its own copies of the simple filters and matches the URL
+by path like the results), and in Elixir, `MaskedSearch.mask_for_matching/2`,
+which the HTTP and WebSocket Messages tabs apply to a live row before
+matching it in memory — only the copy used for matching, and only while a
+content filter is set.
+
+Body patterns are PCRE for the screen and ARE for search. Where the two
+differ the danger is one-sided — Postgres matching less leaves the
+difference searchable — so `MaskedSearch.check_pattern_syntax/1` admits
+only syntax on which Postgres matches the same text or more: literals,
+`.`, bracket classes of literals, ranges and `\s \d \w`, those three
+shorthands, groups, alternation, greedy quantifiers, a leading `(?i)` and
+a leading `^`. It refuses `\b` (a backspace in Postgres), `\S \D \W`
+(complements of Postgres's locale-wide classes), lazy quantifiers
+(Postgres sets one greediness for the whole expression), `$`,
+lookarounds, backreferences and POSIX classes.
+`Tenant.validate_body_patterns/2` applies it and a Postgres probe when
+`mask_body_patterns` changes. A pattern saved before the check is still
+applied, with a warning, and one Postgres rejects is dropped from the
+strip with a warning. `MaskedSearchSyntaxTest` is a property test that
+runs the admitted patterns through both engines over generated bodies and
+asserts that every span `Regex` masks lies inside a span Postgres
+removes.
 
 Both substitutions share one regex engine, `ReactiveProxy.BodyPatterns`:
 `DataMasker` and `DataRedactor` hand it their pattern list and their token

@@ -90,30 +90,6 @@ defmodule ReactiveProxy.DataMasker do
 
   defp mask_map_values(data_map, _mask_keys), do: data_map
 
-  # Helper function for masking map values with empty strings for search filtering
-  defp mask_map_values_with_empty_strings(data_map, mask_keys)
-       when is_map(data_map) and is_list(mask_keys) do
-    # Normalize mask keys to lowercase for case-insensitive comparison
-    normalized_mask_keys = Enum.map(mask_keys, &String.downcase/1)
-
-    Enum.reduce(data_map, %{}, fn {key, value}, acc ->
-      key_str = to_string(key)
-      normalized_key = String.downcase(key_str)
-
-      masked_value =
-        if normalized_key in normalized_mask_keys do
-          # Use empty string instead of @mask_value for search filtering
-          ""
-        else
-          value
-        end
-
-      Map.put(acc, key, masked_value)
-    end)
-  end
-
-  defp mask_map_values_with_empty_strings(data_map, _mask_keys), do: data_map
-
   @doc """
   Mask data in request/response bodies based on regex patterns.
 
@@ -195,64 +171,6 @@ defmodule ReactiveProxy.DataMasker do
   end
 
   def body_contains_masked_data_with_patterns?(_body, _patterns), do: false
-
-  @doc """
-  Conditionally mask headers for search/filter operations based on settings.
-  If allow_filter_on_masked_data is true, returns original data.
-  If false, returns headers with sensitive values replaced with empty strings to prevent searching.
-  """
-  def mask_headers_for_search(headers, tenant_id \\ nil)
-
-  def mask_headers_for_search(headers, tenant_id) when is_map(headers) do
-    if Settings.get_allow_filter_on_masked_data(tenant_id) do
-      # Return original data for searching
-      headers
-    else
-      # Replace with empty strings for search
-      mask_headers = Settings.get_mask_headers(tenant_id)
-      mask_map_values_with_empty_strings(headers, mask_headers)
-    end
-  end
-
-  def mask_headers_for_search(headers, _tenant_id), do: headers
-
-  @doc """
-  Conditionally mask query parameters for search/filter operations based on settings.
-  If allow_filter_on_masked_data is true, returns original data.
-  If false, returns query params with sensitive values replaced with empty strings to prevent searching.
-  """
-  def mask_query_params_for_search(query_params, tenant_id \\ nil)
-
-  def mask_query_params_for_search(query_params, tenant_id) when is_map(query_params) do
-    if Settings.get_allow_filter_on_masked_data(tenant_id) do
-      # Return original data for searching
-      query_params
-    else
-      # Replace with empty strings for search
-      mask_query_params = Settings.get_mask_query_params(tenant_id)
-      mask_map_values_with_empty_strings(query_params, mask_query_params)
-    end
-  end
-
-  def mask_query_params_for_search(query_params, _tenant_id), do: query_params
-
-  @doc """
-  Conditionally mask body content for search/filter operations based on settings.
-  If allow_filter_on_masked_data is true, returns original data.
-  If false, returns body with sensitive values replaced with empty strings to prevent searching.
-  """
-  def mask_body_for_search(body) when is_binary(body) do
-    if Settings.get_allow_filter_on_masked_data() do
-      # Return original data for searching
-      body
-    else
-      # Replace with empty strings for search
-      mask_body_patterns = Settings.get_mask_body_patterns()
-      mask_body_with_empty_strings(body, mask_body_patterns)
-    end
-  end
-
-  def mask_body_for_search(body), do: body
 
   @doc """
   Get the mask value used for masked data.
@@ -401,6 +319,90 @@ defmodule ReactiveProxy.DataMasker do
   end
 
   def mask_record_body(record), do: record
+
+  @doc """
+  `url` with the value of every query param the tenant masks replaced by
+  the mask token — the form MCP returns a URL in. (The screen shows no
+  query string at all.) Names are compared percent-decoded and
+  case-insensitively, as `mask_query_params/2` compares the decoded map;
+  parameter order, the rest of the encoding and any `#fragment` are kept.
+
+  ## Examples
+
+      iex> ReactiveProxy.DataMasker.mask_url_query("https://a.test/p?q=1", nil)
+      "https://a.test/p?q=1"
+  """
+  def mask_url_query(url, tenant_id) when is_binary(url) do
+    case Settings.get_mask_query_params(tenant_id) do
+      [] -> url
+      names -> mask_url_query_with(url, MapSet.new(names, &String.downcase/1))
+    end
+  end
+
+  def mask_url_query(url, _tenant_id), do: url
+
+  defp mask_url_query_with(url, names) do
+    case :binary.split(url, "?") do
+      [base, rest] ->
+        {query, fragment} =
+          case :binary.split(rest, "#") do
+            [query, fragment] -> {query, "#" <> fragment}
+            [query] -> {query, ""}
+          end
+
+        masked =
+          query
+          |> String.split("&")
+          |> Enum.map_join("&", &mask_query_pair(&1, names))
+
+        base <> "?" <> masked <> fragment
+
+      [_no_query] ->
+        url
+    end
+  end
+
+  defp mask_query_pair(pair, names) do
+    case :binary.split(pair, "=") do
+      [name, _value] ->
+        if masked_param_name?(name, names), do: name <> "=" <> @mask_value, else: pair
+
+      [_name_only] ->
+        pair
+    end
+  end
+
+  defp masked_param_name?(name, names) do
+    decoded =
+      try do
+        URI.decode_www_form(name)
+      rescue
+        ArgumentError -> name
+      end
+
+    MapSet.member?(names, String.downcase(decoded))
+  end
+
+  @doc """
+  A WebSocket session with its upgrade request's `headers` and
+  `query_params` masked for display by the tenant's configured lists, the
+  rule the HTTP exchange view applies. A field that is not a map (not
+  loaded, nil) is left alone.
+  """
+  def mask_session_for_display(%{} = session, tenant_id) do
+    session
+    |> mask_map_field(:headers, &mask_headers(&1, tenant_id))
+    |> mask_map_field(:query_params, &mask_query_params(&1, tenant_id))
+  end
+
+  def mask_session_for_display(session, _tenant_id), do: session
+
+  defp mask_map_field(record, key, mask_fun) do
+    case Map.get(record, key) do
+      %{} = value when not is_struct(value) -> Map.put(record, key, mask_fun.(value))
+      _ -> record
+    end
+  end
 
   @doc """
   Get displayable body content for UI, handling all storage types.
