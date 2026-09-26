@@ -67,11 +67,17 @@ defmodule ReactiveProxyWeb.FeatureCase do
       `replace: true` — the browser ends on the second URL, and the session
       reports the first.
     * A component that asks its parent to patch does it with `send/2`, so the
-      patch can happen after the action has returned. A render is a round
-      trip through the view process, which has handled that message by the
-      time it answers.
+      patch can happen after the action has returned. `render/1` does not
+      help with that: it reads the test proxy's last state and never enters
+      the view process, so on a loaded CI runner it could run before the view
+      had handled the message, and the zero-timeout read below found no
+      patch (`AdminTenantsTest`, 2026-09-26). A call into the view process is
+      served only after every message already in its mailbox, and the patch
+      that message produced reaches the proxy before the proxy serves the
+      render that follows, so after both the patch is there to read.
   """
   def settle_path(%PhoenixTest.Live{view: view} = session) do
+    _ = :sys.get_state(view.pid)
     Phoenix.LiveViewTest.render(view)
 
     case drain_patches(view, nil) do
