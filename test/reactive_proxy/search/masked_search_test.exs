@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
   import Ecto.Query
 
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.MaskedSearch
@@ -207,6 +209,19 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
       allow_filtering(t)
       assert count(structured(t, "url", "eq", e.url), t) == 1
     end
+
+    test "nor one whose param name is percent-encoded", %{tenant: t} do
+      # `DataMasker.mask_url_query/2` decodes the name, so the screen masks
+      # this value; the SQL side has to blank it by the encoded spelling too.
+      url = "https://example.com/enc?tok%65n=#{@secret_param}"
+      create_http_exchange(t, %{url: url, query_params: %{"token" => @secret_param}})
+
+      assert count(structured(t, "url", "eq", url), t) == 0
+      assert count(QueryBuilder.apply_all_filter(gated(t), @secret_param), t) == 0
+
+      allow_filtering(t)
+      assert count(structured(t, "url", "eq", url), t) == 1
+    end
   end
 
   describe "the timeline's Ecto copies" do
@@ -307,6 +322,38 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
 
       assert %{body_patterns: [~s("password":\\s*"[^"]*")]} = MaskedSearch.config(t.id)
       assert count(QueryBuilder.apply_body_filter(gated(t), @secret_body), t) == 0
+    end
+
+    test "raises a tenant notification for a pattern the check would refuse, until the list is re-saved",
+         %{tenant: t} do
+      # `\b` is a word boundary for the screen and a backspace for Postgres:
+      # refused at save today, still applied when saved before the check.
+      good = ~s("password":\\s*"[^"]*")
+      legacy = "\\bhunter\\d*"
+      SettingsCache.update_tenant_settings_sync(t.id, %{t | mask_body_patterns: [legacy, good]})
+
+      assert %{body_patterns: [^legacy, ^good]} = MaskedSearch.config(t.id)
+
+      ref = MaskedSearch.pattern_notification_reference(t.id)
+      opts = [tenant_id: t.id, category: :security]
+      assert %{severity: :warning, message: message} = SystemNotifications.fetch_active(ref, opts)
+      assert message =~ legacy
+      assert message =~ "Data Masking Settings"
+
+      # The validation only lets a good list through, so a save resolves it.
+      # (A list the row already holds is not a change and saves nothing.)
+      fixed = [good, ~s("token":\\s*"[^"]*")]
+      assert {:ok, _} = Tenant.update(t, %{mask_body_patterns: fixed}, authorize?: false)
+      assert is_nil(SystemNotifications.fetch_active(ref, opts))
+    end
+
+    test "pattern_problems/1 names each pattern the validation would refuse", %{tenant: _t} do
+      good = ~s("password":\\s*"[^"]*")
+
+      assert [{"\\bx", _syntax}, {"a++", _postgres}] =
+               MaskedSearch.pattern_problems([good, "\\bx", "a++"])
+
+      assert MaskedSearch.pattern_problems([good]) == []
     end
   end
 end

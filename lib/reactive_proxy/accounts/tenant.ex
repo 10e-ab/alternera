@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   require Logger
 
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Settings.Defaults
 
@@ -590,6 +591,30 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # away, and the auth caches converge via their TTL/periodic reloads.
     change ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange,
       on: [:update]
+
+    # A successful update that changes `mask_body_patterns` means every
+    # pattern in the new list passed `validate_body_patterns/2` below — it
+    # compiles under `MaskedSearch.check_pattern_syntax/1` and Postgres
+    # accepts it. Resolve the tenant-scoped notification that
+    # `MaskedSearch.config/1` raises when it hits a bad *legacy* pattern
+    # (one saved before that check existed): it may not exist for this
+    # tenant, and `resolve/2` already logs failures, so the result is
+    # ignored. `after_action` so it only runs once the update has actually
+    # committed.
+    change fn changeset, _context ->
+             Ash.Changeset.after_action(changeset, fn changeset, tenant ->
+               if Ash.Changeset.changing_attribute?(changeset, :mask_body_patterns) do
+                 SystemNotifications.resolve(
+                   MaskedSearch.pattern_notification_reference(tenant.id),
+                   tenant_id: tenant.id,
+                   category: :security
+                 )
+               end
+
+               {:ok, tenant}
+             end)
+           end,
+           on: [:update]
   end
 
   validations do

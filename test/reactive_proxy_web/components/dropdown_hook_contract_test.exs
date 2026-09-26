@@ -48,10 +48,12 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
   # it is just paid once per menu instead of once per item.
   @serialised_click ~s(phx-click="[[&quot;)
 
+  # The query string carries a value a masked-params list would hide; the
+  # markup must not carry it.
   defp exchange do
     %{
       id: "01a096b7-3bc8-7752-b583-ba88cf0963cd",
-      url: "https://example.com/v1/thing",
+      url: "https://example.com/v1/thing?token=sekrit-9f8e7d",
       method: "GET",
       status_code: 200
     }
@@ -112,6 +114,17 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
       # section, which is what the nearest ancestor would otherwise give.
       assert html =~ ~s(data-palette-section="Actions")
       assert html =~ "data-actions-menu"
+    end
+
+    test "the URL goes into the markup without its query string" do
+      html = actions_dropdown()
+
+      # The host/domain events read only the host out of the URL and the
+      # palette scope is a label, so neither needs the query string — and
+      # every row's markup would otherwise carry a masked param's value.
+      refute html =~ "sekrit-9f8e7d"
+      assert html =~ ~s(phx-value-url="https://example.com/v1/thing")
+      assert html =~ ~s(data-palette-scope="https://example.com/v1/thing")
     end
 
     test "the trigger is announced as a disclosure" do

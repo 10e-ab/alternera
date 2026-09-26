@@ -20,6 +20,8 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
+- [x] In search/metrics view: When zooming run the search direct, and add a zoom out button
+- [ ] When a user navigates to page 2, it can we a bit hidden that they are on page 2, only visible at the bottom. And the pages are not query params..
 - [x] Verify that all fields are searchable in Advanced Search(Ex the new Outcome field and maybe the relation to connections) — Outcome, Outcome Phase, Outcome Reason and Direction added 2026-09-25; Connection ID already matched inbound OR outbound
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
@@ -65,17 +67,22 @@ repositories"). Do them right after the visibility flip.
     sessions `url` filter matches `MaskedSearch.ash_url/2` while the switch is
     off. The MCP search filters, `get_http_exchange_body` and
     `search_websocket_messages` were already gated/masked.
-- [ ] Masking leftovers found while gating search (2026-09-26):
-  - Every HTTP row puts the FULL URL, query string included, in HTML
+- [x] Masking leftovers found while gating search (2026-09-26), all closed
+  the same day:
+  - Every HTTP row put the FULL URL, query string included, in HTML
     attributes (`phx-value-url`, `data-palette-scope` in
     `http_exchange_components.ex`) although the visible text drops the query
-    string — a masked query-param value reaches the browser.
-  - A mask pattern saved before `check_pattern_syntax/1` existed is still
-    applied best-effort with a warning; nothing forces it to be re-saved.
-  - A URL that spells a masked param's name percent-encoded (`tok%65n=`) IS
-    masked in output (`DataMasker.mask_url_query/2` decodes names) but is NOT
-    blanked by the SQL side (`MaskedSearch.ash_url/2` matches literal names),
-    so a whole-URL filter can still match such a value.
+    string. Both now carry `display_url/1`; the host/domain events only read
+    the host and the palette scope is a label.
+  - A mask pattern saved before `check_pattern_syntax/1` existed was applied
+    best-effort with only a log warning. `MaskedSearch.config/1` now raises a
+    tenant `:security` notification naming it, the Data Masking card lists it
+    (`MaskedSearch.pattern_problems/1`), and a Tenant `after_action` resolves
+    the notification when the list is saved (which the validation only allows
+    once every pattern passes).
+  - A URL spelling a masked param's name percent-encoded (`tok%65n=`) was
+    masked in output but not blanked by the SQL side. `MaskedSearch.ash_url/2`
+    now matches each name character literally or percent-encoded.
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
   - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
     two web surfaces apply *different halves* of `DataMasker`:

@@ -210,7 +210,11 @@ way the screen does: literals, `.`, character classes such as `[^"]` and
 `[^&\s]`, `\s \d \w`, groups, `|`, greedy `* + ? {n,m}`, a leading
 `(?i)` and a leading `^`. The form refuses anything else and names what
 it found: `\b`, `$`, `\S \D \W`, lazy quantifiers such as `*?`,
-lookarounds and backreferences. The shipped defaults fit.
+lookarounds and backreferences. The shipped defaults fit. A pattern
+saved before this check existed is still applied on screen, but search
+may not exclude everything it masks: the card lists such patterns under
+the body patterns, and tenant admins get a notification, until the list
+is edited and saved.
 
 **Data Redaction Settings** has the same three lists behind **Enable
 permanent data redaction**. While the switch is off the lists are

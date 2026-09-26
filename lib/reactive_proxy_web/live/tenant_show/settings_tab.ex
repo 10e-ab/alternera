@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
+  alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -105,8 +106,25 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:lapsed_gates, lapsed_gates(tenant))
+      |> assign_mask_pattern_problems(tenant)
 
     {:ok, socket}
+  end
+
+  # Body patterns saved before the syntax check existed may not keep masked
+  # values out of search; the card names them until the list is re-saved.
+  # Each check probes Postgres, so it runs only when the list changes — the
+  # parent re-renders this component for every tenant update.
+  defp assign_mask_pattern_problems(socket, tenant) do
+    patterns = tenant.mask_body_patterns || []
+
+    if socket.assigns[:mask_pattern_problems_for] == patterns do
+      socket
+    else
+      socket
+      |> assign(:mask_pattern_problems_for, patterns)
+      |> assign(:mask_pattern_problems, MaskedSearch.pattern_problems(patterns))
+    end
   end
 
   @impl true

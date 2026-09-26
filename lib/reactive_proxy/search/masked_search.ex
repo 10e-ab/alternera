@@ -50,7 +50,8 @@ defmodule ReactiveProxy.Search.MaskedSearch do
   for the whole expression), `\\S \\D \\W` (complements of Postgres's wider
   classes), `$`, lookarounds and backreferences are refused. The tenant
   validation enforces it at save; a pattern saved before that is still
-  applied, with a warning, because a best-effort strip beats none.
+  applied, because a best-effort strip beats none, and `config/1` raises a
+  tenant notification naming it until the list is re-saved.
   """
 
   require Logger
@@ -58,6 +59,7 @@ defmodule ReactiveProxy.Search.MaskedSearch do
   import Ecto.Query, only: [dynamic: 2]
 
   alias ReactiveProxy.BodyPatterns
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Settings
 
@@ -79,10 +81,12 @@ defmodule ReactiveProxy.Search.MaskedSearch do
     if Settings.get_allow_filter_on_masked_data(tenant_id) do
       nil
     else
-      body_patterns =
+      {body_patterns, problems} =
         tenant_id
         |> Settings.get_mask_body_patterns()
-        |> Enum.filter(&usable_pattern?/1)
+        |> classify_patterns()
+
+      notify_pattern_problems(tenant_id, problems)
 
       config = %{
         header_keys: downcase_all(Settings.get_mask_headers(tenant_id)),
@@ -448,34 +452,80 @@ defmodule ReactiveProxy.Search.MaskedSearch do
     with :ok <- check_pattern_syntax(pattern), do: check_postgres_regex(pattern)
   end
 
-  # Whether a saved pattern can go into a query. Remembered per pattern once
-  # it is known good; a failure is re-probed next time, since a transient DB
-  # error must not pin a good pattern as bad.
+  @doc """
+  The saved body patterns that cannot be kept out of search, as
+  `{pattern, reason}` — outside the syntax `check_pattern_syntax/1` admits,
+  or rejected by Postgres. Authoritative (never cached): the Data Masking
+  settings card shows it. Empty for a list the validation would accept.
+  """
+  @spec pattern_problems([String.t()]) :: [{String.t(), String.t()}]
+  def pattern_problems(patterns) when is_list(patterns) do
+    for pattern <- patterns,
+        is_binary(pattern),
+        {:error, reason} <- [check_mask_pattern(pattern)],
+        do: {pattern, reason}
+  end
+
+  def pattern_problems(_patterns), do: []
+
+  @doc "The `SystemNotifications` reference id of a tenant's bad-pattern notification."
+  @spec pattern_notification_reference(Ash.UUID.t() | String.t()) :: String.t()
+  def pattern_notification_reference(tenant_id), do: "masked_search_pattern:#{tenant_id}"
+
+  # Splits the saved patterns into the ones that go into a query and the
+  # problems found on the way, `{pattern, reason}`. A pattern outside the
+  # supported syntax (saved before the check existed) is still used — a
+  # best-effort strip beats none — but reported; one Postgres rejects is
+  # dropped and reported.
   #
-  # `:persistent_term` is deliberate: this runs for every gated search, and
-  # reads there are free. A `put` costs a global GC pass, but happens once per
-  # distinct pattern string ever seen on the node — tenant admins' saved mask
-  # patterns, a small and slow-changing set — and entries are never evicted.
-  # If pattern churn ever makes that set large, move this to an ETS table.
-  #
-  # A pattern outside the supported syntax (saved before the check existed)
-  # is still used — a best-effort strip beats none — but said out loud once.
-  defp usable_pattern?(pattern) when is_binary(pattern) do
+  # The status is remembered per pattern in `:persistent_term`: this runs
+  # for every gated search, and reads there are free. A `put` costs a global
+  # GC pass, but happens once per distinct pattern string ever seen on the
+  # node — tenant admins' saved mask patterns, a small and slow-changing set
+  # — and entries are never evicted. If pattern churn ever makes that set
+  # large, move this to an ETS table. A Postgres rejection is not
+  # remembered, so it is re-probed next time: a transient DB error must not
+  # pin a good pattern as bad.
+  defp classify_patterns(patterns) when is_list(patterns) do
+    {usable, problems} =
+      Enum.reduce(patterns, {[], []}, fn pattern, {usable, problems} ->
+        case pattern_status(pattern) do
+          :ok -> {[pattern | usable], problems}
+          {:applied, reason} -> {[pattern | usable], [{pattern, reason} | problems]}
+          {:dropped, reason} -> {usable, [{pattern, reason} | problems]}
+        end
+      end)
+
+    {Enum.reverse(usable), Enum.reverse(problems)}
+  end
+
+  defp classify_patterns(_patterns), do: {[], []}
+
+  defp pattern_status(pattern) when is_binary(pattern) do
     key = {__MODULE__, :usable, pattern}
 
     case :persistent_term.get(key, :unknown) do
-      true ->
-        true
-
       :unknown ->
-        warn_unsupported_syntax(pattern)
+        syntax = check_pattern_syntax(pattern)
 
-        case check_postgres_regex(pattern) do
-          :ok ->
-            :persistent_term.put(key, true)
-            true
+        case {syntax, check_postgres_regex(pattern)} do
+          {:ok, :ok} ->
+            :persistent_term.put(key, :ok)
+            :ok
 
-          {:error, reason} ->
+          {{:error, reason}, :ok} ->
+            Logger.warning(
+              "[MaskedSearch] Mask pattern uses syntax Postgres may read differently " <>
+                "(#{reason}); search excludes what Postgres matches, which can be less " <>
+                "than the screen masks. Re-save it under Data Masking Settings. " <>
+                "pattern=#{inspect(pattern)}"
+            )
+
+            status = {:applied, reason}
+            :persistent_term.put(key, status)
+            status
+
+          {_syntax, {:error, reason}} ->
             # SECURITY: the spans this pattern masks stay searchable until
             # it is fixed.
             Logger.warning(
@@ -484,26 +534,49 @@ defmodule ReactiveProxy.Search.MaskedSearch do
                 "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
             )
 
-            false
+            {:dropped, reason}
         end
+
+      status ->
+        status
     end
   end
 
-  defp usable_pattern?(_pattern), do: false
+  defp pattern_status(_pattern), do: {:dropped, "not a string"}
 
-  defp warn_unsupported_syntax(pattern) do
-    case check_pattern_syntax(pattern) do
-      :ok ->
-        :ok
+  # A log line is read by whoever reads logs; a tenant admin is not that
+  # person, and nothing else pushed them to re-save a pattern the check
+  # would refuse today. The notification is raised once per problem list
+  # per node (`SystemNotifications.upsert/5` deduplicates across nodes) and
+  # resolved by the Tenant resource when `mask_body_patterns` is saved,
+  # which the validation only allows once every pattern passes.
+  defp notify_pattern_problems(_tenant_id, []), do: :ok
 
-      {:error, reason} ->
-        Logger.warning(
-          "[MaskedSearch] Mask pattern uses syntax Postgres may read differently " <>
-            "(#{reason}); search excludes what Postgres matches, which can be less " <>
-            "than the screen masks. Re-save it under Data Masking Settings. " <>
-            "pattern=#{inspect(pattern)}"
-        )
+  defp notify_pattern_problems(tenant_id, problems) do
+    key = {__MODULE__, :notified, tenant_id}
+
+    if :persistent_term.get(key, nil) != problems do
+      :persistent_term.put(key, problems)
+
+      lines =
+        Enum.map_join(problems, "\n", fn {pattern, reason} -> "#{pattern} — #{reason}" end)
+
+      SystemNotifications.upsert(
+        pattern_notification_reference(tenant_id),
+        :warning,
+        "A masked body pattern cannot be kept out of search",
+        "Search cannot exclude what these patterns mask on screen, so a masked " <>
+          "value may be confirmed by searching for it. Open Data Masking Settings, " <>
+          "edit the body patterns and save; the form names what to change.\n" <> lines,
+        tenant_id: tenant_id,
+        category: :security,
+        link: "/tenants/#{tenant_id}?tenants_tab=settings",
+        link_text: "Data Masking Settings",
+        metadata: %{"patterns" => Enum.map(problems, fn {pattern, _} -> pattern end)}
+      )
     end
+
+    :ok
   end
 
   # ---- helpers -------------------------------------------------------------
@@ -521,14 +594,22 @@ defmodule ReactiveProxy.Search.MaskedSearch do
 
   # `([?&](?:name|name)=)[^&#]*` with every name's non-alphanumerics escaped:
   # a backslash before a non-alphanumeric is a literal in Postgres AREs.
+  # `DataMasker.mask_url_query/2` decodes a param name before comparing it,
+  # so `tok%65n=` is masked on screen; the SQL side must blank it too, or a
+  # whole-URL filter confirms the value through the encoded spelling. Every
+  # character of a name therefore matches itself or its percent-encoding,
+  # per UTF-8 byte (`%C3%A9` for `é`); the `i` flag covers the hex case.
   defp url_regex(keys) do
-    names = Enum.map_join(keys, "|", &escape_are/1)
+    names = Enum.map_join(keys, "|", &name_regex/1)
     "([?&](?:" <> names <> ")=)[^&#]*"
   end
 
-  defp escape_are(name) do
+  defp name_regex(name) do
     for <<c::utf8 <- name>>, into: "" do
-      if alnum?(c), do: <<c::utf8>>, else: "\\" <> <<c::utf8>>
+      char = <<c::utf8>>
+      literal = if alnum?(c), do: char, else: "\\" <> char
+      encoded = for <<byte <- char>>, into: "", do: "%" <> Base.encode16(<<byte>>)
+      "(?:" <> literal <> "|" <> encoded <> ")"
     end
   end
 
