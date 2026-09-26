@@ -21,7 +21,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
 
   Search timeline, WebSocket Sessions type:
   - sessions: Sessions opened per bucket (bar chart, same shape as `requests`)
-  - session_bytes: Bytes sent and received by those sessions (line chart)
+  - transfer_bytes: Bytes sent and received by those sessions (line chart)
+
+  Search timeline, Inbound and Outbound Connections types:
+  - connections: Connections opened per bucket (bar chart)
+  - transfer_bytes: Bytes sent and received by those connections, as for sessions
 
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
@@ -286,11 +290,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
         <%!-- Single-series bar charts have nothing to toggle. --%>
         <div
-          :if={@graph not in ["requests", "messages", "errors", "sessions"]}
+          :if={@graph not in ["requests", "messages", "errors", "sessions", "connections"]}
           class="flex items-center gap-1"
         >
           <%= case @graph do %>
-            <% "session_bytes" -> %>
+            <% "transfer_bytes" -> %>
               <.legend_button
                 series="0"
                 color="border-[#0072B2]"

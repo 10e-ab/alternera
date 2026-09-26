@@ -22,7 +22,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
   import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
-  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.Search.SpanLink
 
   @doc """
   A table of WebSocket sessions with expandable rows.
@@ -367,25 +367,10 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
   def format_session_url(_), do: ""
 
   @doc """
-  The Search page's WebSocket Messages type filtered to this session, over
-  a custom range from the minute it connected to the minute after it closed
-  (or after now, while it is open). Messages are timed by their own ids, so
-  the session's span is the range that holds all of them.
+  The Search page's WebSocket Messages type filtered to this session over
+  the span it was open (`ReactiveProxyWeb.Search.SpanLink`).
   """
   @spec messages_search_path(map(), String.t()) :: String.t()
-  def messages_search_path(session, timezone) do
-    from = session.connected_at || DateTime.utc_now()
-    to = DateTime.add(session.disconnected_at || DateTime.utc_now(), 60, :second)
-
-    query =
-      URI.encode_query(%{
-        "search_type" => "websocket_messages",
-        "session_id" => session.id,
-        "time_range" => "custom",
-        "date_from" => FilterHelpers.format_datetime_local(from, timezone),
-        "date_to" => FilterHelpers.format_datetime_local(to, timezone)
-      })
-
-    "/search?" <> query
-  end
+  def messages_search_path(session, timezone),
+    do: SpanLink.path("websocket_messages", "session_id", session.id, session, timezone)
 end

@@ -36,10 +36,12 @@ switching type, waits for **Search**.
 The strip between the heading and the timeline picks what is searched:
 [**HTTP**](app:/search?search_type=http),
 [**WebSocket Sessions**](app:/search?search_type=websocket_sessions),
-[**WebSocket Messages**](app:/search?search_type=websocket_messages) or
-[**SSL Errors**](app:/search?search_type=ssl_errors).
-`G 1` to `G 4` switch from the keyboard, and the command palette lists
-all four. Switching keeps the **Time Range**, the tenant, the Search /
+[**WebSocket Messages**](app:/search?search_type=websocket_messages),
+[**Inbound Connections**](app:/search?search_type=inbound_connections),
+[**Outbound Connections**](app:/search?search_type=outbound_connections)
+or [**SSL Errors**](app:/search?search_type=ssl_errors), in the order of
+the monitor's tabs. `G 1` to `G 6` switch from the keyboard, and the
+command palette lists all six. Switching keeps the **Time Range**, the tenant, the Search /
 Advanced mode and the collapsed state of the chart and the panel, and
 clears everything that described the other type's results: its
 filters, its condition tree, the sort, the expanded rows, the tree
@@ -156,6 +158,81 @@ sort by **Time**, **Host**, **Path**, **Direction**, **Session** or
 **Size**. A link with a `message_id` opens this type with the id filled
 in and a custom range of one hour either side of the message, as
 `exchange_id` does for HTTP.
+
+### Inbound connections
+
+[**Inbound Connections**](app:/search?search_type=inbound_connections)
+searches the client connections the **Inbound** side of the monitor's
+[Connections](app:/monitor?monitor_tab=connections) tab records, and
+[**Outbound Connections**](#outbound-connections) the proxy's
+connections to upstreams: the monitor's two sub-tabs are two types here.
+Rows have the monitor's columns (**Connected**, **Type**, **Client IP**,
+**Target Host**, **TLS**, **To proxy**, **Handshake**, **Duration**,
+**Status**, **Close Reason**), and a row expands into the same details.
+Instead of the monitor's buttons, **HTTP Traffic**, **WebSocket
+Sessions** and **SSL Errors** are links to those Search types filtered
+to the connection, over a custom range from the minute it connected to
+the minute after it closed.
+
+A connection belongs to a range when it **opened** in it, as a
+[WebSocket session](#websocket-sessions) does; the monitor tab also
+lists one that opened earlier and was still open during its window.
+
+The simple form has **Target Host** and **Close Reason** (text anywhere
+in the value, `|` for alternatives), **Type** (**All HTTP** for HTTP,
+HTTPS and HTTP/2 together, or one type), **Status** (**Open** or
+**Closed**), **Connection ID** (the numeric id an inbound row's details
+show, or the row's full UUID, the id its exchanges, sessions and errors
+carry) and **Time Range**. The proxy user is an advanced condition
+here, not a select.
+
+Advanced search offers **Target Host**, **Client IP**, **SNI Hostname**,
+**TLS Version**, **ALPN Protocol**, **Close Initiator** and **Auth
+Method** (contains, does not contain, equals, not equals), **Close
+Reason** (the same four on the raw reason), **Connection UUID** and
+**Proxy User ID** (the same four), **Connection ID** (equals, not
+equals), **Target Port** (equals, not equals, in, not in, greater/less
+than or equal), **Type** (the stored names `http`, `https`, `http2`,
+`websocket` and `passthrough`; equals, not equals, in, not in),
+**Status** (`open` or `closed`), **TLS To Proxy** (true or false) and
+**Requests**, **Bytes Sent** and **Bytes Received** (equals, not equals,
+greater/less than or equal). A negated condition keeps the rows the
+field is empty on: "close reason does not contain idle" lists the
+connections still open.
+
+The timeline plots **Connections** (connections opened per bucket) or
+**Bytes** (what they sent and received over their whole life, as for
+sessions). **Connected**, **Type** and **Target Host** sort the table,
+newest first by default; the tree's levels are **host** and **type**
+(the default grouping), **status** and **close reason** (`(none)` while
+open), and its rows sort by **Time**, **Host**, **Type**, **Status** or
+**Bytes**. A link with a `connection_id` opens this type with the id
+filled in and, for a UUID, a custom range of one hour either side of the
+moment it connected.
+
+### Outbound connections
+
+[**Outbound Connections**](app:/search?search_type=outbound_connections)
+searches the **Outbound** side: the proxy's connections to upstreams,
+with the monitor's columns (**Connected**, **Pool**, **Host**, **Type**,
+**TLS**, **Handshake**, **Duration**, **Status**, **Close Reason**) and
+details. **HTTP Traffic** links to the HTTP type filtered to the
+connection over its span. The range rule is the inbound one.
+
+The simple form has **Host** and **Close Reason** (text, `|` for
+alternatives), **Pool** (**HTTP/1**, **HTTP/2**, **Streaming H1** or
+**Streaming H2**), **Status**, **Connection ID** (a full UUID; outbound
+rows have no numeric id) and **Time Range**. Advanced search offers
+**Host**, **TLS Version**, **ALPN Protocol**, **Server Cert Subject**,
+**GOAWAY Error**, **Close Reason** and **Connection ID** (contains, does
+not contain, equals, not equals), **Port** (equals, not equals, in, not
+in, greater/less than or equal), **Pool** (`http1`, `http2`,
+`streaming_h1_pool`, `streaming_h2_holder`; equals, not equals, in, not
+in), **Type** (`http` or `https`), **Status**, **TLS Session Resumed**
+and **Reuse Count**, **Requests**, **Bytes Sent** and **Bytes Received**.
+The graphs are the inbound ones; the tree's levels are **host** and
+**pool** (the default), **status** and **close reason**, and its rows
+sort by **Time**, **Host**, **Pool**, **Status** or **Bytes**.
 
 ### SSL errors
 
@@ -433,12 +510,12 @@ address bar reproduces it for another member of the tenant:
 
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
-| `search_type`                       | `websocket_sessions`, `websocket_messages` or `ssl_errors`; omitted for HTTP |
+| `search_type`                       | `websocket_sessions`, `websocket_messages`, `inbound_connections`, `outbound_connections` or `ssl_errors`; omitted for HTTP |
 | `search_tab`                        | `simple` or `advanced`                                    |
 | the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `exchange_id`, `session_id`, `message_id`, `error_id` | One exchange, WebSocket session, WebSocket message or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
+| `exchange_id`, `session_id`, `message_id`, `connection_id`, `error_id` | One exchange, WebSocket session, WebSocket message, connection or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
 | `tenant_id`                         | The tenant; a member who opens the link is switched to it |
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |

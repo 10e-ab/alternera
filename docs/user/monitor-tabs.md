@@ -196,6 +196,14 @@ connection: **HTTP Traffic** on both sides, plus **WebSocket Sessions**
 and **SSL Errors** on an inbound row. From an exchange's expanded row,
 the **Show →** links under **Transport** come back the other way.
 
+Connections older than the live window are found on the Search page's
+[**Inbound Connections**](app:/search?search_type=inbound_connections)
+and [**Outbound Connections**](app:/search?search_type=outbound_connections)
+types, described in
+[searching recorded traffic](search.md#inbound-connections). They list a
+connection by the time it opened, where this tab also keeps one that was
+still open during the window.
+
 ## Passthrough
 
 The [**Passthrough**](app:/monitor?monitor_tab=passthrough) tab lists

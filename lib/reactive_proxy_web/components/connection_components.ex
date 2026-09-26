@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.Search.SpanLink
 
   # --- Inbound connection table ---
 
@@ -14,6 +15,22 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :target, :any, default: nil
+  attr :empty_message, :string, default: "No inbound connections found."
+
+  attr :sort_field, :atom, default: :id
+  attr :sort_direction, :atom, default: :desc
+
+  attr :sort_event, :string,
+    default: nil,
+    doc: "Makes the sortable columns clickable; the monitor passes none, Search passes \"sort\""
+
+  attr :sort_restricted, :boolean, default: false
+  attr :unrestricted_sort_fields, :list, default: [:id]
+
+  attr :actions, :boolean,
+    default: true,
+    doc:
+      "Whether the traffic buttons are the monitor's `show_traffic` events. A page without that handler passes false and gets links to the Search page's types instead (`ReactiveProxyWeb.Search.SpanLink`)."
 
   attr :expanded_rows, :any,
     default: nil,
@@ -35,17 +52,23 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       expand_target={@target}
       rows={@stream}
       row_id={fn conn -> conn.id end}
-      empty_message="No inbound connections found."
+      empty_message={@empty_message}
       timezone={@timezone}
+      sort_field={@sort_field}
+      sort_direction={@sort_direction}
+      sort_event={@sort_event}
+      sort_target={@target}
+      sort_restricted={@sort_restricted}
+      unrestricted_sort_fields={@unrestricted_sort_fields}
     >
-      <:col label="Connected" class="w-60" type="datetime" field={:connected_at}></:col>
-      <:col :let={conn} label="Type" class="w-32">
+      <:col label="Connected" class="w-60" type="datetime" field={:connected_at} sortable></:col>
+      <:col :let={conn} label="Type" class="w-32" field={:connection_type} sortable>
         <.connection_type_badge type={conn.connection_type} />
       </:col>
       <:col :let={conn} label="Client IP" class="w-36">
         <span class="font-mono text-xs">{conn.client_ip}</span>
       </:col>
-      <:col :let={conn} label="Target Host">
+      <:col :let={conn} label="Target Host" field={:target_host} sortable>
         <span class="font-mono text-xs truncate">
           {conn.target_host}{if conn.target_port, do: ":#{conn.target_port}", else: ""}
         </span>
@@ -88,296 +111,12 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         </span>
       </:col>
       <:expanded :let={conn}>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <div class="space-y-6">
-            <.details_section title="Connection Details">
-              <.details_field label="Connection ID" value={conn.connection_id} monospace />
-              <.details_field
-                label={"Connected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                value={FormatHelpers.format_timestamp(conn.connected_at, @timezone)}
-                monospace
-              />
-              <.details_field
-                :if={conn.disconnected_at}
-                label={"Disconnected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                value={FormatHelpers.format_timestamp(conn.disconnected_at, @timezone)}
-                monospace
-              />
-              <.details_field label="Duration">
-                <.connection_duration
-                  id={"#{conn.id}-details"}
-                  connected_at={conn.connected_at}
-                  disconnected_at={conn.disconnected_at}
-                />
-              </.details_field>
-              <.details_field
-                label="Client"
-                value={"#{conn.client_ip}:#{conn.client_port || "?"}"}
-                monospace
-              />
-              <.details_field
-                :if={conn[:local_ip]}
-                label="Local Address"
-                value={"#{conn.local_ip}:#{conn.local_port || "?"}"}
-                monospace
-              />
-              <.details_field
-                :if={conn.target_host}
-                label="Target"
-                value={"#{conn.target_host}:#{conn.target_port || "?"}"}
-                monospace
-              />
-              <.details_field label="Type">
-                <.connection_type_badge type={conn.connection_type} />
-              </.details_field>
-              <%!-- Auth Method / Proxy User moved to the "Client identity"
-                    section below, next to the certificate that proved them. --%>
-              <.details_field
-                :if={conn.close_reason}
-                label="Close Reason"
-                value={format_close_reason(conn.close_reason)}
-              />
-              <.details_field
-                :if={conn[:close_initiator]}
-                label="Closed By"
-                value={String.capitalize(conn.close_initiator)}
-              />
-              <.details_field
-                :if={conn[:goaway_error_code]}
-                label="GOAWAY Code"
-                value={conn.goaway_error_code}
-                monospace
-              />
-              <%!-- nil = the connection never carried a request (e.g. a
-                    browser speculative preconnect) --%>
-              <.details_field
-                :if={conn[:time_to_first_request_ms]}
-                label="First Request After"
-                value={format_duration_ms(conn.time_to_first_request_ms)}
-              />
-              <.details_field
-                :if={conn[:idle_ms_at_close]}
-                label="Idle At Close"
-                value={format_duration_ms(conn.idle_ms_at_close)}
-              />
-              <.details_field
-                :if={conn[:instance_id]}
-                label="Instance"
-                value={conn.instance_id}
-                monospace
-              />
-            </.details_section>
-
-            <%!-- Who was on the other end, and how they proved it. These four
-                  facts used to be split between Connection Details (auth
-                  method, proxy user) and TLS Details (certificate, TLS to
-                  proxy), so answering "who was this?" meant reading two
-                  sections. TLS Details keeps the crypto facts — version,
-                  cipher, ALPN — which describe the pipe, not the peer.
-                  Hidden entirely when nothing identified the client. --%>
-            <.details_section
-              :if={
-                conn.auth_method || conn[:proxy_user_id] || conn[:tls_to_proxy] ||
-                  conn[:client_cert_fingerprint]
-              }
-              title="Client Identity"
-            >
-              <.details_field
-                :if={conn.auth_method}
-                label="Auth Method"
-                value={String.upcase(to_string(conn.auth_method))}
-              />
-              <%!-- display_name resolves via a proxy_users join (DB rows) or
-                    rides the open-broadcast (live rows); a deleted user's
-                    connections fall back to the raw id --%>
-              <.details_field
-                :if={conn[:proxy_user_id]}
-                label="Proxy User"
-                value={conn[:proxy_user_display_name] || conn.proxy_user_id}
-                monospace={is_nil(conn[:proxy_user_display_name])}
-              />
-              <%!-- Secure forward-proxy ingress (feature 029): whether the
-                    client dialed the PROXY itself over TLS, as opposed to TLS
-                    the proxy terminated via CONNECT MITM. Unconditional — the
-                    "plain" answer is as much a fact as the other two, and the
-                    label matches the row column so the two read as one idea. --%>
-              <.details_field label="To Proxy">
-                <.proxy_leg_badge
-                  tls_to_proxy={conn[:tls_to_proxy]}
-                  client_cert_fingerprint={conn[:client_cert_fingerprint]}
-                />
-              </.details_field>
-              <.details_field
-                :if={conn[:client_cert_fingerprint]}
-                label="Client Cert Fingerprint"
-                value={conn.client_cert_fingerprint}
-                monospace
-              />
-            </.details_section>
-          </div>
-
-          <div class="space-y-6">
-            <.details_section title="Traffic">
-              <%!-- Client-advertised HTTP/2 SETTINGS. Only meaningful once the
-                    client actually established an H2 session (sent its preface +
-                    SETTINGS). A connection that ALPN-negotiated h2 but timed out
-                    before the preface sent no SETTINGS at all, so we must not
-                    render a SETTINGS-derived claim for it (see
-                    h2_session_established?/1). When a session WAS established
-                    and MAX_CONCURRENT_STREAMS was omitted, RFC 9113 §6.5.2 says
-                    there is no limit — Chrome always omits it (it only caps
-                    server push, which Chrome disables). --%>
-              <.details_field
-                :if={h2_connection?(conn)}
-                label="Client Max Streams"
-                value={client_max_streams_display(conn)}
-              />
-              <.details_field
-                :if={conn[:client_initial_window_size]}
-                label="Client Window Size"
-                value={format_bytes(conn.client_initial_window_size)}
-              />
-              <.details_field
-                :if={(conn[:total_request_count] || 0) > 0}
-                label="Requests"
-                value={to_string(conn.total_request_count)}
-              />
-              <%!-- Only shown for CLOSED HTTP/2 connections: the value is final
-                    there (0 included). Active rows don't show it — the counter
-                    is only flushed to the row periodically, so a live value
-                    could be stale and mislead during an incident. Stream
-                    refusal is an HTTP/2 concept (h2c rows are type "http2";
-                    TLS-h2 rows are "https" + ALPN "h2"), so H1 rows skip it. --%>
-              <.details_field
-                :if={conn[:disconnected_at] != nil and h2_connection?(conn)}
-                label="Streams Refused"
-                value={format_streams_refused(conn)}
-              />
-              <.details_field
-                :if={(conn[:bytes_received] || 0) > 0}
-                label="Bytes Received"
-                value={format_bytes(conn.bytes_received)}
-              />
-              <.details_field
-                :if={(conn[:bytes_sent] || 0) > 0}
-                label="Bytes Sent"
-                value={format_bytes(conn.bytes_sent)}
-              />
-            </.details_section>
-
-            <.details_section title="TLS Details">
-              <%= if conn.tls_version do %>
-                <.details_field label="TLS Version" value={conn.tls_version} />
-                <%!-- "TLS to Proxy" and the client certificate now live in the
-                      "Client Identity" section: they describe the peer, while
-                      what remains here describes the pipe. --%>
-                <.details_field
-                  :if={conn.cipher_suite}
-                  label="Cipher Suite"
-                  value={conn.cipher_suite}
-                  monospace
-                />
-                <.details_field
-                  :if={conn.alpn_protocol}
-                  label="ALPN Protocol"
-                  value={conn.alpn_protocol}
-                />
-                <.details_field
-                  :if={conn.sni_hostname}
-                  label="SNI Hostname"
-                  value={conn.sni_hostname}
-                  monospace
-                />
-                <.details_field
-                  :if={conn.handshake_duration_us}
-                  label="Handshake Duration"
-                  value={"#{format_microseconds(conn.handshake_duration_us)}"}
-                />
-                <%!-- nil = unknown (e.g. passthrough rows, where we never
-                      terminate TLS) — omitted rather than shown as a claim --%>
-                <.details_field
-                  :if={is_boolean(conn[:tls_session_resumed])}
-                  label="Session Resumption"
-                  value={session_resumption_display(conn.tls_session_resumed)}
-                />
-                <.details_field
-                  :if={conn.proxy_cert_subject}
-                  label="Proxy Cert Subject"
-                  value={conn.proxy_cert_subject}
-                />
-                <.details_field
-                  :if={conn.proxy_cert_fingerprint}
-                  label="Proxy Cert Fingerprint"
-                  value={conn.proxy_cert_fingerprint}
-                  monospace
-                />
-                <.details_field
-                  :if={conn[:proxy_cert_valid_until]}
-                  label={"Proxy Cert Valid Until (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                  value={FormatHelpers.format_timestamp(conn.proxy_cert_valid_until, @timezone)}
-                  monospace
-                />
-                <.details_field
-                  :if={conn.server_cert_subject}
-                  label="Server Cert Subject"
-                  value={conn.server_cert_subject}
-                />
-                <.details_field
-                  :if={conn.server_cert_issuer}
-                  label="Server Cert Issuer"
-                  value={conn.server_cert_issuer}
-                />
-                <.details_field
-                  :if={conn.server_cert_fingerprint}
-                  label="Server Cert Fingerprint"
-                  value={conn.server_cert_fingerprint}
-                  monospace
-                />
-              <% else %>
-                <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
-              <% end %>
-            </.details_section>
-          </div>
-        </div>
-
-        <div :if={conn.connection_type != "passthrough"} class="flex gap-2 flex-wrap mt-4">
-          <button
-            type="button"
-            phx-click="show_traffic"
-            phx-target={@target}
-            phx-value-connection-id={conn.id}
-            phx-value-type="inbound"
-            phx-value-tab="http"
-            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
-            data-no-expand="true"
-          >
-            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
-          </button>
-          <button
-            type="button"
-            phx-click="show_traffic"
-            phx-target={@target}
-            phx-value-connection-id={conn.id}
-            phx-value-type="inbound"
-            phx-value-tab="websocket"
-            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-md shadow-sm"
-            data-no-expand="true"
-          >
-            <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
-          </button>
-          <button
-            type="button"
-            phx-click="show_traffic"
-            phx-target={@target}
-            phx-value-connection-id={conn.id}
-            phx-value-type="inbound"
-            phx-value-tab="ssl_errors"
-            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-sm"
-            data-no-expand="true"
-          >
-            <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
-          </button>
-        </div>
+        <.inbound_connection_details
+          conn={conn}
+          timezone={@timezone}
+          target={@target}
+          actions={@actions}
+        />
       </:expanded>
     </.reactive_expandable_table>
     """
@@ -389,6 +128,22 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
   attr :target, :any, default: nil
+  attr :empty_message, :string, default: "No outbound connections found."
+
+  attr :sort_field, :atom, default: :id
+  attr :sort_direction, :atom, default: :desc
+
+  attr :sort_event, :string,
+    default: nil,
+    doc: "Makes the sortable columns clickable; the monitor passes none, Search passes \"sort\""
+
+  attr :sort_restricted, :boolean, default: false
+  attr :unrestricted_sort_fields, :list, default: [:id]
+
+  attr :actions, :boolean,
+    default: true,
+    doc:
+      "Whether the traffic buttons are the monitor's `show_traffic` events. A page without that handler passes false and gets links to the Search page's types instead (`ReactiveProxyWeb.Search.SpanLink`)."
 
   attr :expanded_rows, :any,
     default: nil,
@@ -404,14 +159,20 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       expand_target={@target}
       rows={@stream}
       row_id={fn conn -> conn.id end}
-      empty_message="No outbound connections found."
+      empty_message={@empty_message}
       timezone={@timezone}
+      sort_field={@sort_field}
+      sort_direction={@sort_direction}
+      sort_event={@sort_event}
+      sort_target={@target}
+      sort_restricted={@sort_restricted}
+      unrestricted_sort_fields={@unrestricted_sort_fields}
     >
-      <:col label="Connected" class="w-60" type="datetime" field={:connected_at}></:col>
-      <:col :let={conn} label="Pool" class="w-24">
+      <:col label="Connected" class="w-60" type="datetime" field={:connected_at} sortable></:col>
+      <:col :let={conn} label="Pool" class="w-24" field={:pool_type} sortable>
         <.pool_type_badge type={conn.pool_type} />
       </:col>
-      <:col :let={conn} label="Host">
+      <:col :let={conn} label="Host" field={:host} sortable>
         <span class="font-mono text-xs truncate">
           {conn.host}:{conn.port}
         </span>
@@ -445,179 +206,549 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         </span>
       </:col>
       <:expanded :let={conn}>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <div class="space-y-6">
-            <.details_section title="Connection Details">
-              <%!-- Outbound rows have no numeric per-connection id; the row
-                    UUID is what the Connection ID filter searches. --%>
-              <.details_field label="Connection ID" value={conn.id} monospace />
-              <.details_field
-                label={"Connected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                value={FormatHelpers.format_timestamp(conn.connected_at, @timezone)}
-                monospace
-              />
-              <.details_field
-                :if={conn.disconnected_at}
-                label={"Disconnected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                value={FormatHelpers.format_timestamp(conn.disconnected_at, @timezone)}
-                monospace
-              />
-              <.details_field label="Duration">
-                <.connection_duration
-                  id={"#{conn.id}-details"}
-                  connected_at={conn.connected_at}
-                  disconnected_at={conn.disconnected_at}
-                />
-              </.details_field>
-              <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
-              <.details_field label="Type" value={to_string(conn.connection_type)} />
-              <.details_field label="Pool Type">
-                <.pool_type_badge type={conn.pool_type} />
-              </.details_field>
-              <.details_field
-                :if={conn.close_reason}
-                label="Close Reason"
-                value={format_close_reason(conn.close_reason)}
-              />
-              <.details_field
-                :if={conn[:goaway_error_code]}
-                label="GOAWAY Code"
-                value={conn.goaway_error_code}
-                monospace
-              />
-              <.details_field
-                :if={conn[:tcp_connect_duration_us]}
-                label="TCP Connect"
-                value={format_microseconds(conn.tcp_connect_duration_us)}
-              />
-              <.details_field
-                :if={conn[:instance_id]}
-                label="Instance"
-                value={conn.instance_id}
-                monospace
-              />
-            </.details_section>
-          </div>
-
-          <div class="space-y-6">
-            <.details_section title="Traffic">
-              <.details_field
-                :if={conn.max_concurrent_streams}
-                label="Max Concurrent Streams"
-                value={to_string(conn.max_concurrent_streams)}
-              />
-              <.details_field
-                :if={conn[:initial_window_size]}
-                label="Initial Window Size"
-                value={format_bytes(conn.initial_window_size)}
-              />
-              <.details_field
-                :if={(conn[:total_request_count] || 0) > 0}
-                label="Requests"
-                value={to_string(conn.total_request_count)}
-              />
-              <.details_field
-                :if={(conn[:connection_reuse_count] || 0) > 0}
-                label="Connection Reuses"
-                value={to_string(conn.connection_reuse_count)}
-              />
-              <.details_field
-                :if={(conn[:bytes_received] || 0) > 0}
-                label="Bytes Received"
-                value={format_bytes(conn.bytes_received)}
-              />
-              <.details_field
-                :if={(conn[:bytes_sent] || 0) > 0}
-                label="Bytes Sent"
-                value={format_bytes(conn.bytes_sent)}
-              />
-            </.details_section>
-
-            <.details_section title="TLS Details">
-              <%= if conn.tls_version do %>
-                <.details_field label="TLS Version" value={conn.tls_version} />
-                <.details_field
-                  :if={conn.cipher_suite}
-                  label="Cipher Suite"
-                  value={conn.cipher_suite}
-                  monospace
-                />
-                <.details_field
-                  :if={conn.alpn_protocol}
-                  label="ALPN Protocol"
-                  value={conn.alpn_protocol}
-                />
-                <.details_field
-                  :if={conn.handshake_duration_us}
-                  label="Handshake Duration"
-                  value={"#{format_microseconds(conn.handshake_duration_us)}"}
-                />
-                <.details_field
-                  :if={is_boolean(conn[:tls_session_resumed])}
-                  label="Session Resumption"
-                  value={session_resumption_display(conn.tls_session_resumed)}
-                />
-                <.details_field
-                  :if={conn.server_cert_subject}
-                  label="Server Cert Subject"
-                  value={conn.server_cert_subject}
-                />
-                <.details_field
-                  :if={conn.server_cert_issuer}
-                  label="Server Cert Issuer"
-                  value={conn.server_cert_issuer}
-                />
-                <.details_field
-                  :if={conn.server_cert_fingerprint}
-                  label="Server Cert Fingerprint"
-                  value={conn.server_cert_fingerprint}
-                  monospace
-                />
-                <.details_field
-                  :if={conn[:server_cert_valid_from]}
-                  label={"Cert Valid From (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                  value={FormatHelpers.format_timestamp(conn.server_cert_valid_from, @timezone)}
-                  monospace
-                />
-                <.details_field
-                  :if={conn[:server_cert_valid_until]}
-                  label={"Cert Valid Until (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                  value={FormatHelpers.format_timestamp(conn.server_cert_valid_until, @timezone)}
-                  monospace
-                />
-                <.details_field
-                  :if={conn[:server_cert_san]}
-                  label="Subject Alt Names"
-                  value={conn.server_cert_san}
-                />
-                <.details_field
-                  :if={conn.server_cert_key_type && conn.server_cert_key_type != "unknown"}
-                  label="Key"
-                  value={"#{conn.server_cert_key_type} #{conn.server_cert_key_size || ""}"}
-                />
-              <% else %>
-                <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
-              <% end %>
-            </.details_section>
-          </div>
-        </div>
-
-        <div class="flex gap-2 mt-4">
-          <button
-            type="button"
-            phx-click="show_traffic"
-            phx-target={@target}
-            phx-value-connection-id={conn.id}
-            phx-value-type="outbound"
-            phx-value-tab="http"
-            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
-            data-no-expand="true"
-          >
-            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
-          </button>
-        </div>
+        <.outbound_connection_details
+          conn={conn}
+          timezone={@timezone}
+          target={@target}
+          actions={@actions}
+        />
       </:expanded>
     </.reactive_expandable_table>
+    """
+  end
+
+  @doc """
+  The expanded details of one inbound connection, under a table row or,
+  on the Search page, under a tree leaf. `actions` as on
+  `inbound_connection_table/1`.
+  """
+  attr :conn, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :target, :any, default: nil
+  attr :actions, :boolean, default: true
+
+  def inbound_connection_details(assigns) do
+    ~H"""
+    <div id={"conn-details-#{@conn.id}"}>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <div class="space-y-6">
+          <.details_section title="Connection Details">
+            <.details_field label="Connection ID" value={@conn.connection_id} monospace />
+            <.details_field
+              label={"Connected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+              value={FormatHelpers.format_timestamp(@conn.connected_at, @timezone)}
+              monospace
+            />
+            <.details_field
+              :if={@conn.disconnected_at}
+              label={"Disconnected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+              value={FormatHelpers.format_timestamp(@conn.disconnected_at, @timezone)}
+              monospace
+            />
+            <.details_field label="Duration">
+              <.connection_duration
+                id={"#{@conn.id}-details"}
+                connected_at={@conn.connected_at}
+                disconnected_at={@conn.disconnected_at}
+              />
+            </.details_field>
+            <.details_field
+              label="Client"
+              value={"#{@conn.client_ip}:#{@conn.client_port || "?"}"}
+              monospace
+            />
+            <.details_field
+              :if={@conn[:local_ip]}
+              label="Local Address"
+              value={"#{@conn.local_ip}:#{@conn.local_port || "?"}"}
+              monospace
+            />
+            <.details_field
+              :if={@conn.target_host}
+              label="Target"
+              value={"#{@conn.target_host}:#{@conn.target_port || "?"}"}
+              monospace
+            />
+            <.details_field label="Type">
+              <.connection_type_badge type={@conn.connection_type} />
+            </.details_field>
+            <%!-- Auth Method / Proxy User moved to the "Client identity"
+                section below, next to the certificate that proved them. --%>
+            <.details_field
+              :if={@conn.close_reason}
+              label="Close Reason"
+              value={format_close_reason(@conn.close_reason)}
+            />
+            <.details_field
+              :if={@conn[:close_initiator]}
+              label="Closed By"
+              value={String.capitalize(@conn.close_initiator)}
+            />
+            <.details_field
+              :if={@conn[:goaway_error_code]}
+              label="GOAWAY Code"
+              value={@conn.goaway_error_code}
+              monospace
+            />
+            <%!-- nil = the connection never carried a request (e.g. a
+                browser speculative preconnect) --%>
+            <.details_field
+              :if={@conn[:time_to_first_request_ms]}
+              label="First Request After"
+              value={format_duration_ms(@conn.time_to_first_request_ms)}
+            />
+            <.details_field
+              :if={@conn[:idle_ms_at_close]}
+              label="Idle At Close"
+              value={format_duration_ms(@conn.idle_ms_at_close)}
+            />
+            <.details_field
+              :if={@conn[:instance_id]}
+              label="Instance"
+              value={@conn.instance_id}
+              monospace
+            />
+          </.details_section>
+
+          <%!-- Who was on the other end, and how they proved it. These four
+              facts used to be split between Connection Details (auth
+              method, proxy user) and TLS Details (certificate, TLS to
+              proxy), so answering "who was this?" meant reading two
+              sections. TLS Details keeps the crypto facts — version,
+              cipher, ALPN — which describe the pipe, not the peer.
+              Hidden entirely when nothing identified the client. --%>
+          <.details_section
+            :if={
+              @conn.auth_method || @conn[:proxy_user_id] || @conn[:tls_to_proxy] ||
+                @conn[:client_cert_fingerprint]
+            }
+            title="Client Identity"
+          >
+            <.details_field
+              :if={@conn.auth_method}
+              label="Auth Method"
+              value={String.upcase(to_string(@conn.auth_method))}
+            />
+            <%!-- display_name resolves via a proxy_users join (DB rows) or
+                rides the open-broadcast (live rows); a deleted user's
+                connections fall back to the raw id --%>
+            <.details_field
+              :if={@conn[:proxy_user_id]}
+              label="Proxy User"
+              value={@conn[:proxy_user_display_name] || @conn.proxy_user_id}
+              monospace={is_nil(@conn[:proxy_user_display_name])}
+            />
+            <%!-- Secure forward-proxy ingress (feature 029): whether the
+                client dialed the PROXY itself over TLS, as opposed to TLS
+                the proxy terminated via CONNECT MITM. Unconditional — the
+                "plain" answer is as much a fact as the other two, and the
+                label matches the row column so the two read as one idea. --%>
+            <.details_field label="To Proxy">
+              <.proxy_leg_badge
+                tls_to_proxy={@conn[:tls_to_proxy]}
+                client_cert_fingerprint={@conn[:client_cert_fingerprint]}
+              />
+            </.details_field>
+            <.details_field
+              :if={@conn[:client_cert_fingerprint]}
+              label="Client Cert Fingerprint"
+              value={@conn.client_cert_fingerprint}
+              monospace
+            />
+          </.details_section>
+        </div>
+
+        <div class="space-y-6">
+          <.details_section title="Traffic">
+            <%!-- Client-advertised HTTP/2 SETTINGS. Only meaningful once the
+                client actually established an H2 session (sent its preface +
+                SETTINGS). A connection that ALPN-negotiated h2 but timed out
+                before the preface sent no SETTINGS at all, so we must not
+                render a SETTINGS-derived claim for it (see
+                h2_session_established?/1). When a session WAS established
+                and MAX_CONCURRENT_STREAMS was omitted, RFC 9113 §6.5.2 says
+                there is no limit — Chrome always omits it (it only caps
+                server push, which Chrome disables). --%>
+            <.details_field
+              :if={h2_connection?(@conn)}
+              label="Client Max Streams"
+              value={client_max_streams_display(@conn)}
+            />
+            <.details_field
+              :if={@conn[:client_initial_window_size]}
+              label="Client Window Size"
+              value={format_bytes(@conn.client_initial_window_size)}
+            />
+            <.details_field
+              :if={(@conn[:total_request_count] || 0) > 0}
+              label="Requests"
+              value={to_string(@conn.total_request_count)}
+            />
+            <%!-- Only shown for CLOSED HTTP/2 connections: the value is final
+                there (0 included). Active rows don't show it — the counter
+                is only flushed to the row periodically, so a live value
+                could be stale and mislead during an incident. Stream
+                refusal is an HTTP/2 concept (h2c rows are type "http2";
+                TLS-h2 rows are "https" + ALPN "h2"), so H1 rows skip it. --%>
+            <.details_field
+              :if={@conn[:disconnected_at] != nil and h2_connection?(@conn)}
+              label="Streams Refused"
+              value={format_streams_refused(@conn)}
+            />
+            <.details_field
+              :if={(@conn[:bytes_received] || 0) > 0}
+              label="Bytes Received"
+              value={format_bytes(@conn.bytes_received)}
+            />
+            <.details_field
+              :if={(@conn[:bytes_sent] || 0) > 0}
+              label="Bytes Sent"
+              value={format_bytes(@conn.bytes_sent)}
+            />
+          </.details_section>
+
+          <.details_section title="TLS Details">
+            <%= if @conn.tls_version do %>
+              <.details_field label="TLS Version" value={@conn.tls_version} />
+              <%!-- "TLS to Proxy" and the client certificate now live in the
+                  "Client Identity" section: they describe the peer, while
+                  what remains here describes the pipe. --%>
+              <.details_field
+                :if={@conn.cipher_suite}
+                label="Cipher Suite"
+                value={@conn.cipher_suite}
+                monospace
+              />
+              <.details_field
+                :if={@conn.alpn_protocol}
+                label="ALPN Protocol"
+                value={@conn.alpn_protocol}
+              />
+              <.details_field
+                :if={@conn.sni_hostname}
+                label="SNI Hostname"
+                value={@conn.sni_hostname}
+                monospace
+              />
+              <.details_field
+                :if={@conn.handshake_duration_us}
+                label="Handshake Duration"
+                value={"#{format_microseconds(@conn.handshake_duration_us)}"}
+              />
+              <%!-- nil = unknown (e.g. passthrough rows, where we never
+                  terminate TLS) — omitted rather than shown as a claim --%>
+              <.details_field
+                :if={is_boolean(@conn[:tls_session_resumed])}
+                label="Session Resumption"
+                value={session_resumption_display(@conn.tls_session_resumed)}
+              />
+              <.details_field
+                :if={@conn.proxy_cert_subject}
+                label="Proxy Cert Subject"
+                value={@conn.proxy_cert_subject}
+              />
+              <.details_field
+                :if={@conn.proxy_cert_fingerprint}
+                label="Proxy Cert Fingerprint"
+                value={@conn.proxy_cert_fingerprint}
+                monospace
+              />
+              <.details_field
+                :if={@conn[:proxy_cert_valid_until]}
+                label={"Proxy Cert Valid Until (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(@conn.proxy_cert_valid_until, @timezone)}
+                monospace
+              />
+              <.details_field
+                :if={@conn.server_cert_subject}
+                label="Server Cert Subject"
+                value={@conn.server_cert_subject}
+              />
+              <.details_field
+                :if={@conn.server_cert_issuer}
+                label="Server Cert Issuer"
+                value={@conn.server_cert_issuer}
+              />
+              <.details_field
+                :if={@conn.server_cert_fingerprint}
+                label="Server Cert Fingerprint"
+                value={@conn.server_cert_fingerprint}
+                monospace
+              />
+            <% else %>
+              <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
+            <% end %>
+          </.details_section>
+        </div>
+      </div>
+
+      <div
+        :if={!@actions and @conn.connection_type != "passthrough"}
+        class="flex gap-2 flex-wrap mt-4"
+      >
+        <.link
+          navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
+          id={"conn-http-link-#{@conn.id}"}
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-blue-600 hover:bg-blue-700"
+        >
+          <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
+        </.link>
+        <.link
+          navigate={
+            SpanLink.path("websocket_sessions", "inbound_connection_id", @conn.id, @conn, @timezone)
+          }
+          id={"conn-ws-link-#{@conn.id}"}
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-purple-600 hover:bg-purple-700"
+        >
+          <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
+        </.link>
+        <.link
+          navigate={SpanLink.path("ssl_errors", "inbound_connection_id", @conn.id, @conn, @timezone)}
+          id={"conn-ssl-link-#{@conn.id}"}
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-red-600 hover:bg-red-700"
+        >
+          <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
+        </.link>
+      </div>
+      <div
+        :if={@actions and @conn.connection_type != "passthrough"}
+        class="flex gap-2 flex-wrap mt-4"
+      >
+        <button
+          type="button"
+          phx-click="show_traffic"
+          phx-target={@target}
+          phx-value-connection-id={@conn.id}
+          phx-value-type="inbound"
+          phx-value-tab="http"
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+          data-no-expand="true"
+        >
+          <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
+        </button>
+        <button
+          type="button"
+          phx-click="show_traffic"
+          phx-target={@target}
+          phx-value-connection-id={@conn.id}
+          phx-value-type="inbound"
+          phx-value-tab="websocket"
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-md shadow-sm"
+          data-no-expand="true"
+        >
+          <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
+        </button>
+        <button
+          type="button"
+          phx-click="show_traffic"
+          phx-target={@target}
+          phx-value-connection-id={@conn.id}
+          phx-value-type="inbound"
+          phx-value-tab="ssl_errors"
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-sm"
+          data-no-expand="true"
+        >
+          <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  The expanded details of one outbound connection, under a table row or,
+  on the Search page, under a tree leaf. `actions` as on
+  `outbound_connection_table/1`.
+  """
+  attr :conn, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :target, :any, default: nil
+  attr :actions, :boolean, default: true
+
+  def outbound_connection_details(assigns) do
+    ~H"""
+    <div id={"conn-details-#{@conn.id}"}>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <div class="space-y-6">
+          <.details_section title="Connection Details">
+            <%!-- Outbound rows have no numeric per-connection id; the row
+                UUID is what the Connection ID filter searches. --%>
+            <.details_field label="Connection ID" value={@conn.id} monospace />
+            <.details_field
+              label={"Connected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+              value={FormatHelpers.format_timestamp(@conn.connected_at, @timezone)}
+              monospace
+            />
+            <.details_field
+              :if={@conn.disconnected_at}
+              label={"Disconnected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+              value={FormatHelpers.format_timestamp(@conn.disconnected_at, @timezone)}
+              monospace
+            />
+            <.details_field label="Duration">
+              <.connection_duration
+                id={"#{@conn.id}-details"}
+                connected_at={@conn.connected_at}
+                disconnected_at={@conn.disconnected_at}
+              />
+            </.details_field>
+            <.details_field label="Host" value={"#{@conn.host}:#{@conn.port}"} monospace />
+            <.details_field label="Type" value={to_string(@conn.connection_type)} />
+            <.details_field label="Pool Type">
+              <.pool_type_badge type={@conn.pool_type} />
+            </.details_field>
+            <.details_field
+              :if={@conn.close_reason}
+              label="Close Reason"
+              value={format_close_reason(@conn.close_reason)}
+            />
+            <.details_field
+              :if={@conn[:goaway_error_code]}
+              label="GOAWAY Code"
+              value={@conn.goaway_error_code}
+              monospace
+            />
+            <.details_field
+              :if={@conn[:tcp_connect_duration_us]}
+              label="TCP Connect"
+              value={format_microseconds(@conn.tcp_connect_duration_us)}
+            />
+            <.details_field
+              :if={@conn[:instance_id]}
+              label="Instance"
+              value={@conn.instance_id}
+              monospace
+            />
+          </.details_section>
+        </div>
+
+        <div class="space-y-6">
+          <.details_section title="Traffic">
+            <.details_field
+              :if={@conn.max_concurrent_streams}
+              label="Max Concurrent Streams"
+              value={to_string(@conn.max_concurrent_streams)}
+            />
+            <.details_field
+              :if={@conn[:initial_window_size]}
+              label="Initial Window Size"
+              value={format_bytes(@conn.initial_window_size)}
+            />
+            <.details_field
+              :if={(@conn[:total_request_count] || 0) > 0}
+              label="Requests"
+              value={to_string(@conn.total_request_count)}
+            />
+            <.details_field
+              :if={(@conn[:connection_reuse_count] || 0) > 0}
+              label="Connection Reuses"
+              value={to_string(@conn.connection_reuse_count)}
+            />
+            <.details_field
+              :if={(@conn[:bytes_received] || 0) > 0}
+              label="Bytes Received"
+              value={format_bytes(@conn.bytes_received)}
+            />
+            <.details_field
+              :if={(@conn[:bytes_sent] || 0) > 0}
+              label="Bytes Sent"
+              value={format_bytes(@conn.bytes_sent)}
+            />
+          </.details_section>
+
+          <.details_section title="TLS Details">
+            <%= if @conn.tls_version do %>
+              <.details_field label="TLS Version" value={@conn.tls_version} />
+              <.details_field
+                :if={@conn.cipher_suite}
+                label="Cipher Suite"
+                value={@conn.cipher_suite}
+                monospace
+              />
+              <.details_field
+                :if={@conn.alpn_protocol}
+                label="ALPN Protocol"
+                value={@conn.alpn_protocol}
+              />
+              <.details_field
+                :if={@conn.handshake_duration_us}
+                label="Handshake Duration"
+                value={"#{format_microseconds(@conn.handshake_duration_us)}"}
+              />
+              <.details_field
+                :if={is_boolean(@conn[:tls_session_resumed])}
+                label="Session Resumption"
+                value={session_resumption_display(@conn.tls_session_resumed)}
+              />
+              <.details_field
+                :if={@conn.server_cert_subject}
+                label="Server Cert Subject"
+                value={@conn.server_cert_subject}
+              />
+              <.details_field
+                :if={@conn.server_cert_issuer}
+                label="Server Cert Issuer"
+                value={@conn.server_cert_issuer}
+              />
+              <.details_field
+                :if={@conn.server_cert_fingerprint}
+                label="Server Cert Fingerprint"
+                value={@conn.server_cert_fingerprint}
+                monospace
+              />
+              <.details_field
+                :if={@conn[:server_cert_valid_from]}
+                label={"Cert Valid From (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(@conn.server_cert_valid_from, @timezone)}
+                monospace
+              />
+              <.details_field
+                :if={@conn[:server_cert_valid_until]}
+                label={"Cert Valid Until (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(@conn.server_cert_valid_until, @timezone)}
+                monospace
+              />
+              <.details_field
+                :if={@conn[:server_cert_san]}
+                label="Subject Alt Names"
+                value={@conn.server_cert_san}
+              />
+              <.details_field
+                :if={@conn.server_cert_key_type && @conn.server_cert_key_type != "unknown"}
+                label="Key"
+                value={"#{@conn.server_cert_key_type} #{@conn.server_cert_key_size || ""}"}
+              />
+            <% else %>
+              <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
+            <% end %>
+          </.details_section>
+        </div>
+      </div>
+
+      <div :if={!@actions} class="flex gap-2 mt-4">
+        <.link
+          navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
+          id={"conn-http-link-#{@conn.id}"}
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-blue-600 hover:bg-blue-700"
+        >
+          <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
+        </.link>
+      </div>
+      <div :if={@actions} class="flex gap-2 mt-4">
+        <button
+          type="button"
+          phx-click="show_traffic"
+          phx-target={@target}
+          phx-value-connection-id={@conn.id}
+          phx-value-type="outbound"
+          phx-value-tab="http"
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+          data-no-expand="true"
+        >
+          <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
+        </button>
+      </div>
+    </div>
     """
   end
 

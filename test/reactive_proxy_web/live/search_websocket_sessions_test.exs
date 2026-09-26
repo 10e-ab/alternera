@@ -230,10 +230,10 @@ defmodule ReactiveProxyWeb.SearchWebSocketSessionsTest do
 
     await(view, &(&1 =~ "alpha-chat.example.test"))
 
-    render_click(view, "switch_timeline_graph", %{"graph" => "session_bytes"})
+    render_click(view, "switch_timeline_graph", %{"graph" => "transfer_bytes"})
     path = assert_patch(view)
-    assert path =~ "timeline_graph=session_bytes"
-    assert_push_event(view, "timeline:init", %{graph_type: "session_bytes"})
+    assert path =~ "timeline_graph=transfer_bytes"
+    assert_push_event(view, "timeline:init", %{graph_type: "transfer_bytes"})
 
     render_click(view, "switch_timeline_graph", %{"graph" => "status_codes"})
     refute_patched(view)

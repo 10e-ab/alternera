@@ -229,19 +229,41 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   # of a NULL termination, the same word the monitor's filter uses.
   def apply_condition(query, "termination", operator, value, negate),
     do:
-      apply_atom_field(query, :termination, Termination.terminations(), operator, value, negate,
+      FieldOps.apply_atom_field(
+        query,
+        :termination,
+        Termination.terminations(),
+        operator,
+        value,
+        negate,
         nil_value: "completed"
       )
 
   def apply_condition(query, "termination_phase", operator, value, negate),
-    do: apply_atom_field(query, :termination_phase, Termination.phases(), operator, value, negate)
+    do:
+      FieldOps.apply_atom_field(
+        query,
+        :termination_phase,
+        Termination.phases(),
+        operator,
+        value,
+        negate
+      )
 
   def apply_condition(query, "termination_reason", operator, value, negate),
     do:
-      apply_atom_field(query, :termination_reason, Termination.reasons(), operator, value, negate)
+      FieldOps.apply_atom_field(
+        query,
+        :termination_reason,
+        Termination.reasons(),
+        operator,
+        value,
+        negate
+      )
 
   def apply_condition(query, "direction", operator, value, negate),
-    do: apply_atom_field(query, :direction, [:forward, :reverse], operator, value, negate)
+    do:
+      FieldOps.apply_atom_field(query, :direction, [:forward, :reverse], operator, value, negate)
 
   def apply_condition(query, "test_executed", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :test_executed, operator, value, negate)
@@ -466,88 +488,6 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
     Logger.warning("Unknown test result value: #{inspect(value)}")
     query
   end
-
-  # ============================================================================
-  # Atom vocabularies (termination, direction)
-  # ============================================================================
-
-  # Atom-vocabulary field handler (termination, termination_phase,
-  # termination_reason, direction).
-  #
-  # The value arrives as the string the picker showed; it is matched against
-  # the column's vocabulary and never interned, so a saved search that names a
-  # reason the vocabulary has since dropped is ignored with a warning rather
-  # than raising. `nil_value` is the spelling of a NULL column ("completed"
-  # for termination); phase and reason have no such word, a completed
-  # exchange simply has none.
-  #
-  # Three of the four columns are NULL on a completed exchange, and SQL's
-  # three-valued logic would drop those rows from a plain negation:
-  # `NOT (NULL = 'x')` is NULL, not true. The negative forms therefore spell
-  # out the null case — "reason is not upstream_timeout" keeps the exchanges
-  # that have no reason at all — the same rule the connection id field follows.
-  defp apply_atom_field(query, field, vocabulary, operator, value, negate, opts \\ []) do
-    nil_value = Keyword.get(opts, :nil_value)
-
-    listed = if operator in ["in", "not_in"], do: FieldOps.parse_list_value(value), else: [value]
-
-    raw_values =
-      listed
-      |> Enum.filter(&is_binary/1)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-
-    {nil_wanted?, atoms} = resolve_atom_values(field, vocabulary, nil_value, raw_values)
-
-    cond do
-      operator not in ["eq", "not_eq", "in", "not_in"] ->
-        query
-
-      not nil_wanted? and atoms == [] ->
-        query
-
-      # A `not_*` operator and the row's NOT toggle cancel each other out.
-      operator in ["not_eq", "not_in"] != negate ->
-        apply_atom_mismatch(query, field, nil_wanted?, atoms)
-
-      true ->
-        apply_atom_match(query, field, nil_wanted?, atoms)
-    end
-  end
-
-  defp resolve_atom_values(field, vocabulary, nil_value, raw_values) do
-    Enum.reduce(raw_values, {false, []}, fn raw, {nil_wanted?, atoms} ->
-      cond do
-        raw == nil_value ->
-          {true, atoms}
-
-        atom = Enum.find(vocabulary, &(Atom.to_string(&1) == raw)) ->
-          {nil_wanted?, atoms ++ [atom]}
-
-        true ->
-          Logger.warning("[QueryBuilder] Ignoring unknown #{field} value: #{inspect(raw)}")
-          {nil_wanted?, atoms}
-      end
-    end)
-  end
-
-  defp apply_atom_match(query, field, true, []),
-    do: filter(query, is_nil(^Ash.Expr.ref(field)))
-
-  defp apply_atom_match(query, field, true, atoms),
-    do: filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) in ^atoms)
-
-  defp apply_atom_match(query, field, false, atoms),
-    do: filter(query, ^Ash.Expr.ref(field) in ^atoms)
-
-  defp apply_atom_mismatch(query, field, true, []),
-    do: filter(query, not is_nil(^Ash.Expr.ref(field)))
-
-  defp apply_atom_mismatch(query, field, true, atoms),
-    do: filter(query, not is_nil(^Ash.Expr.ref(field)) and ^Ash.Expr.ref(field) not in ^atoms)
-
-  defp apply_atom_mismatch(query, field, false, atoms),
-    do: filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) not in ^atoms)
 
   # ============================================================================
   # Headers (jsonb)

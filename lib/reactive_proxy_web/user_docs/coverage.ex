@@ -116,6 +116,22 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       @search_bar
     ),
     tab.(
+      :search_inbound_connections,
+      @search_bar,
+      "inbound_connections",
+      "/search?search_type=inbound_connections",
+      :search_inbound_connections,
+      @search_bar
+    ),
+    tab.(
+      :search_outbound_connections,
+      @search_bar,
+      "outbound_connections",
+      "/search?search_type=outbound_connections",
+      :search_outbound_connections,
+      @search_bar
+    ),
+    tab.(
       :search_ssl_errors,
       @search_bar,
       "ssl_errors",

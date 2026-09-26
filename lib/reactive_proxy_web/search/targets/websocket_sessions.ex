@@ -30,7 +30,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.WebSocketSession
-  alias ReactiveProxy.Search.{Fields, QueryBuilder, Timeline, TimelineSessionBytes}
+  alias ReactiveProxy.Search.{Fields, QueryBuilder, Timeline, TimelineTransferBytes}
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
 
   @timeline_graphs [
     {"sessions", "Sessions", "hero-chart-bar"},
-    {"session_bytes", "Bytes", "hero-scale"}
+    {"transfer_bytes", "Bytes", "hero-scale"}
   ]
 
   # Close codes that end a session normally: 1000 (normal closure) and 1001
@@ -342,14 +342,14 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   def timeline_batch("sessions", request, continuation),
     do: Timeline.load_timeline_batch(request, continuation)
 
-  def timeline_batch("session_bytes", request, continuation),
-    do: TimelineSessionBytes.load_timeline_batch(request, continuation)
+  def timeline_batch("transfer_bytes", request, continuation),
+    do: TimelineTransferBytes.load_timeline_batch(request, continuation)
 
   def timeline_batch(unknown, _request, _continuation),
     do: {:error, "unsupported graph type: #{inspect(unknown)}"}
 
   @impl true
-  def format_timeline_buckets("session_bytes", buckets) do
+  def format_timeline_buckets("transfer_bytes", buckets) do
     Enum.map(buckets, fn b ->
       %{
         t: DateTime.to_iso8601(b.bucket_start),

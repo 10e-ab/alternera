@@ -8,13 +8,23 @@ defmodule ReactiveProxyWeb.Search.Targets do
 
   alias ReactiveProxyWeb.Search.Targets.{
     HttpExchanges,
+    InboundConnections,
+    OutboundConnections,
     SslErrors,
     WebSocketMessages,
     WebSocketSessions
   }
 
-  # The monitor's order: sessions before their messages.
-  @targets [HttpExchanges, WebSocketSessions, WebSocketMessages, SslErrors]
+  # The monitor's order: sessions before their messages, connections
+  # (inbound, then outbound, as its sub-tabs) before SSL errors.
+  @targets [
+    HttpExchanges,
+    WebSocketSessions,
+    WebSocketMessages,
+    InboundConnections,
+    OutboundConnections,
+    SslErrors
+  ]
 
   @doc "Every target, in the order the type strip shows them."
   @spec all() :: [module()]

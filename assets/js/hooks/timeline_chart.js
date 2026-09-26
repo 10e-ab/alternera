@@ -6,7 +6,8 @@
  * - Multiple graph types (requests, status_codes, response_time, body_size,
  *   and for the WebSocket Messages search type: messages, bytes; for the SSL
  *   Errors search type: errors, error_directions; for the WebSocket Sessions
- *   search type: sessions, session_bytes)
+ *   search type: sessions, transfer_bytes; for the two connection search
+ *   types: connections, transfer_bytes)
  * - Progressive data loading
  * - Click-and-drag zoom selection (ApexCharts built-in)
  * - Dark/light theme switching
@@ -98,7 +99,8 @@ const TimelineChart = {
     // WebSocket Sessions search type: the count in requests' blue, then
     // the bytes each way, client → upstream cool and upstream → client warm.
     sessions: ["#3B82F6"],
-    session_bytes: ["#0072B2", "#E69F00"]
+    connections: ["#3B82F6"],
+    transfer_bytes: ["#0072B2", "#E69F00"]
   },
 
   // No dot per bucket, on any series, at any width. A minute is a point on a
@@ -321,6 +323,7 @@ const TimelineChart = {
       case "errors":
       case "error_directions":
       case "sessions":
+      case "connections":
         return "bar";
       case "requests_per_sec":
         return "line";  // Line chart to show both avg and peak
@@ -340,7 +343,7 @@ const TimelineChart = {
       case "ports_processes":
         return "line";
       case "body_size":
-      case "session_bytes":
+      case "transfer_bytes":
       case "bytes":
         return "line";
       default:
@@ -391,7 +394,9 @@ const TimelineChart = {
         return [{ name: "Errors", data: [] }];
       case "sessions":
         return [{ name: "Sessions", data: [] }];
-      case "session_bytes":
+      case "connections":
+        return [{ name: "Connections", data: [] }];
+      case "transfer_bytes":
         return [
           { name: "Sent", data: [] },
           { name: "Received", data: [] }
@@ -517,7 +522,9 @@ const TimelineChart = {
         return (val) => `${val} errors`;
       case "sessions":
         return (val) => `${val} sessions`;
-      case "session_bytes":
+      case "connections":
+        return (val) => `${val} connections`;
+      case "transfer_bytes":
         return (val, { seriesIndex }) => {
           const labels = ["sent", "received"];
           return `${this.formatBytes(val)} ${labels[seriesIndex]}`;
@@ -665,7 +672,7 @@ const TimelineChart = {
   getYAxisFormatter(graphType) {
     switch (graphType) {
       case "body_size":
-      case "session_bytes":
+      case "transfer_bytes":
       case "bytes":
       case "memory_window":
       case "beam_memory":
@@ -1310,7 +1317,9 @@ const TimelineChart = {
         return this.transformRequestsData(buckets, mode, "Errors");
       case "sessions":
         return this.transformRequestsData(buckets, mode, "Sessions");
-      case "session_bytes":
+      case "connections":
+        return this.transformRequestsData(buckets, mode, "Connections");
+      case "transfer_bytes":
         return this.transformSeriesData(
           buckets,
           mode,

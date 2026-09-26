@@ -1,18 +1,18 @@
-defmodule ReactiveProxy.Search.TimelineSessionBytes do
+defmodule ReactiveProxy.Search.TimelineTransferBytes do
   @moduledoc """
-  Timeline data for WebSocket sessions: the bytes the sessions opened in
-  each bucket carried, client to upstream (`bytes_sent`) and upstream to
-  client (`bytes_received`).
+  Timeline data for the span-row traffic types: the bytes the rows opened in
+  each bucket carried, `bytes_sent` and `bytes_received`. WebSocket
+  sessions and inbound and outbound connections all keep those two
+  counters under those names, so one module serves the three.
 
-  A session's counters cover its whole life, so a bucket's total is what
-  the sessions that connected in it moved, however long they stayed open;
-  that is the same "opened in the range" rule the Search page's session
-  rows follow. The request must carry a `base_query` on the
-  `websocket_sessions` table.
+  A row's counters cover its whole life, so a bucket's total is what the
+  rows that opened in it moved, however long they stayed open; that is the
+  same "opened in the range" rule the Search page's span rows follow. The
+  request must carry a `base_query` on the type's table.
 
   Each bucket is `%{bucket_start, count, bytes_sent, bytes_received}`;
-  `count` is the number of sessions, which the Search page sums for the
-  sort threshold. A NULL counter counts as 0.
+  `count` is the number of rows, which the Search page sums for the sort
+  threshold. A NULL counter counts as 0.
   """
 
   import Ecto.Query
@@ -62,7 +62,9 @@ defmodule ReactiveProxy.Search.TimelineSessionBytes do
     time_ms = div(time_us, 1000)
 
     if time_ms > Timeline.slow_query_threshold_ms() do
-      Logger.warning("[TimelineSessionBytes] Slow bucket query: #{time_ms}ms for #{bucket_start}")
+      Logger.warning(
+        "[TimelineTransferBytes] Slow bucket query: #{time_ms}ms for #{bucket_start}"
+      )
     end
 
     # SUM over no rows is NULL, not 0; an integer SUM comes back as a bigint,

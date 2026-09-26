@@ -16,7 +16,7 @@ about the patterns the pages share, not a tour of each page.
 | Page | Module
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
-| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`ReactiveProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
+| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`ReactiveProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
@@ -116,10 +116,14 @@ The id floor still prunes weekly partitions for the common case; the
 and `outbound_connections` serve the other two branches, which would
 otherwise scan every retained partition. Message and exchange rows need
 none of this — each describes one instant and carries a fresh id. The
-Search page's `Search.Targets.WebSocketSessions` does not widen the
-window: it bounds on the id alone, so it lists the sessions that opened
-in the range, and the chunk boundary, the timeline base query and the
-table count the same rows. The user guide says so on the type's section.
+Search page's `Search.Targets.WebSocketSessions`,
+`Search.Targets.InboundConnections` and `Search.Targets.OutboundConnections`
+do not widen the window: they bound on the id alone, so they list the
+rows that opened in the range, and the chunk boundary, the timeline base
+query and the table count the same rows. The user guide says so on each
+type's section. The two connection targets turn their records into the
+plain maps `ConnectionComponents` was written for, the shape the
+monitor's schemaless queries produce (`Search.Targets.ConnectionRows`).
 
 A window that ends at "now" reads `Partition.UUIDv7.now/0`, not
 `DateTime.utc_now/0`, because the window becomes id bounds and the two
@@ -182,7 +186,9 @@ up to a thousand rows.
 search timeline (per target: requests, status codes, response time and
 body size for HTTP; messages and bytes, the latter from
 `Search.TimelineBytes`, for WebSocket messages; sessions and bytes, the
-latter from `Search.TimelineSessionBytes`, for WebSocket sessions; errors
+latter from `Search.TimelineTransferBytes`, for WebSocket sessions;
+connections and the same bytes graph for inbound and outbound
+connections; errors
 and errors by direction, the latter from `Search.TimelineErrorDirections`,
 for SSL errors) and the Metrics tab
 graphs. `Search.Timeline` fills the search chart one bucket at a time, a
