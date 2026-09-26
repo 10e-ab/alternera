@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
   end
 
   describe "the licensing gate" do
-    test "without multi_user the tab is absent and ?admin_tab=system falls back to Users",
+    test "without multi_user the tab is absent and ?admin_tab=system falls back to Tenants",
          %{conn: conn} do
       Licensing.put_test_override(:features, %{super_admin_bypass: true, multi_user: false})
 
@@ -79,7 +79,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
 
       refute has_element?(view, @tab_button)
       refute has_element?(view, "#system-tab")
-      assert has_element?(view, "#admin-users-table")
+      assert has_element?(view, "#admin-tenants-table")
     end
 
     test "with multi_user the tab is offered and carries its help link", %{conn: conn} do
