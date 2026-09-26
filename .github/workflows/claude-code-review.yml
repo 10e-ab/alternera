@@ -65,6 +65,12 @@ jobs:
               over paging the whole PR diff, which can be tens of thousands of lines.
             - `git log origin/main..HEAD` and `git show <sha>` show the commits.
             - Read, Grep and Glob read the code itself.
+            - `origin/main` is already fetched; do not run `git fetch`. Output goes
+              straight back to you: no `> file`, `| head` or `wc`.
+
+            Do the whole review yourself, in this session. There are no subagents and
+            nothing runs after your last message: the session ends when you stop, and
+            anything still pending is lost.
 
             How to post — only these ways work, anything else is refused:
             - Run every command on its own. Pipes, `;`, `&&`, redirects, heredocs
@@ -72,7 +78,7 @@ jobs:
             - Inline findings: `mcp__github_inline_comment__create_inline_comment`.
             - Top-level review: ALWAYS post exactly one, even when you found nothing
               (say so). Write the body with the Write tool to
-              `.review-out/comment.md`, then run
+              `.review-out/comment.md` (it creates the directory; do not `mkdir`), then run
               `gh pr comment ${{ github.event.pull_request.number }} --body-file .review-out/comment.md`.
 
             Only post GitHub comments - don't submit review text as messages.
@@ -91,8 +97,15 @@ jobs:
           # reviewer wrote its long comment body with a heredoc, which is refused,
           # so `--body-file` had no file, and the review ended in a final message
           # the action discards. The git prefixes let it diff one file at a time.
+          #
+          # The disallowed tools are the ones that hand work to something that
+          # finishes later. On the next PR #166 run the reviewer started four
+          # background review agents, ended its turn to wait for them, and the
+          # session closed with nothing posted: in the action there is no later
+          # turn for a background result to arrive in.
           claude_args: |
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Grep,Glob,Edit(/.review-out/**),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Grep,Glob,Edit(/.review-out/**),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git --no-pager diff:*),Bash(git --no-pager log:*),Bash(git --no-pager show:*)"
+            --disallowedTools "Agent,Task,Workflow,ScheduleWakeup,Monitor,CronCreate,RemoteTrigger"
 
       # The action logs only a summary: turns, cost and a count of permission
       # denials, never which calls were denied. The execution file holds the
