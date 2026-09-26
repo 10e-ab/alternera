@@ -190,25 +190,35 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   slot :inner_block, required: true, doc: "form fields and content"
   slot :actions, doc: "form action buttons (Save/Cancel)"
 
+  # A plain <form>, not <.form>. Without an `action`, `form/1` renders nothing
+  # but `<form {@attrs}>` — no CSRF token, no hidden method — and it fuses
+  # every attribute into that one spread. `for` changes on every validation
+  # round trip, so each keystroke re-sent the id, the event names and the
+  # targets with it: about 140 bytes of a 320-byte diff. Written out, each
+  # attribute diffs on its own. `for` and `as` stay accepted for the callers;
+  # the fields read their names from the form assign, not from this tag.
+  #
+  # phx-target: `<.form>` merged `@rest` last, so a target given there wins
+  # over `on_cancel_target`; `rest_target/2` keeps that.
   def reactive_inline_form(assigns) do
     ~H"""
-    <.form
+    <form
       id={@id}
-      for={@for}
-      as={@as}
       class={@class}
       phx-window-keydown={@on_cancel}
       phx-key="escape"
-      phx-target={@on_cancel_target}
-      {@rest}
+      phx-target={rest_target(@rest, @on_cancel_target)}
+      {Map.delete(@rest, :"phx-target")}
     >
       {render_slot(@inner_block)}
       <div :if={@actions != []} class="flex justify-end space-x-3 mt-4">
         {render_slot(@actions)}
       </div>
-    </.form>
+    </form>
     """
   end
+
+  defp rest_target(rest, default), do: Map.get(rest, :"phx-target", default)
 
   @doc """
   Renders tab navigation with active state handling.
@@ -241,6 +251,18 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   end
 
   def reactive_tabs(assigns) do
+    # Each tab carries its own `active?` so a switch re-sends only the two tabs
+    # that flip. Reading `@active` inside the loop made every tab depend on it,
+    # and every tab re-sent its full class string on every switch, twice over
+    # with the overflow menu. Plain maps, not the slot entries: see
+    # `reactive_simple_table/1`.
+    assigns =
+      assign(
+        assigns,
+        :tab_states,
+        Enum.map(assigns.tab, &%{id: &1.id, label: &1.label, active?: &1.id == assigns.active})
+      )
+
     ~H"""
     <div
       id={@id}
@@ -257,15 +279,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
              fades in just left of the tab name (absolutely positioned, so
              the name never shifts). --%>
         <button
-          :for={tab <- @tab}
+          :for={tab <- @tab_states}
           data-tab-item
           phx-click={@on_change}
           phx-value-tab={tab.id}
           class={[
             "whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm relative phx-click-loading:cursor-wait",
-            @active == tab.id &&
-              "border-blue-500 text-blue-600 dark:text-blue-400",
-            @active != tab.id &&
+            tab.active? && "border-blue-500 text-blue-600 dark:text-blue-400",
+            !tab.active? &&
               "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-300 dark:hover:text-gray-300"
           ]}
         >
@@ -290,7 +311,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
             class="hidden absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-1 z-50 sm:min-w-[200px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
           >
             <button
-              :for={tab <- @tab}
+              :for={tab <- @tab_states}
               data-menu-tab-item
               phx-click={
                 JS.add_class("hidden", to: "##{@id}-dropdown")
@@ -298,10 +319,8 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               }
               class={[
                 "hidden w-full text-left px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 phx-click-loading:cursor-wait",
-                @active == tab.id &&
-                  "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20",
-                @active != tab.id &&
-                  "text-gray-700 dark:text-gray-300"
+                tab.active? && "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20",
+                !tab.active? && "text-gray-700 dark:text-gray-300"
               ]}
             >
               <span class="relative inline-block">
@@ -418,6 +437,26 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   end
 
   def reactive_simple_table(assigns) do
+    # Nothing in the template binds a local (`<% x = ... %>`): HEEx cannot
+    # change-track a dynamic that reads one, so each used to be re-sent on
+    # every render, and one inside the row loop re-sent every row whole —
+    # unchanged rows included — whenever a single cell moved.
+    #
+    # The columns are flattened into plain maps for the same reason as in
+    # `reactive_expandable_table/1`: a `:col` slot entry carries an
+    # `inner_block` closure, and closures built on different renders never
+    # compare equal, so anything iterating the slot entries themselves is
+    # re-sent in full. Header cells and each body cell's attributes read the
+    # map; only the cell content still needs the slot.
+    #
+    # `is_stream` goes in untracked: a call site passes a stream or a list by
+    # construction, so after the first render there is nothing to re-send, and
+    # a tracked assign would mark it changed on every invocation.
+    assigns =
+      assigns
+      |> Map.put(:is_stream, is_struct(assigns.rows, Phoenix.LiveView.LiveStream))
+      |> assign(:col_states, simple_table_col_states(assigns))
+
     ~H"""
     <div class={@class}>
       <div
@@ -437,36 +476,33 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
               <div class={["flex items-center w-full", @resizable && "pr-6"]}>
                 <div
-                  :for={col <- @col}
-                  data-col-id={slugify_col_id(col.label)}
+                  :for={col <- @col_states}
+                  data-col-id={col.id}
                   class={[
                     "px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider relative overflow-hidden",
-                    col[:sortable] && @sort_event &&
+                    col.sortable? &&
                       "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
-                    simple_table_col_class(col[:class])
+                    col.class
                   ]}
-                  phx-click={col[:sortable] && @sort_event && @sort_event}
-                  role={col[:sortable] && @sort_event && "button"}
-                  tabindex={col[:sortable] && @sort_event && "0"}
-                  phx-keydown={col[:sortable] && @sort_event && @sort_event}
-                  phx-key={col[:sortable] && @sort_event && "Enter"}
-                  phx-target={col[:sortable] && @sort_event && @sort_target}
-                  phx-value-field={col[:sortable] && @sort_event && col[:field]}
-                  phx-value-direction={
-                    col[:sortable] && @sort_event &&
-                      toggle_sort_direction(@sort_field, @sort_direction, col[:field])
-                  }
+                  phx-click={col.sortable? && @sort_event}
+                  role={col.sortable? && "button"}
+                  tabindex={col.sortable? && "0"}
+                  phx-keydown={col.sortable? && @sort_event}
+                  phx-key={col.sortable? && "Enter"}
+                  phx-target={col.sortable? && @sort_target}
+                  phx-value-field={col.sortable? && col.field}
+                  phx-value-direction={col.direction}
                 >
                   <span class="inline-flex items-center gap-1 whitespace-nowrap">
                     {col.label}
-                    <%= if col[:type] == "datetime" do %>
+                    <%= if col.datetime? do %>
                       <span class="text-[10px] text-gray-600 dark:text-gray-300 normal-case">
                         ({get_timezone_abbreviation(@timezone)})
                       </span>
                     <% end %>
-                    <%= if col[:sortable] && @sort_event do %>
+                    <%= if col.sortable? do %>
                       <.sort_indicator
-                        field={col[:field]}
+                        field={col.field}
                         sort_field={@sort_field}
                         sort_direction={@sort_direction}
                       />
@@ -474,7 +510,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   </span>
                   <%= if @resizable do %>
                     <div
-                      data-resize-handle={slugify_col_id(col.label)}
+                      data-resize-handle={col.id}
                       class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
                     >
                     </div>
@@ -507,14 +543,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               <% end %>
             </div>
             <%!-- Body rows - supports both lists and streams --%>
-            <% is_stream = is_struct(@rows, Phoenix.LiveView.LiveStream) %>
             <div
               id={@id}
-              phx-update={is_stream && "stream"}
+              phx-update={@is_stream && "stream"}
               class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%!-- Empty state for streams uses CSS :only-child since we can't check stream emptiness --%>
-              <%= if is_stream do %>
+              <%= if @is_stream do %>
                 <div
                   id={"#{@id}-empty"}
                   class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
@@ -522,44 +557,49 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   {@empty_message}
                 </div>
               <% end %>
-              <%= if !is_stream && @rows == [] do %>
+              <%= if !@is_stream && @rows == [] do %>
                 <div class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300">
                   {@empty_message}
                 </div>
               <% else %>
                 <%= for row_entry <- @rows do %>
-                  <% {dom_id, row} = if is_stream, do: row_entry, else: {nil, row_entry} %>
-                  <% row_identifier = simple_table_row_id(@row_id, row) %>
                   <%= if @row_navigate do %>
                     <.link
-                      id={dom_id}
-                      data-row-id={row_identifier}
-                      navigate={@row_navigate.(row)}
-                      aria-label={@row_label && @row_label.(row)}
+                      id={simple_table_dom_id(row_entry, @is_stream)}
+                      data-row-id={
+                        simple_table_row_id(@row_id, simple_table_row(row_entry, @is_stream))
+                      }
+                      navigate={@row_navigate.(simple_table_row(row_entry, @is_stream))}
+                      aria-label={@row_label && @row_label.(simple_table_row(row_entry, @is_stream))}
                       class={[
                         "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer",
                         @resizable && "pr-6"
                       ]}
                     >
                       <div
-                        :for={col <- @col}
-                        data-col-id={slugify_col_id(col.label)}
+                        :for={{state, col} <- Enum.zip(@col_states, @col)}
+                        data-col-id={state.id}
                         class={[
                           "px-4 py-4 text-sm text-gray-900 dark:text-gray-100 overflow-hidden",
-                          simple_table_col_class(col[:class])
+                          state.class
                         ]}
                       >
-                        <%= if col[:type] == "datetime" && col[:field] do %>
-                          {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                        <%= if state.datetime_field do %>
+                          {format_table_datetime(
+                            Map.get(simple_table_row(row_entry, @is_stream), state.datetime_field),
+                            @timezone
+                          )}
                         <% else %>
-                          {render_slot(col, row)}
+                          {render_slot(col, simple_table_row(row_entry, @is_stream))}
                         <% end %>
                       </div>
                     </.link>
                   <% else %>
                     <div
-                      id={dom_id}
-                      data-row-id={row_identifier}
+                      id={simple_table_dom_id(row_entry, @is_stream)}
+                      data-row-id={
+                        simple_table_row_id(@row_id, simple_table_row(row_entry, @is_stream))
+                      }
                       data-palette-row
                       class={[
                         "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50",
@@ -567,17 +607,20 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                       ]}
                     >
                       <div
-                        :for={col <- @col}
-                        data-col-id={slugify_col_id(col.label)}
+                        :for={{state, col} <- Enum.zip(@col_states, @col)}
+                        data-col-id={state.id}
                         class={[
                           "px-4 py-4 text-sm text-gray-900 dark:text-gray-100 overflow-hidden",
-                          simple_table_col_class(col[:class])
+                          state.class
                         ]}
                       >
-                        <%= if col[:type] == "datetime" && col[:field] do %>
-                          {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                        <%= if state.datetime_field do %>
+                          {format_table_datetime(
+                            Map.get(simple_table_row(row_entry, @is_stream), state.datetime_field),
+                            @timezone
+                          )}
                         <% else %>
-                          {render_slot(col, row)}
+                          {render_slot(col, simple_table_row(row_entry, @is_stream))}
                         <% end %>
                       </div>
                     </div>
@@ -590,6 +633,35 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       </div>
     </div>
     """
+  end
+
+  # A stream yields `{dom_id, row}`; a plain list yields the row itself.
+  defp simple_table_row({_dom_id, row}, true), do: row
+  defp simple_table_row(row, false), do: row
+
+  defp simple_table_dom_id({dom_id, _row}, true), do: dom_id
+  defp simple_table_dom_id(_row, false), do: nil
+
+  # The `:col` slot flattened into plain maps of primitives — see the comment
+  # at the top of `reactive_simple_table/1` for why.
+  defp simple_table_col_states(assigns) do
+    %{col: cols, sort_event: sort_event, sort_field: sort_field, sort_direction: sort_direction} =
+      assigns
+
+    Enum.map(cols, fn col ->
+      sortable? = !!(col[:sortable] && sort_event)
+
+      %{
+        id: slugify_col_id(col.label),
+        label: col.label,
+        class: simple_table_col_class(col[:class]),
+        datetime?: col[:type] == "datetime",
+        datetime_field: col[:type] == "datetime" && col[:field],
+        field: col[:field],
+        sortable?: sortable?,
+        direction: sortable? && toggle_sort_direction(sort_field, sort_direction, col[:field])
+      }
+    end)
   end
 
   # Helper to convert column class to flex-compatible classes

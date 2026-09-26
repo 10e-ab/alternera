@@ -20,13 +20,18 @@
       <nav class="mb-2" aria-label="Breadcrumb">
         <%!-- Forgets this tenant, so the navbar "Admin" link doesn't drag you
               straight back in after you explicitly asked for the list. --%>
-        <.link
+        <%!-- Anchor written out rather than `<.link navigate=>`, whose single
+             `{@rest}` spread cannot be diffed apart from the href: the id and
+             class were re-sent on every URL patch of this page. --%>
+        <a
           id="back-to-admin"
-          navigate={AdminReturn.list_path("tenants", @query_string)}
+          href={AdminReturn.list_path("tenants", @query_string)}
+          data-phx-link="redirect"
+          data-phx-link-state="push"
           class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
         >
           ← Back to Tenants
-        </.link>
+        </a>
       </nav>
     <% end %>
 

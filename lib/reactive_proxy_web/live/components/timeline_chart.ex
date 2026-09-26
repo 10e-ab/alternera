@@ -159,7 +159,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           </h2>
         </button>
 
-        <%!-- Graph Type Tabs (only when expanded).
+        <%!-- Graph Type Tabs (only when expanded). Each button carries its own
+             `active?` and is keyed by series id, so a switch re-sends only the
+             two buttons that flip and a search-type change only the series
+             that differ. Reading `@graph` in the loop re-sent every button.
              Wraps: ten series do not fit one row on a narrow viewport, and the
              row neither scrolls nor clips gracefully — the overflowing series
              were simply unreachable on a phone. --%>
@@ -169,7 +172,8 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           class="flex flex-wrap items-center gap-1 ml-2 min-w-0"
         >
           <button
-            :for={{id, label, _icon} <- @graph_types}
+            :for={{id, label, active?} <- graph_buttons(@graph_types, @graph)}
+            :key={id}
             type="button"
             phx-click="switch_timeline_graph"
             phx-target={@target}
@@ -177,7 +181,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             aria-label={"Timeline: #{label}"}
             class={[
               "px-2 py-0.5 text-xs font-medium rounded transition-colors",
-              if(@graph == id,
+              if(active?,
                 do: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300",
                 else:
                   "text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -685,6 +689,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       </div>
     </div>
     """
+  end
+
+  defp graph_buttons(graph_types, graph) do
+    Enum.map(graph_types, fn {id, label, _icon} -> {id, label, id == graph} end)
   end
 
   # Same visual language as the tab's stat-row scope chips.

@@ -875,16 +875,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # (ws session/message streaming, cert error streaming, buffered message processing,
   # flush_proxy_messages, memory reset, circuit breaker functions)
 
+  # Clicking the tab that is already open changes nothing, unless it clears a
+  # connection selection below. Patching anyway pushed a duplicate history
+  # entry, so Back had to be pressed twice, and re-rendered the navbar for it.
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    Logger.info("[Tab Switch] Switching to tab: #{tab}")
+    if tab == socket.assigns.active_tab and
+         not Enum.any?(@connection_selection_keys, &Map.has_key?(socket.assigns.url_params, &1)) do
+      {:noreply, socket}
+    else
+      Logger.info("[Tab Switch] Switching to tab: #{tab}")
 
-    # Update URL with tab parameter - this will trigger handle_params which will:
-    # 1. Update the active_tab assign
-    # 2. Load data for the tab via load_tab_data
-    socket = update(socket, :url_params, &Map.drop(&1, @connection_selection_keys))
+      # Update URL with tab parameter - this will trigger handle_params which will:
+      # 1. Update the active_tab assign
+      # 2. Load data for the tab via load_tab_data
+      socket = update(socket, :url_params, &Map.drop(&1, @connection_selection_keys))
 
-    {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
+      {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
+    end
   end
 
   @palette_events ~w[switch_tab switch_connections_subtab toggle_pause toggle_stats_panel

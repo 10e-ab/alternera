@@ -137,11 +137,24 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     # template. HEEx cannot change-track a dynamic that reads a template-local
     # variable, so every one of them was re-sent on every render — including
     # constants like phx-update="stream" and the entire header row, on each of
-    # the two diffs every arriving exchange produces. As assigns they are
-    # compared by value, so an unchanged header now diffs to nothing.
+    # the two diffs every arriving exchange produces.
+    #
+    # `assign/3` alone does not make them cheap, though. A function component
+    # gets a fresh assigns map on every invocation, so `assign/3` never finds
+    # the key and always marks it changed. The header gets away with it because
+    # its `:for` diffs entry by entry and equal entries send nothing; plain
+    # attributes have no such second chance.
+    #
+    # `is_stream` is therefore put in untracked: whether `rows` is a stream is
+    # fixed by the call site's code, so after the first render (where
+    # `__changed__` is nil and everything renders) there is nothing to re-send.
+    # A tracked `assign` put phx-update="stream" into every row diff.
+    # `server_side_expansion` stays tracked — it is read inside the stream's
+    # rows, where change tracking is off anyway — and the container's phx-hook
+    # reads `@expanded_ids` directly, which only moves on an expand.
     assigns =
       assigns
-      |> assign(:is_stream, is_struct(assigns.rows, Phoenix.LiveView.LiveStream))
+      |> Map.put(:is_stream, is_struct(assigns.rows, Phoenix.LiveView.LiveStream))
       |> assign(:server_side_expansion, assigns.expanded_ids != nil)
       |> assign(:col_states, header_col_states(assigns))
 
@@ -245,7 +258,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
             <div
               id={@id}
               phx-update={@is_stream && "stream"}
-              phx-hook={if @server_side_expansion, do: "ServerRowExpander", else: "RowExpander"}
+              phx-hook={if @expanded_ids != nil, do: "ServerRowExpander", else: "RowExpander"}
               class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%!-- Empty state --%>

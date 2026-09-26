@@ -1800,15 +1800,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   CSS classes for a key/value list value: red monospace when it is the mask
-  token, so a masked value is recognisable as one. Shared with the
-  WebSocket views.
+  token, so a masked value is recognisable as one; nil otherwise, leaving
+  the list's default grey. The `!` lets the red win over that grey. Shared
+  with the WebSocket views.
   """
   def masked_value_class(value) do
-    if masked_value?(value) do
-      "font-mono text-red-600 dark:text-red-400"
-    else
-      "text-gray-600 dark:text-gray-300"
-    end
+    if masked_value?(value), do: "font-mono text-red-600! dark:text-red-400!"
   end
 
   # Helper to check if body fields are loaded (not NotLoaded structs)

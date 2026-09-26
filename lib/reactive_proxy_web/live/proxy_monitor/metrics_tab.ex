@@ -53,6 +53,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.SafeParams
 
+  import ReactiveProxyWeb.DerivedAssigns, only: [derive: 4]
+
   @default_per_page 10
   @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
   @valid_sort_directions ~w(asc desc)a
@@ -80,6 +82,76 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @summary_sort_fields ~w(host connections bytes_sent bytes_received bytes_total)a
   @summary_default_sort_field :bytes_total
   @summary_default_sort_direction :desc
+
+  embed_templates "metrics_tab_content.html"
+
+  # The template's derived values, computed here rather than as `<% x = %>`
+  # locals. A local is never change-tracked, so each section header, both
+  # host tables and their pagination re-rendered on every 5s tick, whether or
+  # not their data moved, and each table call re-sent every attribute. See
+  # `ReactiveProxyWeb.DerivedAssigns`; the dependency lists must name every
+  # assign the function reads.
+  @impl true
+  def render(assigns) do
+    assigns
+    |> derive(:states, [:perf_metrics, :system_metrics], fn a ->
+      section_states(a.perf_metrics, a.system_metrics)
+    end)
+    |> derive(
+      :hosts_state,
+      [:tenant_id, :host_summary, :host_summary_loaded?, :host_summary_failed?],
+      fn a ->
+        host_summary_state(
+          a.tenant_id,
+          a.host_summary,
+          a.host_summary_loaded?,
+          a.host_summary_failed?
+        )
+      end
+    )
+    |> derive(
+      :summary,
+      [
+        :host_summary,
+        :summary_search,
+        :summary_sort_field,
+        :summary_sort_direction,
+        :summary_page,
+        :pools_per_page
+      ],
+      fn a ->
+        summary_page(
+          a.host_summary,
+          a.summary_search,
+          a.summary_sort_field,
+          a.summary_sort_direction,
+          a.summary_page,
+          a.pools_per_page
+        )
+      end
+    )
+    |> derive(
+      :pools_view,
+      [:tenant_pools, :host_search, :sort_field, :sort_direction, :pools_page, :pools_per_page],
+      &pools_view/1
+    )
+    |> metrics_tab_content()
+  end
+
+  defp pools_view(a) do
+    sorted =
+      a.tenant_pools
+      |> filtered_pools(a.host_search)
+      |> sorted_pools(a.sort_field, a.sort_direction)
+
+    total_count = length(sorted)
+
+    %{
+      rows: paginated_pools(sorted, a.pools_page, a.pools_per_page),
+      total_count: total_count,
+      total_pages: total_pages(total_count, a.pools_per_page)
+    }
+  end
 
   # Snapshots land once a minute, so re-reading the range aggregate faster
   # than that only burns database round trips. Between reloads the live

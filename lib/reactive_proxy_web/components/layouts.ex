@@ -124,68 +124,14 @@ defmodule ReactiveProxyWeb.Layouts do
   slot :inner_block, required: true
 
   def app(assigns) do
-    # Check if navbar memory display is enabled in config
-    show_navbar_memory = Application.get_env(:reactive_proxy, :show_navbar_memory, false)
-    assigns = assign(assigns, :show_navbar_memory, show_navbar_memory)
-    # Extract query params from current_uri and preserve them across navigation
-    # Each page is responsible for maintaining its own current_uri with all relevant params
-    # including params from other pages (like tests_tab when on /monitor)
-
-    assigns =
-      if assigns[:current_uri] do
-        uri = URI.parse(assigns.current_uri)
-        # Apply the same query params to all pages - each LiveView will maintain
-        # its own current_uri with the params it wants to preserve
-        # Strip page-specific params so they don't leak to other nav links
-        # Every param only the Observatory reads. The list had drifted behind
-        # the filter panel — `filter_payload`, `filter_protocol`,
-        # `filter_suite` and `filter_target` were riding along to /monitor and
-        # /search, where they mean nothing, and `filter_run_id` would have
-        # been the fifth.
-        observatory_only_params =
-          ~w(trends_tab protocol scenario trends_collapsed filters_collapsed
-             filter_type filter_status filter_payload filter_protocol
-             filter_suite filter_target filter_run_id)
-
-        # For observatory nav link, preserve all current params
-        observatory_query = if uri.query, do: "?" <> uri.query, else: ""
-
-        # For other nav links, strip observatory-specific params
-        # Use URI.query_decoder (not URI.decode_query) to preserve duplicate keys
-        # like methods[]=GET&methods[]=POST (decode_query deduplicates, losing values)
-        general_query =
-          if uri.query do
-            cleaned =
-              uri.query
-              |> URI.query_decoder()
-              |> Enum.reject(fn {key, _val} -> key in observatory_only_params end)
-
-            if cleaned != [], do: "?" <> URI.encode_query(cleaned), else: ""
-          else
-            ""
-          end
-
-        assigns
-        |> assign(:monitor_query, general_query)
-        |> assign(:search_query, general_query)
-        |> assign(:tests_query, general_query)
-        |> assign(:rules_query, general_query)
-        |> assign(:settings_query, general_query)
-        |> assign(:admin_query, general_query)
-        |> assign(:tenant_query, general_query)
-        |> assign(:observatory_query, observatory_query)
-      else
-        assigns
-        |> assign_new(:monitor_query, fn -> "" end)
-        |> assign_new(:search_query, fn -> "" end)
-        |> assign_new(:tests_query, fn -> "" end)
-        |> assign_new(:rules_query, fn -> "" end)
-        |> assign_new(:settings_query, fn -> "" end)
-        |> assign_new(:admin_query, fn -> "" end)
-        |> assign_new(:tenant_query, fn -> "" end)
-        |> assign_new(:observatory_query, fn -> "" end)
-      end
-
+    # Nothing is derived into the assigns here. A function component gets a
+    # fresh assigns map on every invocation, so `assign/3` never finds the key
+    # and marks it changed — and this component is re-invoked on nearly every
+    # parent render, because the whole page is its inner_block. The nav hrefs
+    # used to be precomputed that way and were re-sent, unchanged, on every one
+    # of those renders. Written as calls over `@current_uri` in the template,
+    # they are re-evaluated only when the URL actually moves.
+    #
     # Sticky, so the navbar stays in view while a page scrolls. z-40 keeps it
     # over page content (the tables' z-10/z-20 column handles) and under every
     # overlay: modals and toasts are z-50, and the command palette's z-40
@@ -207,7 +153,7 @@ defmodule ReactiveProxyWeb.Layouts do
           </span>
         </.link>
         <div
-          :if={@show_navbar_memory && @navbar_memory}
+          :if={show_navbar_memory?() && @navbar_memory}
           class="hidden lg:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
         >
           <span
@@ -269,7 +215,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <% end %>
 
         <.nav_link
-          navigate={"/monitor" <> @monitor_query}
+          navigate={"/monitor" <> nav_query(@current_uri)}
           active={@active_section == :monitor}
           icon="hero-eye"
           label="Live"
@@ -277,7 +223,7 @@ defmodule ReactiveProxyWeb.Layouts do
           shortcut="G L"
         />
         <.nav_link
-          navigate={"/search" <> @search_query}
+          navigate={"/search" <> nav_query(@current_uri)}
           active={@active_section == :search}
           icon="hero-magnifying-glass"
           label="Search"
@@ -285,7 +231,7 @@ defmodule ReactiveProxyWeb.Layouts do
           shortcut="G S"
         />
         <.nav_link
-          navigate={"/tests" <> @tests_query}
+          navigate={"/tests" <> nav_query(@current_uri)}
           active={@active_section == :tests}
           icon="hero-beaker"
           label="Tests"
@@ -293,7 +239,7 @@ defmodule ReactiveProxyWeb.Layouts do
           shortcut="G T"
         />
         <.nav_link
-          navigate={"/routing-rules" <> @rules_query}
+          navigate={"/routing-rules" <> nav_query(@current_uri)}
           active={@active_section == :rules}
           icon="hero-share"
           label="Rules"
@@ -302,7 +248,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <%= if ReactiveProxy.Features.observatory_enabled?() do %>
           <.nav_link
-            navigate={"/observatory" <> @observatory_query}
+            navigate={"/observatory" <> observatory_nav_query(@current_uri)}
             active={@active_section == :observatory}
             icon="hero-chart-bar-square"
             label="Observatory"
@@ -311,7 +257,7 @@ defmodule ReactiveProxyWeb.Layouts do
           />
         <% end %>
         <.nav_link
-          navigate={"/settings" <> @settings_query}
+          navigate={"/settings" <> nav_query(@current_uri)}
           active={@active_section == :settings}
           icon="hero-cog-6-tooth"
           label="Settings"
@@ -322,7 +268,7 @@ defmodule ReactiveProxyWeb.Layouts do
           <%= cond do %>
             <% @current_user.is_super_admin && ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>
               <.nav_link
-                navigate={AdminReturn.target(@admin_query)}
+                navigate={AdminReturn.target(nav_query(@current_uri))}
                 active={@active_section == :admin}
                 icon="hero-shield-check"
                 label="Admin"
@@ -331,7 +277,7 @@ defmodule ReactiveProxyWeb.Layouts do
               />
             <% @current_user.current_tenant_id -> %>
               <.nav_link
-                navigate={"/tenants/#{@current_user.current_tenant_id}" <> @tenant_query}
+                navigate={"/tenants/#{@current_user.current_tenant_id}" <> nav_query(@current_uri)}
                 active={@active_section == :admin}
                 icon="hero-shield-check"
                 label="Admin"
@@ -451,6 +397,53 @@ defmodule ReactiveProxyWeb.Layouts do
     <.flash_group flash={@flash} />
     <div id="notification-container" phx-hook="Notification"></div>
     """
+  end
+
+  defp show_navbar_memory? do
+    Application.get_env(:reactive_proxy, :show_navbar_memory, false)
+  end
+
+  # Every param only the Observatory reads. The list had drifted behind
+  # the filter panel — `filter_payload`, `filter_protocol`,
+  # `filter_suite` and `filter_target` were riding along to /monitor and
+  # /search, where they mean nothing, and `filter_run_id` would have
+  # been the fifth.
+  @observatory_only_params ~w(trends_tab protocol scenario trends_collapsed filters_collapsed
+                              filter_type filter_status filter_payload filter_protocol
+                              filter_suite filter_target filter_run_id)
+
+  # The query every nav link except the Observatory's carries: the current
+  # page's params, less the Observatory-only ones. Each LiveView maintains its
+  # own current_uri with the params it wants to preserve, including params from
+  # other pages (like tests_tab when on /monitor).
+  #
+  # URI.query_decoder, not URI.decode_query: it keeps duplicate keys like
+  # methods[]=GET&methods[]=POST, which decode_query collapses to one value.
+  defp nav_query(nil), do: ""
+
+  defp nav_query(current_uri) do
+    case URI.parse(current_uri).query do
+      nil ->
+        ""
+
+      query ->
+        cleaned =
+          query
+          |> URI.query_decoder()
+          |> Enum.reject(fn {key, _val} -> key in @observatory_only_params end)
+
+        if cleaned != [], do: "?" <> URI.encode_query(cleaned), else: ""
+    end
+  end
+
+  # The Observatory link preserves every current param.
+  defp observatory_nav_query(nil), do: ""
+
+  defp observatory_nav_query(current_uri) do
+    case URI.parse(current_uri).query do
+      nil -> ""
+      query -> "?" <> query
+    end
   end
 
   # One palette entry per page of the user guide. The palette scans the

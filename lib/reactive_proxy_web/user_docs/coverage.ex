@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "metrics",
       "/monitor?tab=metrics",
       :monitor_metrics,
-      "proxy_monitor/metrics_tab.html.heex"
+      "proxy_monitor/metrics_tab_content.html.heex"
     ),
 
     # ── rules tabs ─────────────────────────────────────────────────────

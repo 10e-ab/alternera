@@ -285,11 +285,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           class="inline-flex items-center gap-1.5 cursor-pointer rounded p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           data-no-expand="true"
         >
-          <.icon
+          <%!-- Written out rather than <.icon>, which builds
+               class={[@name, @class]} at runtime. Subsections render only in
+               http_exchange_details/1, inside expanded stream rows (the
+               monitor's HTTP tab, Search results), where change tracking is
+               off, so that identical string was re-sent for every group of
+               every expand. As a literal it is a template static. See the
+               icon carve-out in CLAUDE.md. --%>
+          <span
             id={"#{@id}-chevron"}
-            name="hero-chevron-down"
             data-details-group-chevron={@toggle_event && @group}
-            class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-300 transition-transform duration-150"
+            class="hero-chevron-down delayed-spin w-4 h-4 text-gray-500 dark:text-gray-300 transition-transform duration-150"
           />
           {@title}
         </button>
@@ -451,10 +457,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     default: "\n",
     doc: "Between pairs in the copied text. Headers use a newline, query params \"&\"."
 
+  # The default grey is a template static and the function only returns an
+  # override, nil for an ordinary value. It used to return the grey itself, and
+  # inside a stream row that 33-byte string was re-sent for every header of
+  # every expand.
   attr :value_class_fn, :any,
     default: nil,
-    doc:
-      "Function that takes a value and returns additional CSS classes (e.g., for masked values)"
+    doc: """
+    Function that takes a value and returns CSS classes layered over the default
+    grey (e.g. for masked values), or nil. The classes must win over
+    `text-gray-600 dark:text-gray-300`, so give them the `!` modifier.
+    """
 
   def details_kv_list(assigns) do
     ~H"""
@@ -542,11 +555,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           data-kv-value
           phx-no-format
           class={[
-            "break-all flex-1",
-            if(@value_class_fn,
-              do: @value_class_fn.(single_value),
-              else: "text-gray-600 dark:text-gray-300"
-            )
+            "break-all flex-1 text-gray-600 dark:text-gray-300",
+            @value_class_fn && @value_class_fn.(single_value)
           ]}
         >{single_value}</dd>
         <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
@@ -566,11 +576,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           data-kv-value
           phx-no-format
           class={[
-            "break-all flex-1",
-            if(@value_class_fn,
-              do: @value_class_fn.(@value),
-              else: "text-gray-600 dark:text-gray-300"
-            )
+            "break-all flex-1 text-gray-600 dark:text-gray-300",
+            @value_class_fn && @value_class_fn.(@value)
           ]}
         >{@value}</dd>
         <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">

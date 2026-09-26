@@ -1,5 +1,4 @@
 <div id={@id} class="space-y-6">
-  <% states = __MODULE__.section_states(@perf_metrics, @system_metrics) %>
   <%!-- Filter Panel --%>
   <div
     data-palette-section="Filters"
@@ -177,17 +176,17 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <.section_state_badge state={states.traffic} />
+          <.section_state_badge state={@states.traffic} />
           <.source_badge source={:aggregated} />
         </div>
       </div>
 
       <.section_empty
-        :if={states.traffic == :no_data}
+        :if={@states.traffic == :no_data}
         message="No requests have been recorded in this window yet."
       />
 
-      <div :if={states.traffic != :no_data} class="space-y-4">
+      <div :if={@states.traffic != :no_data} class="space-y-4">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <.stat_tile
             label="Total Requests"
@@ -251,23 +250,6 @@
   <%!-- ============================================================
        2. HOSTS — "how much, to whom?" (recorded connections, per host)
        ============================================================ --%>
-  <% hosts_state =
-    __MODULE__.host_summary_state(
-      @tenant_id,
-      @host_summary,
-      @host_summary_loaded?,
-      @host_summary_failed?
-    )
-
-  summary =
-    __MODULE__.summary_page(
-      @host_summary,
-      @summary_search,
-      @summary_sort_field,
-      @summary_sort_direction,
-      @summary_page,
-      @pools_per_page
-    ) %>
   <div
     id="metrics-section-hosts"
     data-metrics-section="hosts"
@@ -279,10 +261,10 @@
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">
             Hosts
             <span
-              :if={hosts_state in [:rows, :stale]}
+              :if={@hosts_state in [:rows, :stale]}
               class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-300"
             >
-              ({summary.total_count} hosts)
+              ({@summary.total_count} hosts)
             </span>
           </h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
@@ -294,7 +276,7 @@
         </div>
         <div class="flex items-center gap-3">
           <.source_badge source={:recorded} excluded={@live_excluded} />
-          <div :if={hosts_state in [:rows, :stale]} class="w-64">
+          <div :if={@hosts_state in [:rows, :stale]} class="w-64">
             <form
               id="metrics-summary-search-form"
               phx-change="search_summary_hosts"
@@ -323,17 +305,17 @@
       </p>
 
       <.section_empty
-        :if={hosts_state == :no_tenant}
+        :if={@hosts_state == :no_tenant}
         message="Recorded connections belong to a tenant. Pick a tenant to see its hosts."
       />
 
       <.section_empty
-        :if={hosts_state == :empty}
+        :if={@hosts_state == :empty}
         message="No connections have been recorded in this window."
       />
 
       <div
-        :if={hosts_state == :failed}
+        :if={@hosts_state == :failed}
         data-host-summary-error
         class="rounded-lg border border-dashed border-red-300 dark:border-red-700 py-6 text-center"
       >
@@ -343,21 +325,21 @@
       </div>
 
       <p
-        :if={hosts_state == :stale}
+        :if={@hosts_state == :stale}
         data-host-summary-stale
         class="mb-3 text-xs text-amber-700 dark:text-amber-300"
       >
         The last read of the recorded connections failed; these are the previous rows.
       </p>
 
-      <div :if={hosts_state == :reading} class="py-6 text-center">
+      <div :if={@hosts_state == :reading} class="py-6 text-center">
         <p class="text-sm text-gray-500 dark:text-gray-300">Reading recorded connections…</p>
       </div>
 
-      <div :if={hosts_state in [:rows, :stale]}>
+      <div :if={@hosts_state in [:rows, :stale]}>
         <.reactive_simple_table
           id="hosts-summary-table"
-          rows={summary.rows}
+          rows={@summary.rows}
           row_id={& &1.host}
           empty_message="No hosts match your search"
           sort_field={@summary_sort_field}
@@ -427,10 +409,10 @@
         </.reactive_simple_table>
 
         <.reactive_pagination
-          :if={summary.total_pages > 1}
+          :if={@summary.total_pages > 1}
           current_page={@summary_page}
-          total_pages={summary.total_pages}
-          total_count={summary.total_count}
+          total_pages={@summary.total_pages}
+          total_count={@summary.total_count}
           per_page={@pools_per_page}
           page_event="change_summary_page"
           target={@myself}
@@ -458,17 +440,17 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <.section_state_badge state={states.speed} />
+          <.section_state_badge state={@states.speed} />
           <.source_badge source={:aggregated} />
         </div>
       </div>
 
       <.section_empty
-        :if={states.speed == :no_data}
+        :if={@states.speed == :no_data}
         message="No latency samples have been recorded in this window yet."
       />
 
-      <div :if={states.speed != :no_data} class="space-y-6">
+      <div :if={@states.speed != :no_data} class="space-y-6">
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
           <.latency_card title="Total Request Time" metrics={@perf_metrics} prefix={:latency} />
           <.latency_card
@@ -562,17 +544,17 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <.section_state_badge state={states.front_doors} />
+          <.section_state_badge state={@states.front_doors} />
           <.source_badge source={:aggregated} />
         </div>
       </div>
 
       <.section_empty
-        :if={states.front_doors == :no_data}
+        :if={@states.front_doors == :no_data}
         message="No front-door activity has been recorded in this window yet."
       />
 
-      <div :if={states.front_doors != :no_data} class="space-y-6">
+      <div :if={@states.front_doors != :no_data} class="space-y-6">
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
             <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
@@ -767,17 +749,17 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <.section_state_badge state={states.outbound} />
+          <.section_state_badge state={@states.outbound} />
           <.source_badge source={:aggregated} />
         </div>
       </div>
 
       <.section_empty
-        :if={states.outbound == :no_data}
+        :if={@states.outbound == :no_data}
         message="No outbound connection activity has been recorded in this window yet."
       />
 
-      <div :if={states.outbound != :no_data} class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div :if={@states.outbound != :no_data} class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
           <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
             HTTP/2 Connections
@@ -1271,19 +1253,13 @@
   </div>
 
   <%!-- Pools by Host (node-local live reads) --%>
-  <% # Filter, sort, and paginate pools
-  filtered = __MODULE__.filtered_pools(@tenant_pools, @host_search)
-  sorted = __MODULE__.sorted_pools(filtered, @sort_field, @sort_direction)
-  total_count = length(sorted)
-  total_pages = __MODULE__.total_pages(total_count, @pools_per_page)
-  display_pools = __MODULE__.paginated_pools(sorted, @pools_page, @pools_per_page) %>
   <div class={__MODULE__.live_section_class(@live_excluded)}>
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
         <h3 class="text-lg font-medium text-gray-900 dark:text-white">
           Pools by Host
           <span class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-300">
-            ({total_count} hosts)
+            ({@pools_view.total_count} hosts)
           </span>
         </h3>
         <div class="flex items-center gap-3">
@@ -1308,7 +1284,7 @@
 
       <.reactive_simple_table
         id="pools-by-host-table"
-        rows={display_pools}
+        rows={@pools_view.rows}
         row_id={&"#{&1.host}:#{&1.port}"}
         empty_message="No connection pools match your search"
         sort_field={@sort_field}
@@ -1375,10 +1351,10 @@
 
       <%!-- Pagination --%>
       <.reactive_pagination
-        :if={total_pages > 1}
+        :if={@pools_view.total_pages > 1}
         current_page={@pools_page}
-        total_pages={total_pages}
-        total_count={total_count}
+        total_pages={@pools_view.total_pages}
+        total_count={@pools_view.total_count}
         per_page={@pools_per_page}
         page_event="change_pools_page"
         target={@myself}
@@ -1412,17 +1388,17 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <.section_state_badge state={states.websocket} />
+          <.section_state_badge state={@states.websocket} />
           <.source_badge source={:aggregated} />
         </div>
       </div>
 
       <.section_empty
-        :if={states.websocket == :no_data}
+        :if={@states.websocket == :no_data}
         message="No WebSocket activity has been recorded in this window yet."
       />
 
-      <div :if={states.websocket != :no_data} class="space-y-4">
+      <div :if={@states.websocket != :no_data} class="space-y-4">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <.stat_tile
             label="Sessions Opened"
@@ -1504,17 +1480,17 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <.section_state_badge state={states.recording} />
+          <.section_state_badge state={@states.recording} />
           <.source_badge source={:aggregated} />
         </div>
       </div>
 
       <.section_empty
-        :if={states.recording == :no_data}
+        :if={@states.recording == :no_data}
         message="No recording-pipeline samples exist for this window yet."
       />
 
-      <div :if={states.recording != :no_data} class="space-y-4">
+      <div :if={@states.recording != :no_data} class="space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <div
             :for={{prefix, label} <- __MODULE__.recording_buffers()}
