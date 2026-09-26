@@ -41,15 +41,22 @@ The strip between the heading and the timeline picks what is searched:
 [**Outbound Connections**](app:/search?search_type=outbound_connections)
 or [**SSL Errors**](app:/search?search_type=ssl_errors), in the order of
 the monitor's tabs. `G 1` to `G 6` switch from the keyboard, and the
-command palette lists all six. Switching keeps the **Time Range**, the tenant, the Search /
-Advanced mode and the collapsed state of the chart and the panel, and
-clears everything that described the other type's results: its
-filters, its condition tree, the sort, the expanded rows, the tree
-grouping and the results themselves. Nothing runs until you press
-**Search**, so the new type starts from an empty page over the same
-range. A link that carries a type's filters (a
-[shared search](#sharing-a-search) or a deep link) still runs on
-arrival.
+command palette lists all six. Switching keeps the **Time Range**, the
+tenant and the collapsed state of the chart and the panel. A type you
+have not searched yet starts from an empty page over the same range,
+and nothing runs until you press **Search**. A type you searched
+earlier comes back as you left it, without a query: its filters, mode
+and condition tree, the sort, the grouping, the expanded rows, the
+rows found so far (paging on resumes the scan where it paused), the
+count and the chart, redrawn from the buckets it was drawn from if its
+stats had finished. A **Time Range** changed on another type sits above
+those results the way an edited range always does, until you press
+**Search**. Results are kept for the types not on screen up to a fixed
+number of rows, oldest dropped first, and only while you stay on the
+page: leaving for another page and coming back starts empty. A search
+still running when you switch is stopped and not kept. A link that
+carries a type's filters (a [shared search](#sharing-a-search) or a
+deep link) still runs on arrival.
 
 Each type has its own simple form, advanced fields, timeline graphs,
 tree levels and saved searches; the scan, the time range, the table
@@ -458,7 +465,10 @@ days, a day beyond; the chip names it) and picks the graph from
 **Requests**, **Status Codes** (2xx to 5xx as separate series),
 **Response Time** (average, P95 and max) and **Body Size** (average and
 maximum request and response). The legend entries toggle their series.
-Changing the graph does not rerun the search.
+Changing the graph does not rerun the search, and a graph you have
+already looked at for this search is redrawn from what it loaded rather
+than counted again; so is the chart when you expand it after collapsing
+it.
 
 ### Zooming into a time range
 

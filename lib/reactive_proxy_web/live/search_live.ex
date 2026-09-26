@@ -109,6 +109,44 @@ defmodule ReactiveProxyWeb.SearchLive do
   @switch_kept_keys ~w[tenant_id time_range date_from date_to search_tab timeline_collapsed
                        search_filters_collapsed search_view details_collapsed]
 
+  # The assigns a type's results are made of, kept in `type_cache` while another
+  # type is on screen so a switch back restores them instead of an empty page
+  # (`stash_type_results/1`, `restore_type_results/3`). The list is the state a
+  # switch resets today plus the settled scan (its cursor lets a resume carry
+  # on) and the timeline's metadata and buckets. `view_mode` is not here: the
+  # table/tree choice is kept across a switch, and the page is re-cut from the
+  # accumulated rows for whichever view is current. The in-flight fields
+  # (`search_ref`, task pids, timers, `timeline_loading`) are not here either:
+  # a switch kills the tasks first and a snapshot is only taken of a settled
+  # search, so they are reset on restore.
+  @type_snapshot_keys ~w[
+    filters filter_errors active_filter_count deep_link_time_range
+    query_structure search_mode current_saved_search query_modified
+    timeline_graph timeline_has_data timeline_resolution timeline_bucket_duration
+    timeline_elapsed_ms timeline_count_accumulator timeline_buckets timeline_init
+    total_count sort_restricted sort_row_threshold sort_field sort_direction
+    search_elapsed_ms
+    chunked_search_active next_chunk_upper current_chunk_size chunked_date_range
+    current_chunk_index accumulated_results accumulated_count rows_scanned
+    scan_complete scan_exhausted
+    current_page expanded_rows
+    tree_group_keys tree_sort tree_sort_dir tree_expanded tree_expanded_exchanges
+    tree_exchange_details
+  ]a
+
+  # Rows the snapshots of the types NOT on screen may hold between them: the
+  # same bound one search's accumulation has (`@max_accumulated_results`), so
+  # the cache at most doubles what the page held before it existed. Oldest
+  # snapshot goes first. Rows are counted, not bytes: an HTTP search with a
+  # body or header filter selects the text bodies too, and such a row is
+  # heavier, but it is heavier on screen as well, and the count is what
+  # bounds both. Read at call time (`:proxy_defaults`,
+  # `:search_type_cache_max_rows`) so a test can shrink it.
+  defp type_cache_max_rows do
+    ReactiveProxy.ScopedEnv.get(:proxy_defaults, [])
+    |> Keyword.get(:search_type_cache_max_rows, @max_accumulated_results)
+  end
+
   # Repo used for search reads. SearchRepo (separate pool, 30s statement_timeout)
   # in dev/prod; tests override to the sandboxed Repo via config so search queries
   # can see rows inserted inside the test's sandbox transaction (same escape hatch
@@ -216,6 +254,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_saved_search, nil)
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:rule_executions_modal, nil)
+      |> assign(:type_cache, %{})
       |> assign_search_state(initial_filters, params, active_count)
       |> assign_tree_state(params)
       |> assign_pagination_state()
@@ -454,8 +493,20 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
-  # Load timeline data for a specific graph if not cached
+  # Load timeline data for a specific graph, unless its buckets are held for
+  # the current search, in which case the chart is redrawn from them.
   defp maybe_load_timeline_for_graph(socket, graph_type) do
+    if socket.assigns.timeline_collapsed do
+      socket
+    else
+      case replay_timeline(socket, graph_type) do
+        {:ok, socket} -> socket
+        :miss -> load_timeline_for_graph(socket, graph_type)
+      end
+    end
+  end
+
+  defp load_timeline_for_graph(socket, graph_type) do
     if socket.assigns.timeline_collapsed do
       socket
     else
@@ -700,15 +751,23 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("switch_search_type", %{"tab" => type}, socket) do
     case Targets.fetch(type) do
       {:ok, target} when target != socket.assigns.target ->
-        params =
-          socket.assigns.url_params
-          |> Map.take(@switch_kept_keys)
-          |> put_or_drop_param("search_type", search_type_param(target))
+        # A type with results in the cache comes back on its own URL (its
+        # filters, mode, sort, grouping, expansion and graph) so the pass
+        # through handle_params/3 that restores it reads the same state it
+        # restores; only the kept keys are taken from the outgoing type.
+        # Otherwise the new type starts from the kept keys alone.
+        {params, filters} =
+          case Map.fetch(socket.assigns.type_cache, target.id()) do
+            {:ok, snapshot} -> restore_url_params(socket, snapshot)
+            :error -> {Map.take(socket.assigns.url_params, @switch_kept_keys), %{}}
+          end
+
+        params = put_or_drop_param(params, "search_type", search_type_param(target))
 
         {:noreply,
          socket
          |> assign(:skip_search, true)
-         |> push_patch(to: build_uri_with_all_params("/search", params, %{}))}
+         |> push_patch(to: build_uri_with_all_params("/search", params, filters))}
 
       {:ok, _same} ->
         {:noreply, socket}
@@ -1670,7 +1729,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
 
         if tenant_id && date_range != {nil, nil} do
-          load_timeline_data(socket, tenant_id, date_range)
+          expand_timeline(socket, tenant_id, date_range)
         else
           socket
         end
@@ -1702,7 +1761,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         if tenant_id do
           date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
-          load_timeline_data(socket, tenant_id, date_range)
+          expand_timeline(socket, tenant_id, date_range)
         else
           socket
         end
@@ -2799,6 +2858,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket
     |> assign(:timeline_has_data, has_data)
     |> assign(:timeline_count_accumulator, running_count)
+    |> hold_timeline_buckets(graph_type, formatted, is_first, next_continuation == nil)
     # Keep :loading until at least one non-empty bucket arrives — avoids flashing
     # "Showing 5 of 0 results" when the most recent buckets are empty and older
     # buckets (with the actual data) haven't loaded yet. For a truly empty result
@@ -2904,7 +2964,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       if skip_timeline do
         socket
       else
-        assign(socket, :timeline_load_ref, make_ref())
+        # A new search: the buckets held are the previous search's.
+        socket
+        |> assign(:timeline_load_ref, make_ref())
+        |> assign(:timeline_buckets, %{})
       end
 
     # Start timeline loading — internally sends {:load_timeline_batch} to self.
@@ -3643,8 +3706,24 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_started_at, nil)
     |> assign(:timeline_elapsed_ms, nil)
     |> assign(:timeline_count_accumulator, 0)
+    |> assign(:timeline_buckets, %{})
+    |> assign(:timeline_init, nil)
     |> assign(:sort_restricted, true)
     |> assign(:total_count, nil)
+  end
+
+  # Keep what the chart was sent, per graph, so a graph switch or a type
+  # switch can redraw it without the per-bucket queries. `first?` is the
+  # search's first batch for the graph and starts the entry over.
+  defp hold_timeline_buckets(socket, graph, formatted, first?, complete?) do
+    update(socket, :timeline_buckets, fn held ->
+      entry =
+        if first?,
+          do: %{buckets: [], complete: false, init: socket.assigns.timeline_init},
+          else: Map.get(held, graph, %{buckets: [], complete: false, init: nil})
+
+      Map.put(held, graph, %{entry | buckets: entry.buckets ++ formatted, complete: complete?})
+    end)
   end
 
   # Calculate date range from filters
@@ -3988,9 +4067,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       terminate_search_tasks(socket)
       cancel_search_timers(socket)
 
+      socket = stash_type_results(socket)
+
       old_target = socket.assigns.target
       kept_range = Map.take(socket.assigns.filters, @time_range_keys)
-      filters = Map.merge(target.default_filters(), kept_range)
 
       url_params =
         socket.assigns.url_params
@@ -3999,35 +4079,214 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> Map.drop(@type_scoped_keys)
         |> put_or_drop_param("search_type", search_type_param(target))
 
+      socket =
+        socket
+        |> assign(:target, target)
+        |> assign(:search_type, target.id())
+        |> assign(:url_params, url_params)
+
+      case Map.pop(socket.assigns.type_cache, target.id()) do
+        {nil, _cache} ->
+          reset_for_new_type(socket, target, params, kept_range)
+
+        {snapshot, cache} ->
+          socket
+          |> assign(:type_cache, cache)
+          |> restore_type_results(snapshot, kept_range)
+      end
+    end
+  end
+
+  # The empty page a type starts from when nothing is cached for it.
+  defp reset_for_new_type(socket, target, params, kept_range) do
+    filters = Map.merge(target.default_filters(), kept_range)
+
+    socket
+    |> assign(:filters, filters)
+    |> assign(:filter_form, to_form(filters))
+    |> assign(:filter_errors, %{})
+    |> assign(:active_filter_count, 0)
+    |> assign(:deep_link_time_range, nil)
+    |> assign(:query_structure, initialize_query_structure(params, target))
+    |> assign(:current_saved_search, nil)
+    |> assign(:query_modified, false)
+    |> assign(:timeline_graph, target.default_timeline_graph())
+    |> assign(:error_message, nil)
+    |> assign(:search_loading, false)
+    |> assign(:search_ref, nil)
+    |> assign(:search_task_pid, nil)
+    |> assign(:search_timeout_ref, nil)
+    |> reset_search_timing()
+    |> reset_chunked_search_state()
+    |> assign(:current_page, 1)
+    |> assign(:displayed_count, 0)
+    |> assign(:has_more_pages, false)
+    |> assign(:page_row_ids, MapSet.new())
+    |> reset_view_state()
+    |> assign_tree_state(params)
+    |> stream(:search_results, [], reset: true)
+    |> clear_timeline_data()
+    |> reinit_timeline_chart(filters)
+  end
+
+  # -- Per-type results cache --
+  #
+  # What a type switch throws away is a search the user may well come back to,
+  # and the scan that produced it can have taken a while. So the outgoing
+  # type's settled results are kept in `type_cache`, keyed by type id, and a
+  # switch back restores them: the rows, the scan cursor (paging resumes it),
+  # the count, the sort and grouping, and the chart, replayed from the buckets
+  # it was drawn from. Nothing is queried on the way back. The cache lives in
+  # this process only; leaving the page drops it.
+
+  # Take a snapshot of the type on screen, if its search has settled. An
+  # in-flight scan is killed by the switch, as before, and a page without a
+  # scan has nothing worth keeping. A whole-set sort replaced the accumulation
+  # with one sorted query, so its page cannot be re-cut from the rows held.
+  defp stash_type_results(socket) do
+    assigns = socket.assigns
+
+    settled? =
+      assigns.current_tenant_id != nil and assigns.chunked_search_active and
+        not assigns.search_loading and not assigns.whole_set_sort_active
+
+    if settled? do
+      snapshot = %{
+        assigns: Map.take(assigns, @type_snapshot_keys),
+        url_params: assigns.url_params,
+        rows: length(assigns.accumulated_results),
+        cached_at: System.monotonic_time()
+      }
+
       socket
-      |> assign(:target, target)
-      |> assign(:search_type, target.id())
-      |> assign(:url_params, url_params)
+      |> update(:type_cache, &Map.put(&1, assigns.search_type, snapshot))
+      |> evict_type_cache()
+    else
+      socket
+    end
+  end
+
+  # Oldest snapshots go until the rows held fit the cap.
+  defp evict_type_cache(socket) do
+    cache = socket.assigns.type_cache
+    total = cache |> Map.values() |> Enum.map(& &1.rows) |> Enum.sum()
+    max_rows = type_cache_max_rows()
+
+    if total > max_rows and map_size(cache) > 1 do
+      {oldest, _} = Enum.min_by(cache, fn {_id, snapshot} -> snapshot.cached_at end)
+      Logger.info("[Search] Type cache over #{max_rows} rows, dropping #{oldest}")
+
+      socket
+      |> update(:type_cache, &Map.delete(&1, oldest))
+      |> evict_type_cache()
+    else
+      socket
+    end
+  end
+
+  # The URL a cached type comes back on: its own params and filters, with the
+  # kept keys taken from the outgoing type — except the mode, which the
+  # snapshot's results were searched in.
+  defp restore_url_params(socket, snapshot) do
+    current = socket.assigns.url_params
+    kept = Map.take(current, @switch_kept_keys -- ["search_tab"])
+    kept_range = Map.take(socket.assigns.filters, @time_range_keys)
+
+    params =
+      current
+      |> Map.take(@switch_kept_keys)
+      |> Map.merge(snapshot.url_params)
+      |> Map.merge(kept)
+
+    {params, Map.merge(snapshot.assigns.filters, kept_range)}
+  end
+
+  # Put a snapshot back on screen. The kept time range wins over the
+  # snapshot's, the same way an edited range sits above results it did not
+  # produce until Search is pressed. The page is cut from the accumulated rows
+  # for the current view, and the chart is replayed if its stats had finished;
+  # otherwise it is re-initialised empty, as a fresh type's is.
+  defp restore_type_results(socket, snapshot, kept_range) do
+    filters = Map.merge(snapshot.assigns.filters, kept_range)
+
+    socket =
+      socket
+      |> assign(snapshot.assigns)
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
-      |> assign(:filter_errors, %{})
-      |> assign(:active_filter_count, 0)
-      |> assign(:deep_link_time_range, nil)
-      |> assign(:query_structure, initialize_query_structure(params, target))
-      |> assign(:current_saved_search, nil)
-      |> assign(:query_modified, false)
-      |> assign(:timeline_graph, target.default_timeline_graph())
       |> assign(:error_message, nil)
       |> assign(:search_loading, false)
       |> assign(:search_ref, nil)
       |> assign(:search_task_pid, nil)
       |> assign(:search_timeout_ref, nil)
-      |> reset_search_timing()
-      |> reset_chunked_search_state()
-      |> assign(:current_page, 1)
-      |> assign(:displayed_count, 0)
-      |> assign(:has_more_pages, false)
-      |> assign(:page_row_ids, MapSet.new())
-      |> reset_view_state()
-      |> assign_tree_state(params)
-      |> stream(:search_results, [], reset: true)
-      |> clear_timeline_data()
-      |> reinit_timeline_chart(filters)
+      |> assign(:whole_set_sort_active, false)
+      |> assign(:timeline_loading, false)
+      |> assign(:timeline_task_pid, nil)
+      |> assign(:timeline_timeout_ref, nil)
+      |> assign(:timeline_pending_request, nil)
+      |> assign(:timeline_started_at, nil)
+      |> assign(:timeline_load_ref, make_ref())
+      # A count still running when the type was left never finished.
+      |> update(:total_count, &if(&1 == :loading, do: nil, else: &1))
+
+    {page, has_more} = accumulated_page(socket, socket.assigns.accumulated_results)
+
+    socket =
+      socket
+      |> deliver_results(page, push_url: false)
+      |> assign(:has_more_pages, has_more or not socket.assigns.scan_complete)
+
+    Logger.info(
+      "[Search] Restored #{socket.assigns.search_type} from cache: " <>
+        "#{length(socket.assigns.accumulated_results)} rows"
+    )
+
+    case replay_timeline(socket, socket.assigns.timeline_graph) do
+      {:ok, socket} ->
+        socket
+
+      :miss ->
+        socket
+        |> assign(:timeline_has_data, false)
+        |> reinit_timeline_chart(filters)
+    end
+  end
+
+  # Redraw the chart from the buckets held for a graph, when that graph's
+  # stats ran to the end for the current search. The hook is sent the same
+  # init and one `replace` batch carrying every bucket, the shape a search
+  # with a single batch produces. A graph never loaded, or one whose load was
+  # cut short, is a miss and the caller queries as before.
+  defp replay_timeline(socket, graph) do
+    case socket.assigns.timeline_buckets do
+      %{^graph => %{complete: true, buckets: buckets, init: init}}
+      when not socket.assigns.timeline_collapsed and is_map(init) ->
+        Logger.debug("[Timeline] Replaying #{graph} from #{length(buckets)} cached buckets")
+
+        {:ok,
+         socket
+         |> assign(:timeline_has_data, buckets != [])
+         |> assign(:timeline_loading, false)
+         |> assign(:timeline_graph, graph)
+         |> push_event("timeline:init", %{init | graph_type: graph})
+         |> push_event("timeline:data", %{
+           graph_type: graph,
+           buckets: buckets,
+           mode: "replace",
+           has_more: false
+         })}
+
+      _ ->
+        :miss
+    end
+  end
+
+  # Expanding redraws the held buckets when the current graph's stats had run
+  # to the end; otherwise it queries, as it always did.
+  defp expand_timeline(socket, tenant_id, date_range) do
+    case replay_timeline(socket, socket.assigns.timeline_graph) do
+      {:ok, socket} -> socket
+      :miss -> load_timeline_data(socket, tenant_id, date_range)
     end
   end
 
@@ -4363,6 +4622,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     resolution = Timeline.calculate_resolution(from, to)
     bucket_duration = Timeline.bucket_duration_seconds(resolution)
 
+    # Kept with the buckets it introduces, so a replay can send it again.
+    timeline_init = %{
+      graph_type: graph_type,
+      resolution: to_string(resolution),
+      bucket_duration_seconds: bucket_duration,
+      from: DateTime.to_iso8601(from),
+      to: DateTime.to_iso8601(to),
+      timezone: socket.assigns.timezone,
+      theme: "dark"
+    }
+
     # Start async progressive loading - don't block the search results
     # Store the request params for the async handler
     timeline_request = %{
@@ -4430,15 +4700,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       :sort_restricted,
       Keyword.get(opts, :preserve_sort_restricted, false)
     )
-    |> push_event("timeline:init", %{
-      graph_type: graph_type,
-      resolution: to_string(resolution),
-      bucket_duration_seconds: bucket_duration,
-      from: DateTime.to_iso8601(from),
-      to: DateTime.to_iso8601(to),
-      timezone: socket.assigns.timezone,
-      theme: "dark"
-    })
+    |> assign(:timeline_init, timeline_init)
+    |> push_event("timeline:init", timeline_init)
   end
 
   # Kick off the batch loop for a prepared timeline request and arm its watchdog.
@@ -4825,6 +5088,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_pending_request, nil)
     |> assign(:timeline_started_at, nil)
     |> assign(:timeline_elapsed_ms, nil)
+    # The buckets the chart has been sent for the current search, per graph,
+    # and the `timeline:init` they were drawn under — see `replay_timeline/2`.
+    |> assign(:timeline_buckets, %{})
+    |> assign(:timeline_init, nil)
   end
 
   defp assign_pagination_state(socket) do
@@ -4952,7 +5219,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # (standard async search, sync page/sort changes, chunked-search accumulation).
   # Table mode feeds the stream; tree mode keeps the full page in an assign and
   # rebuilds the in-memory tree.
-  defp deliver_results(socket, page_results) do
+  defp deliver_results(socket, page_results, opts \\ []) do
     socket = assign(socket, :page_row_ids, MapSet.new(page_results, & &1.id))
 
     socket =
@@ -4972,9 +5239,15 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:tree_nodes, [])
       end
 
-    socket
-    |> assign(:displayed_count, length(page_results))
-    |> push_view_state_to_url()
+    socket = assign(socket, :displayed_count, length(page_results))
+
+    # A restore runs inside handle_params/3 on the URL the switch already
+    # patched to, so it has nothing to push.
+    if Keyword.get(opts, :push_url, true) do
+      push_view_state_to_url(socket)
+    else
+      socket
+    end
   end
 
   # Swaps fully loaded records in for expanded rows BEFORE the stream reset.

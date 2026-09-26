@@ -187,6 +187,42 @@ so "collapse this node and everything beneath it" is a prefix operation
 over a set. Search's tree mode groups in memory over the current page of
 up to a thousand rows.
 
+=== The Search page's per-type cache
+
+A type switch on the Search page (`SearchLive.maybe_switch_target/2`)
+kills the tasks and, before it resets the type-scoped assigns, takes a
+snapshot of the outgoing type when its search has settled: a chunked
+scan that is paused or finished, not in flight and not replaced by a
+whole-set sort. The snapshot is `Map.take` of `@type_snapshot_keys`
+(filters, mode, condition tree, sort, grouping, expansion, the
+accumulated rows and the scan cursor, the count, the timeline metadata
+and buckets) plus the type's URL params, kept in the `type_cache` assign
+under the type id. A switch to a type with a snapshot restores it instead
+of resetting: the switch event patches to the snapshot's own URL with
+the kept keys (tenant, time range, panel state; not the mode) taken from
+the outgoing type, so the `handle_params/3` pass that restores reads the
+state it restores and neither a search nor a second patch is issued; the
+page is cut from the accumulated rows for the current view through
+`deliver_results/3` with `push_url: false`. The kept time range wins over
+the snapshot's, as an edited range does over results on screen. The cache
+is bounded by rows across the snapshots not on screen,
+`@max_accumulated_results` by default (`:proxy_defaults`,
+`:search_type_cache_max_rows`), oldest snapshot evicted first, so the page
+holds at most twice what one search could. It lives in the LiveView
+process: leaving the page drops it, which is the boundary a
+cross-process cache would move.
+
+The same change keeps the timeline server-side. `apply_timeline_ok/5`
+appends each batch's formatted buckets to `timeline_buckets`, keyed by
+graph, with the `timeline:init` payload they were drawn under and a
+`complete` flag set by the last batch; a new search clears the map. A
+graph switch, expanding a collapsed chart and a restored type call
+`replay_timeline/2` first, which re-sends the init and one `replace`
+batch carrying every bucket, the shape a single-batch load has, and only
+a graph never loaded to the end is queried. A replay does not re-anchor
+a relative range, so the chart a type comes back with covers the window
+its rows were scanned in.
+
 === Timeline charts
 
 `Components.TimelineChart` renders ApexCharts through a hook for both the
