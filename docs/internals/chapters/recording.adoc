@@ -414,8 +414,10 @@ The masked forms:
 * the URL, where a filter reads it whole (the all-fields box, the
   advanced `url` `eq`/`not_eq`), has masked query-param values blanked by
   a pattern built from the names, each character matching itself or its
-  percent-encoding per UTF-8 byte, because `DataMasker.mask_url_query/2`
-  decodes a name before comparing it and so masks `tok%65n=` on screen.
+  percent-encoding per UTF-8 byte and a space also `+`, because
+  `DataMasker.mask_url_query/2` decodes a name with
+  `URI.decode_www_form/1` before comparing it and so masks `tok%65n=` on
+  screen.
   Every other URL filter matches the path only.
 
 The same predicates exist three times and must agree, because the first

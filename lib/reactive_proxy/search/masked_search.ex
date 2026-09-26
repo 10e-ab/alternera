@@ -602,7 +602,8 @@ defmodule ReactiveProxy.Search.MaskedSearch do
   # so `tok%65n=` is masked on screen; the SQL side must blank it too, or a
   # whole-URL filter confirms the value through the encoded spelling. Every
   # character of a name therefore matches itself or its percent-encoding,
-  # per UTF-8 byte (`%C3%A9` for `é`); the `i` flag covers the hex case.
+  # per UTF-8 byte (`%C3%A9` for `é`), and a space also `+`; the `i` flag
+  # covers the hex case.
   defp url_regex(keys) do
     names = Enum.map_join(keys, "|", &name_regex/1)
     "([?&](?:" <> names <> ")=)[^&#]*"
@@ -613,7 +614,9 @@ defmodule ReactiveProxy.Search.MaskedSearch do
       char = <<c::utf8>>
       literal = if alnum?(c), do: char, else: "\\" <> char
       encoded = for <<byte <- char>>, into: "", do: "%" <> Base.encode16(<<byte>>)
-      "(?:" <> literal <> "|" <> encoded <> ")"
+      # `URI.decode_www_form/1` also reads `+` as a space.
+      plus = if c == ?\s, do: "|\\+", else: ""
+      "(?:" <> literal <> "|" <> encoded <> plus <> ")"
     end
   end
 

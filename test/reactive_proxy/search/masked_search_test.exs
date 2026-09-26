@@ -222,6 +222,19 @@ defmodule ReactiveProxy.Search.MaskedSearchTest do
       allow_filtering(t)
       assert count(structured(t, "url", "eq", url), t) == 1
     end
+
+    test "nor one whose param name spells a space as +", %{tenant: t} do
+      # `URI.decode_www_form/1` reads `+` as a space, so `tok+en` is the
+      # masked name `tok en` on screen.
+      SettingsCache.update_tenant_settings_sync(t.id, %{t | mask_query_params: ["tok en"]})
+      url = "https://example.com/plus?tok+en=#{@secret_param}"
+      create_http_exchange(t, %{url: url, query_params: %{"tok en" => @secret_param}})
+
+      assert count(structured(t, "url", "eq", url), t) == 0
+
+      allow_filtering(t)
+      assert count(structured(t, "url", "eq", url), t) == 1
+    end
   end
 
   describe "the timeline's Ecto copies" do
