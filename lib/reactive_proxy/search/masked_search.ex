@@ -556,24 +556,28 @@ defmodule ReactiveProxy.Search.MaskedSearch do
     key = {__MODULE__, :notified, tenant_id}
 
     if :persistent_term.get(key, nil) != problems do
-      :persistent_term.put(key, problems)
-
       lines =
         Enum.map_join(problems, "\n", fn {pattern, reason} -> "#{pattern} — #{reason}" end)
 
-      SystemNotifications.upsert(
-        pattern_notification_reference(tenant_id),
-        :warning,
-        "A masked body pattern cannot be kept out of search",
-        "Search cannot exclude what these patterns mask on screen, so a masked " <>
-          "value may be confirmed by searching for it. Open Data Masking Settings, " <>
-          "edit the body patterns and save; the form names what to change.\n" <> lines,
-        tenant_id: tenant_id,
-        category: :security,
-        link: "/tenants/#{tenant_id}?tenants_tab=settings",
-        link_text: "Data Masking Settings",
-        metadata: %{"patterns" => Enum.map(problems, fn {pattern, _} -> pattern end)}
-      )
+      # Cache the outcome, not the attempt: an `:error` (already logged) is
+      # retried on the next gated search, or one transient write failure
+      # would silence the notification for as long as the list stands.
+      result =
+        SystemNotifications.upsert(
+          pattern_notification_reference(tenant_id),
+          :warning,
+          "A masked body pattern cannot be kept out of search",
+          "Search cannot exclude what these patterns mask on screen, so a masked " <>
+            "value may be confirmed by searching for it. Open Data Masking Settings, " <>
+            "edit the body patterns and save; the form names what to change.\n" <> lines,
+          tenant_id: tenant_id,
+          category: :security,
+          link: "/tenants/#{tenant_id}?tenants_tab=settings",
+          link_text: "Data Masking Settings",
+          metadata: %{"patterns" => Enum.map(problems, fn {pattern, _} -> pattern end)}
+        )
+
+      if result != :error, do: :persistent_term.put(key, problems)
     end
 
     :ok
