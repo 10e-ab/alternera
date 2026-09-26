@@ -203,7 +203,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     initial_query = apply_single_condition(query, first, catalogue)
 
     Enum.reduce(rest, initial_query, fn condition, acc_query ->
-      temp_query = apply_single_condition(Ash.Query.new(query.resource), condition, catalogue)
+      temp_query = apply_single_condition(fresh_query(query), condition, catalogue)
       combine_query_filters(acc_query, temp_query.filter, :or)
     end)
   end
@@ -212,6 +212,21 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_conditions_with_combinator(query, conditions, combinator, catalogue) do
     Logger.warning("[QueryBuilder] Unknown combinator: #{combinator}, defaulting to AND")
     apply_conditions_with_combinator(query, conditions, "and", catalogue)
+  end
+
+  # An empty query on the same resource for a sub-expression (an OR branch,
+  # a nested group, a negation, a bar alternative) that keeps the
+  # masked-search gate `gate_masked_search/2` or `search_stored_values/1`
+  # put on the query. Without it a sensitive condition in a sub-expression
+  # reads no gate and raises (`masked_config/1`), failing the whole search.
+  defp fresh_query(%Ash.Query{resource: resource, context: context}) do
+    case context do
+      %{masked_search: cfg} ->
+        resource |> Ash.Query.new() |> Ash.Query.put_context(:masked_search, cfg)
+
+      _ ->
+        Ash.Query.new(resource)
+    end
   end
 
   # Combine a new filter into a query using the specified operation
@@ -241,12 +256,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # Apply nested groups to the query
   defp apply_nested_groups(query, [], _resource, _combinator, _catalogue), do: query
 
-  defp apply_nested_groups(query, groups, resource, combinator, catalogue) do
+  defp apply_nested_groups(query, groups, _resource, combinator, catalogue) do
     Logger.debug("[QueryBuilder] Processing #{length(groups)} nested groups")
     combine_op = if combinator == "or", do: :or, else: :and
 
     Enum.reduce(groups, query, fn group, acc_query ->
-      group_query = apply_conditions(Ash.Query.new(resource), group, catalogue)
+      group_query = apply_conditions(fresh_query(query), group, catalogue)
       combine_query_filters(acc_query, group_query.filter, combine_op)
     end)
   end
@@ -254,7 +269,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   # Apply NOT negation to the entire filter if needed
   defp apply_group_negation(query, false, _resource), do: query
 
-  defp apply_group_negation(query, true, resource) do
+  defp apply_group_negation(query, true, _resource) do
     case query.filter do
       nil ->
         Logger.warning("[QueryBuilder] Trying to negate empty filter, skipping NOT")
@@ -267,7 +282,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       filter_expr ->
         Logger.debug("[QueryBuilder] Applying NOT to filter")
 
-        Ash.Query.new(resource)
+        query
+        |> fresh_query()
         |> Ash.Query.filter(not (^filter_expr))
     end
   end
@@ -284,7 +300,63 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "[QueryBuilder] Applying condition: field=#{field}, operator=#{operator}, value=#{inspect(value)}, negate=#{negate}"
     )
 
-    catalogue.apply_condition(query, field, operator, value, negate)
+    case or_terms(operator, value) do
+      [] ->
+        catalogue.apply_condition(query, field, operator, value, negate)
+
+      terms ->
+        apply_alternatives(query, field, terms, FieldOps.negated?(operator, negate), catalogue)
+    end
+  end
+
+  # The alternatives a `contains` / `not_contains` value spells with `|`, the
+  # separator the simple form's boxes read (`parse_or_terms/1`). Empty unless
+  # the value is a string that yields at least two terms, so a bar-free value
+  # takes the catalogue's own path untouched.
+  defp or_terms(operator, value)
+       when operator in ["contains", "not_contains"] and is_binary(value) do
+    if String.contains?(value, "|") do
+      case parse_or_terms(value) do
+        [_, _ | _] = terms -> terms
+        _ -> []
+      end
+    else
+      []
+    end
+  end
+
+  defp or_terms(_operator, _value), do: []
+
+  # Each term runs as its own positive `contains` condition on the same field
+  # and the branches are ORed, the way the OR combinator joins conditions.
+  # A negated bar value is then `not (a or b)`: in SQL that is NULL, not
+  # true, for a row whose column is NULL, so "does not contain a|b" drops
+  # the rows where the field is empty — unlike the single-term negative forms
+  # in `FieldOps`, which spell out the null case and keep them.
+  defp apply_alternatives(query, field, terms, negated?, catalogue) do
+    resource = query.resource
+
+    [first | rest] =
+      Enum.map(terms, fn term ->
+        catalogue.apply_condition(fresh_query(query), field, "contains", term, false)
+      end)
+
+    combined =
+      Enum.reduce(rest, first, fn branch, acc ->
+        combine_query_filters(acc, branch.filter, :or)
+      end)
+
+    case combined.filter do
+      # The catalogue has no `contains` for this field: a no-op, as one term
+      # would be.
+      nil ->
+        query
+
+      _ ->
+        combined
+        |> apply_group_negation(negated?, resource)
+        |> then(&combine_query_filters(query, &1.filter, :and))
+    end
   end
 
   # Validate a single condition

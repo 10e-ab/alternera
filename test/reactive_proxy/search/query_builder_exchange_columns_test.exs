@@ -194,5 +194,19 @@ defmodule ReactiveProxy.Search.QueryBuilderExchangeColumnsTest do
       # Double negation cancels out.
       assert matching(tenant, "auth_ip", "not_eq", "10.0.0.9", true) == ["site-b"]
     end
+
+    # The URL `contains` handler is the catalogue's own (path-only), not
+    # `FieldOps.apply_string_field/5`; it used to negate on
+    # `not_contains OR toggle`, so the toggle could not cancel the operator
+    # as it does on every other string field. It goes through
+    # `FieldOps.negated?/2` now.
+    test "the NOT toggle on url does-not-contain cancels out like every other field", %{
+      tenant: tenant
+    } do
+      assert matching(tenant, "url", "contains", "site-") == ["site-a", "site-b"]
+      assert matching(tenant, "url", "not_contains", "site-") == @all -- ["site-a", "site-b"]
+      assert matching(tenant, "url", "contains", "site-", true) == @all -- ["site-a", "site-b"]
+      assert matching(tenant, "url", "not_contains", "site-", true) == ["site-a", "site-b"]
+    end
   end
 end

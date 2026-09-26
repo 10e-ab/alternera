@@ -115,6 +115,16 @@ defmodule ReactiveProxy.Search.Fields.WebSocketSessionTest do
     end
   end
 
+  describe "a bar in a contains value" do
+    test "matches a session whose path holds either term", ctx do
+      assert ids(ctx, [cond("url", "contains", "/room|/other")]) ==
+               Enum.sort([ctx.open.id, ctx.abnormal.id])
+
+      assert ids(ctx, [cond("close_reason", "contains", "bye|abnormal")]) ==
+               Enum.sort([ctx.normal.id, ctx.abnormal.id])
+    end
+  end
+
   describe "the catalogue" do
     test "validate_query/2 refuses an HTTP field and accepts every session field" do
       assert {:error, _} =

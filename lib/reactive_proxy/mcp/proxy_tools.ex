@@ -37,7 +37,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       - Termination (string: "completed" | "client_aborted" | "upstream_aborted" |
         "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
         existed count as delivered)
-      - All fields search (string, supports | for OR - uses full-text search)
+      - All fields search (string, supports | for OR - case-insensitive substring match over
+        method, URL, request and response headers, and request and response text bodies)
       """
 
       argument :methods, {:array, :string} do
@@ -66,7 +67,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
 
       argument :all, :string do
-        description "Search across all fields (supports | for OR)"
+        description "Case-insensitive substring match over method, URL, request and response headers, and request and response text bodies (supports | for OR)"
       end
 
       argument :request_id, :string do

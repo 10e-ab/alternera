@@ -116,6 +116,24 @@ defmodule ReactiveProxy.Search.Fields.ConnectionTest do
     end
   end
 
+  describe "a bar in a contains value" do
+    test "matches an inbound host holding either term", ctx do
+      assert in_ids(ctx, [cond("host", "contains", "api.|tunnel.")]) ==
+               Enum.sort([ctx.open_in.id, ctx.closed_in.id])
+
+      assert in_ids(ctx, [cond("host", "contains", "tunnel.|no-such-host")]) ==
+               [ctx.closed_in.id]
+    end
+
+    test "matches an outbound host holding either term", ctx do
+      assert out_ids(ctx, [cond("host", "contains", "upstream-a|upstream-b")]) ==
+               Enum.sort([ctx.open_out.id, ctx.closed_out.id])
+
+      assert out_ids(ctx, [cond("host", "contains", "upstream-b|no-such-host")]) ==
+               [ctx.closed_out.id]
+    end
+  end
+
   describe "the catalogues" do
     test "validate_query/2 accepts every field and refuses an HTTP one" do
       for catalogue <- [Fields.InboundConnection, Fields.OutboundConnection] do

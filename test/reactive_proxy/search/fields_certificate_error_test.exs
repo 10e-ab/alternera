@@ -101,6 +101,16 @@ defmodule ReactiveProxy.Search.Fields.CertificateErrorTest do
     end
   end
 
+  describe "a bar in a contains value" do
+    test "matches a host or message holding either term", ctx do
+      assert ids(ctx, [cond("host", "contains", "old.|phone.")]) ==
+               Enum.sort([ctx.expired.id, ctx.client.id])
+
+      assert ids(ctx, [cond("error_message", "contains", "expired|issuer")]) ==
+               Enum.sort([ctx.expired.id, ctx.ca.id])
+    end
+  end
+
   describe "the catalogue" do
     test "validate_query/2 refuses an HTTP field and accepts every SSL error field" do
       assert {:error, _} =

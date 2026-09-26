@@ -116,6 +116,19 @@ defmodule ReactiveProxy.Search.Fields.WebSocketMessageTest do
     end
   end
 
+  describe "a bar in a contains value" do
+    test "matches a payload holding either term, and the negation neither", ctx do
+      assert ids(ctx, [cond("payload", "contains", "alpha|gamma")]) ==
+               Enum.sort([ctx.alpha.id, ctx.gamma.id])
+
+      assert ids(ctx, [cond("payload", "not_contains", "alpha|gamma")]) == [ctx.beta.id]
+
+      # The URL handler joins the session; each term still reads the path.
+      assert ids(ctx, [cond("url", "contains", "/feed|/chat")]) ==
+               Enum.sort([ctx.alpha.id, ctx.beta.id, ctx.gamma.id])
+    end
+  end
+
   describe "the catalogue" do
     test "validate_query/2 refuses an HTTP field and accepts every WebSocket field" do
       assert {:error, _} =

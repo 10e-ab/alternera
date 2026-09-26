@@ -249,6 +249,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                pointer-events-none leaves the chart's drag-zoom reachable. --%>
           <div
             :if={!@has_data && !@loading}
+            id={"#{@id}-empty"}
             data-timeline-empty
             class="absolute inset-0 px-4 py-2 flex items-center justify-center pointer-events-none text-sm text-gray-500 dark:text-gray-300"
           >

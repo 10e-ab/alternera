@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       when operator in ["contains", "not_contains"] do
     matches = FieldOps.url_path_condition(ref(:url), value)
 
-    if operator == "not_contains" or negate do
+    if FieldOps.negated?(operator, negate) do
       filter(query, not (^matches))
     else
       filter(query, ^matches)

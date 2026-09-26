@@ -394,6 +394,12 @@ is ignored.
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
 
+Inside a **contains** or **does not contain** value a `|` separates
+alternatives, as it does in the simple form: `login|logout` matches a
+row holding either. A negated bar value (**does not contain**, or
+**contains** under the row's **NOT**) excludes the rows where the field
+is empty, which a single-term negation keeps.
+
 The **Time Range** sits above the tree and applies to the whole query.
 **Clear** empties the tree; **Search** runs it, as the same chunked scan
 simple search uses.
