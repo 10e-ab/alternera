@@ -89,11 +89,18 @@ and fingerprint-to-material bindings that the stores and pool keys rely on.
 === Interception certificates
 
 Every tenant is born with its own CA. `SSL.TenantCaProvisioner` runs from
-an after-action hook on tenant creation and generates, encrypts, persists
-and activates a CA in one step, but in a fire-and-forget `Task` outside
-the create transaction, so the tenant exists for the moments the openssl
-run takes and survives a provisioning failure with no CA at all (the hook
-is skipped entirely under the test sandbox); a backfill exists for tenants created
+an after-transaction hook on tenant creation
+(`Accounts.Changes.GenerateTenantCa`) and generates, encrypts, persists
+and activates a CA in one step. The hook fires after the tenant row is
+committed, in one of two modes. By default it spawns a fire-and-forget
+`Task`, so the create returns while the openssl run takes its moments and
+a tenant survives a provisioning failure with no CA at all; that mode is
+skipped under the test sandbox. With `provision_sync: true` in the
+changeset context the provisioner runs inline in the calling process, a
+failure becomes the create's error, and the sandbox is exercised: this is
+the mode `Seeds.default_tenant!/0` uses, because the seeding process
+exits before a spawned task would run, and the seeds also provision an
+already-existing tenant that has no active CA. A backfill exists for tenants created
 before this was true, which persists an *inactive* CA so it can be
 installed on clients before it starts signing. The invariant "an active
 tenant has an active CA" is what makes interception work by default, and
