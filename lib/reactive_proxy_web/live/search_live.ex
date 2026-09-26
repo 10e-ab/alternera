@@ -2900,8 +2900,14 @@ defmodule ReactiveProxyWeb.SearchLive do
       "[Timeline] batch finished: #{length(buckets)} buckets, has_more=#{next_continuation != nil}"
     )
 
+    # Describes this load only: the first batch starts it afresh, later ones
+    # add to it. OR'd across loads, a load that found nothing inherited the
+    # previous one's `true`, and the "no data" overlay and the chart hook, which
+    # both read it, then showed an empty chart instead of the overlay.
+    has_data = buckets != [] or (not is_first and socket.assigns.timeline_has_data)
+
     socket
-    |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
+    |> assign(:timeline_has_data, has_data)
     |> assign(:timeline_count_accumulator, running_count)
     # Keep :loading until at least one non-empty bucket arrives — avoids flashing
     # "Showing 5 of 0 results" when the most recent buckets are empty and older

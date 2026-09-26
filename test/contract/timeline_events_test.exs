@@ -143,6 +143,39 @@ defmodule ReactiveProxy.Search.TimelineEventsContractTest do
     end
   end
 
+  describe "timeline has-data flag" do
+    # A batch as the timeline task delivers it; a nil load_ref is accepted as
+    # current, and "requests" is the page's default graph.
+    defp deliver_batch(view, buckets, is_first) do
+      send(
+        view.pid,
+        {:timeline_batch_result, {:ok, buckets, nil}, %{load_ref: nil}, is_first, "requests"}
+      )
+
+      render(view)
+    end
+
+    # The overlay and the hook both read this flag, so it has to describe the
+    # load on screen. It used to be OR'd across loads: once any load had data,
+    # a later one that found none still claimed data, the overlay stayed away
+    # and the hook drew an empty chart under it.
+    test "a new load starts from its own first batch", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/search?time_range=60")
+      bucket = %{bucket_start: DateTime.utc_now() |> DateTime.add(-5, :minute), count: 3}
+
+      deliver_batch(view, [bucket], true)
+      assert has_element?(view, "#timeline-chart[data-has-data='true']")
+
+      # Later batches of the same load keep what the first ones found.
+      deliver_batch(view, [], false)
+      assert has_element?(view, "#timeline-chart[data-has-data='true']")
+
+      # The first batch of the next load does not inherit it.
+      deliver_batch(view, [], true)
+      assert has_element?(view, "#timeline-chart[data-has-data='false']")
+    end
+  end
+
   describe "timeline hook DOM contract" do
     test "timeline chart element has required attributes", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/search")
