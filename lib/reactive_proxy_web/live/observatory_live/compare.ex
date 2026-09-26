@@ -245,7 +245,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       active_section={:observatory}
     >
       <div class="max-w-7xl mx-auto px-4 py-6">
-        <.link navigate={@back_path} class="text-sm text-blue-500 hover:underline mb-4 inline-block">
+        <.link
+          navigate={@back_path}
+          class="text-sm text-blue-600 dark:text-blue-400 hover:underline mb-4 inline-block"
+        >
           &larr; Back to Observatory
         </.link>
 

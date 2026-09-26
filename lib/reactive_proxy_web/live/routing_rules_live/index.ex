@@ -3519,7 +3519,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               for="version-name"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Version Name <span class="text-gray-400 font-normal">(optional)</span>
+              Version Name
+              <span class="text-gray-500 dark:text-gray-400 font-normal">(optional)</span>
             </label>
             <input
               type="text"

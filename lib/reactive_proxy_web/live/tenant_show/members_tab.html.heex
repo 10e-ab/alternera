@@ -57,6 +57,7 @@
           <input type="hidden" name="member-id" value={membership.id} />
           <select
             name="role"
+            aria-label="Role"
             class="text-sm rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
           >
             <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>

@@ -97,7 +97,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
               autocomplete="off"
               class="flex-1 bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-sm outline-none"
             />
-            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-400 rounded border border-gray-200 dark:border-gray-700">
+            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-700">
               esc
             </kbd>
           </div>
@@ -106,7 +106,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
           <div id="palette-commands-list" class="max-h-96 overflow-y-auto py-2">
             <p
               x-show="visibleCount() === 0"
-              class="px-4 py-8 text-center text-sm text-gray-400"
+              class="px-4 py-8 text-center text-sm text-gray-600 dark:text-gray-300"
             >
               No matching items
             </p>
@@ -124,7 +124,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                   <kbd
                     x-show="group.shortcut"
                     x-text="group.shortcut"
-                    class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-400 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap"
+                    class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap"
                   ></kbd>
                 </div>
                 <template x-for="item in group.items">
@@ -245,12 +245,12 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       <kbd
                         x-show="item.shortcut"
                         x-text="item.shortcut"
-                        class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-400 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap flex-shrink-0"
+                        class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap flex-shrink-0"
                       ></kbd>
                       <span
                         x-show="!item.shortcut"
                         x-text="item.inputType"
-                        class="text-xs text-gray-400 font-mono flex-shrink-0"
+                        class="text-xs text-gray-600 dark:text-gray-300 font-mono flex-shrink-0"
                       ></span>
                     </button>
                   </div>
@@ -260,45 +260,45 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
           </div>
 
           <%!-- Footer --%>
-          <div class="flex flex-nowrap items-center gap-2 px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-400 overflow-hidden">
+          <div class="flex flex-nowrap items-center gap-2 px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300 overflow-hidden">
             <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 ↑↓
               </kbd>
               <span class="hidden sm:inline">navigate</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 ↵
               </kbd>
               <span class="hidden sm:inline">select</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 /
               </kbd>
               <span class="hidden sm:inline">go to</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 tab
               </kbd>
               <span class="hidden sm:inline">actions</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 ,
               </kbd>
               <span class="hidden sm:inline">filters</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 .
               </kbd>
               <span class="hidden sm:inline">table</span>
             </span>
             <span class="ml-auto hidden sm:flex items-center gap-1 text-gray-600 dark:text-gray-300 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 <span x-text="isMac ? '⌘ K' : 'Ctrl K'">⌘ K</span>
               </kbd>
               toggle

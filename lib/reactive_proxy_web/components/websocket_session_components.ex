@@ -269,9 +269,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
 
       <%!-- Connection Info --%>
       <div :if={@session.inbound_connection_id} class="mt-4">
-        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
           Connection
-        </h4>
+        </h2>
         <div class="flex items-center gap-2">
           <span class="text-xs text-gray-500 dark:text-gray-300">Inbound:</span>
           <code class="text-xs font-mono text-gray-700 dark:text-gray-300">

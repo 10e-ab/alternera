@@ -205,7 +205,7 @@
                       <% {:no_match, details} -> %>
                         <div class="flex flex-col gap-1">
                           <span
-                            class="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
+                            class="inline-flex items-center gap-1 text-red-600 dark:text-red-300"
                             title={"Full value: #{to_string(details[:actual] || "nil")}"}
                           >
                             <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
@@ -328,6 +328,7 @@
                     <select
                       id={"condition-#{key}-operator"}
                       name={"condition-#{key}-operator"}
+                      aria-label={"Operator for condition #{index}: #{condition_type_label(condition["type"])}"}
                       phx-change="update_url_operator"
                       phx-value-key={key}
                       phx-target={@myself}

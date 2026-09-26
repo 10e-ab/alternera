@@ -4533,7 +4533,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           <%!-- Request Body --%>
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            <label
+              for="test_request_body"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >
               Request Body
             </label>
             <textarea
@@ -4629,6 +4632,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             </button>
           </div>
           <button
+            aria-label="Remove header"
             type="button"
             phx-click="remove_request_header"
             phx-value-name={name}
@@ -4717,6 +4721,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             </button>
           </div>
           <button
+            aria-label="Remove query parameter"
             type="button"
             phx-click="remove_request_query_param"
             phx-value-name={name}

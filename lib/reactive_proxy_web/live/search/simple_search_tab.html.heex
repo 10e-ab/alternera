@@ -77,6 +77,7 @@
         >
           <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
           <input
+            aria-label="From"
             type="datetime-local"
             name="filters[date_from]"
             value={@filters["date_from"] || ""}
@@ -90,6 +91,7 @@
           />
           <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
           <input
+            aria-label="To"
             type="datetime-local"
             name="filters[date_to]"
             value={@filters["date_to"] || ""}

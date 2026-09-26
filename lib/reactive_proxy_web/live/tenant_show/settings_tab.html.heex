@@ -60,11 +60,15 @@
         >
           <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Tenant Name
               </label>
               <input
                 type="text"
+                id="tenant-settings-name"
                 name="form[name]"
                 value={@form_data["name"]}
                 required
@@ -189,10 +193,14 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-mask-headers"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Masked Headers
               </label>
               <textarea
+                id="tenant-settings-mask-headers"
                 name="form[mask_headers]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -204,10 +212,14 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-mask-query-params"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Masked Query Parameters
               </label>
               <textarea
+                id="tenant-settings-mask-query-params"
                 name="form[mask_query_params]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -219,10 +231,14 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-mask-body-patterns"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Masked Body Patterns (Regex)
               </label>
               <textarea
+                id="tenant-settings-mask-body-patterns"
                 name="form[mask_body_patterns]"
                 rows="4"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
@@ -470,17 +486,22 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-redact-headers"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Redact Headers
               </label>
               <textarea
+                id="tenant-settings-redact-headers"
                 name="form[redact_headers]"
                 rows="3"
                 class={[
-                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:text-white",
+                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600",
                   if(redaction_editable?(@form_data),
-                    do: "dark:bg-gray-700",
-                    else: "opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
+                    do: "dark:bg-gray-700 dark:text-white",
+                    else:
+                      "text-gray-600 dark:text-gray-400 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
                   )
                 ]}
                 readonly={not redaction_editable?(@form_data)}
@@ -492,17 +513,22 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-redact-query-params"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Redact Query Parameters
               </label>
               <textarea
+                id="tenant-settings-redact-query-params"
                 name="form[redact_query_params]"
                 rows="3"
                 class={[
-                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:text-white",
+                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600",
                   if(redaction_editable?(@form_data),
-                    do: "dark:bg-gray-700",
-                    else: "opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
+                    do: "dark:bg-gray-700 dark:text-white",
+                    else:
+                      "text-gray-600 dark:text-gray-400 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
                   )
                 ]}
                 readonly={not redaction_editable?(@form_data)}
@@ -514,18 +540,23 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-redact-body-patterns"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Redact Body Patterns (Regex)
               </label>
               <textarea
+                id="tenant-settings-redact-body-patterns"
                 name="form[redact_body_patterns]"
                 rows="4"
                 class={[
-                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:text-white",
+                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600",
                   "font-mono text-sm",
                   if(redaction_editable?(@form_data),
-                    do: "dark:bg-gray-700",
-                    else: "opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
+                    do: "dark:bg-gray-700 dark:text-white",
+                    else:
+                      "text-gray-600 dark:text-gray-400 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
                   )
                 ]}
                 readonly={not redaction_editable?(@form_data)}
@@ -818,11 +849,15 @@
               </h3>
 
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label
+                  for="tenant-settings-body-inspect-max-bytes"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
                   Body inspection cap (bytes)
                 </label>
                 <input
                   type="number"
+                  id="tenant-settings-body-inspect-max-bytes"
                   name="form[body_inspect_max_bytes]"
                   value={@form_data["body_inspect_max_bytes"]}
                   min="0"
@@ -854,10 +889,14 @@
             </div>
 
             <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-protocol-bridging"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Protocol Bridging
               </label>
               <select
+                id="tenant-settings-protocol-bridging"
                 name="form[protocol_bridging]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
@@ -997,10 +1036,14 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-retry-policy"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 HTTP Retry Policy
               </label>
               <select
+                id="tenant-settings-retry-policy"
                 name="form[retry_policy]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
@@ -1053,10 +1096,14 @@
 
             <%!-- T112: Bridge operator controls (FR-013) --%>
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-streaming-bridge-h2-to-h1"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 H2 → H1 Streaming Bridge
               </label>
               <select
+                id="tenant-settings-streaming-bridge-h2-to-h1"
                 name="form[streaming_bridge_h2_to_h1]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
@@ -1087,10 +1134,14 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-streaming-bridge-h1-to-h2"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 H1 → H2 Streaming Bridge
               </label>
               <select
+                id="tenant-settings-streaming-bridge-h1-to-h2"
                 name="form[streaming_bridge_h1_to_h2]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
@@ -1121,10 +1172,14 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-bridge-refusal-action"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Bridge Refusal Action
               </label>
               <select
+                id="tenant-settings-bridge-refusal-action"
                 name="form[bridge_refusal_action]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
@@ -1206,10 +1261,14 @@
             </div>
 
             <div :if={@form_data["recording_mode"] == "record_all"}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-ignored-hosts"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Ignored Hosts
               </label>
               <textarea
+                id="tenant-settings-ignored-hosts"
                 name="form[ignored_hosts]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -1227,10 +1286,14 @@
             </div>
 
             <div :if={@form_data["recording_mode"] == "record_selected"}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-recorded-hosts"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Recorded Hosts
               </label>
               <textarea
+                id="tenant-settings-recorded-hosts"
                 name="form[recorded_hosts]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -1522,10 +1585,14 @@
         >
           <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-save-large-payload-to-file-domains"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Domain Patterns
               </label>
               <textarea
+                id="tenant-settings-save-large-payload-to-file-domains"
                 name="form[save_large_payload_to_file_domains]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -1679,11 +1746,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-http-per-second"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Second
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-http-per-second"
                     name="form[rate_limit_http_per_second]"
                     value={@form_data["rate_limit_http_per_second"]}
                     placeholder="e.g., 100"
@@ -1692,11 +1763,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-http-per-minute"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Minute
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-http-per-minute"
                     name="form[rate_limit_http_per_minute]"
                     value={@form_data["rate_limit_http_per_minute"]}
                     placeholder="e.g., 1000"
@@ -1705,11 +1780,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-http-per-hour"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Hour
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-http-per-hour"
                     name="form[rate_limit_http_per_hour]"
                     value={@form_data["rate_limit_http_per_hour"]}
                     placeholder="e.g., 10000"
@@ -1718,11 +1797,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-http-per-day"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Day
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-http-per-day"
                     name="form[rate_limit_http_per_day]"
                     value={@form_data["rate_limit_http_per_day"]}
                     placeholder="e.g., 100000"
@@ -1731,11 +1814,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-http-per-week"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Week
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-http-per-week"
                     name="form[rate_limit_http_per_week]"
                     value={@form_data["rate_limit_http_per_week"]}
                     placeholder="e.g., 500000"
@@ -1744,11 +1831,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-http-per-month"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Month
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-http-per-month"
                     name="form[rate_limit_http_per_month]"
                     value={@form_data["rate_limit_http_per_month"]}
                     placeholder="e.g., 2000000"
@@ -1766,11 +1857,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-websocket-per-second"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Second
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-websocket-per-second"
                     name="form[rate_limit_websocket_per_second]"
                     value={@form_data["rate_limit_websocket_per_second"]}
                     placeholder="e.g., 200"
@@ -1779,11 +1874,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-websocket-per-minute"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Minute
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-websocket-per-minute"
                     name="form[rate_limit_websocket_per_minute]"
                     value={@form_data["rate_limit_websocket_per_minute"]}
                     placeholder="e.g., 2000"
@@ -1792,11 +1891,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-websocket-per-hour"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Hour
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-websocket-per-hour"
                     name="form[rate_limit_websocket_per_hour]"
                     value={@form_data["rate_limit_websocket_per_hour"]}
                     placeholder="e.g., 20000"
@@ -1805,11 +1908,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-websocket-per-day"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Day
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-websocket-per-day"
                     name="form[rate_limit_websocket_per_day]"
                     value={@form_data["rate_limit_websocket_per_day"]}
                     placeholder="e.g., 200000"
@@ -1818,11 +1925,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-websocket-per-week"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Week
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-websocket-per-week"
                     name="form[rate_limit_websocket_per_week]"
                     value={@form_data["rate_limit_websocket_per_week"]}
                     placeholder="e.g., 1000000"
@@ -1831,11 +1942,15 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-rate-limit-websocket-per-month"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Per Month
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-rate-limit-websocket-per-month"
                     name="form[rate_limit_websocket_per_month]"
                     value={@form_data["rate_limit_websocket_per_month"]}
                     placeholder="e.g., 4000000"
@@ -2009,11 +2124,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-streaming-h1-pool-size"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Streaming H1 Pool Size
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-streaming-h1-pool-size"
                     name="form[streaming_h1_pool_size]"
                     value={@form_data["streaming_h1_pool_size"]}
                     placeholder={"#{ReactiveProxy.Proxy.Streaming.H1ConnectionPool.default_size()} (default)"}
@@ -2026,11 +2145,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-http1-pool-timeout-ms"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Pool Timeout (ms)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-http1-pool-timeout-ms"
                     name="form[http1_pool_timeout_ms]"
                     value={@form_data["http1_pool_timeout_ms"]}
                     placeholder={"#{@defaults.http1_pool_timeout_ms} (default)"}
@@ -2042,11 +2165,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-http1-idle-timeout-ms"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Idle Timeout (ms)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-http1-idle-timeout-ms"
                     name="form[http1_idle_timeout_ms]"
                     value={@form_data["http1_idle_timeout_ms"]}
                     placeholder={"#{@defaults.http1_idle_timeout_ms} (default)"}
@@ -2068,11 +2195,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-http2-max-connections-per-host"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Max Connections Per Host
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-http2-max-connections-per-host"
                     name="form[http2_max_connections_per_host]"
                     value={@form_data["http2_max_connections_per_host"]}
                     placeholder={"#{@defaults.http2_max_connections_per_host} (default)"}
@@ -2085,11 +2216,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-http2-busy-threshold"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Busy Threshold
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-http2-busy-threshold"
                     name="form[http2_busy_threshold]"
                     value={@form_data["http2_busy_threshold"]}
                     placeholder={"#{@defaults.http2_busy_threshold} (default)"}
@@ -2103,10 +2238,14 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-http2-fallback-to-http1"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Fallback to HTTP/1.1
                   </label>
                   <select
+                    id="tenant-settings-http2-fallback-to-http1"
                     name="form[http2_fallback_to_http1]"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   >
@@ -2133,11 +2272,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-http2-idle-timeout-ms"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Idle Timeout (ms)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-http2-idle-timeout-ms"
                     name="form[http2_idle_timeout_ms]"
                     value={@form_data["http2_idle_timeout_ms"]}
                     placeholder={"#{@defaults.http2_idle_timeout_ms} (default)"}
@@ -2149,11 +2292,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-inbound-http2-max-concurrent-streams"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Inbound Max Concurrent Streams
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-inbound-http2-max-concurrent-streams"
                     name="form[inbound_http2_max_concurrent_streams]"
                     value={@form_data["inbound_http2_max_concurrent_streams"]}
                     placeholder={"#{@defaults.inbound_http2_max_concurrent_streams} (default)"}
@@ -2162,7 +2309,7 @@
                     disabled
                     class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100 text-gray-500 cursor-not-allowed dark:bg-gray-800 dark:border-gray-600 dark:text-gray-300"
                   />
-                  <p class="text-xs text-amber-500 dark:text-amber-400 mt-1">
+                  <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
                     Planned — per-tenant enforcement not yet implemented.
                     Configure globally via REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS.
                   </p>
@@ -2177,11 +2324,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-read-timeout-ms"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Read Timeout (ms)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-read-timeout-ms"
                     name="form[read_timeout_ms]"
                     value={@form_data["read_timeout_ms"]}
                     placeholder={"#{@defaults.read_timeout_ms} (default)"}
@@ -2193,11 +2344,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-inbound-body-min-rate-bytes-per-sec"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Min Request Body Rate (bytes/sec)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-inbound-body-min-rate-bytes-per-sec"
                     name="form[inbound_body_min_rate_bytes_per_sec]"
                     value={@form_data["inbound_body_min_rate_bytes_per_sec"]}
                     placeholder={"#{@defaults.inbound_body_min_rate_bytes_per_sec} (default)"}
@@ -2209,11 +2364,15 @@
                   </p>
                 </div>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-upstream-connect-timeout-ms"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Upstream Connect Timeout (ms)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-upstream-connect-timeout-ms"
                     name="form[upstream_connect_timeout_ms]"
                     value={@form_data["upstream_connect_timeout_ms"]}
                     placeholder={"#{@defaults.upstream_connect_timeout_ms} (default)"}
@@ -2428,11 +2587,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-body-max-size-bytes"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Max Body Size (bytes)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-body-max-size-bytes"
                     name="form[body_max_size_bytes]"
                     value={@form_data["body_max_size_bytes"]}
                     placeholder={"#{format_bytes(@defaults.body_max_size_bytes)} (default)"}
@@ -2454,11 +2617,15 @@
               </h3>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-websocket-max-body-size-bytes"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Max Message Body Size (bytes)
                   </label>
                   <input
                     type="number"
+                    id="tenant-settings-websocket-max-body-size-bytes"
                     name="form[websocket_max_body_size_bytes]"
                     value={@form_data["websocket_max_body_size_bytes"]}
                     placeholder={"#{format_bytes(@defaults.websocket_max_body_size_bytes)} (default)"}
@@ -2577,11 +2744,15 @@
           <div class="space-y-6">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label
+                  for="tenant-settings-monitor-max-scan-rows"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
                   Max Scan Rows
                 </label>
                 <input
                   type="number"
+                  id="tenant-settings-monitor-max-scan-rows"
                   name="form[monitor_max_scan_rows]"
                   value={@form_data["monitor_max_scan_rows"]}
                   placeholder={"#{format_integer(@defaults.monitor_max_scan_rows)} (default)"}
@@ -2673,11 +2844,15 @@
         >
           <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-default-test-organize-by"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Default Organize By (label keys, comma-separated)
               </label>
               <input
                 type="text"
+                id="tenant-settings-default-test-organize-by"
                 name="form[default_test_organize_by]"
                 value={@form_data["default_test_organize_by"]}
                 placeholder="host, method"
@@ -2689,11 +2864,15 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label
+                for="tenant-settings-strip-mock-response-headers"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
                 Stripped Mock Response Headers
               </label>
               <.input
                 type="textarea"
+                id="tenant-settings-strip-mock-response-headers"
                 name="form[strip_mock_response_headers]"
                 value={@form_data["strip_mock_response_headers"]}
                 rows="3"
@@ -2771,7 +2950,10 @@
 
               <div class="space-y-4">
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="testing-staleness-sample-size"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Sample Size
                   </label>
                   <.input
@@ -2790,7 +2972,10 @@
                 </div>
 
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="testing-staleness-similarity-threshold"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Similarity Threshold
                   </label>
                   <.input
@@ -2809,7 +2994,10 @@
                 </div>
 
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="testing-staleness-window-hours"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Lookback Window (hours)
                   </label>
                   <.input
@@ -2828,7 +3016,10 @@
                 </div>
 
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="testing-staleness-check-interval-hours"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Check Interval (hours)
                   </label>
                   <.input
@@ -2847,7 +3038,10 @@
                 </div>
 
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="testing-staleness-max-pending-candidates"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Max Pending Candidates
                   </label>
                   <.input
@@ -2879,10 +3073,14 @@
               <div class="space-y-4">
                 <%!-- Ignored Header Names --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-ignored-diff-headers"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Ignored Header Names
                   </label>
                   <textarea
+                    id="tenant-settings-ignored-diff-headers"
                     name="form[ignored_diff_headers]"
                     rows="3"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
@@ -2895,10 +3093,14 @@
 
                 <%!-- Ignored Header Patterns --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-ignored-diff-header-patterns"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Ignored Header Patterns
                   </label>
                   <textarea
+                    id="tenant-settings-ignored-diff-header-patterns"
                     name="form[ignored_diff_header_patterns]"
                     rows="3"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
@@ -2911,10 +3113,14 @@
 
                 <%!-- Ignored Body Field Paths --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-ignored-diff-body-fields"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Ignored Body Fields (JSON Paths)
                   </label>
                   <textarea
+                    id="tenant-settings-ignored-diff-body-fields"
                     name="form[ignored_diff_body_fields]"
                     rows="3"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
@@ -2928,10 +3134,14 @@
 
                 <%!-- Ignored XML Element Paths --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-ignored-diff-xml-elements"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Ignored Body Elements (XML Paths)
                   </label>
                   <textarea
+                    id="tenant-settings-ignored-diff-xml-elements"
                     name="form[ignored_diff_xml_elements]"
                     rows="3"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
@@ -2944,10 +3154,14 @@
 
                 <%!-- Ignored Text Line Patterns --%>
                 <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <label
+                    for="tenant-settings-ignored-diff-text-lines"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
                     Ignored Text Lines (Line Numbers or Regex)
                   </label>
                   <textarea
+                    id="tenant-settings-ignored-diff-text-lines"
                     name="form[ignored_diff_text_lines]"
                     rows="3"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
@@ -2975,7 +3189,10 @@
               </p>
 
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label
+                  for="tenant-assertion-ignored-fields"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
                   Ignored Assertion Body Fields (JSON Paths)
                 </label>
                 <textarea
@@ -3040,21 +3257,21 @@
           </:item>
           <:item label="Auto-Mock CREATE">
             <%= if @tenant.auto_mock_create_enabled != false do %>
-              <span class="text-green-600 dark:text-green-400">Enabled</span>
+              <span class="text-green-700 dark:text-green-400">Enabled</span>
             <% else %>
               <span class="text-red-600 dark:text-red-400">Disabled</span>
             <% end %>
           </:item>
           <:item label="Auto-Mock UPDATE">
             <%= if @tenant.auto_mock_update_enabled != false do %>
-              <span class="text-green-600 dark:text-green-400">Enabled</span>
+              <span class="text-green-700 dark:text-green-400">Enabled</span>
             <% else %>
               <span class="text-red-600 dark:text-red-400">Disabled</span>
             <% end %>
           </:item>
           <:item label="Auto-Mock DELETE">
             <%= if @tenant.auto_mock_delete_enabled != false do %>
-              <span class="text-green-600 dark:text-green-400">Enabled</span>
+              <span class="text-green-700 dark:text-green-400">Enabled</span>
             <% else %>
               <span class="text-red-600 dark:text-red-400">Disabled</span>
             <% end %>

@@ -710,6 +710,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               Ignore fields (optional)
             </label>
             <input
+              aria-label="Ignore fields (optional)"
               type="text"
               name="ignore_fields"
               value={@ignore_fields}
@@ -796,6 +797,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             JSON Schema Definition
           </label>
           <textarea
+            aria-label="JSON Schema Definition"
             name="schema"
             phx-blur="update_assertion_schema"
             phx-value-path={@path}

@@ -2661,6 +2661,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             >
               <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
               <input
+                aria-label="From"
                 type="datetime-local"
                 name="date_from"
                 value={@date_from}
@@ -2674,6 +2675,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               />
               <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
               <input
+                aria-label="To"
                 type="datetime-local"
                 name="date_to"
                 value={@date_to}
@@ -3276,6 +3278,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         <select
                           phx-change="change_load_warmup"
                           name="warmup"
+                          aria-label="Warmup rounds"
                           class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
                         >
                           <option

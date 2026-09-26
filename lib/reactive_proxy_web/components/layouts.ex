@@ -641,7 +641,7 @@ defmodule ReactiveProxyWeb.Layouts do
                       <.icon name="hero-check" class="w-4 h-4 text-green-600 dark:text-green-400" />
                     <% end %>
                   </div>
-                  <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  <div class="text-xs text-gray-600 dark:text-gray-300 mt-1">
                     Role: {format_role(membership.role)}
                   </div>
                 </a>

@@ -721,6 +721,7 @@
                 /> Recent Executions
               </button>
               <button
+                aria-label="Refresh executions"
                 type="button"
                 data-no-expand
                 phx-click="refresh_executions"
@@ -2251,6 +2252,7 @@
                       <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-900/40">
                         {pattern["path"]}
                         <button
+                          aria-label="Remove ignore rule"
                           type="button"
                           phx-click="remove_body_ignore_path"
                           phx-target={@myself}
@@ -2266,6 +2268,7 @@
                       <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-cyan-300 dark:border-cyan-600 text-cyan-700 dark:text-cyan-300 bg-cyan-100 dark:bg-cyan-900/40">
                         {pattern["path"]}
                         <button
+                          aria-label="Remove ignore rule"
                           type="button"
                           phx-click="remove_body_ignore_path"
                           phx-target={@myself}
@@ -2293,6 +2296,7 @@
                       <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-pink-300 dark:border-pink-600 text-pink-700 dark:text-pink-300 bg-pink-100 dark:bg-pink-900/40">
                         {label}
                         <button
+                          aria-label="Remove ignore rule"
                           type="button"
                           phx-click="remove_body_ignore_path"
                           phx-target={@myself}

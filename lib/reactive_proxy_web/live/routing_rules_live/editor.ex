@@ -1060,6 +1060,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <% end %>
                     </span>
                     <button
+                      aria-label="Remove condition"
                       type="button"
                       phx-click="remove_condition"
                       phx-value-key={key}
@@ -1145,6 +1146,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           />
                           <select
                             name={"operator_#{key}"}
+                            aria-label="Path match operator"
                             phx-change="update_condition_operator"
                             phx-target={@myself}
                             value={Map.get(condition, "operator", "equals")}
@@ -1189,6 +1191,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <div class="space-y-2">
                         <div class="grid grid-cols-2 gap-2">
                           <select
+                            aria-label="Client IP match operator"
                             phx-change="update_condition"
                             phx-value-key={key}
                             phx-value-field="operator"
@@ -1316,6 +1319,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <% end %>
                     </span>
                     <button
+                      aria-label="Remove transformation"
                       type="button"
                       phx-click="remove_transformation"
                       phx-value-type="request"
@@ -1395,6 +1399,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Add Headers (JSON format)
                           </label>
                           <textarea
+                            aria-label="Add Headers (JSON format)"
                             phx-blur="update_transformation"
                             phx-value-type="request"
                             phx-value-key={key}
@@ -1410,6 +1415,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Modify Headers (JSON format - replaces existing values)
                           </label>
                           <textarea
+                            aria-label="Modify Headers (JSON format - replaces existing values)"
                             phx-blur="update_transformation"
                             phx-value-type="request"
                             phx-value-key={key}
@@ -1425,6 +1431,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Remove Headers (comma-separated)
                           </label>
                           <input
+                            aria-label="Remove Headers (comma-separated)"
                             type="text"
                             phx-blur="update_transformation"
                             phx-value-type="request"
@@ -1444,6 +1451,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Add Query Parameters (JSON format)
                           </label>
                           <textarea
+                            aria-label="Add Query Parameters (JSON format)"
                             phx-blur="update_transformation"
                             phx-value-type="request"
                             phx-value-key={key}
@@ -1459,6 +1467,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Modify Query Parameters (JSON format - replaces existing values)
                           </label>
                           <textarea
+                            aria-label="Modify Query Parameters (JSON format - replaces existing values)"
                             phx-blur="update_transformation"
                             phx-value-type="request"
                             phx-value-key={key}
@@ -1474,6 +1483,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Remove Query Parameters (comma-separated)
                           </label>
                           <input
+                            aria-label="Remove Query Parameters (comma-separated)"
                             type="text"
                             phx-blur="update_transformation"
                             phx-value-type="request"
@@ -1528,6 +1538,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <% end %>
                     </span>
                     <button
+                      aria-label="Remove transformation"
                       type="button"
                       phx-click="remove_transformation"
                       phx-value-type="response"
@@ -1547,6 +1558,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Add Headers (JSON format)
                           </label>
                           <textarea
+                            aria-label="Add Headers (JSON format)"
                             phx-blur="update_transformation"
                             phx-value-type="response"
                             phx-value-key={key}
@@ -1562,6 +1574,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Modify Headers (JSON format - replaces existing values)
                           </label>
                           <textarea
+                            aria-label="Modify Headers (JSON format - replaces existing values)"
                             phx-blur="update_transformation"
                             phx-value-type="response"
                             phx-value-key={key}
@@ -1577,6 +1590,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             Remove Headers (comma-separated)
                           </label>
                           <input
+                            aria-label="Remove Headers (comma-separated)"
                             type="text"
                             phx-blur="update_transformation"
                             phx-value-type="response"

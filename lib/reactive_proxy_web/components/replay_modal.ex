@@ -1147,7 +1147,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           >
             <%!-- Request column --%>
             <div class="pr-6 h-full overflow-y-auto">
-              <h4 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+              <h3 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
                 Request <%!-- Recorded traffic direction of the source exchange (feature 026) --%>
                 <.direction_badge
                   :if={
@@ -1155,7 +1155,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   }
                   direction={Map.get(@exchange_record, :direction, :forward)}
                 />
-              </h4>
+              </h3>
 
               <form
                 id={"#{@id}-form"}
@@ -1165,7 +1165,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
               >
                 <%!-- Method + URL + Send --%>
                 <div class="flex items-stretch gap-2">
-                  <select name="method" class={[input_class(), "w-28 font-medium"]}>
+                  <select
+                    name="method"
+                    aria-label="HTTP method"
+                    class={[input_class(), "w-28 font-medium"]}
+                  >
                     <option
                       :for={method <- ReactiveProxy.Proxy.ReplayExecutor.known_methods()}
                       value={method}
@@ -1307,7 +1311,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     class={tab_class("params", @active_tab)}
                   >
                     Params
-                    <span :if={enabled_count(@params) > 0} class="ml-1 text-xs opacity-70">
+                    <span :if={enabled_count(@params) > 0} class="ml-1 text-xs font-normal">
                       {enabled_count(@params)}
                     </span>
                   </button>
@@ -1319,7 +1323,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     class={tab_class("headers", @active_tab)}
                   >
                     Headers
-                    <span :if={enabled_count(@headers) > 0} class="ml-1 text-xs opacity-70">
+                    <span :if={enabled_count(@headers) > 0} class="ml-1 text-xs font-normal">
                       {enabled_count(@headers)}
                     </span>
                   </button>
@@ -1331,7 +1335,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     class={tab_class("body", @active_tab)}
                   >
                     Body
-                    <span :if={@body_size > 0 || @body != ""} class="ml-1 text-xs opacity-70">
+                    <span :if={@body_size > 0 || @body != ""} class="ml-1 text-xs font-normal">
                       ●
                     </span>
                   </button>
@@ -1444,9 +1448,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                  modal (`fill_height` on `.body_display` below); every level
                  down to the pre is a `flex flex-col min-h-0` chain. --%>
             <div class="pl-6 h-full min-h-0 flex flex-col">
-              <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+              <h3 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
                 Response
-              </h4>
+              </h3>
 
               <div :if={@response_error} class="text-sm text-red-600 dark:text-red-400">
                 {@response_error}

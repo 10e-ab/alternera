@@ -80,6 +80,9 @@
                     <% end %>
                   </code>
                   <button
+                    aria-label={
+                      if @show_proxy_password, do: "Hide password", else: "Show password"
+                    }
                     id="toggle-proxy-password"
                     phx-click="toggle_proxy_password"
                     phx-target={@myself}
@@ -106,6 +109,7 @@
             </div>
           </div>
           <button
+            aria-label="Close"
             id="close-new-proxy-user"
             phx-click="close_new_proxy_user"
             phx-target={@myself}
@@ -440,6 +444,7 @@
             phx-target={@myself}
             phx-value-id={user.id}
             data-confirm="Are you sure you want to delete this proxy user?"
+            title="Delete"
             class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
@@ -685,9 +690,9 @@
 
         <%!-- Existing IP addresses --%>
         <div class="space-y-2">
-          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
             Configured IP Addresses
-          </h4>
+          </h3>
           <%= if @managing_ip_addresses == [] do %>
             <p class="text-gray-500 dark:text-gray-300 text-sm">
               No IP addresses configured. Add at least one IP address to enable proxy access.
@@ -737,6 +742,7 @@
                       phx-target={@myself}
                       phx-value-id={ip_addr.id}
                       data-confirm="Are you sure you want to delete this IP address?"
+                      title="Delete"
                       class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                     >
                       <.icon name="hero-trash" class="w-4 h-4" />

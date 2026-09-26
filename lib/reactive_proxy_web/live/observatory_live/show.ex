@@ -160,7 +160,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
       active_section={:observatory}
     >
       <div class="max-w-7xl mx-auto px-4 py-6">
-        <.link navigate={@back_path} class="text-sm text-blue-500 hover:underline mb-4 inline-block">
+        <.link
+          navigate={@back_path}
+          class="text-sm text-blue-600 dark:text-blue-400 hover:underline mb-4 inline-block"
+        >
           &larr; Back to Observatory
         </.link>
 
@@ -170,7 +173,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             <h1 class="text-xl font-bold">
               {String.capitalize(to_string(@run.type))} Test Run
               <%= if @run.protocol do %>
-                <span class="text-gray-400 font-normal">({@run.protocol})</span>
+                <span class="text-gray-500 dark:text-gray-400 font-normal">({@run.protocol})</span>
               <% end %>
             </h1>
             <div class="flex items-center gap-3">
@@ -188,38 +191,38 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
           </div>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
-              <div class="text-gray-500">Git SHA</div>
+              <div class="text-gray-500 dark:text-gray-300">Git SHA</div>
               <div class="font-mono">{String.slice(@run.git_sha || "—", 0, 7)}</div>
             </div>
             <div>
-              <div class="text-gray-500">Branch</div>
+              <div class="text-gray-500 dark:text-gray-300">Branch</div>
               <div>{@run.git_branch || "—"}</div>
             </div>
             <div>
-              <div class="text-gray-500">Trigger</div>
+              <div class="text-gray-500 dark:text-gray-300">Trigger</div>
               <div>{@run.trigger}</div>
             </div>
             <div>
-              <div class="text-gray-500">Duration</div>
+              <div class="text-gray-500 dark:text-gray-300">Duration</div>
               <div>{format_duration(@run.started_at, @run.finished_at)}</div>
             </div>
             <div>
-              <div class="text-gray-500">Target</div>
+              <div class="text-gray-500 dark:text-gray-300">Target</div>
               <div>{(@target_snapshot && @target_snapshot["name"]) || "—"}</div>
             </div>
             <div>
-              <div class="text-gray-500">Self-update</div>
+              <div class="text-gray-500 dark:text-gray-300">Self-update</div>
               <div>{self_update_label(@run.self_update_ran)}</div>
             </div>
             <%= if @schedule_name do %>
               <div>
-                <div class="text-gray-500">Schedule</div>
+                <div class="text-gray-500 dark:text-gray-300">Schedule</div>
                 <div>{@schedule_name}</div>
               </div>
             <% end %>
           </div>
           <%= if @target_snapshot do %>
-            <div id="run-target-snapshot" class="mt-3 text-sm text-gray-500">
+            <div id="run-target-snapshot" class="mt-3 text-sm text-gray-500 dark:text-gray-300">
               Ran against
               <span class="font-medium text-gray-700 dark:text-gray-300">
                 {@target_snapshot["name"]}
@@ -239,7 +242,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             </div>
           <% end %>
           <%= if @run.git_commit_message do %>
-            <div class="mt-3 text-sm text-gray-500">
+            <div class="mt-3 text-sm text-gray-500 dark:text-gray-300">
               {@run.git_commit_message}
             </div>
           <% end %>
@@ -251,19 +254,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <h2 class="font-medium">
                 Test Results
-                <span class="text-gray-400 font-normal">({length(@test_results)} files)</span>
+                <span class="text-gray-500 dark:text-gray-300 font-normal">({length(@test_results)} files)</span>
               </h2>
             </div>
             <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="bg-gray-50 dark:bg-gray-900">
                 <tr>
-                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     File
                   </th>
-                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Status
                   </th>
-                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Duration
                   </th>
                 </tr>
@@ -273,7 +276,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                   <tr>
                     <td class="px-4 py-2 text-sm font-mono">{result.test_file}</td>
                     <td class="px-4 py-2"><.run_status_badge status={result.status} /></td>
-                    <td class="px-4 py-2 text-sm text-gray-500">
+                    <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
                       <%= if result.duration_us do %>
                         {FormatHelpers.format_duration_us(result.duration_us)}
                       <% end %>
@@ -312,19 +315,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
         <%= if @run.type == :conformance do %>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
             <div>
-              <div class="text-gray-500">Total</div>
+              <div class="text-gray-500 dark:text-gray-300">Total</div>
               <div>{@run.total_tests || 0}</div>
             </div>
             <div>
-              <div class="text-gray-500">Passed</div>
+              <div class="text-gray-500 dark:text-gray-300">Passed</div>
               <div>{@run.passed_count || 0}</div>
             </div>
             <div>
-              <div class="text-gray-500">Failed</div>
+              <div class="text-gray-500 dark:text-gray-300">Failed</div>
               <div>{@run.failed_count || 0}</div>
             </div>
             <div>
-              <div class="text-gray-500">Unscored</div>
+              <div class="text-gray-500 dark:text-gray-300">Unscored</div>
               <div>{@run.skipped_count || 0}</div>
             </div>
           </div>
@@ -346,7 +349,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 overflow-hidden">
               <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <h2 class="font-medium">
-                  Cases <span class="text-gray-400 font-normal">({length(@test_results)})</span>
+                  Cases
+                  <span class="text-gray-500 dark:text-gray-300 font-normal">({length(@test_results)})</span>
                 </h2>
               </div>
               <.conformance_case_table id="conformance-cases" results={@test_results} />
@@ -364,7 +368,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <h2 class="font-medium">
                   Differing artifacts
-                  <span class="text-gray-400 font-normal">({length(@test_results)})</span>
+                  <span class="text-gray-500 dark:text-gray-300 font-normal">({length(@test_results)})</span>
                 </h2>
               </div>
               <.download_failure_table id="download-failures" results={@test_results} />
@@ -382,7 +386,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                   <h2 class="font-medium">{scenario_name(scenario_number)}</h2>
                   <%= if context_metrics != [] do %>
-                    <div class="text-xs text-gray-500 mt-1">
+                    <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                       <%= for m <- context_metrics do %>
                         <span class="mr-4">
                           {format_metric_label(m.metric_name)}: {format_metric_value(m.value, m.unit)} {m.unit}
@@ -396,16 +400,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                   <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                     <thead class="bg-gray-50 dark:bg-gray-900">
                       <tr>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Metric
                         </th>
-                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Proxy
                         </th>
-                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Direct
                         </th>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Unit
                         </th>
                       </tr>
@@ -420,7 +424,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                           <td class="px-4 py-2 text-sm text-right font-mono">
                             {if direct_m, do: format_metric_value(direct_m.value, unit), else: "—"}
                           </td>
-                          <td class="px-4 py-2 text-sm text-gray-500">{unit}</td>
+                          <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">{unit}</td>
                         </tr>
                       <% end %>
                     </tbody>
@@ -430,13 +434,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                   <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                     <thead class="bg-gray-50 dark:bg-gray-900">
                       <tr>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Metric
                         </th>
-                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Value
                         </th>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                           Unit
                         </th>
                       </tr>
@@ -450,7 +454,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                           <td class="px-4 py-2 text-sm text-right font-mono">
                             {format_metric_value(metric.value, metric.unit)}
                           </td>
-                          <td class="px-4 py-2 text-sm text-gray-500">{metric.unit}</td>
+                          <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
+                            {metric.unit}
+                          </td>
                         </tr>
                       <% end %>
                     </tbody>
@@ -472,7 +478,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                             <th
                               colspan="3"
                               scope="colgroup"
-                              class="px-4 py-1.5 text-left text-xs font-medium text-gray-500 uppercase"
+                              class="px-4 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase"
                             >
                               {heading}
                             </th>
@@ -485,7 +491,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                               <td class="px-4 py-2 text-sm text-right font-mono">
                                 {node_metric_value(metric.value, metric.unit)}
                               </td>
-                              <td class="px-4 py-2 text-sm text-gray-500">
+                              <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
                                 {node_metric_unit(metric.unit)}
                               </td>
                             </tr>
@@ -508,7 +514,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               class="w-full px-4 py-3 text-left text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700/50 flex items-center justify-between"
             >
               <span>Raw Output</span>
-              <span class="text-gray-400">{if @show_raw_output, do: "▲", else: "▼"}</span>
+              <span class="text-gray-500 dark:text-gray-300">{if @show_raw_output, do: "▲", else: "▼"}</span>
             </button>
             <%= if @show_raw_output do %>
               <div class="border-t border-gray-200 dark:border-gray-700">

@@ -214,7 +214,7 @@
               does not retain it server-side. The key is read only from the
               submit params in "save_certificate". --%>
         <div>
-          <label class="block text-sm font-medium mb-1">Private Key (PEM)</label>
+          <label for="client-certificate-key-pem" class="block text-sm font-medium mb-1">Private Key (PEM)</label>
           <textarea
             id="client-certificate-key-pem"
             name="client_certificate_form[key_pem]"
@@ -232,7 +232,7 @@
         <%!-- Also uncontrolled: the password is read only from the submit
               params and never retained or echoed back. --%>
         <div>
-          <label class="block text-sm font-medium mb-1">
+          <label for="client-certificate-key-password" class="block text-sm font-medium mb-1">
             Key Password (only for encrypted keys)
           </label>
           <input

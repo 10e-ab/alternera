@@ -158,6 +158,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                     </span>
                   </div>
                   <button
+                    aria-label="Cancel upload"
                     type="button"
                     phx-click="cancel_upload"
                     phx-value-ref={entry.ref}

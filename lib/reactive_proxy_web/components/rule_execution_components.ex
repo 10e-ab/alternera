@@ -241,6 +241,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 From
               </label>
               <input
+                aria-label="From"
                 type="datetime-local"
                 name="rules_date_from"
                 value={@date_from}
@@ -266,6 +267,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 To
               </label>
               <input
+                aria-label="To"
                 type="datetime-local"
                 name="rules_date_to"
                 value={@date_to}

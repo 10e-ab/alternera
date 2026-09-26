@@ -92,6 +92,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
               Version Comparison
             </h4>
             <button
+              aria-label="Close comparison"
               type="button"
               phx-click="close_comparison"
               phx-target={@myself}
