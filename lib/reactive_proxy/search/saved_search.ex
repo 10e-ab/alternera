@@ -116,12 +116,15 @@ defmodule ReactiveProxy.Search.SavedSearch do
       allow_nil? true
     end
 
-    # The traffic type this search runs over: http or websocket_messages
+    # The traffic type this search runs over: a Search type id
+    # (`ReactiveProxyWeb.Search.Targets.all/0`).
     attribute :search_type, :string do
       allow_nil? false
       default "http"
       public? true
-      description "The traffic type this search runs over: http or websocket_messages"
+
+      description "The traffic type this search runs over: http, websocket_messages, " <>
+                    "websocket_sessions, ssl_errors, inbound_connections or outbound_connections"
     end
 
     # Track which tenant this search belongs to
