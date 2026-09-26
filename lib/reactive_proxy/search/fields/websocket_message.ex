@@ -9,9 +9,9 @@ defmodule ReactiveProxy.Search.Fields.WebSocketMessage do
   `session` relationship: `contains` on the path before the first `?`, as
   the HTTP URL condition does, `eq` on the whole stored URL.
 
-  `payload` honours the tenant's masking: the query must have gone through
-  `QueryBuilder.gate_masked_search/2` (or `search_stored_values/1`), or the
-  condition raises.
+  `payload` and the URL `eq` honour the tenant's masking: the query must
+  have gone through `QueryBuilder.gate_masked_search/2` (or
+  `search_stored_values/1`), or the condition raises.
   """
   @behaviour ReactiveProxy.Search.FieldCatalogue
 
@@ -85,10 +85,16 @@ defmodule ReactiveProxy.Search.Fields.WebSocketMessage do
       else: filter(query, ^condition)
   end
 
+  # `eq`/`not_eq` compare the session's whole URL; the values of masked
+  # query params are blanked in it first (MaskedSearch), as the HTTP and
+  # session URL conditions do, so a guessed value never equals the stored one.
   def apply_condition(query, "url", operator, value, negate) do
+    url =
+      MaskedSearch.ash_url(QueryBuilder.masked_config(query), ref([:session], :upstream_url))
+
     if FieldOps.negated?(operator, negate),
-      do: filter(query, session.upstream_url != ^value),
-      else: filter(query, session.upstream_url == ^value)
+      do: filter(query, ^url != ^value),
+      else: filter(query, ^url == ^value)
   end
 
   # Matched against the masked form of both columns (MaskedSearch), as the

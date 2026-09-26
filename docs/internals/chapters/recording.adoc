@@ -419,14 +419,28 @@ The masked forms:
 The same predicates exist three times and must agree, because the first
 one that matches a stored value is the whole oracle again: as Ash
 expressions (`QueryBuilder` through `gate_masked_search/2`, the WebSocket
-Messages tab, the MCP `search_websocket_messages` tool and
-`HttpExchange.PrepareSearchFilters` behind the JSON:API `search` and
-`api_read` actions), as Ecto dynamics (the search timeline, which counts
-buckets through its own copies of the simple filters and matches the URL
-by path like the results), and in Elixir, `MaskedSearch.mask_for_matching/2`,
+Messages tab, the MCP `search_websocket_messages` and
+`search_websocket_sessions` tools and `HttpExchange.PrepareSearchFilters`
+behind the JSON:API `search` and `api_read` actions), as Ecto dynamics
+(the search timeline, which counts buckets through its own copies of the
+simple filters and matches the URL by path like the results), and in
+Elixir, `MaskedSearch.mask_for_matching/2`,
 which the HTTP and WebSocket Messages tabs apply to a live row before
 matching it in memory — only the copy used for matching, and only while a
 content filter is set.
+
+The Search page gates every traffic type in one place: `SearchLive`
+passes each type's resource through `gate_masked_search/2` and hands the
+gated query to the type's `build_simple_query/3` and to
+`QueryBuilder.build_query/3`, and gives the timeline's Ecto copies the
+`MaskedSearch.config/1` through `simple_timeline_ecto/3`. The conditions
+themselves live in the field catalogues (`ReactiveProxy.Search.Fields.*`),
+which read the gate with `QueryBuilder.masked_config/1`, so a condition
+built on an ungated query raises there too. The builder evaluates an OR
+branch, a nested group, a negation and each `|` alternative on a query of
+its own, and each of those carries the gate. The WebSocket catalogues
+match payloads masked like the HTTP bodies and compare a whole session URL
+with masked query-param values blanked, as the HTTP `url` `eq` does.
 
 Body patterns are PCRE for the screen and ARE for search. Where the two
 differ the danger is one-sided — Postgres matching less leaves the
