@@ -972,6 +972,11 @@ const TimelineChart = {
       // Same graph type - clear stale data and update x-axis range for new search
       this.rawData = {};
 
+      // The legend redraws from this. Left set, a toggle before the new
+      // search's first batch lands would paint the previous search's points
+      // across the new window.
+      this.drawnSeries = null;
+
       // One update, not two: an axis change followed by a separate series
       // clear renders the old points across the new range first, which reads
       // as the chart lurching before it reloads.
