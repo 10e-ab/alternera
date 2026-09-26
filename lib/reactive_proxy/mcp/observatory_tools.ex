@@ -188,6 +188,15 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
             not ReactiveProxy.Conformance.suite_available?(suite) ->
               {:error, ReactiveProxy.Conformance.unavailable_reason(suite)}
 
+            (invalid = invalid_case_patterns(input.arguments)) != [] ->
+              Logger.warning(
+                "Observatory MCP: refused conformance run with invalid case patterns: #{inspect(invalid)}"
+              )
+
+              {:error,
+               "Invalid case pattern(s) #{inspect(invalid)}: each must be one token " <>
+                 "without whitespace or commas, not starting with \"-\""}
+
             TestRun.has_active_run?(:conformance) ->
               {:error, "A conformance suite is already running"}
 
@@ -892,6 +901,12 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
   # Throws {:error, msg} (caught by the enclosing try) when the runner bundle
   # is absent — runs must be refused up front, not fail opaquely later.
+  defp invalid_case_patterns(arguments) do
+    [:sections, :exclude_cases]
+    |> Enum.flat_map(&(arguments[&1] || []))
+    |> Enum.reject(&ReactiveProxy.Conformance.valid_case_pattern?/1)
+  end
+
   defp ensure_runner_available! do
     unless Observatory.runner_available?() do
       Logger.error("Observatory MCP: run refused — runner bundle not available")

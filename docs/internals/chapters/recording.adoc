@@ -287,7 +287,15 @@ point a mock at any file the node can read and have the proxy stream it
 back. `BodyStorage.within_storage_root?/1` is that check, and every caller
 that reads or deletes a stored body gates on it. It compares expanded
 strings rather than resolving symlinks, so a symlink planted inside the root
-is not caught; the root itself is trusted. Two consequences follow. Changing
+is not caught; the root itself is trusted. The root is shared by every
+tenant, so where the owning tenant is known the check is the narrower
+`BodyStorage.within_tenant_storage?/2`, which accepts only
+`{root}/tenants/{tenant}/` and `{root}/{tenant}/`. `Testing.Test` validates
+both body path columns against it on write and copies in only files that
+pass, and the body download and the test editor preview check it before
+reading. `TestExecutor` checks it against the tenant the mock is served
+for, since the compiled mock does not carry its own, both when streaming the
+body and when reading it for the execution snapshot. Two consequences follow. Changing
 `BODY_STORAGE_DIR` makes every previously stored body unreadable, by design
 rather than by accident. And the MCP export path does not use this function
 at all: `save_to_file` resolves its destination with `Path.safe_relative/2`

@@ -37,7 +37,9 @@ defmodule ReactiveProxyWeb.SignInLive do
   alias AshAuthentication.Info
   alias AshAuthentication.Phoenix.Components
   alias AshPhoenix.Form
+  alias ReactiveProxy.Accounts.Errors.SignInThrottled
   alias ReactiveProxy.Accounts.User
+  alias ReactiveProxyWeb.Plugs.ClientIp
 
   import AshAuthentication.Phoenix.Components.Helpers, only: [auth_path: 5]
 
@@ -78,7 +80,7 @@ defmodule ReactiveProxyWeb.SignInLive do
       |> assign(:register_path, session["register_path"])
       |> assign(:current_tenant, session["tenant"])
       |> assign(:resources, session["resources"])
-      |> assign(:context, session["context"] || %{})
+      |> assign(:context, sign_in_context(session["context"] || %{}, socket))
       |> assign(:auth_routes_prefix, session["auth_routes_prefix"])
       |> assign(:gettext_fn, session["gettext_fn"])
       |> assign(:free_mode?, free_mode?)
@@ -91,6 +93,29 @@ defmodule ReactiveProxyWeb.SignInLive do
       end
 
     {:ok, socket}
+  end
+
+  # The sign-in action counts failed attempts per client address
+  # (`Preparations.ThrottleSignIn`); a LiveView submit carries no conn, so the
+  # address comes from the socket, through the same trusted-proxy rules
+  # `Plugs.ClientIp` applies to HTTP requests. Only a connected mount has
+  # connect info, and only a connected LiveView can submit.
+  defp sign_in_context(context, socket) do
+    case get_connect_info(socket, :peer_data) do
+      %{address: peer} ->
+        forwarded =
+          for {"x-forwarded-for", value} <- get_connect_info(socket, :x_headers) || [],
+              do: value
+
+        Map.put(
+          context,
+          :sign_in_client_ip,
+          ClientIp.resolve(peer, forwarded)
+        )
+
+      _none ->
+        context
+    end
   end
 
   @impl true
@@ -112,6 +137,7 @@ defmodule ReactiveProxyWeb.SignInLive do
     |> assign(:strategy, strategy)
     |> assign(:subject_name, subject_name)
     |> assign(:auth_failed?, false)
+    |> assign(:throttle_message, nil)
     |> assign(:username, "")
     |> assign(:reset_command, console_reset_command())
     # auth_path only needs the socket when no auth_routes_prefix is
@@ -128,11 +154,12 @@ defmodule ReactiveProxyWeb.SignInLive do
   defp assign_free_mode_form(socket) do
     strategy = socket.assigns.strategy
 
-    context = %{
-      strategy: strategy,
-      token_type: :sign_in,
-      private: %{ash_authentication?: true, skip_remember_me_token_generation: true}
-    }
+    context =
+      Map.merge(socket.assigns.context, %{
+        strategy: strategy,
+        token_type: :sign_in,
+        private: %{ash_authentication?: true, skip_remember_me_token_generation: true}
+      })
 
     form =
       strategy.resource
@@ -156,10 +183,22 @@ defmodule ReactiveProxyWeb.SignInLive do
         {:noreply, assign(socket, :sign_in_token, user.__metadata__.token)}
 
       {:ok, nil} ->
-        {:noreply, fail_sign_in(socket, params)}
+        {:noreply, fail_sign_in(socket, params, nil)}
 
-      {:error, _form} ->
-        {:noreply, fail_sign_in(socket, params)}
+      {:error, form} ->
+        {:noreply, fail_sign_in(socket, params, throttle_message(form))}
+    end
+  end
+
+  defp throttle_message(form) do
+    form
+    |> AshPhoenix.Form.raw_errors(for_path: :all)
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.find(&SignInThrottled.throttled?/1)
+    |> case do
+      nil -> nil
+      error -> Exception.message(error)
     end
   end
 
@@ -173,7 +212,7 @@ defmodule ReactiveProxyWeb.SignInLive do
     end
   end
 
-  defp fail_sign_in(socket, params) do
+  defp fail_sign_in(socket, params, throttle_message) do
     # The generic banner is deliberate: like the stock page, don't reveal
     # whether the username or the password was wrong.
     Logger.warning("Free-mode sign-in failed")
@@ -191,6 +230,7 @@ defmodule ReactiveProxyWeb.SignInLive do
 
     socket
     |> assign(:auth_failed?, true)
+    |> assign(:throttle_message, throttle_message)
     |> assign(:username, username)
     |> assign_free_mode_form()
   end
@@ -218,7 +258,7 @@ defmodule ReactiveProxyWeb.SignInLive do
               class="bg-red-100 dark:bg-red-900/50 border border-red-400 dark:border-red-500 rounded-lg p-4 mb-4 text-center"
             >
               <span class="text-red-700 dark:text-red-200 text-sm">
-                Incorrect username or password
+                {@throttle_message || "Incorrect username or password"}
               </span>
             </div>
 

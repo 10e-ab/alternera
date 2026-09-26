@@ -84,6 +84,30 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       assert mock.response_body_file_path == inside
     end
 
+    test "rejects another tenant's body file", %{tenant: tenant} do
+      other = Ecto.UUID.generate()
+      root = BodyStorage.storage_root()
+
+      for path <- [
+            Path.join([root, "tenants", other, "2026/09/26/x_api.json"]),
+            Path.join([root, other, "mock_response_1_abc.bin"]),
+            Path.join([root, tenant.id, "../", other, "mock_response_1_abc.bin"]),
+            Path.join([root, "tenants", "system", "2026/09/26/x_api.json"])
+          ] do
+        assert {:error, %Ash.Error.Invalid{} = error} =
+                 create_mock(tenant, %{response_body_file_path: path}),
+               path
+
+        assert Enum.any?(error.errors, &(&1.field == :response_body_file_path))
+      end
+    end
+
+    test "accepts the tenant's own recorded body file", %{tenant: tenant} do
+      own = Path.join([BodyStorage.storage_root(), "tenants", tenant.id, "2026/09/26/x.json"])
+
+      assert {:ok, _mock} = create_mock(tenant, %{request_body_file_path: own})
+    end
+
     test "a row that already holds a bad path stays editable", %{tenant: tenant} do
       {:ok, mock} = create_mock(tenant, %{response_text_body: "inline"})
       store_escaping_path(mock, "/etc/passwd")
@@ -123,6 +147,28 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       refute BodyStorage.within_storage_root?("/etc/passwd")
       refute BodyStorage.within_storage_root?(BodyStorage.storage_root() <> "/../secret")
       refute BodyStorage.within_storage_root?(nil)
+    end
+
+    test "within_tenant_storage?/2 accepts only the tenant's own directories" do
+      root = BodyStorage.storage_root()
+      tenant_id = Ecto.UUID.generate()
+
+      assert BodyStorage.within_tenant_storage?(Path.join([root, tenant_id, "m.bin"]), tenant_id)
+
+      assert BodyStorage.within_tenant_storage?(
+               Path.join([root, "tenants", tenant_id, "2026/01/01/b.dat"]),
+               tenant_id
+             )
+
+      refute BodyStorage.within_tenant_storage?(
+               Path.join([root, Ecto.UUID.generate(), "m.bin"]),
+               tenant_id
+             )
+
+      refute BodyStorage.within_tenant_storage?(Path.join(root, tenant_id), tenant_id)
+      refute BodyStorage.within_tenant_storage?(Path.join(root, "m.bin"), tenant_id)
+      refute BodyStorage.within_tenant_storage?(Path.join([root, "x", "m.bin"]), "x")
+      refute BodyStorage.within_tenant_storage?(Path.join([root, tenant_id, "m.bin"]), nil)
     end
 
     test "retrieve_body refuses a file outside the storage root" do
@@ -173,6 +219,35 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
       refute response.body == "secret"
       assert response.body == ""
+    end
+
+    # A row written before the write-time tenant check: inside the root but
+    # in another tenant's storage. The compiled mock has no tenant, so the
+    # serving tenant is what it is checked against.
+    test "a mock whose stored path is another tenant's serves an empty body", %{tenant: tenant} do
+      other_dir = Path.join(BodyStorage.storage_root(), Ecto.UUID.generate())
+      File.mkdir_p!(other_dir)
+      on_exit(fn -> File.rm_rf(other_dir) end)
+
+      foreign = Path.join(other_dir, "mock_response_1_abc.bin")
+      File.write!(foreign, "other tenant's secret")
+
+      {:ok, mock} = create_mock(tenant, %{response_text_body: "inline"})
+      store_escaping_path(mock, foreign)
+
+      assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
+      assert response.body == ""
+
+      # The tenant's own file still serves.
+      own_dir = Path.join(BodyStorage.storage_root(), tenant.id)
+      File.mkdir_p!(own_dir)
+      own = Path.join(own_dir, "mock_response_2_def.bin")
+      File.write!(own, "own body")
+      on_exit(fn -> File.rm(own) end)
+      store_escaping_path(mock, own)
+
+      assert {:ok, %{body: {:stream_file, ^own, _size}}} =
+               TestExecutor.get_test_response(mock.id, tenant.id)
     end
   end
 end

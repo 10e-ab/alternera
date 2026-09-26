@@ -351,6 +351,32 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
 
       assert env["CONFORMANCE_CASES"] == "1.* 6.*"
     end
+
+    @tag :capture_log
+    test "a token h2spec would read as a flag never reaches the runner" do
+      env =
+        Map.new(
+          TestWorker.conformance_env(%{
+            "sections" => ["http2/6.5", "-j", "/tmp/x", "hpack -h evil.example"]
+          })
+        )
+
+      assert env["CONFORMANCE_CASES"] == "http2/6.5 /tmp/x hpack evil.example"
+    end
+  end
+
+  describe "case patterns" do
+    test "case ids of every suite are accepted" do
+      for pattern <- ~w(http2/6.5 hpack generic/1 6.* 9.1.1 * protocols SMUG-CL-TE RFC9112-5.1) do
+        assert ReactiveProxy.Conformance.valid_case_pattern?(pattern), pattern
+      end
+    end
+
+    test "flags, separators and oversized tokens are refused" do
+      for pattern <- ["-j", "--help", "a b", "a,b", "a\nb", "", String.duplicate("a", 129), nil] do
+        refute ReactiveProxy.Conformance.valid_case_pattern?(pattern), inspect(pattern)
+      end
+    end
   end
 
   test "a report with status error marks the run :error and carries the message" do

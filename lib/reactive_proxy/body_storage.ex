@@ -87,6 +87,37 @@ defmodule ReactiveProxy.BodyStorage do
 
   def within_storage_root?(_), do: false
 
+  @doc """
+  Whether `path` resolves inside `tenant_id`'s own part of the storage root:
+  `{root}/tenants/{tenant_id}/` (recorded bodies, `date_dir/3`) or
+  `{root}/{tenant_id}/` (mock bodies and the partition tree,
+  `Partition.Naming.storage_path/3`).
+
+  `within_storage_root?/1` alone keeps a path off the rest of the host, but
+  every tenant's files share that root: a tenant that learns another
+  tenant's body file path could point a mock at it and have it copied into
+  its own mock storage. Wherever the owning tenant is known, check this
+  instead. A `tenant_id` that is not a UUID owns nothing.
+  """
+  @spec within_tenant_storage?(term(), term()) :: boolean()
+  def within_tenant_storage?(path, tenant_id) when is_binary(path) and is_binary(tenant_id) do
+    case Ecto.UUID.cast(tenant_id) do
+      {:ok, uuid} ->
+        root = storage_root()
+        expanded = Path.expand(path)
+
+        Enum.any?(
+          [Path.join([root, "tenants", uuid]), Path.join(root, uuid)],
+          &String.starts_with?(expanded, &1 <> "/")
+        )
+
+      :error ->
+        false
+    end
+  end
+
+  def within_tenant_storage?(_path, _tenant_id), do: false
+
   @type storage_type :: :inline_text | :inline_binary | :file
   @type storage_result :: %{
           storage_type: storage_type(),
@@ -402,6 +433,19 @@ defmodule ReactiveProxy.BodyStorage do
   """
   @spec cleanup_tenant_files(String.t()) :: :ok | {:error, term()}
   def cleanup_tenant_files(tenant_id) when is_binary(tenant_id) do
+    # The id becomes a path segment under `rm_rf`: anything but a UUID
+    # (`..`, `/`, an empty string) would widen the delete.
+    case Ecto.UUID.cast(tenant_id) do
+      {:ok, uuid} ->
+        remove_tenant_trees(uuid)
+
+      :error ->
+        Logger.error("Refused to clean up files for non-UUID tenant id #{inspect(tenant_id)}")
+        {:error, :invalid_tenant_id}
+    end
+  end
+
+  defp remove_tenant_trees(tenant_id) do
     # Every root is attempted: one that fails must not strand the others,
     # and reporting a flat failure while part of the tree is already gone
     # tells the operator less than nothing.

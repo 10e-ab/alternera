@@ -80,6 +80,15 @@ defmodule ReactiveProxyWeb.Plugs.ClientIpTest do
       assert call({10, 0, 0, 5}, ["203.0.113.9"]) == {203, 0, 113, 9}
     end
 
+    # The sign-in throttle resolves a LiveView's client from its socket's
+    # connect info, and a form POST's from AshAuthentication's request
+    # context: no conn in either, same rules.
+    test "resolve/2 applies the same rules without a conn" do
+      assert ClientIp.resolve({10, 0, 0, 5}, ["1.2.3.4, 203.0.113.9"]) == {203, 0, 113, 9}
+      assert ClientIp.resolve({192, 0, 2, 7}, ["203.0.113.9"]) == {192, 0, 2, 7}
+      assert ClientIp.resolve({10, 0, 0, 5}, []) == {10, 0, 0, 5}
+    end
+
     test "a forged prefix is discarded and the proxy's own appended entry wins" do
       # What a caller sending `X-Forwarded-For: 1.2.3.4` gets once an
       # appending proxy has added the address it actually observed.

@@ -834,6 +834,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  # A saved test carries its tenant, and its file must sit in that tenant's
+  # storage. A working copy without one falls back to the root check.
+  defp body_file_readable?(test, path) do
+    case Map.get(test, :tenant_id) do
+      tenant_id when is_binary(tenant_id) -> BodyStorage.within_tenant_storage?(path, tenant_id)
+      _none -> BodyStorage.within_storage_root?(path)
+    end
+  end
+
   defp build_body_file_info(test, path) do
     base = %{
       name: Path.basename(path),
@@ -846,12 +855,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     # `response_body_file_path` is writable over the API, so every reader
     # gates on containment before touching the file — the editor included.
-    if BodyStorage.within_storage_root?(path) do
+    if body_file_readable?(test, path) do
       read_body_preview(base, path)
     else
       %{
         base
-        | error: "This mock points at a file outside the body storage root; refusing to read it."
+        | error:
+            "This mock points at a file outside this tenant's body storage; refusing to read it."
       }
     end
   end

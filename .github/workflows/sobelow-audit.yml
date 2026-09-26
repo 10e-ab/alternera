@@ -7,9 +7,10 @@ name: Sobelow Low-Threshold Audit
 # surface anything the medium filter is hiding, reporting via a non-blocking
 # GitHub issue. See PR #59 for the rationale.
 #
-# Findings already triaged are fingerprinted in .sobelow-skips; regenerate it
-# with `mix sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS
-# --mark-skip-all` only after triaging what changed.
+# Findings already triaged are listed in .sobelow-baseline, keyed on check,
+# file and variable rather than line (see scripts/sobelow_audit.exs for why);
+# regenerate it with `elixir scripts/sobelow_audit.exs --update` only after
+# triaging what changed.
 on:
   schedule:
     # Sundays at 00:00 UTC
@@ -62,18 +63,17 @@ jobs:
     - name: Sobelow (low threshold)
       id: sobelow
       run: |
-        # CLI flags override .sobelow-conf's threshold/exit, so this scans
-        # at low regardless of the medium settings checked into the repo.
-        # --skip honors the fingerprints in .sobelow-skips: every finding in
-        # that file was individually triaged (see docs/SOBELOW_TRIAGE.md) and
-        # accepted, so the issue this workflow opens now means "something NEW
-        # appeared" instead of re-posting the same ~200 known-safe findings
-        # every Sunday. Fingerprints are content-based, so a rewritten call
-        # site reappears here even if the file and check are unchanged.
-        # The ignore list (Config.CSP, Config.HTTPS) is intentionally
-        # retained since those are global concerns Sobelow can't detect.
+        # The script scans at low threshold (CLI flags override
+        # .sobelow-conf's medium) and prints only findings beyond the
+        # triaged baseline in .sobelow-baseline (see docs/SOBELOW_TRIAGE.md),
+        # so the issue this workflow opens means "something NEW appeared".
+        # The baseline ignores line numbers: Sobelow's own skip fingerprints
+        # hash them, and every edit above a triaged call site re-posted the
+        # whole triaged set. The ignore list (Config.CSP, Config.HTTPS) is
+        # intentionally retained since those are global concerns Sobelow
+        # can't detect.
         set +e
-        output=$(runuser -u ci -- mix sobelow --threshold low --exit low --skip -i Config.CSP,Config.HTTPS --compact 2>&1)
+        output=$(runuser -u ci -- elixir scripts/sobelow_audit.exs 2>&1)
         exit_code=$?
         set -e
         echo "$output"

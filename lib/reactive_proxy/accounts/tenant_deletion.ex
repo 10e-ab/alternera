@@ -283,6 +283,18 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
   """
   @spec purge_files(String.t()) :: :ok
   def purge_files(tenant_id) do
+    # The id is joined into three `rm_rf` targets; only a UUID is safe there.
+    case Ecto.UUID.cast(tenant_id) do
+      {:ok, uuid} ->
+        purge_tenant_trees(uuid)
+
+      :error ->
+        Logger.error("Tenant files not purged: #{inspect(tenant_id)} is not a UUID")
+        :ok
+    end
+  end
+
+  defp purge_tenant_trees(tenant_id) do
     safely("body storage", fn ->
       case BodyStorage.cleanup_tenant_files(tenant_id) do
         :ok ->

@@ -159,6 +159,8 @@ anything reads or logs it. Both are off by default, and for the same
 reason: an address is only worth believing when the operator says a
 forwarding hop is really in front, since nothing in a request can
 establish that. What it costs to leave unset behind a balancer is a shared
-rate-limit bucket — `AuthRateLimiter` blocks the balancer's address, and
-the webhook endpoint's token-guessing limit becomes one every caller
-shares.
+rate-limit bucket — `AuthRateLimiter` blocks the balancer's address,
+`SignInThrottle` blocks web sign-in from it for everyone, and the webhook
+endpoint's token-guessing limit becomes one every caller shares. The
+sign-in throttle also counts per node, so behind a balancer each instance
+allows its own share of attempts.

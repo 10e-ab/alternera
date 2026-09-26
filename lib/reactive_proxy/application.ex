@@ -181,6 +181,10 @@ defmodule ReactiveProxy.Application do
       # with a remembered content-encoding is compressed once, not per serve.
       ReactiveProxy.Testing.MockCompressionCache,
 
+      # Failed web sign-in counters (per address, per account); read by the
+      # sign-in action, so it must be up before the Endpoint.
+      ReactiveProxy.Accounts.SignInThrottle,
+
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies
       ReactiveProxy.Proxy.Supervisor,

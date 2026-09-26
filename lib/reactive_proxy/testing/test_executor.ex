@@ -336,7 +336,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       evaluate_mock_request_assertions(test, request, request_assertions_structure, tenant_id)
 
     # Always return mock response, but include assertion failure metadata
-    {:ok, response} = execute_mock_response(test, request)
+    {:ok, response} = execute_mock_response(test, request, tenant_id)
 
     # The execution row is written HERE, after the response exists, rather
     # than the moment the assertions finished: written early it could only
@@ -644,14 +644,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   # Execute the actual mock response (after assertions pass)
-  defp execute_mock_response(test, request) do
+  defp execute_mock_response(test, request, tenant_id) do
     # Apply response delay if configured. The sleep is MEASURED rather than
     # assumed: Process.sleep/1 can overshoot under scheduler pressure, and
     # subtracting the configured value would bill that overshoot as work.
     slept_us = sleep_for_response_delay(test)
 
     # Build response with streaming for file-backed bodies
-    {:ok, response_body} = retrieve_response_body(test)
+    {:ok, response_body} = retrieve_response_body(test, tenant_id)
 
     response =
       test
@@ -1108,8 +1108,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Public for tests: whether a mock serves its bytes, a file handle, or
   # silently nothing depends on the storage fields lining up across the
   # resource, the compiler and this function.
+  #
+  # `tenant_id` is the tenant the mock is being served for; a file-backed body
+  # must lie in that tenant's storage. nil (tests calling this directly)
+  # falls back to the storage-root check.
   @doc false
-  def retrieve_response_body(test) do
+  def retrieve_response_body(test, tenant_id \\ nil) do
     # Map.get, not dot access: a COMPILED mock arrives as a plain map of the
     # baked response fields and has no :response_storage_type key at all, so
     # `test.response_storage_type` raised KeyError instead of falling into
@@ -1122,7 +1126,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {:ok, Map.get(test, :response_binary_body) || ""}
 
       :file ->
-        file_backed_body(test)
+        file_backed_body(test, tenant_id)
 
       nil ->
         # No storage type stamped. A streaming/bridge-recorded exchange stores
@@ -1140,7 +1144,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # File-backed bodies are handed back as a stream indicator so the proxy can
   # send them in chunks instead of loading the whole file into memory.
-  defp file_backed_body(test) do
+  defp file_backed_body(test, tenant_id) do
     path = Map.get(test, :response_body_file_path)
 
     cond do
@@ -1149,10 +1153,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
       # The column is writable over the API, so re-check containment here:
       # this value is about to be streamed verbatim to the client.
-      not BodyStorage.within_storage_root?(path) ->
+      not body_file_allowed?(path, tenant_id) ->
         Logger.error(
-          "[TestExecutor] Test #{Map.get(test, :id)} references a body file outside the " <>
-            "storage root, refusing to serve it: #{path}"
+          "[TestExecutor] Test #{Map.get(test, :id)} references a body file outside " <>
+            "tenant #{inspect(tenant_id)}'s storage, refusing to serve it: #{path}"
         )
 
         {:ok, ""}
@@ -1162,6 +1166,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {:ok, {:stream_file, path, size}}
     end
   end
+
+  # The compiled mock does not carry its tenant, so the serving tenant is
+  # passed down instead; `Testing.Test` already refuses to store a path
+  # outside it, this covers rows written before that check.
+  defp body_file_allowed?(path, tenant_id) when is_binary(tenant_id),
+    do: BodyStorage.within_tenant_storage?(path, tenant_id)
+
+  defp body_file_allowed?(path, _tenant_id), do: BodyStorage.within_storage_root?(path)
 
   # Recover an inline body when `response_storage_type` is missing/unknown:
   # prefer text, then binary, else empty.
@@ -1190,7 +1202,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # Retrieve full response body (loads file into memory)
   # Used for snapshots where we need actual content for display
-  defp retrieve_response_body_for_snapshot(test) do
+  defp retrieve_response_body_for_snapshot(test, tenant_id) do
     # See retrieve_response_body/1: compiled mocks are plain maps without a
     # :response_storage_type key, so dot access would raise here too.
     case Map.get(test, :response_storage_type) do
@@ -1201,13 +1213,22 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {:ok, Map.get(test, :response_binary_body) || ""}
 
       :file ->
-        if Map.get(test, :response_body_file_path) do
-          BodyStorage.retrieve_body(%{
-            storage_type: :file,
-            file_path: Map.get(test, :response_body_file_path)
-          })
-        else
-          {:ok, ""}
+        path = Map.get(test, :response_body_file_path)
+
+        cond do
+          is_nil(path) ->
+            {:ok, ""}
+
+          not body_file_allowed?(path, tenant_id) ->
+            Logger.error(
+              "[TestExecutor] Test #{Map.get(test, :id)} snapshot skipped a body file outside " <>
+                "tenant #{inspect(tenant_id)}'s storage: #{path}"
+            )
+
+            {:ok, ""}
+
+          true ->
+            BodyStorage.retrieve_body(%{storage_type: :file, file_path: path})
         end
 
       _ ->
@@ -1401,7 +1422,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Add response snapshot for mock tests
     execution_data =
       if test.type == :mock do
-        Map.put(execution_data, :response_snapshot, build_response_snapshot(test))
+        Map.put(execution_data, :response_snapshot, build_response_snapshot(test, tenant_id))
       else
         execution_data
       end
@@ -1492,7 +1513,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       request_snapshot: build_request_snapshot(request),
       # Built here rather than by the caller so the (common) 0-assertion mock,
       # which never reaches this function, never pays for it.
-      response_snapshot: build_response_snapshot(test)
+      response_snapshot: build_response_snapshot(test, tenant_id)
     }
 
     # Runs inline on the connection process, and this execution_id is folded
@@ -1640,10 +1661,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   # Build a snapshot of the mock response at execution time
-  defp build_response_snapshot(test) do
+  defp build_response_snapshot(test, tenant_id) do
     # Retrieve body for snapshot (loads full file, not streaming)
     body =
-      case retrieve_response_body_for_snapshot(test) do
+      case retrieve_response_body_for_snapshot(test, tenant_id) do
         {:ok, body} -> truncate_body_for_snapshot(body)
         {:error, _} -> nil
       end
@@ -1652,7 +1673,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       status_code: test.status_code || 200,
       headers: normalize_headers_from_db(test.response_headers || %{}),
       body: body,
-      body_truncated: body_needs_truncation?(test),
+      body_truncated: body_needs_truncation?(test, tenant_id),
       timestamp: DateTime.utc_now()
     }
   end
@@ -1682,8 +1703,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     :binary.match(binary, <<0>>) != :nomatch
   end
 
-  defp body_needs_truncation?(test) do
-    case retrieve_response_body_for_snapshot(test) do
+  defp body_needs_truncation?(test, tenant_id) do
+    case retrieve_response_body_for_snapshot(test, tenant_id) do
       {:ok, body} when is_binary(body) -> byte_size(body) > 10_000
       _ -> false
     end

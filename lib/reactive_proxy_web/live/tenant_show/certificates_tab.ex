@@ -311,7 +311,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
         notify_parent({:success, "Domain certificate deleted for #{domain}"})
         {:noreply, socket}
 
-      {:error, :not_found} ->
+      {:error, reason} ->
+        Logger.warning(
+          "Domain certificate #{domain} not deleted (tenant #{tenant_id}, cert #{inspect(cert_id)}): " <>
+            inspect(reason)
+        )
+
         notify_parent({:error, "Certificate not found"})
         {:noreply, socket}
     end

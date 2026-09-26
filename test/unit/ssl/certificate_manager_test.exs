@@ -289,6 +289,31 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       # Nil domain
       assert {:error, _} = CertificateManager.get_certificate_for_domain(nil)
     end
+
+    # The certificates tab passes cert_id from a browser event, and it is
+    # joined into the path of the CA that signs. A traversal must not reach
+    # another tenant's CA directory; refused before any file or the server
+    # is touched.
+    @tag :capture_log
+    test "per-CA domain certificate calls refuse a non-UUID certificate id" do
+      tenant_id = Ecto.UUID.generate()
+      escape = "x/../../../#{Ecto.UUID.generate()}/certificates/cert-#{Ecto.UUID.generate()}"
+
+      assert CertificateManager.list_generated_domain_certificates(tenant_id, escape) == []
+
+      assert {:error, :invalid_certificate_id} =
+               CertificateManager.get_certificate_for_domain_with_cert(
+                 "example.com",
+                 tenant_id,
+                 escape
+               )
+
+      assert {:error, :invalid_certificate_id} =
+               CertificateManager.delete_domain_certificate("example.com", tenant_id, escape)
+
+      assert CertificateManager.list_generated_domain_certificates("../x", Ecto.UUID.generate()) ==
+               []
+    end
   end
 
   describe "certificate serials" do

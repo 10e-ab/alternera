@@ -256,6 +256,16 @@ if env = System.get_env("EXCHANGE_BUFFER_ENABLED") do
   config :reactive_proxy, exchange_buffer_enabled: env == "true"
 end
 
+# Web sign-in throttle (Accounts.SignInThrottle; on by default). "false" turns
+# off both the per-address and per-account limits, for installations that
+# rate-limit sign-in in front of the app. Not applied under test, where
+# config/test.exs keeps it off and a dev-server shell's value must not leak in.
+if config_env() != :test do
+  if env = System.get_env("SIGN_IN_THROTTLE_ENABLED") do
+    config :reactive_proxy, :sign_in_throttle, enabled: env != "false"
+  end
+end
+
 # Feature flags from environment variables
 # These override the compile-time defaults in dev.exs/prod.exs
 feature_overrides =

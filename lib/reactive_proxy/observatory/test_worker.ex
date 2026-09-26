@@ -1127,11 +1127,33 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp env_patterns(args, keys) do
     Enum.find_value(keys, "", fn key ->
       case Map.get(args, key) do
-        list when is_list(list) and list != [] -> Enum.join(list, " ")
-        value when is_binary(value) and value != "" -> value
+        list when is_list(list) and list != [] -> safe_patterns(list, key)
+        value when is_binary(value) and value != "" -> safe_patterns([value], key)
         _ -> nil
       end
     end)
+  end
+
+  # The MCP tool refuses a bad pattern up front; this is the second line
+  # for job args that reach the worker another way. A token h2spec would
+  # read as a flag is dropped, not passed on (see
+  # `Conformance.valid_case_pattern?/1`).
+  defp safe_patterns(values, key) do
+    {valid, invalid} =
+      values
+      |> Enum.flat_map(fn
+        value when is_binary(value) -> String.split(value, ~r/[\s,]+/, trim: true)
+        other -> [other]
+      end)
+      |> Enum.split_with(&Conformance.valid_case_pattern?/1)
+
+    if invalid != [] do
+      Logger.error(
+        "Observatory: dropped #{length(invalid)} invalid conformance #{key} pattern(s): #{inspect(invalid)}"
+      )
+    end
+
+    Enum.join(valid, " ")
   end
 
   defp read_conformance_report(project_root, suite, run_started_at) do

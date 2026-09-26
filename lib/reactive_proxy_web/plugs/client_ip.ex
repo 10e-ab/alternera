@@ -63,23 +63,42 @@ defmodule ReactiveProxyWeb.Plugs.ClientIp do
   end
 
   defp maybe_rewrite(conn, trusted) do
-    if trusted?(conn.remote_ip, trusted) do
-      case client_from_forwarded(conn, trusted) do
-        nil -> conn
-        ip -> %{conn | remote_ip: ip}
-      end
+    %{
+      conn
+      | remote_ip:
+          resolve(conn.remote_ip, Plug.Conn.get_req_header(conn, "x-forwarded-for"), trusted)
+    }
+  end
+
+  @doc """
+  The client address for a request whose socket peer is `peer` and whose
+  `X-Forwarded-For` header values are `forwarded`, by the rules above.
+
+  For callers that have no `Plug.Conn`: a LiveView reads the peer and the
+  headers from its socket's connect info (`:peer_data`, `:x_headers`).
+  """
+  @spec resolve(:inet.ip_address(), [String.t()]) :: :inet.ip_address()
+  def resolve(peer, forwarded) do
+    case trusted_proxies() do
+      [] -> peer
+      trusted -> resolve(peer, forwarded, trusted)
+    end
+  end
+
+  defp resolve(peer, forwarded, trusted) do
+    if trusted?(peer, trusted) do
+      client_from_forwarded(forwarded, trusted) || peer
     else
       # The caller did not come through a named proxy, so its header is its own
       # claim about itself and is ignored.
-      conn
+      peer
     end
   end
 
   # Every `X-Forwarded-For` header, in order, is one chain: values are appended
   # left to right, so the nearest hop is last.
-  defp client_from_forwarded(conn, trusted) do
-    conn
-    |> Plug.Conn.get_req_header("x-forwarded-for")
+  defp client_from_forwarded(forwarded, trusted) do
+    forwarded
     |> Enum.flat_map(&String.split(&1, ","))
     |> Enum.map(&String.trim/1)
     |> Enum.map(&parse_address/1)

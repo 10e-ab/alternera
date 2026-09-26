@@ -230,6 +230,97 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
     end
   end
 
+  # Issue #72. The throttle is off in the test config; these switch it on for
+  # their own process tree. Every LiveView test connects from 127.0.0.1, so
+  # the address limit is set out of reach and the account limit (the admin
+  # created per test) is what trips.
+  describe "throttling" do
+    @throttle [
+      enabled: true,
+      ip_max_failures: 1_000,
+      account_free_failures: 2,
+      account_base_delay_ms: 60_000
+    ]
+
+    setup do
+      ReactiveProxy.ScopedEnv.put_test_override(:sign_in_throttle, @throttle)
+      %{admin: create_user(%{is_super_admin: true})}
+    end
+
+    test "the Free page says so instead of calling the password wrong", %{conn: conn} do
+      ReactiveProxy.Licensing.put_test_override(:pro, false)
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      submit = fn password ->
+        view
+        |> form("#free-mode-sign-in-form", user: %{email: "admin", password: password})
+        |> render_submit()
+      end
+
+      for _ <- 1..2 do
+        submit.("wrong-password")
+        assert view |> element("#sign-in-error") |> render() =~ "Incorrect username or password"
+      end
+
+      submit.(@password)
+
+      assert view |> element("#sign-in-error") |> render() =~ "Too many sign-in attempts"
+      refute has_element?(view, "#free-mode-sign-in-with-token-form input[name='token'][value]")
+    end
+
+    test "the licensed page shows it on the password field", %{conn: conn, admin: admin} do
+      ReactiveProxy.Licensing.put_test_override(:pro, true)
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      for password <- ["wrong-password", "wrong-password", @password] do
+        view
+        |> form("#user-password-sign-in-with-password",
+          user: %{email: to_string(admin.email), password: password}
+        )
+        |> render_submit()
+      end
+
+      assert render(view) =~ "Too many sign-in attempts"
+      # The token input only gets a value once a sign-in succeeds.
+      refute has_element?(
+               view,
+               "#user-password-sign-in-with-password-sign-in-with-token input[name='token'][value]"
+             )
+    end
+
+    test "the form POST counts failures per client address", %{conn: conn, admin: admin} do
+      ReactiveProxy.Licensing.put_test_override(:pro, true)
+
+      ReactiveProxy.ScopedEnv.put_test_override(
+        :sign_in_throttle,
+        Keyword.merge(@throttle, ip_max_failures: 2, account_free_failures: 100)
+      )
+
+      n = System.unique_integer([:positive])
+      ip = {10, 99, rem(div(n, 256), 256), rem(n, 256)}
+
+      post_sign_in = fn email, password ->
+        conn
+        |> Plug.Test.put_peer_data(%{address: ip, port: 40_000, ssl_cert: nil})
+        |> post("/auth/user/password/sign_in", %{
+          "user" => %{"email" => email, "password" => password}
+        })
+      end
+
+      # Two different accounts: only the address links the failures.
+      for n <- 1..2 do
+        conn = post_sign_in.("nobody#{n}@example.com", "wrong-password")
+        assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Incorrect email or password"
+      end
+
+      conn = post_sign_in.(to_string(admin.email), @password)
+
+      assert redirected_to(conn) == "/sign-in"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Too many sign-in attempts"
+      refute get_session(conn, "user_token")
+    end
+  end
+
   defp action_of(html) do
     [action] =
       html |> LazyHTML.from_fragment() |> LazyHTML.query("form") |> LazyHTML.attribute("action")
