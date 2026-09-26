@@ -13,6 +13,17 @@ on:
       - '**.md'
       - 'docs/**'
 
+# One self-hosted runner takes these jobs one at a time. Without this, every
+# push queued another full build while the builds of the commits it replaced
+# still waited their turn, and the queue ran an hour behind. A new push now
+# cancels the older build of the same PR, or of main: only the newest commit
+# is worth testing. `labeled` gets a group of its own: on a same-repository PR
+# its job is skipped, and in the shared group that skipped run would cancel a
+# real build.
+concurrency:
+  group: elixir-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && '-labeled' || '' }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: write
