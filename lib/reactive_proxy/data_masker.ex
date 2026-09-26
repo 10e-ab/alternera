@@ -386,16 +386,25 @@ defmodule ReactiveProxy.DataMasker do
   @doc """
   A WebSocket session with its upgrade request's `headers` and
   `query_params` masked for display by the tenant's configured lists, the
-  rule the HTTP exchange view applies. A field that is not a map (not
-  loaded, nil) is left alone.
+  rule the HTTP exchange view applies, and the masked params' values in
+  `upstream_url` replaced as `mask_url_query/2` does — the screen shows the
+  URL without its query string, but a row's tooltip and the details' copy
+  button carry the whole URL. A field that is not a map (not loaded, nil)
+  is left alone, and so is a URL that is not a string.
   """
   def mask_session_for_display(%{} = session, tenant_id) do
     session
     |> mask_map_field(:headers, &mask_headers(&1, tenant_id))
     |> mask_map_field(:query_params, &mask_query_params(&1, tenant_id))
+    |> mask_upstream_url(tenant_id)
   end
 
   def mask_session_for_display(session, _tenant_id), do: session
+
+  defp mask_upstream_url(%{upstream_url: url} = session, tenant_id) when is_binary(url),
+    do: Map.put(session, :upstream_url, mask_url_query(url, tenant_id))
+
+  defp mask_upstream_url(session, _tenant_id), do: session
 
   defp mask_map_field(record, key, mask_fun) do
     case Map.get(record, key) do

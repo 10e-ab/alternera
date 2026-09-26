@@ -72,6 +72,10 @@ Messages** switches to the
 [WebSocket Messages](app:/monitor?monitor_tab=websocket_messages) tab
 with the session id already in its filter.
 
+The URL is shown without its query string. Its copy button and the row's
+tooltip carry the whole URL, with the values of the query parameters the
+tenant masks replaced by the mask.
+
 Two fields appear only when recording fell behind the traffic.
 **Messages Not Recorded** counts messages the relay carried while the
 tenant's recording rate limit had flipped it into passthrough; they still

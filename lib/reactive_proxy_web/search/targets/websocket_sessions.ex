@@ -218,6 +218,17 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   @impl true
   def row_loads, do: []
 
+  # A row's URL tooltip carries the whole URL, so the masked params' values
+  # are replaced as on the monitor's Sessions tab.
+  @impl true
+  def prepare_rows(sessions, tenant_id) do
+    Enum.map(sessions, fn session ->
+      session
+      |> DataMasker.mask_session_for_display(tenant_id)
+      |> Map.put(:expanded, false)
+    end)
+  end
+
   # The expanded row shows the upgrade request's headers and query params,
   # masked by the tenant's lists as the monitor's Sessions tab masks them.
   @impl true
