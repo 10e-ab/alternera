@@ -128,6 +128,12 @@ defmodule ReactiveProxy.ListFixtures do
     # it after the action's changes have run.
     {status, attrs} = Map.pop(attrs, :status)
     {disconnected_at, attrs} = Map.pop(attrs, :disconnected_at)
+    # An id minted for an earlier moment dates the row there, as the
+    # recorder's would; the create does not accept one.
+    {id, attrs} = Map.pop(attrs, :id)
+    # The close fields belong to the close action too.
+    {close_code, attrs} = Map.pop(attrs, :close_code)
+    {close_reason, attrs} = Map.pop(attrs, :close_reason)
     {bytes, attrs} = pop_bytes(attrs)
 
     attrs =
@@ -150,6 +156,9 @@ defmodule ReactiveProxy.ListFixtures do
     |> Ash.Changeset.for_create(:create, attrs)
     |> force_attribute(:status, status)
     |> force_attribute(:disconnected_at, disconnected_at)
+    |> force_attribute(:close_code, close_code)
+    |> force_attribute(:close_reason, close_reason)
+    |> force_attribute(:id, id)
     |> force_bytes(bytes)
     |> Ash.create!(authorize?: false, tenant: attrs.tenant_id)
   end

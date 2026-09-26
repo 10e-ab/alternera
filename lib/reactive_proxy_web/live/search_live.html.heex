@@ -24,6 +24,7 @@
       <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
         {@target.subtitle()}
         <.help_link :if={@search_type == "http"} topic={:search_http} />
+        <.help_link :if={@search_type == "websocket_sessions"} topic={:search_websocket_sessions} />
         <.help_link :if={@search_type == "websocket_messages"} topic={:search_websocket_messages} />
         <.help_link :if={@search_type == "ssl_errors"} topic={:search_ssl_errors} />
       </p>
@@ -44,6 +45,7 @@
         class="border-none mb-0"
       >
         <:tab id="http" label="HTTP" />
+        <:tab id="websocket_sessions" label="WebSocket Sessions" />
         <:tab id="websocket_messages" label="WebSocket Messages" />
         <:tab id="ssl_errors" label="SSL Errors" />
       </.reactive_tabs>

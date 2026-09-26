@@ -6,9 +6,15 @@ defmodule ReactiveProxyWeb.Search.Targets do
   value nobody recognises, searches it.
   """
 
-  alias ReactiveProxyWeb.Search.Targets.{HttpExchanges, SslErrors, WebSocketMessages}
+  alias ReactiveProxyWeb.Search.Targets.{
+    HttpExchanges,
+    SslErrors,
+    WebSocketMessages,
+    WebSocketSessions
+  }
 
-  @targets [HttpExchanges, WebSocketMessages, SslErrors]
+  # The monitor's order: sessions before their messages.
+  @targets [HttpExchanges, WebSocketSessions, WebSocketMessages, SslErrors]
 
   @doc "Every target, in the order the type strip shows them."
   @spec all() :: [module()]

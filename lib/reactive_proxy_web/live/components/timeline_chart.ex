@@ -19,6 +19,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   - errors: Error count over time (bar chart, same shape as `requests`)
   - error_directions: Upstream and client errors per bucket (stacked bar)
 
+  Search timeline, WebSocket Sessions type:
+  - sessions: Sessions opened per bucket (bar chart, same shape as `requests`)
+  - session_bytes: Bytes sent and received by those sessions (line chart)
+
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
   - response_time: latency avg/p95/max
@@ -281,8 +285,26 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         </div>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
         <%!-- Single-series bar charts have nothing to toggle. --%>
-        <div :if={@graph not in ["requests", "messages", "errors"]} class="flex items-center gap-1">
+        <div
+          :if={@graph not in ["requests", "messages", "errors", "sessions"]}
+          class="flex items-center gap-1"
+        >
           <%= case @graph do %>
+            <% "session_bytes" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Sent"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Received"
+                chart_id={@id}
+              />
             <% "error_directions" -> %>
               <.legend_button series="0" color="bg-[#E69F00]" label="Upstream" chart_id={@id} />
               <.legend_button series="1" color="bg-[#0072B2]" label="Client" chart_id={@id} />

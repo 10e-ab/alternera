@@ -10,11 +10,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   use ReactiveProxyWeb, :live_component
 
-  import ReactiveProxyWeb.Components.ReactiveDetailsView
   require Logger
   require Ash.Query
 
-  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  import ReactiveProxyWeb.Components.WebSocketSessionComponents,
+    only: [websocket_session_table: 1]
+
   import Ecto.Query, only: [dynamic: 1, dynamic: 2, from: 2, select: 3]
 
   alias ReactiveProxy.DataMasker
@@ -22,7 +23,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
-  alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
@@ -1307,11 +1307,4 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   # Format helpers for template
-
-  defp format_session_url(url) when is_binary(url) do
-    %URI{scheme: scheme, host: host, port: port, path: path} = URI.parse(url)
-    "#{scheme}://#{host}:#{port}#{path || "/"}"
-  end
-
-  defp format_session_url(_), do: ""
 end

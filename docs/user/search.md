@@ -35,10 +35,11 @@ switching type, waits for **Search**.
 
 The strip between the heading and the timeline picks what is searched:
 [**HTTP**](app:/search?search_type=http),
+[**WebSocket Sessions**](app:/search?search_type=websocket_sessions),
 [**WebSocket Messages**](app:/search?search_type=websocket_messages) or
 [**SSL Errors**](app:/search?search_type=ssl_errors).
-`G 1` to `G 3` switch from the keyboard, and the command palette lists
-all three. Switching keeps the **Time Range**, the tenant, the Search /
+`G 1` to `G 4` switch from the keyboard, and the command palette lists
+all four. Switching keeps the **Time Range**, the tenant, the Search /
 Advanced mode and the collapsed state of the chart and the panel, and
 clears everything that described the other type's results: its
 filters, its condition tree, the sort, the expanded rows, the tree
@@ -58,6 +59,61 @@ The default type, and the one the rest of this page describes: the
 `/search` address without a `search_type` means HTTP, as does any link
 carrying an `exchange_id`. Rows are exchanges, with the monitor's
 columns, the **Actions** menu and the request and response detail.
+
+### WebSocket sessions
+
+[**WebSocket Sessions**](app:/search?search_type=websocket_sessions)
+searches the sessions the
+[WebSocket Sessions](app:/monitor?monitor_tab=websocket) tab of the
+monitor records, over the whole history the tenant keeps. Rows have the
+monitor's columns (**Connected At**, **URL**, **Status**, **Upstream
+Host**, **Duration**, **Messages**, **Bytes**), and a row expands into
+the same **Session Details**, **Traffic** and **Headers & Metadata**.
+The inbound connection is named without the monitor's **Show →**, and
+**View Messages** opens the
+[WebSocket Messages](#websocket-messages) type filtered to the session,
+over a custom range from the minute it connected to the minute after it
+closed.
+
+A session belongs to a range when it **opened** in it. The monitor tab
+also lists a session that opened earlier and was still open during its
+window; this type does not, so the table, the timeline and the scan
+count the same rows. To find a long-lived session, widen the range back
+to when it connected.
+
+The simple form has **URL** (matched on the path before the first `?`,
+`|` for alternatives), **Upstream Host** (text anywhere in the host, `|`
+for alternatives), **Status** (**Open**, which is connecting or
+connected, or **Closed**), **Close Code** (one code or a comma-separated
+list, such as `1006` or `1000,1011`), **Inbound Conn ID** and **Session
+ID** (one full id each, `|` refused) and **Time Range**. The session id
+is the **ID** at the top of an expanded session's details and the id
+every message of the session carries.
+
+Advanced search offers **Session ID** and **Inbound Conn ID** (equals,
+not equals, contains, does not contain), **URL** (contains and does not
+contain on the path; equals and not equals on the whole stored URL),
+**Upstream Host** and **Client IP** (contains, does not contain, equals,
+not equals), **Upstream Port** and **Close Code** (equals, not equals,
+in, not in, greater/less than or equal), **Protocol** (`ws` or `wss`),
+**Status** (`connecting`, `connected` or `closed`; equals, not equals,
+in, not in), **Close Reason** (contains, does not contain) and
+**Messages Sent**, **Messages Received**, **Bytes Sent** and **Bytes
+Received** (equals, not equals, greater/less than or equal). A negated
+condition on the close code or the close reason keeps the sessions that
+have none, which are the ones still open.
+
+The timeline plots **Sessions** (sessions opened per bucket) or
+**Bytes** (the bytes those sessions sent and received over their whole
+life, whenever they moved; the legend toggles each). **Connected At**,
+**Status** and **Upstream Host** sort the table, newest first by
+default; the tree's levels are **host** and **path** (the default
+grouping), **status** and **close code** (`(open)` for a session without
+one), its rows sort by **Time**, **Host**, **Path**, **Status**, **Close
+Code** or **Bytes**, and a group's red badge counts the sessions that
+closed with a code other than `1000` or `1001`. A link with a
+`session_id` opens this type with the id filled in and a custom range of
+one hour either side of the moment the session connected.
 
 ### WebSocket messages
 
@@ -377,12 +433,12 @@ address bar reproduces it for another member of the tenant:
 
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
-| `search_type`                       | `websocket_messages` or `ssl_errors`; omitted for HTTP    |
+| `search_type`                       | `websocket_sessions`, `websocket_messages` or `ssl_errors`; omitted for HTTP |
 | `search_tab`                        | `simple` or `advanced`                                    |
 | the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `exchange_id`, `message_id`, `error_id` | One exchange, WebSocket message or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
+| `exchange_id`, `session_id`, `message_id`, `error_id` | One exchange, WebSocket session, WebSocket message or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
 | `tenant_id`                         | The tenant; a member who opens the link is switched to it |
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |

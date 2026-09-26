@@ -100,6 +100,14 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       @search_bar
     ),
     tab.(
+      :search_websocket_sessions,
+      @search_bar,
+      "websocket_sessions",
+      "/search?search_type=websocket_sessions",
+      :search_websocket_sessions,
+      @search_bar
+    ),
+    tab.(
       :search_websocket_messages,
       @search_bar,
       "websocket_messages",

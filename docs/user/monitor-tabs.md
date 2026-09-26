@@ -58,8 +58,9 @@ Filters: **URL**, **Upstream Host**, **Inbound Conn ID** (every session
 on one inbound connection, as a full id) and **Status** (**Active**,
 which is connecting or connected, or **Disconnected**).
 
-An expanded session shows **Session Details** (session id and URL with
-copy buttons, status, duration, client, protocol, upstream, connect and
+An expanded session shows **Session Details** (the session's **ID**,
+which its messages carry, the recorder's session id and the URL, each
+with a copy button, status, duration, client, protocol, upstream, connect and
 disconnect times, **Close Code** and **Close Reason**, and the
 **Instance** that carried it), **Traffic** (messages and bytes per
 direction), **Headers & Metadata** (the upgrade request's query
@@ -80,6 +81,13 @@ count towards the session's bytes but not towards its message counts.
 `pmd_inflate_error` (it could not be inflated) or `pmd_inflate_ceiling`
 (it exceeded the decompression ceiling). The relay is unaffected in
 both cases: only the recording stops.
+
+Sessions older than the live window are found on the
+[Search](app:/search?search_type=websocket_sessions) page's **WebSocket
+Sessions** type, described in
+[searching recorded traffic](search.md#websocket-sessions). It lists a
+session by the time it opened, where this tab also keeps one that was
+still open during the window.
 
 ## WebSocket messages
 
