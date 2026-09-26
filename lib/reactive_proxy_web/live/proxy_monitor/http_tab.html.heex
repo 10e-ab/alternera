@@ -349,9 +349,11 @@
       </div>
     </div>
 
-    <.form
+    <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
+          its attributes, fused into one dynamic that is re-sent whenever
+          anything inside the form changes. --%>
+    <form
       :if={!@filters_collapsed}
-      for={@filter_form || %{}}
       phx-change="update_filters"
       phx-target={@myself}
       id="filter-form"
@@ -672,7 +674,7 @@
           </button>
         </:action>
       </.reactive_filter_action_bar>
-    </.form>
+    </form>
   </div>
 
   <%!-- Scan cap indicator --%>

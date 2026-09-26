@@ -108,7 +108,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
        SiteCache.installation_enabled?()
      )
      |> put_filters(default_filters())
-     |> assign(:filter_form, to_form(default_filters()))
      |> assign(:filter_errors, %{})
      |> assign(:active_filter_count, 0)
      |> assign(:filter_timer, nil)
@@ -432,7 +431,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       # local set is authoritative and pushes changes back to the URL.
       |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> put_filters(initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, count_active_filters(initial_filters))
       |> assign(:http_time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
@@ -491,7 +489,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         # Live matching must use the filter the user just typed, not the one
         # from before the debounce window.
         |> put_filters(filters)
-        |> assign(:filter_form, to_form(filters))
         # Derived purely from `filters`, so it has to move with them rather
         # than wait for the query: it drives the active-filter badge and
         # whether Clear is enabled, and an amber "active" label above a
@@ -1236,7 +1233,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     socket
     |> put_filters(initial_filters)
-    |> assign(:filter_form, to_form(initial_filters))
     |> assign(:filter_errors, %{})
     |> assign(:active_filter_count, 0)
     |> assign(:http_page, 1)
@@ -2030,7 +2026,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket =
       socket
       |> put_filters(filters)
-      |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_errors, filter_errors)
       |> assign(:http_page, 1)

@@ -35,6 +35,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
   """
   use Phoenix.Component
 
+  import ReactiveProxyWeb.Filters.FilterField, only: [id_from_name: 1]
+
   attr :label, :string, required: true, doc: "Checkbox group label"
   attr :name, :string, required: true, doc: "Checkbox name attribute (e.g., 'filters[methods][]')"
 
@@ -54,18 +56,15 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_checkbox_group(assigns) do
-    assigns =
-      assigns
-      |> assign(:active?, is_list(assigns.selected) and assigns.selected != [])
-      |> assign(:group_id, assigns.id || id_from_name(assigns.name))
-
+    # No derived assigns, and each box carries its own `checked?`: see
+    # `ReactiveFilterSelect.reactive_filter_select/1`.
     ~H"""
     <div class={["row-span-2", @class]}>
       <label
-        id={@group_id <> "-label"}
+        id={group_id(@id, @name) <> "-label"}
         class={[
           "block text-sm font-medium mb-2",
-          if(@active?,
+          if(is_list(@selected) and @selected != [],
             do: "text-amber-700 dark:text-amber-400",
             else: "text-gray-700 dark:text-gray-300"
           )
@@ -76,52 +75,42 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
       <%!-- Hidden input to ensure empty array is sent when no checkboxes are checked --%>
       <input type="hidden" name={String.replace(@name, "[]", "")} value="" />
       <div
-        id={@group_id}
+        id={group_id(@id, @name)}
         role="group"
-        aria-labelledby={@group_id <> "-label"}
+        aria-labelledby={group_id(@id, @name) <> "-label"}
         class={[
           "space-y-2 overflow-y-auto border border-gray-300 rounded-md p-2 bg-white dark:bg-gray-700 dark:border-gray-600"
         ]}
         style={"max-height: #{@max_height}"}
         {@rest}
       >
-        <%= for option <- @options do %>
-          <%= case option do %>
-            <% {label, value} -> %>
-              <label class="flex items-center space-x-2 text-sm">
-                <input
-                  type="checkbox"
-                  name={@name}
-                  value={value}
-                  checked={value in @selected}
-                  class="rounded text-blue-600 focus:ring-blue-500"
-                />
-                <span class="text-gray-700 dark:text-gray-300">{label}</span>
-              </label>
-            <% value when is_binary(value) -> %>
-              <label class="flex items-center space-x-2 text-sm">
-                <input
-                  type="checkbox"
-                  name={@name}
-                  value={value}
-                  checked={is_list(@selected) && value in @selected}
-                  class="rounded text-blue-600 focus:ring-blue-500"
-                />
-                <span class="text-gray-700 dark:text-gray-300">{value}</span>
-              </label>
-          <% end %>
-        <% end %>
+        <label
+          :for={{label, value, checked?} <- checkbox_states(@options, @selected)}
+          class="flex items-center space-x-2 text-sm"
+        >
+          <input
+            type="checkbox"
+            name={@name}
+            value={value}
+            checked={checked?}
+            class="rounded text-blue-600 focus:ring-blue-500"
+          />
+          <span class="text-gray-700 dark:text-gray-300">{label}</span>
+        </label>
       </div>
     </div>
     """
   end
 
-  # Each checkbox is wrapped by its own <label>, so the individual boxes already
-  # have accessible names. The group heading is a bare <label> pointing at
-  # nothing — it names the set, not one control, so it is tied to the
-  # container with role="group" + aria-labelledby rather than a `for`.
-  defp id_from_name(name) do
-    suffix = name |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
-    "filter-" <> suffix
+  defp group_id(id, name), do: id || id_from_name(name)
+
+  # A bare option is its own label.
+  defp checkbox_states(options, selected) do
+    selected = if is_list(selected), do: selected, else: []
+
+    Enum.map(options, fn
+      {label, value} -> {label, value, value in selected}
+      value when is_binary(value) -> {value, value, value in selected}
+    end)
   end
 end

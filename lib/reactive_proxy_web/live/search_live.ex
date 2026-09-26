@@ -6027,11 +6027,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Recursive tree renderer (mirrors labels_tree_nodes in TestsListTab). The
   # group rendering is generic; a leaf's content and its expanded details
   # come from the target.
+  #
+  # It renders entries from `tree_entries/4`, not the nodes and the expansion
+  # sets. Each node used to read `@expanded`, `@expanded_exchanges` and
+  # `@exchange_details` itself, as `<% x = ... %>` locals inside the loop, so
+  # every toggle changed an assign every node depended on and every node was
+  # re-sent: opening one group re-sent its 30 collapsed siblings, 8.8 KB of a
+  # 17.8 KB diff. An entry carries its own expanded state, its details and
+  # its children's entries, so a node whose entry is unchanged sends nothing.
   attr :target, :atom, required: true
-  attr :nodes, :list, required: true
-  attr :expanded, :any, required: true
-  attr :expanded_exchanges, :any, required: true
-  attr :exchange_details, :map, required: true
+  attr :entries, :list, required: true
   attr :depth, :integer, default: 0
 
   attr :trail, :list,
@@ -6045,15 +6050,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   attr :tenant_id, :string, default: nil
   attr :recording_mode, :atom, default: :record_all
   attr :probes_enabled, :boolean, default: false
-  attr :return_to, :string, default: nil
   attr :search_mode, :string, default: "simple"
 
   def search_tree_nodes(assigns) do
     ~H"""
-    <%= for node <- @nodes do %>
-      <%= case node do %>
-        <% {:group, group} -> %>
-          <% is_expanded = MapSet.member?(@expanded, group.path) %>
+    <%= for entry <- @entries do %>
+      <%= case entry do %>
+        <% {:group, group, is_expanded, children} -> %>
           <div class={[
             "rounded-lg",
             @depth == 0 &&
@@ -6101,10 +6104,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             <div :if={is_expanded} class="pb-1 space-y-0.5">
               <.search_tree_nodes
                 target={@target}
-                nodes={group.children}
-                expanded={@expanded}
-                expanded_exchanges={@expanded_exchanges}
-                exchange_details={@exchange_details}
+                entries={children}
                 depth={@depth + 1}
                 trail={@trail ++ ["#{group.key}: #{group.value}"]}
                 timezone={@timezone}
@@ -6114,13 +6114,11 @@ defmodule ReactiveProxyWeb.SearchLive do
                 tenant_id={@tenant_id}
                 recording_mode={@recording_mode}
                 probes_enabled={@probes_enabled}
-                return_to={@return_to}
                 search_mode={@search_mode}
               />
             </div>
           </div>
-        <% {:exchange, exchange, exchange_path} -> %>
-          <% is_exchange_expanded = MapSet.member?(@expanded_exchanges, exchange.id) %>
+        <% {:exchange, exchange, exchange_path, is_exchange_expanded, details, return_to} -> %>
           <div>
             <button
               type="button"
@@ -6149,7 +6147,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               />
             </button>
             <div
-              :if={is_exchange_expanded && Map.has_key?(@exchange_details, exchange.id)}
+              :if={is_exchange_expanded && details}
               id={"search-tree-exchange-details-#{exchange.id}"}
               class="mb-2"
               style={"margin-left: #{@depth * 20 + 20}px"}
@@ -6157,7 +6155,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               <.target_component
                 target={@target}
                 fun={:row_details}
-                row={Map.fetch!(@exchange_details, exchange.id)}
+                row={details}
                 timezone={@timezone}
                 search_mode={@search_mode}
                 masking_enabled={@masking_enabled}
@@ -6166,13 +6164,48 @@ defmodule ReactiveProxyWeb.SearchLive do
                 tenant_id={@tenant_id}
                 recording_mode={@recording_mode}
                 probes_enabled={@probes_enabled}
-                return_to={@return_to}
+                return_to={return_to}
               />
             </div>
           </div>
       <% end %>
     <% end %>
     """
+  end
+
+  # One entry per node, carrying what the node renders from: its expanded
+  # state, its loaded details, and (for an expanded group) its children's
+  # entries. See `search_tree_nodes/1`. A collapsed group's children are not
+  # walked; they are not rendered.
+  #
+  # `return_to` rides on a leaf showing its details, the only place it is
+  # read. It is the current URL, which records the expanded paths, so it
+  # changes on every toggle; passed down as an attribute it made every node
+  # at every level depend on it, and every toggle re-sent the whole tree.
+  defp tree_entries(nodes, expanded, expanded_exchanges, exchange_details, return_to) do
+    Enum.map(nodes, fn
+      {:group, group} ->
+        is_expanded = MapSet.member?(expanded, group.path)
+
+        children =
+          if is_expanded,
+            do:
+              tree_entries(
+                group.children,
+                expanded,
+                expanded_exchanges,
+                exchange_details,
+                return_to
+              ),
+            else: []
+
+        {:group, group, is_expanded, children}
+
+      {:exchange, exchange, path} ->
+        is_expanded = MapSet.member?(expanded_exchanges, exchange.id)
+        details = if is_expanded, do: Map.get(exchange_details, exchange.id)
+        {:exchange, exchange, path, is_expanded, details, details && return_to}
+    end)
   end
 
   defp get_memory do

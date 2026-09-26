@@ -31,6 +31,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
   """
   use Phoenix.Component
 
+  import ReactiveProxyWeb.Filters.FilterField, only: [active?: 2, id_from_name: 1]
+
   attr :label, :string, required: true, doc: "Input label text"
   attr :name, :string, required: true, doc: "Input name attribute (e.g., 'filters[url]')"
   attr :value, :string, default: "", doc: "Input value"
@@ -54,18 +56,14 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_text_input(assigns) do
-    assigns =
-      assigns
-      |> assign(:active?, assigns.value not in [nil, "", assigns.default])
-      |> assign(:input_id, assigns.id || id_from_name(assigns.name))
-
+    # No derived assigns: see `ReactiveProxyWeb.Filters.FilterField`.
     ~H"""
     <div class={@class}>
       <label
-        for={@input_id}
+        for={@id || id_from_name(@name)}
         class={[
           "block text-sm font-medium mb-2",
-          if(@active?,
+          if(active?(@value, @default),
             do: "text-amber-700 dark:text-amber-400",
             else: "text-gray-700 dark:text-gray-300"
           )
@@ -75,7 +73,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
       </label>
       <div class="relative">
         <input
-          id={@input_id}
+          id={@id || id_from_name(@name)}
           type={@type}
           name={@name}
           value={@value}
@@ -101,15 +99,5 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
       </div>
     </div>
     """
-  end
-
-  # The label sits above the input rather than wrapping it, so without an id to
-  # tie the two together the input has no accessible name — a screen reader
-  # announces "edit text" and nothing else, and a test cannot address the field
-  # by its label. Callers that render the same filter twice on one page pass
-  # their own id. Mirrors `ReactiveFilterSelect.id_from_name/1`.
-  defp id_from_name(name) do
-    suffix = name |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
-    "filter-" <> suffix
   end
 end

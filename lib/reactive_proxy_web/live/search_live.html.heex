@@ -82,7 +82,6 @@
         id="simple-search-tab"
         target={@target}
         filters={@filters}
-        filter_form={@filter_form}
         active_filter_count={@active_filter_count}
         search_filters_collapsed={@search_filters_collapsed}
         timezone={@timezone}
@@ -295,10 +294,15 @@
         <% else %>
           <.search_tree_nodes
             target={@target}
-            nodes={@tree_nodes}
-            expanded={@tree_expanded}
-            expanded_exchanges={@tree_expanded_exchanges}
-            exchange_details={@tree_exchange_details}
+            entries={
+              tree_entries(
+                @tree_nodes,
+                @tree_expanded,
+                @tree_expanded_exchanges,
+                @tree_exchange_details,
+                @current_uri
+              )
+            }
             depth={0}
             timezone={@timezone}
             masking_enabled={@masking_enabled}
@@ -307,7 +311,6 @@
             tenant_id={@current_tenant_id}
             recording_mode={@recording_mode}
             probes_enabled={@probes_enabled}
-            return_to={@current_uri}
             search_mode={@search_mode}
           />
         <% end %>

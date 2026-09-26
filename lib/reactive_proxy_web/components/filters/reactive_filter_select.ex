@@ -40,6 +40,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
   """
   use Phoenix.Component
 
+  import ReactiveProxyWeb.Filters.FilterField, only: [active?: 2, id_from_name: 1]
+
   attr :label, :string, required: true, doc: "Select label text"
   attr :name, :string, required: true, doc: "Select name attribute (e.g., 'filters[protocol]')"
 
@@ -65,18 +67,21 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_select(assigns) do
-    assigns =
-      assigns
-      |> assign(:active?, assigns.value not in [nil, "", assigns.default])
-      |> assign(:select_id, assigns.id || id_from_name(assigns.name))
-
+    # No derived assigns here. A function component gets a fresh assigns map
+    # on every call, so `assign/3` never finds the key and marks it changed:
+    # the label's `for`, the select's `id` and the label colour were re-sent
+    # on every render of the form around it, a keystroke in another field
+    # included. As expressions over `@id`, `@name`, `@value` and `@default`
+    # they move only when those do. The options carry their own `selected?`
+    # for the same reason: reading `@value` in the loop re-sent every
+    # option's label whenever the value changed.
     ~H"""
     <div class={@class}>
       <label
-        for={@select_id}
+        for={@id || id_from_name(@name)}
         class={[
           "block text-sm font-medium mb-2",
-          if(@active?,
+          if(active?(@value, @default),
             do: "text-amber-700 dark:text-amber-400",
             else: "text-gray-700 dark:text-gray-300"
           )
@@ -85,7 +90,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
         {@label}
       </label>
       <select
-        id={@select_id}
+        id={@id || id_from_name(@name)}
         name={@name}
         class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
         {@rest}
@@ -93,25 +98,23 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
         <%= if @prompt do %>
           <option value="" selected={@value == ""}>{@prompt}</option>
         <% end %>
-        <%= for option <- @options do %>
-          <%= case option do %>
-            <% {label, opt_value} -> %>
-              <option value={opt_value} selected={@value == opt_value}>{label}</option>
-            <% _ -> %>
-              <option value={option} selected={@value == option}>{option}</option>
-          <% end %>
-        <% end %>
+        <option
+          :for={{label, opt_value, selected?} <- option_states(@options, @value)}
+          value={opt_value}
+          selected={selected?}
+        >
+          {label}
+        </option>
       </select>
     </div>
     """
   end
 
-  # The label sits beside the select rather than wrapping it, so without an id to
-  # tie the two together the select has no accessible name at all — a screen
-  # reader announces "combo box" and nothing else. Callers that render the same
-  # filter twice on one page pass their own id.
-  defp id_from_name(name) do
-    suffix = name |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
-    "filter-" <> suffix
+  # A bare option is its own label.
+  defp option_states(options, value) do
+    Enum.map(options, fn
+      {label, opt_value} -> {label, opt_value, value == opt_value}
+      option -> {option, option, value == option}
+    end)
   end
 end

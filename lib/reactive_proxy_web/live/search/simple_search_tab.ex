@@ -23,7 +23,6 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
       socket
       |> assign(:target, assigns.target)
       |> assign(:filters, assigns.filters)
-      |> assign(:filter_form, assigns.filter_form)
       |> assign(:active_filter_count, assigns.active_filter_count)
       |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)
       |> assign(:timezone, assigns.timezone)
@@ -69,8 +68,7 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
 
     {:noreply,
      socket
-     |> assign(:filters, normalized_filters)
-     |> assign(:filter_form, to_form(normalized_filters))}
+     |> assign(:filters, normalized_filters)}
   end
 
   @impl true
@@ -124,7 +122,6 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
 
     {:noreply,
      socket
-     |> assign(:filters, updated_filters)
-     |> assign(:filter_form, to_form(updated_filters))}
+     |> assign(:filters, updated_filters)}
   end
 end
