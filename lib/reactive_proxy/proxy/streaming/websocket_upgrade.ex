@@ -899,20 +899,34 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
-  defp origin_form_target("http://" <> _ = target), do: uri_path_and_query(target)
-  defp origin_form_target("https://" <> _ = target), do: uri_path_and_query(target)
+  # Absolute-form targets reach us from forward-proxy clients: `http(s)://`
+  # from HTTP-style clients and `ws(s)://` from clients (e.g. curl) that put
+  # the WebSocket URI straight on the request line. Scheme match is
+  # case-insensitive (RFC 3986 §3.1). Anything else (origin-form `/path`,
+  # authority-form, `*`) passes through untouched.
+  @absolute_form_schemes ~w(http https ws wss)
+
+  defp origin_form_target(target) when is_binary(target) do
+    case String.split(target, "://", parts: 2) do
+      [scheme, _rest] ->
+        if String.downcase(scheme) in @absolute_form_schemes,
+          do: uri_path_and_query(target),
+          else: target
+
+      _ ->
+        target
+    end
+  end
+
   defp origin_form_target(target), do: target
 
   defp uri_path_and_query(target) do
-    case URI.parse(target) do
-      %URI{path: path} = uri when is_binary(path) ->
-        case uri.query do
-          nil -> path
-          q -> path <> "?" <> q
-        end
+    %URI{path: path, query: query} = URI.parse(target)
+    path = if is_binary(path) and path != "", do: path, else: "/"
 
-      _ ->
-        "/"
+    case query do
+      nil -> path
+      q -> path <> "?" <> q
     end
   end
 
@@ -1244,7 +1258,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp build_relay_recorders(state, parsed, response_headers_map) do
     pmd? = response_pmd_negotiated?(response_headers_map)
     request_headers_map = headers_list_to_map(parsed.headers)
-    {path, query_params} = split_path_and_query(parsed.target)
+    {path, query_params} = recording_path_and_query(parsed)
     session_id = Uniq.UUID.uuid7()
 
     # Feature 026: in reverse mode `parsed.host/port` are the site's fixed
@@ -1479,6 +1493,36 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
+  # Path + query for the recorded session / upgrade-exchange rows. The
+  # target is normalized to origin-form first: a forward-proxy client may
+  # send `GET ws://host:port/path`, and prefixing that absolute URI with
+  # `scheme://host:port` recorded `ws://host:portws://host:port/path`.
+  defp recording_path_and_query(parsed) do
+    parsed
+    |> Map.get(:target, "/")
+    |> origin_form_target()
+    |> split_path_and_query()
+  end
+
+  # URL recorded as `websocket_sessions.upstream_url`.
+  # Public (`@doc false`) for the unit test; the recorder pipeline needs DB
+  # session infra the unit harness doesn't have.
+  @doc false
+  @spec websocket_session_url(map(), map()) :: String.t()
+  def websocket_session_url(state, parsed) do
+    {path, _query_params} = recording_path_and_query(parsed)
+    build_websocket_url(state, parsed, path)
+  end
+
+  # URL recorded on the upgrade's `http_exchanges` row. Public (`@doc false`)
+  # for the same reason as `websocket_session_url/2`.
+  @doc false
+  @spec upgrade_exchange_url(map(), map()) :: String.t()
+  def upgrade_exchange_url(state, parsed) do
+    {path, _query_params} = recording_path_and_query(parsed)
+    build_request_url(state, parsed, path)
+  end
+
   defp build_websocket_url(state, parsed, path) do
     scheme = ws_protocol(state)
     "#{scheme}://#{parsed.host}:#{parsed.port}#{path}"
@@ -1600,7 +1644,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
        ) do
     response_time_us = System.monotonic_time(:microsecond) - started_us
     request_headers_map = headers_list_to_map(parsed.headers)
-    {clean_path, query_params} = split_path_and_query(Map.get(parsed, :target, "/"))
+    {clean_path, query_params} = recording_path_and_query(parsed)
 
     prepared_request =
       %{

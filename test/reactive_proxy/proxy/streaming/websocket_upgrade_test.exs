@@ -292,6 +292,99 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     end
   end
 
+  describe "absolute-form ws:// target from a forward-proxy client" do
+    setup :ws_loopback
+
+    test "forwards the upgrade request line to upstream in origin-form", ctx do
+      target = "ws://#{ctx.upstream_host}:#{ctx.upstream_port}/websocket/echo?x=1"
+
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==",
+          target: target
+        )
+
+      state = make_state(ctx.proxy_inbound)
+      relay_task = run_upgrade_in_owner_task(state, parsed)
+
+      {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
+      head = read_until_double_crlf(upstream_server_sock, 5_000)
+      assert String.starts_with?(head, "GET /websocket/echo?x=1 HTTP/1.1\r\n")
+
+      :ok =
+        :gen_tcp.send(
+          upstream_server_sock,
+          "HTTP/1.1 101 Switching Protocols\r\n" <>
+            "Upgrade: websocket\r\n" <>
+            "Connection: Upgrade\r\n" <>
+            "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        )
+
+      _ = read_until_double_crlf(ctx.client, 5_000)
+      :ok = :gen_tcp.close(ctx.client)
+      assert :ok = await_owner_task(relay_task, 5_000)
+    end
+  end
+
+  describe "recorded upstream URLs" do
+    # Regression: a forward-proxy client (curl -x ... ws://host:port/path)
+    # puts the absolute ws:// URI on the request line. The recorder used to
+    # prefix it with scheme://host:port, storing
+    # `ws://localhost:18090ws://localhost:18090/websocket/echo`.
+    defp url_parsed(target),
+      do: %{target: target, host: "localhost", port: 18_090, headers: []}
+
+    test "absolute-form ws:// target records a single, well-formed session URL" do
+      parsed = url_parsed("ws://localhost:18090/websocket/echo")
+
+      assert WebSocketUpgrade.websocket_session_url(%{upstream_scheme: :http}, parsed) ==
+               "ws://localhost:18090/websocket/echo"
+    end
+
+    test "origin-form target is unchanged" do
+      parsed = url_parsed("/websocket/echo")
+
+      assert WebSocketUpgrade.websocket_session_url(%{upstream_scheme: :http}, parsed) ==
+               "ws://localhost:18090/websocket/echo"
+    end
+
+    test "query string is split off the session URL for absolute-form targets" do
+      parsed = url_parsed("ws://localhost:18090/websocket/echo?token=abc")
+
+      assert WebSocketUpgrade.websocket_session_url(%{upstream_scheme: :http}, parsed) ==
+               "ws://localhost:18090/websocket/echo"
+    end
+
+    test "wss://, http(s):// and mixed-case schemes are normalized" do
+      for target <- [
+            "wss://localhost:18090/websocket/echo",
+            "WS://localhost:18090/websocket/echo",
+            "http://localhost:18090/websocket/echo",
+            "https://localhost:18090/websocket/echo"
+          ] do
+        assert WebSocketUpgrade.websocket_session_url(
+                 %{upstream_scheme: :https},
+                 url_parsed(target)
+               ) ==
+                 "wss://localhost:18090/websocket/echo",
+               "target #{inspect(target)}"
+      end
+    end
+
+    test "absolute-form target with no path records `/`" do
+      parsed = url_parsed("ws://localhost:18090")
+
+      assert WebSocketUpgrade.websocket_session_url(%{upstream_scheme: :http}, parsed) ==
+               "ws://localhost:18090/"
+    end
+
+    test "upgrade exchange row URL is not doubled either" do
+      parsed = url_parsed("ws://localhost:18090/websocket/echo")
+
+      assert WebSocketUpgrade.upgrade_exchange_url(%{upstream_scheme: :http}, parsed) ==
+               "http://localhost:18090/websocket/echo"
+    end
+  end
+
   describe "upstream connect failure" do
     setup :proxy_inbound_only
 
@@ -411,12 +504,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
         "Sec-WebSocket-Key: #{key}\r\n" <>
         version_line <> "\r\n"
 
-    raw = "GET /ws HTTP/1.1\r\n" <> headers_block
+    target = Keyword.get(opts, :target, "/ws")
+    raw = "GET #{target} HTTP/1.1\r\n" <> headers_block
 
     %{
       raw: raw,
       method: "GET",
-      target: "/ws",
+      target: target,
       version: "HTTP/1.1",
       headers_block: headers_block,
       headers:
