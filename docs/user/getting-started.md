@@ -17,8 +17,9 @@ application is laid out.
 - A running proxy. The forward proxy listens on port `8888`; the web
   application on port `4000`.
 - A user account that is a member of at least one tenant. The tenant is
-  the unit everything is recorded under; an account with no membership
-  signs in to an empty application.
+  the unit everything is recorded under; an installation without the
+  `multi_tenant` gate has exactly one, which the admin account belongs
+  to.
 - A client that honours proxy settings. `curl` is enough for this page.
 
 ## Sign in
@@ -35,24 +36,43 @@ does is saved when you finish), then the login it creates:
   own.
 
 Set the **Administrator password** (at least 8 characters), confirm it
-and click **Set password and finish setup**. The key can also be pasted
-later on the tenant page; see [Licensing](admin-users-and-tenants.md).
+and click **Set password and finish setup**. Do this before exposing the
+instance to a network: the claim is one-shot and logged with the
+client's IP, but whoever gets there first owns the installation.
 
-After that, `/sign-in` asks for the username or email and the password.
+After that, `/sign-in` asks for the username or email and the password,
+and you land on your account's default tenant. Changing your password
+from [**Settings → Security**](app:/settings?settings_tab=security)
+signs you out of every session, including the one you did it from.
+
+### Resetting the admin password
+
+The admin password can always be reset from the server console; the
+sign-in page names the command:
+
+```bash
+# source checkout — safe while the server runs
+mix reactive_proxy.reset_admin_password
+
+# compiled release
+bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()"
+```
+
+The command prints a fresh random password once, revokes every existing
+session of the account, and marks the password as temporary: the next
+sign-in goes to `/change-password`, and nothing else is reachable until
+it is replaced.
+
+### Signing in by email [pro]
+
 With the `multi_user` feature, and once email is enabled on the Admin
 Panel's [**System**](app:/admin?admin_tab=system) tab, **Forgot your
 password?** emails a reset link; a fresh installation has email off and
 does not show it, and a super admin sets a forgotten password from the
 user's page instead
-([setting a user's password](admin-users-and-tenants.md#setting-a-users-password)). Without the feature there is no email reset: the sign-in page shows the server
-console command that resets the admin password instead. A console reset
-prints a new password and forces you to replace it at the next sign-in,
-on `/change-password`, before anything else is reachable. Changing your
-password, whether forced or from
-[**Settings → Security**](app:/settings?settings_tab=security), signs you
-out of every session, including the one you did it from.
-
-You land on your account's default tenant. A super admin who is not a
+([setting a user's password](admin-users-and-tenants.md#setting-a-users-password)).
+The key can also be pasted later on the tenant page; see
+[Licensing](admin-users-and-tenants.md). A super admin who is not a
 member of the tenant they want can reach it through the
 [Admin Panel](app:/admin); see
 [Users and tenants](admin-users-and-tenants.md).
@@ -130,15 +150,15 @@ The bar at the top of every page carries [**Live**](app:/monitor) (the
 monitor), [**Search**](app:/search), [**Tests**](app:/tests),
 [**Rules**](app:/routing-rules), [**Settings**](app:/settings), **Docs**
 (this guide), **Admin** and **Sign Out**. On a narrow window the labels
-collapse to icons; hover for the name. **Admin** opens the
-[Admin Panel](app:/admin) for a super admin on an installation with the
-`super_admin_bypass` gate, and your current
-[tenant's page](app:/tenants/{tenant}) otherwise (its tabs need a tenant
-admin); without a current tenant the link is not shown. The links keep
+collapse to icons; hover for the name. **Admin** opens your current
+[tenant's page](app:/tenants/{tenant}) (its tabs need a tenant admin),
+or the [Admin Panel](app:/admin) for a super admin on an installation
+with the `super_admin_bypass` gate; without a current tenant the link is
+not shown. The links keep
 the current page's query string, which is how a tenant chosen for one
 browser tab follows you from page to page.
 
-### The tenant switcher
+### The tenant switcher [pro]
 
 With the `multi_tenant` gate on, a button at the left of the links names
 the current tenant (**Select Tenant** when there is none). It lists every
@@ -150,7 +170,7 @@ unchanged. The Live, Search, Tests, Rules and Settings pages accept
 access falls back to the default. The list is read when the page loads,
 so a membership added meanwhile appears after a reload.
 
-### Changing your default tenant
+### Changing your default tenant [pro]
 
 Your account also has a default tenant: the one you land in at sign-in,
 and the one a link that names no tenant of its own uses. Picking a

@@ -162,8 +162,8 @@ Compiling rules and activating a version are gated by the
 not shown and a tenant runs on the interpreted matcher, which is the
 default and needs no configuration. A version that was active when a licence lapsed
 keeps serving, and the [compilation bar](#after-a-licence-lapse) stays
-for as long as the tenant holds a version, reduced to switching back to
-interpreted and deleting versions. The rest of this section describes
+for as long as that version is active, reduced to switching back to
+interpreted. The rest of this section describes
 what compilation adds.
 
 With compiled rules the same rules become one Elixir module per version.
@@ -415,12 +415,11 @@ pick the previous version and activate it.
 ### After a licence lapse
 
 Nothing on the proxy path checks the licence, so a version that was
-active keeps serving. While the tenant has an active or a stored version
-the bar stays, with a notice in place of **Compile Rules** and
-**Source**: **Activate** appears only with **None (Use Interpreted)**
-selected, and the bin still deletes any version, the active one
-included. Once the last version is deleted the bar is gone. Activating a
-version is refused with "Compiled rules are not covered by the current
+active keeps serving. While a version is active the bar stays, with a
+notice in place of **Compile Rules**, **Source** and the bin:
+**Activate** appears only with **None (Use Interpreted)** selected. Once
+None is active the bar is gone; stored versions are kept for when the
+licence comes back. Activating or deleting a version is refused with "Compiled rules are not covered by the current
 licence. Only None (Use Interpreted) can be activated." The MCP tools
 follow the same rule: `deactivate_rules` and `set_active_rule_version`
 with a null version stay open, `compile_rules` and a version number do

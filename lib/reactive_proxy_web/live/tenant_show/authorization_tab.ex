@@ -7,21 +7,13 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   trigger a manual "Fetch token now".
 
   License gating: while the `:auth_profiles` licensed feature is off the
-  parent hides the tab — unless the tenant still holds profiles. Those rows
-  block deleting the tenant, and a move back to the free-tier default is
-  never gated, so the tab then renders in a delete-only mode
-  (`@licensed == false`): the list and its delete buttons, a notice, and
-  nothing else. Reading a profile stays licence-gated for a normal actor, so
-  that mode loads its rows unauthorized — and therefore selects only what
-  names a profile (no credential field, no `display_*` calculation, no token
-  status). The destroy itself always runs as the real actor, so the
-  tenant-admin policy decides. Create, edit, enable/disable and "Fetch token
-  now" check the gate themselves.
+  parent hides the tab, whatever profiles the tenant still holds. Every write
+  handler and "Fetch token now" check the gate themselves as well, for a
+  licence that lapses under an open page.
   """
 
   use ReactiveProxyWeb, :live_component
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
@@ -149,10 +141,10 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     end)
   end
 
-  # Not behind `guard_licensed/2`: deleting is the one write that stays open
-  # after the licence lapses (see the moduledoc).
   def handle_event("delete_profile", %{"id" => id}, socket) do
-    guard_admin(socket, fn -> delete_profile(id, socket) end)
+    guard_licensed(socket, fn ->
+      guard_admin(socket, fn -> delete_profile(id, socket) end)
+    end)
   end
 
   # Available to all tenant members, not just admins. The fetch is an HTTP
@@ -390,7 +382,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     tenant_id = socket.assigns.tenant.id
     current_user = socket.assigns.current_user
 
-    case profile_to_delete(socket, id) do
+    case find_profile(socket, id) do
       nil ->
         Logger.warning("Auth profile not found for delete: #{id}")
         notify_parent({:error, "Authorization profile not found"})
@@ -409,34 +401,6 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
             {:noreply, socket}
         end
     end
-  end
-
-  # Licensed, the listed row is the full record. In delete-only mode the list
-  # holds names only, and the destroy action's cache invalidation wants the
-  # real row — so it is fetched here, tenant-scoped, the way that mode reads.
-  defp profile_to_delete(%{assigns: %{licensed: true}} = socket, id),
-    do: find_profile(socket, id)
-
-  defp profile_to_delete(socket, id) do
-    tenant_id = socket.assigns.tenant.id
-
-    case Ash.get(AuthProfile, id, tenant: tenant_id, authorize?: false, not_found_error?: false) do
-      {:ok, profile} ->
-        profile
-
-      {:error, error} ->
-        Logger.error("Failed to load auth profile #{id} for delete: #{inspect(error)}")
-        nil
-    end
-  end
-
-  defp reload_profiles(%{assigns: %{licensed: false}} = socket) do
-    profiles = load_profile_names(socket.assigns.tenant.id)
-
-    socket
-    |> assign(:all_profiles, profiles)
-    |> Pagination.assign_page(:profiles, profiles, socket.assigns.profiles_page)
-    |> assign(:token_statuses, %{})
   end
 
   defp reload_profiles(socket) do
@@ -463,28 +427,6 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       end)
 
     assign(socket, :token_statuses, statuses)
-  end
-
-  # Delete-only mode (see the moduledoc): unauthorized, tenant-scoped, and
-  # nothing but what names a profile on screen.
-  defp load_profile_names(tenant_id) do
-    query =
-      AuthProfile
-      |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.Query.sort(host_pattern: :asc)
-      |> Ash.Query.select([:id, :name, :host_pattern, :grant_type, :enabled])
-
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
-      {:ok, profiles} ->
-        profiles
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to load auth profile names for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        []
-    end
   end
 
   defp load_profiles(tenant_id, current_user) do

@@ -1317,8 +1317,12 @@ defmodule ReactiveProxy.Accounts.User do
 
     # Allow users to change their own email (current-password gated, and
     # held unapplied until confirmed — see :change_email and the
-    # confirm_change add-on)
+    # confirm_change add-on). Gated on :multi_user: the Free tier signs its
+    # single admin in by username, and the address is only a login once
+    # several users sign in by email. A bypass that does not authorize falls
+    # through, and no policy below matches, so unlicensed is forbidden.
     bypass action(:change_email) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_user}
       authorize_if expr(id == ^actor(:id))
     end
 

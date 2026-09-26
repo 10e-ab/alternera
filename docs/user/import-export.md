@@ -15,12 +15,12 @@ What travels:
 
 | Resource         | Included                                                                                              | Not included                                  |
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
-| Tests            | Id, name, type, description, priority, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies, probe target, method, timeout and schedule | Executions, staleness candidates, version history |
+| Tests            | Id, name, type, description, priority, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies | Executions, staleness candidates, version history |
 | Routing rules    | Id, name, description, host pattern, priority, enabled, continue flag, conditions, request and response transformations, metadata | Compiled versions, executions                 |
 | Tenant settings  | Every settings group: recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, connection quota, testing, reverse proxy | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
-profiles, no scenarios, no proxy users or members, and no recorded traffic.
+profiles, no proxy users or members, and no recorded traffic.
 
 ## Walkthrough: copy tests and rules to another tenant
 
@@ -160,7 +160,7 @@ not mention. **Update existing** merges: only the fields the file states
 are written, everything else keeps its current value, so a value cannot
 be cleared this way. **Overwrite all** replaces: the record becomes the
 file, so an unstated field goes back to its default or is cleared,
-bodies and probe settings included, and the file behind a cleared body
+bodies included, and the file behind a cleared body
 is reclaimed. Settings have no mode: a section present in the file is
 applied through the same actions the tenant page uses, a missing section
 makes no statement about those fields, so an export written before a

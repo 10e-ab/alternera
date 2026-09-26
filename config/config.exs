@@ -85,7 +85,7 @@ config :reactive_proxy,
   # the user guide; a verified key then turns features on. `false` is the
   # Free edition: no key form, the gated sections of the guide hidden, and
   # a key already stored in the database ignored. A release sets it with
-  # REACTIVE_PROXY_PRO=true (config/runtime.exs); dev and test set it here.
+  # REACTIVE_PROXY_PRO=true (config/runtime.exs), in dev as well; test sets it.
   pro_edition: false,
   # Licensed through configuration, without a key: every feature on. Only
   # dev.exs and test.exs set it; no environment variable does, and it needs

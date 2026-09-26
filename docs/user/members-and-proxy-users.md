@@ -6,20 +6,20 @@ summary: Who may use the web application for a tenant, and how clients on the pr
 verified: "0.1.0"
 ---
 
-A tenant has two kinds of identities. **Members** are user accounts
-that sign in to the web application and hold a role in the tenant.
 **Proxy users** are the identities a client presents on the proxy port
-so that its traffic is recorded under the right tenant. A member never
-authenticates proxy traffic, and a proxy user cannot sign in. Both live
-on the [tenant page](app:/tenants/{tenant}) (`/tenants/<id>`), which
-opens only for a `tenant_admin` or a super admin with the
-`super_admin_bypass` gate; see
+so that its traffic is recorded under the right tenant. They are not
+accounts: a proxy user cannot sign in to the web application, and the
+account you sign in with never authenticates proxy traffic. Proxy users
+live on the [tenant page](app:/tenants/{tenant}) (`/tenants/<id>`), which
+opens for the tenant's admin; see
 [the tenant page](tenant-settings.md#the-tenant-page).
 
-## Members and roles
+## Members and roles [pro]
 
-The roles below apply on every installation, but managing members is
-gated: the tab is shown only with the `multi_tenant` feature, and adding
+With the `multi_user` and `multi_tenant` gates a tenant also has
+**members**: user accounts that sign in to the web application and hold
+a role in the tenant. The roles below apply on every installation, but
+managing members is gated: the tab is shown only with the `multi_tenant` feature, and adding
 a member, changing a role and enabling or disabling one are refused
 without it. Removing a member is never gated at the API (the
 `remove_tenant_member` MCP tool, a JSON:API `DELETE`), so a tenant can
@@ -41,7 +41,7 @@ joined.
 | Role           | Label in the list | May                                                                     |
 |----------------|-------------------|-------------------------------------------------------------------------|
 | `tenant_admin` | **Administrator** | Everything: the tenant page, settings, members, proxy users, certificates |
-| `test_admin`   | **Test Admin**    | Manage tests, scenarios, variables and proxy users; cannot open the tenant page |
+| `test_admin`   | **Test Admin**    | Manage tests, variables and proxy users; cannot open the tenant page |
 | `log_viewer`   | **Log Viewer**    | Read recorded traffic and the lists; cannot manage tests or proxy users |
 
 Routing rules are open to every member regardless of role. A

@@ -10,12 +10,12 @@ config :test_server,
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
 config :reactive_proxy,
-  # Development is the licensable edition, licensed without a key. Only
+  # Development runs the Free edition, like a release (config.exs). Start
+  # the server with REACTIVE_PROXY_PRO=true (config/runtime.exs) for the
+  # licensable edition, which `pro` below then licenses without a key. Only
   # dev.exs and test.exs set `pro`; a release is licensed by a key entered
-  # in the UI instead. Start the server with REACTIVE_PROXY_PRO=false to work
-  # on Free-edition behaviour (no key form, gated docs hidden, `pro?/0`
-  # false); config is evaluated per start, so no recompile is needed.
-  pro_edition: System.get_env("REACTIVE_PROXY_PRO", "true") == "true",
+  # in the UI instead. Config is evaluated per start, so no recompile is
+  # needed to switch.
   pro: true,
   # Test mode exposes test API endpoints - only enable when running system/load tests
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",

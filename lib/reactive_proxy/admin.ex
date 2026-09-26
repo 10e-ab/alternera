@@ -370,8 +370,8 @@ defmodule ReactiveProxy.Admin do
   end
 
   # A console task cannot know which mode the SERVER runs in (its own env may
-  # differ, e.g. dev defaults to the licensable edition while the server was
-  # started with REACTIVE_PROXY_PRO=false), so both login identifiers are
+  # differ, e.g. the server was started with REACTIVE_PROXY_PRO=true and the
+  # task without it), so both login identifiers are
   # printed rather than guessed.
   # The Free-mode `admin` username is only claimed for the account it actually
   # resolves to — with several super admins it resolves to exactly one, and

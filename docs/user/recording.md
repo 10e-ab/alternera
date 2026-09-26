@@ -285,8 +285,8 @@ expanded while still **Pending** spins until the response arrives.
 The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**
 (see [replaying an exchange](replay.md)) for HTTP exchanges, and, once
-the exchange has a status code, **Create Mock**, **Create Spy** and, when
-probes are enabled, **Create Probe** — all pre-filled from the exchange.
+the exchange has a status code, **Create Mock** and **Create Spy**, both
+pre-filled from the exchange.
 
 ### Ignoring a host or domain
 

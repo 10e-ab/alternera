@@ -55,8 +55,8 @@ clicked. The **Tree** view groups tests by label keys, as the
 Expanding a row shows the test's **ID**, labels and **Match
 Conditions**, plus any pending update from the
 [staleness checker](staleness.md#findings) with a **Review** button. The
-**Actions** menu offers **Edit**, **History**, **Delete**, **Add to
-Scenario** and **Check Staleness**.
+**Actions** menu offers **Edit**, **History**, **Delete** and **Check
+Staleness**.
 
 ### How a request is matched
 
@@ -218,14 +218,13 @@ hundred tests cost about what one does. It is gated by the `compiled_rules`
 licensing feature, the same one that covers compiled routing rules; without
 it the compile controls are not shown and a tenant runs interpreted, which
 is the default and needs no setup. A version that was active when a licence lapsed
-keeps serving. While the tenant has an active or a stored mock or spy
-version the rows stay, with a notice and without **Compile Mocks**,
-**Compile Spies** and **Source**: **Activate** appears only with
-**None (Interpreted)** selected, and a version can still be deleted,
-which switches an active one to interpreted first. Activating a version
-is refused with "Compiled mocks and spies are not covered by the current
-licence. Only None (Interpreted) can be activated." Once no version is
-left the rows are gone.
+keeps serving. While a mock or spy version is active its row stays, with
+a notice and without **Compile Mocks**, **Compile Spies**, **Source** and
+the bin: **Activate** appears only with **None (Interpreted)** selected.
+Activating or deleting a version is refused with "Compiled mocks and spies are not covered by the current
+licence. Only None (Interpreted) can be activated." Once None is active
+the row is gone; stored versions are kept for when the licence comes
+back.
 
 ### Compiling a version
 

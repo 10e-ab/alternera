@@ -4,6 +4,7 @@ section: Installation administration
 order: 41
 summary: How the proxy reports problems with itself, and how the health check behind them works.
 verified: "0.1.0"
+licensed: super_admin_bypass
 ---
 
 The proxy watches itself. When something is wrong with the node — not with

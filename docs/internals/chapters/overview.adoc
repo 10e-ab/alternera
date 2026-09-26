@@ -197,7 +197,19 @@ scenarios, Observatory) read from the same configuration key. They are not
 licensing. All three default to false, in `config/config.exs` and again in
 `config/prod.exs`, so those subsystems are dark until `PROBES_ENABLED`,
 `SCENARIOS_ENABLED` or `OBSERVATORY_ENABLED` is set. Schedulers check the
-license first and the toggle second.
+license first and the toggle second. Every check reads the flag when it
+runs. With probes or scenarios off, the feature is unreachable rather than
+only hidden: the LiveView events and the `/tests/new?type=probe` URL behind
+the hidden buttons refuse, `ReactiveProxy.Policies.FeatureFlagEnabled`
+forbids user-facing actors on `Scenario`, `ScenarioExecution` and on any
+`Test` write that produces a probe (the system actor is exempt, placed
+ahead of the check), existing probes and probe executions are filtered
+out of every user-facing read of `Test` and `TestExecution`, the MCP
+scenario tools are dropped from the allowlist, the JSON:API scenario
+routes answer 404 (`ReactiveProxyWeb.FeatureFlagRoutes`, a plug in front
+of both JSON:API mounts) and the served OpenAPI document leaves out their
+paths and the `probe` type, the scenario webhook answers 404 and the
+importer skips probe tests.
 
 === The rest of the guide
 

@@ -2,14 +2,14 @@
 title: Using MCP
 section: Programmatic access
 order: 61
-summary: Let an AI assistant search traffic, manage tests and rules, and run the Observatory through the Model Context Protocol server.
+summary: Let an AI assistant search traffic and manage tests, rules and settings through the Model Context Protocol server.
 verified: "0.1.0"
 ---
 
 The web application serves an MCP (Model Context Protocol) server at
 `/mcp`. An assistant connected to it can search recorded traffic, read
 bodies, create and update tests and rules, change tenant settings, manage
-certificates and members, and start Observatory runs — the same operations
+certificates and members — the same operations
 the UI offers, as tools with typed arguments.
 
 ## Connecting a client
@@ -115,17 +115,16 @@ The full list, with every argument, is generated from the code on
 | Group                     | Examples                                                                         | Role needed                                  |
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
-| Tests and scenarios       | `list_tests`, `create_test`, `create_test_from_exchange`, `run_scenario`         | Writes need `test_admin` or above            |
+| Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
 | Routing rules             | `list_rules`, `create_rule`, `compile_rules`, `set_active_rule_version`          | Writes need `test_admin` or above            |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | `tenant_admin`                               |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
 | Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
 | Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
-| Observatory               | `run_system_tests`, `run_load_test`, `run_conformance_tests`, `run_download_test`, `list_test_runs` | Reads any role; runs `test_admin` or above; a remote target needs `super_admin` |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 
-`log_viewer` reads; `test_admin` also writes tests, rules, scenarios and
+`log_viewer` reads; `test_admin` also writes tests, rules and
 variables;
 `tenant_admin` also changes the tenant's configuration and its people and
 certificates; `super_admin` passes every check. A key's role can never

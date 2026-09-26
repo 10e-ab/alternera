@@ -63,7 +63,7 @@
 
   <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
   <%= if @active_tab == "mocks_spies" and
-        show_compile_panel?(@compiled_tests_licensed, @active_versions, @available_versions_by_type) do %>
+        show_compile_panel?(@compiled_tests_licensed, @active_versions) do %>
     <div
       id="tests-compile-panel"
       data-palette-section="Actions"
@@ -79,7 +79,10 @@
         Licensing no longer covers compiled mocks and spies. An active version keeps serving until you switch it to None (Interpreted).
       </p>
       <%!-- One row per test type: Compile button + version selector + controls --%>
+      <%!-- Without the licence a row shows only while its type has an active
+            version, the one thing left to switch off. --%>
       <.compile_type_row
+        :if={@compiled_tests_licensed or @active_versions.mock}
         type={:mock}
         compiling={@compiling}
         available_versions={@available_versions_by_type.mock}
@@ -89,6 +92,7 @@
         licensed={@compiled_tests_licensed}
       />
       <.compile_type_row
+        :if={@compiled_tests_licensed or @active_versions.spy}
         type={:spy}
         compiling={@compiling}
         available_versions={@available_versions_by_type.spy}

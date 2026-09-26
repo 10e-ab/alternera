@@ -13,14 +13,12 @@ page and its settings groups; the field-by-field tables are on the
 
 ## The tenant page
 
-The [tenant page](app:/tenants/{tenant}), `/tenants/<id>`, opens for a
-member whose membership carries the `tenant_admin` role and is not
-disabled, and for a super admin on an installation with
-`super_admin_bypass`. Anyone else lands on the monitor with "You don't
-have permission to access this tenant page". A super admin without that
-gate is admitted only through a `tenant_admin` membership of their own,
-and then without the super-admin buttons. Roles are described under
-[members and roles](members-and-proxy-users.md#members-and-roles).
+The [tenant page](app:/tenants/{tenant}), `/tenants/<id>`, is what the
+navbar's **Admin** link opens. It opens for a member whose membership
+carries the `tenant_admin` role and is not disabled; anyone else lands
+on the monitor with "You don't have permission to access this tenant
+page". An installation without the `multi_tenant` gate has one tenant,
+and its admin account is that tenant's admin.
 
 The header shows the name, an **Active** or **Disabled** pill, the
 creation time in UTC and four counts: **Members** (every membership,
@@ -30,21 +28,31 @@ catalogue estimate for the tenant's own tables, the same figure the
 [Storage](app:/tenants/{tenant}?tenants_tab=storage) tab shows, so it
 moves when the tables are analysed rather than on every request.
 
+A banner under the tab bar, on every tab, says **No active CA — HTTPS is
+100% passthrough** while the tenant has no active CA certificate; see
+[certificates](certificates.md#tenant-ca).
+
+### Super-admin controls [pro]
+
+A super admin on an installation with `super_admin_bypass` opens every
+tenant page without a membership. Without that gate a super admin is
+admitted only through a `tenant_admin` membership of their own, and then
+without the super-admin buttons. Roles are described under
+[members and roles](members-and-proxy-users.md#members-and-roles).
+
 Super admins with the gate also get **Disable Tenant** / **Enable
 Tenant** and **Delete Tenant**. Disable writes the flag and nothing
 else: API keys and proxy users keep their own state, the tenant's traffic
 and the API requests for it are refused from the next request, and Enable
 puts everything back as it was. Delete asks for confirmation and refuses while the tenant is still
 enabled or still holds members, environments, variables, tests, rules,
-scenarios, saved searches, auth profiles, API keys, certificates or
+saved searches, auth profiles, API keys, certificates or
 reverse sites; proxy users and all recorded traffic go with it. With the
 `multi_tenant` feature **← Back to Tenants** returns to the admin page's
 [Tenants](app:/admin?admin_tab=tenants) tab, and while you are here the
 navbar's **Admin** link comes back to this tenant.
 
-A banner under the tab bar, on every tab, says **No active CA — HTTPS is
-100% passthrough** while the tenant has no active CA certificate; see
-[certificates](certificates.md#tenant-ca).
+### The tabs
 
 The tabs, with their `?tenants_tab=` ids and the gate that hides them:
 
@@ -65,17 +73,10 @@ The tabs, with their `?tenants_tab=` ids and the gate that hides them:
 | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
 
 No tab is hidden by role; what a tab lets you change is. Tabs that do
-not fit collapse into a **More** menu. **Reverse Sites**, **Variables**
-and **Authorization** outlive their gate for as long as the tenant
-still holds their rows — sites or server certificates, variables or
-environments, auth profiles — because those rows
-[block deleting the tenant](admin-users-and-tenants.md#deleting-a-tenant). In that state
-the tab is delete-only: a notice, the list without values, credentials
-or token status, and **Delete**; every create, edit, toggle, upload,
-generate and token fetch is gone and refused. When the last row goes,
-so does the tab, and the page returns to **Configuration**, which is also
-where the id of one of these three tabs in the URL leads without the
-gate and without rows. The id of another gated tab without its gate
+not fit collapse into a **More** menu. Without its gate, the id of
+**Reverse Sites**, **Variables** or **Authorization** in the URL leads
+to **Configuration**, whatever rows the tenant still holds; the rows are
+kept. The id of another gated tab without its gate
 shows an empty page, and an unknown id shows "Unknown tab".
 
 ## Settings groups
@@ -83,11 +84,8 @@ shows an empty page, and an unknown id shows "Unknown tab".
 The [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
 starts with three buttons: **Export All** (tests, rules and settings as
 a ZIP), **Export Settings** and **Import**
-([export and import](import-export.md#exporting)). On a licensable
-installation the installation's
-[License card](admin-users-and-tenants.md#the-licence-key) sits above
-them, editable only by a super admin and read-only for everyone else. Below
-them each card edits one slice of the settings with its own **Edit**
+([export and import](import-export.md#exporting)). Below them each
+card edits one slice of the settings with its own **Edit**
 button; a save writes only that card's fields and toasts "Settings
 updated successfully". Only one card is open at a time, **Cancel** or
 Escape closes it, and opening another card discards unsaved edits. A
@@ -109,8 +107,8 @@ form. Some groups are edited on other tabs:
 | Testing          | **Testing & Auto-Mock** card                    |
 | Reverse proxy    | [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) tab (gated) |
 
-Every write from the page authorises the `tenant_admin` role (or the
-super-admin bypass) and goes through the tenant's general update action.
+Every write from the page authorises the `tenant_admin` role and goes
+through the tenant's general update action.
 The MCP settings tools write one group each — `update_tenant_basic`,
 `update_tenant_masking` and so on through `update_tenant_reverse_proxy`
 — through the group's own action, which is what the
@@ -118,7 +116,12 @@ The MCP settings tools write one group each — `update_tenant_basic`,
 [export](import-export.md#exporting) carries every group except Basic:
 the tenant's name and disabled flag never leave with a settings file.
 
-### Gated groups and a licence lapse
+### Gated groups and a licence lapse [pro]
+
+On a licensable installation the installation's
+[License card](admin-users-and-tenants.md#the-licence-key) sits above
+the three export and import buttons, editable only by a super admin and
+read-only for everyone else.
 
 Four sets of fields are gated by licensing: the rate limits
 (`rate_limiting`), the protocol bridging policy and its explicit bridge
@@ -261,8 +264,8 @@ tab; see [SSL verification](certificates.md#ssl-verification). Fields:
 ## Retention
 
 Retention is edited under **Retention Policies** on the
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab, by tenant
-admins and super admins. Without `advanced_retention` one value, the
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab, by the
+tenant's admins. Without `advanced_retention` one value, the
 HTTP exchanges retention, drives every table and the partition interval
 stays weekly; with it each table gets its own period, the interval can
 be daily or monthly, and the cleanup cadence is tunable (1–168 hours,

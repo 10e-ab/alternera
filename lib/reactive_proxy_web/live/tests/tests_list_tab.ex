@@ -1072,26 +1072,34 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def handle_event("run_probe", %{"test-id" => test_id}, socket) do
     running_tests = socket.assigns.running_probes
 
-    if MapSet.member?(running_tests, test_id) do
-      send(self(), {:tests_list_tab_notify, :warning, "Test is already running..."})
-      {:noreply, socket}
-    else
-      current_user = socket.assigns.current_user
-      tenant_id = socket.assigns.tenant_id
-      liveview_pid = self()
-      component_id = socket.assigns.id
+    cond do
+      # The Run button is hidden with probes off; refuse a crafted event too.
+      not ReactiveProxy.Features.probes_enabled?() ->
+        Logger.warning("[TestsListTab] Refused run_probe #{test_id}: probes feature is disabled")
+        send(self(), {:tests_list_tab_notify, :error, "Probes are not enabled"})
+        {:noreply, socket}
 
-      socket =
-        socket
-        |> assign(:running_probes, MapSet.put(running_tests, test_id))
+      MapSet.member?(running_tests, test_id) ->
+        send(self(), {:tests_list_tab_notify, :warning, "Test is already running..."})
+        {:noreply, socket}
 
-      send(self(), {:tests_list_tab_notify, :info, "Running probe..."})
+      true ->
+        current_user = socket.assigns.current_user
+        tenant_id = socket.assigns.tenant_id
+        liveview_pid = self()
+        component_id = socket.assigns.id
 
-      Task.start(fn ->
-        run_probe_task(test_id, tenant_id, current_user, liveview_pid, component_id)
-      end)
+        socket =
+          socket
+          |> assign(:running_probes, MapSet.put(running_tests, test_id))
 
-      {:noreply, socket}
+        send(self(), {:tests_list_tab_notify, :info, "Running probe..."})
+
+        Task.start(fn ->
+          run_probe_task(test_id, tenant_id, current_user, liveview_pid, component_id)
+        end)
+
+        {:noreply, socket}
     end
   end
 
@@ -2861,7 +2869,39 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
-  def handle_event("show_add_to_scenario", %{"test-id" => test_id}, socket) do
+  # The "Add to Scenario" button is hidden with scenarios off; refuse the
+  # events themselves so a crafted push cannot reach the scenario code.
+  def handle_event(event, params, socket)
+      when event in ["show_add_to_scenario", "add_test_to_scenario"] do
+    if ReactiveProxy.Features.scenarios_enabled?() do
+      handle_scenario_event(event, params, socket)
+    else
+      Logger.warning("[TestsListTab] Refused #{event}: scenarios feature is disabled")
+      send(self(), {:tests_list_tab_notify, :error, "Scenarios are not enabled"})
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_add_to_scenario", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_to_scenario_modal, false)
+      |> assign(:add_to_scenario_test, nil)
+      |> assign(:available_scenarios, [])
+      |> assign(:scenario_search, "")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("search_scenarios", %{"scenario_search" => search}, socket) do
+    {:noreply, assign(socket, :scenario_search, search)}
+  end
+
+  def handle_event("stop_propagation", _params, socket) do
+    {:noreply, socket}
+  end
+
+  defp handle_scenario_event("show_add_to_scenario", %{"test-id" => test_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
@@ -2890,26 +2930,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  def handle_event("close_add_to_scenario", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_add_to_scenario_modal, false)
-      |> assign(:add_to_scenario_test, nil)
-      |> assign(:available_scenarios, [])
-      |> assign(:scenario_search, "")
-
-    {:noreply, socket}
-  end
-
-  def handle_event("search_scenarios", %{"scenario_search" => search}, socket) do
-    {:noreply, assign(socket, :scenario_search, search)}
-  end
-
-  def handle_event(
-        "add_test_to_scenario",
-        %{"scenario-id" => scenario_id, "step-type" => step_type},
-        socket
-      ) do
+  defp handle_scenario_event(
+         "add_test_to_scenario",
+         %{"scenario-id" => scenario_id, "step-type" => step_type},
+         socket
+       ) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
     test = socket.assigns.add_to_scenario_test
@@ -2968,10 +2993,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         send(self(), {:tests_list_tab_notify, :error, "Failed to add test to scenario"})
         {:noreply, socket}
     end
-  end
-
-  def handle_event("stop_propagation", _params, socket) do
-    {:noreply, socket}
   end
 
   # Private functions

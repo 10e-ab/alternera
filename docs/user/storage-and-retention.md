@@ -24,9 +24,8 @@ partitions and the default cadence.
 ## The storage tab
 
 The [tab](app:/tenants/{tenant}?tenants_tab=storage) opens with
-`?tenants_tab=storage`. The tenant page itself only admits tenant admins
-and licensed super admins, so everything on the tab is editable by
-whoever can see it. Two banners can sit above the cards:
+`?tenants_tab=storage`. The tenant page itself only admits the tenant's
+admins, so everything on the tab is editable by whoever can see it. Two banners can sit above the cards:
 **Loading storage statistics...** while the catalogue query runs, and an
 amber **Rows in default partitions** when rows have landed in a
 tenant's catch-all partition — those rows are safe but retention never

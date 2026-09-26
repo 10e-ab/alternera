@@ -101,12 +101,22 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       authorize_if always()
     end
 
-    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 
-    # System actors can access all resources (for background jobs, workers)
-    bypass actor_attribute_equals(:system, true) do
+    # Scenarios are an unfinished feature behind `Features.scenarios_enabled?/0`.
+    # Ahead of the super-admin bypass so no user-facing actor reaches scenario
+    # executions over JSON:API, MCP or the UI while the flag is off: reads
+    # come back empty, writes are forbidden. The system actor above stays
+    # exempt (executor, scheduler), and tenant deletion purges rows in SQL.
+    policy always() do
+      forbid_unless {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :scenarios_enabled}
+      authorize_if always()
+    end
+
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 

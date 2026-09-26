@@ -77,7 +77,9 @@ defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
       refute has_element?(view, "#download-source-mock")
       # The picker stands on the active version: nothing to apply yet.
       refute has_element?(view, "#activate-version-mock")
-      assert has_element?(view, "#delete-version-mock")
+      refute has_element?(view, "#delete-version-mock")
+      # Spies have no active version, so their row is not shown.
+      refute has_element?(view, "#compile-row-spy")
     end
 
     test "None can be selected and applied", %{conn: conn, tenant: tenant} do
@@ -90,9 +92,9 @@ defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
       view |> element("#activate-version-mock") |> render_click()
 
       assert active_version(tenant, :mock) == nil
-      # Versions are still stored, so the panel stays for deleting them.
-      assert has_element?(view, "#tests-compile-panel[data-licensed='false']")
-      assert has_element?(view, "#version-select-mock option[selected]", "None")
+      # Nothing is active any more, so the panel goes; the versions stay.
+      refute has_element?(view, "#tests-compile-panel")
+      assert {:ok, [_, _]} = TestsStorage.list_versions_by_type(tenant.id, :mock)
     end
 
     test "another version can be selected but not applied", %{conn: conn, tenant: tenant} do
@@ -103,7 +105,7 @@ defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
       |> render_change()
 
       refute has_element?(view, "#activate-version-mock")
-      assert has_element?(view, "#delete-version-mock")
+      refute has_element?(view, "#delete-version-mock")
       assert active_version(tenant, :mock) == 1
     end
 
@@ -128,27 +130,13 @@ defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
       refute_push_event(view, "download", %{})
     end
 
-    test "deleting the active version reverts to interpreted", %{conn: conn, tenant: tenant} do
+    test "a crafted delete_version event is refused", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/tests")
 
-      view |> element("#delete-version-mock") |> render_click()
+      render_click(view, "delete_version", %{"version" => "2", "type" => "mock"})
 
-      assert active_version(tenant, :mock) == nil
-      assert has_element?(view, "#tests-compile-panel[data-licensed='false']")
-    end
-
-    test "deleting the last stored version removes the panel", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/tests")
-
-      view |> element("#delete-version-mock") |> render_click()
-
-      view
-      |> form("#version-selector-form-mock", %{"version" => "2"})
-      |> render_change()
-
-      view |> element("#delete-version-mock") |> render_click()
-
-      refute has_element?(view, "#tests-compile-panel")
+      assert active_version(tenant, :mock) == 1
+      assert {:ok, [_, _]} = TestsStorage.list_versions_by_type(tenant.id, :mock)
     end
   end
 
@@ -163,6 +151,7 @@ defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
     {:ok, view, _html} = live(conn, "/tests")
 
     assert has_element?(view, "#tests-compile-panel[data-licensed='false']")
+    refute has_element?(view, "#compile-row-mock")
 
     view
     |> form("#version-selector-form-spy", %{"version" => ""})

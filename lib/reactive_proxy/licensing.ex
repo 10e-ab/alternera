@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Licensing do
   Central licensing module for ReactiveProxy plan checks.
 
   Everything below sits behind one switch, `config :reactive_proxy,
-  :pro_edition` (`REACTIVE_PROXY_PRO=true` in a release, `true` in dev and
+  :pro_edition` (`REACTIVE_PROXY_PRO=true` in a release or in dev, `true` in
   test). It says whether this installation may hold a licence at all and
   licenses nothing by itself: `pro_edition?/0`. When it is off the
   installation is the Free edition: `pro?/0` is `false`, `license/0` is
@@ -162,7 +162,7 @@ defmodule ReactiveProxy.Licensing do
     metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
     variables: "Named values substituted into rules, mocks and tests at run time.",
     reverse_proxy:
-      "Inbound recording: sites reached by hostname on the shared reverse-proxy listeners.",
+      "Reverse proxy: the proxy answers for a public hostname in front of an upstream and records the requests that arrive for it.",
     secure_ingress: "TLS and client-certificate authentication on the forward-proxy port.",
     secure_relay:
       "The companion relay that carries clients to the proxy over a single TLS channel.",

@@ -91,6 +91,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
           {"create_probe", "probe"}
         ] do
       test "sends #{event} to the editor for a #{type}", ctx do
+        if unquote(type) == "probe", do: set_feature_flag(:probes_enabled, true)
         exchange = create_exchange(ctx.tenant)
 
         assert {:noreply, socket} =
@@ -106,6 +107,22 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
         assert to =~ "from_exchange=#{exchange.id}"
         assert to =~ "return_to="
       end
+    end
+
+    test "refuses create_probe with the probes feature off", ctx do
+      set_feature_flag(:probes_enabled, false)
+      exchange = create_exchange(ctx.tenant)
+
+      assert {:noreply, socket} =
+               HttpTab.handle_event(
+                 "create_probe",
+                 %{"request_id" => exchange.id},
+                 monitor_socket(ctx)
+               )
+
+      refute socket.redirected
+      assert socket.assigns.flash["error"] =~ "Probes are not enabled"
+      assert read_tests(ctx.tenant) == []
     end
 
     test "creates nothing on the click", ctx do
@@ -139,6 +156,31 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
       assert to =~ "type=mock"
       assert to =~ "from_exchange=#{exchange.id}"
       assert read_tests(tenant) == []
+    end
+
+    test "refuses create_probe with the probes feature off", %{conn: conn, tenant: tenant} do
+      set_feature_flag(:probes_enabled, false)
+      exchange = create_exchange(tenant)
+      {:ok, view, _html} = live(conn, ~p"/search")
+
+      html = render_click(view, "create_probe", %{"request_id" => exchange.id})
+
+      assert is_binary(html), "expected no redirect, got #{inspect(html)}"
+      assert read_tests(tenant) == []
+    end
+
+    test "sends create_probe to the editor with the probes feature on", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      set_feature_flag(:probes_enabled, true)
+      exchange = create_exchange(tenant)
+      {:ok, view, _html} = live(conn, ~p"/search")
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               render_click(view, "create_probe", %{"request_id" => exchange.id})
+
+      assert to =~ "type=probe"
     end
   end
 

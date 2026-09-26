@@ -9,7 +9,7 @@ verified: "0.1.0"
 Everything the tenant pages manage is also reachable as a JSON:API resource
 under `/api/json`, authenticated with an API key. The same keys drive
 [MCP](mcp.md#authentication), the [import and export](import-export.md#exporting)
-endpoints and scenario webhooks.
+endpoints.
 
 ## API keys
 
@@ -26,7 +26,7 @@ every list is the key's own id, embedded in the key material.
 | Field              | Meaning                                                                                              |
 |--------------------|------------------------------------------------------------------------------------------------------|
 | **Tenant**         | The tenant the key may act in, one of your enabled memberships. A super admin can choose **— No tenant (Super Admin key) —** instead |
-| **Role**           | **Log Viewer** (read), **Test Admin** (also tests, rules, scenarios), **Administrator** (also settings, members, certificates), **Super Admin** |
+| **Role**           | **Log Viewer** (read), **Test Admin** (also tests and rules), **Administrator** (also settings, members, certificates), **Super Admin** |
 | **Default Tenant** | Super-admin keys only: where an MCP session starts                                                   |
 | **Expires In**     | 7, 30 (the default), 90 or 180 days or 1 year; an expired key is refused                             |
 
@@ -112,13 +112,11 @@ deleting a key takes effect at once.
 
 The JSON:API router is mounted at `/api/json` and, identically, at
 `/api`. Its OpenAPI description is at `/api/json/open_api` and a Swagger
-UI at `/api/json/swaggerui`; neither needs a key, and the Observatory's
-test-run resources are missing from both although the router serves
-them. Requests and responses use the JSON:API media type,
+UI at `/api/json/swaggerui`; neither needs a key. Requests and responses use the JSON:API media type,
 `application/vnd.api+json`.
 
 Tenant-scoped resources live under `/tenants/:tenant_id/...`: tests,
-test executions, test versions, scenarios, scenario executions, routing
+test executions, test versions, routing
 rules, proxy users, variables, environments, auth profiles, the four
 certificate kinds, reverse sites, exchanges, connections, WebSocket
 sessions and messages, and more. The router reads the tenant id from the
@@ -171,7 +169,7 @@ curl -H "Authorization: Bearer $API_KEY" \
 Writes follow the JSON:API shape, `{"data": {"type": "test",
 "attributes": {...}}}`, on `POST`, `PATCH` and `DELETE`. Resources with
 custom actions expose them as extra routes — for example `POST
-/tenants/:tenant_id/tests/from-exchange` builds a mock, spy or probe from a
+/tenants/:tenant_id/tests/from-exchange` builds a mock or spy from a
 recorded exchange exactly as the UI does, and
 `POST /tenants/:tenant_id/proxy-client-certificates/generate` returns a
 generated access certificate's private key once in the response `meta`.
@@ -184,13 +182,7 @@ errors — cap at 250). Every route, with its method and path, is on
 A few controllers sit beside the JSON:API and take the same key:
 `/api/tenants/:tenant_id/export`, the per-object export routes and
 `/import/validate` and `/import/apply` for
-[import and export](import-export.md#importing), and
-`/api/webhooks/scenarios/:token` to trigger a scenario. The webhook
-still needs a key that may act in the scenario's tenant; an unknown
-token answers `404` whichever tenant it belongs to, repeated unknown
-tokens from one address are rate limited with `429`, a disabled webhook
-answers `403`, a disabled scenario `409`, and a run is accepted with
-`202`.
+[import and export](import-export.md#importing).
 
 ## GraphQL
 

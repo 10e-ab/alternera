@@ -193,6 +193,8 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       target: target,
       user: user
     } do
+      set_feature_flag(:probes_enabled, true)
+
       {:ok, original} =
         create_test_resource(source, user, %{
           name: "Health Probe",
@@ -233,6 +235,8 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       source: source,
       user: user
     } do
+      set_feature_flag(:probes_enabled, true)
+
       {:ok, probe} =
         create_test_resource(source, user, %{
           name: "Moving Probe",
@@ -254,6 +258,39 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
 
       assert Ash.get!(TestResource, probe.id, authorize?: false, tenant: source.id).target_url ==
                "https://new.example.com/ping"
+    end
+  end
+
+  describe "probes feature off" do
+    test "an imported probe is skipped, warned about in the preview, and not created", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      set_feature_flag(:probes_enabled, true)
+
+      {:ok, probe} =
+        create_test_resource(source, user, %{
+          name: "Flagged Probe",
+          type: :probe,
+          target_url: "https://api.example.com/health"
+        })
+
+      yaml = probe |> Exporter.export_test() |> Exporter.to_yaml()
+
+      set_feature_flag(:probes_enabled, false)
+
+      assert {:ok, preview} = Importer.validate(yaml, target.id)
+      assert preview.summary.tests.skip == 1
+      assert preview.summary.tests.create == 0
+      assert Enum.any?(preview.warnings, &(&1 =~ "probes are not enabled"))
+
+      for mode <- [:create_only, :update_existing, :overwrite_all] do
+        assert {:ok, %{tests: %{created: 0, skipped: 1, failed: 0}}} =
+                 Importer.apply_import(yaml, target.id, mode)
+      end
+
+      assert [] = Ash.read!(TestResource, authorize?: false, tenant: target.id)
     end
   end
 

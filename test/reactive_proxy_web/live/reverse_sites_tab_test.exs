@@ -145,7 +145,7 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
   end
 
   describe "license gating (FR-030)" do
-    test "tab is hidden when :reverse_proxy is not licensed and the tenant holds no rows", %{
+    test "tab is hidden when :reverse_proxy is not licensed", %{
       conn: conn,
       admin: admin,
       tenant: tenant
@@ -162,29 +162,6 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
       # control renders.
       refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
       refute has_element?(view, "#new-reverse-site")
-      refute has_element?(view, "#toggle-reverse-proxy")
-    end
-
-    test "with a site left, the tab stays in delete-only mode", %{
-      conn: conn,
-      admin: admin,
-      tenant: tenant
-    } do
-      # Create while licensed (the resource's FeatureLicensed validation runs
-      # even with authorize?: false), then flip the license off for the mount.
-      # A site blocks deleting the tenant, so it must stay deletable: see
-      # tenant_show/reverse_sites_delete_only_test.exs for the full contract.
-      site = create_site(tenant, %{name: "Existing Site"})
-      put_reverse_proxy_feature(false)
-
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      assert has_element?(view, "button[data-tab-item]", "Reverse Sites")
-      assert has_element?(view, "#reverse-sites-delete-only-notice")
-      assert has_element?(view, "#delete-site-#{site.id}")
-      refute has_element?(view, "#new-reverse-site")
-      refute has_element?(view, "#toggle-site-#{site.id}")
       refute has_element?(view, "#toggle-reverse-proxy")
     end
   end

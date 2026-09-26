@@ -2,8 +2,9 @@
 title: Variables and auth profiles
 section: Traffic control
 order: 12
-summary: Named values substituted into tests at run time, and stored credentials attached to probe and replay requests by host.
+summary: Named values substituted into tests at run time, and stored credentials attached to replayed requests by host.
 verified: "0.1.0"
+licensed: variables
 ---
 
 Both features live on the [tenant page](app:/tenants/{tenant}) and are
@@ -14,20 +15,16 @@ tabs (`?tenants_tab=variables` and `?tenants_tab=authorization`) appear
 only when the `variables` and `auth_profiles` features are enabled, and
 with the features off no token is attached. Variables already stored
 keep being substituted, since the runtime reads them as the system.
-After a licence lapse a tab whose rows are still there stays in a
-delete-only form, because variables, environments and auth profiles
-block deleting the tenant: names without values, profiles without
-credentials or token status, and **Delete** as the only action
-(deleting an environment still deletes its variables). With the last
-row gone the tab goes too. The
+After a licence lapse the tabs are gone even while rows remain; the
+rows are kept and come back with the licence. The
 tenant page itself opens for tenant admins and for super admins with
 the `super_admin_bypass` gate; see
 [the tenant page](tenant-settings.md#the-tenant-page).
 
-## Variables [pro]
+## Variables
 
 A variable is a named value that tests read at run time, so one mock or
-probe can serve several deployments without being edited. Write a
+spy can serve several deployments without being edited. Write a
 reference as `{{NAME}}`; a name is uppercase letters, digits and
 underscores only, such as `{{BASE_URL}}` or `{{API_KEY_V2}}`. Anything
 else between double braces is not a reference and is left alone.
@@ -37,8 +34,7 @@ else between double braces is not a reference and is left alone.
 | Place                                   | Resolved                       |
 |-----------------------------------------|--------------------------------|
 | Mock and spy match-condition values, patterns and expected values | Yes  |
-| Assertion values, patterns, header names and *contains* text (mocks, spies, probes) | Yes |
-| A probe's target URL, request headers and request body | Yes             |
+| Assertion values, patterns, header names and *contains* text (mocks, spies) | Yes |
 | An auth profile's token URL, client ID, scope and username | Yes         |
 | Mock response status, headers and bodies | No — served as stored          |
 | Recorded traffic and replay             | No                             |
@@ -46,10 +42,7 @@ else between double braces is not a reference and is left alone.
 
 Substitution is one pass: a value that itself contains `{{X}}` is
 inserted as it is. A reference with no variable behind it is left
-written as it was, except in two places. A probe whose URL, headers or
-body still carry a reference is not sent; its execution is recorded as
-an error with the reason "Missing variable: {{NAME}}". An auth profile
-with an unresolved reference sends no token request and reports
+written as it was, except in an auth profile: one with an unresolved reference sends no token request and reports
 "unresolved variable {{NAME}} in <field>".
 
 ### Creating and deleting environments
@@ -94,13 +87,8 @@ test admins may write; a log viewer sees the lists.
 
 A test picks its environment in the editor's **Environment** field;
 **(Global variables only)** is the default. That choice is honoured
-when a mock or spy matches and asserts on proxied traffic, when a probe
-runs from the [Tests page](app:/tests) or by its schedule (scheduled
-runs are gated by `scheduled_probes`), and by the
-editor's condition preview. A scenario run overrides it: the scenario
-runs once per environment ticked under **Environments**, or once with
-global variables only when none is ticked, and passes that environment
-to its probes. Replay substitutes nothing.
+when a mock or spy matches and asserts on proxied traffic, and by the
+editor's condition preview. Replay substitutes nothing.
 
 ### Secrets
 
@@ -109,8 +97,7 @@ encrypted with the installation's `CLOAK_KEY`. The list shows
 `••••••••`, the edit dialog's **Value** field reads **Value (leave
 empty to keep current)** and leaving it empty keeps the stored value,
 and the API and MCP tools return a mask, never the plaintext. The
-plaintext is decrypted only at the moment of substitution. A probe
-still logs its substituted target URL, so keep secrets out of URLs.
+plaintext is decrypted only at the moment of substitution.
 
 Unticking the box on an existing secret decrypts it back into a plain
 value. If the installation's encryption key has changed since the value
@@ -133,10 +120,10 @@ JSON:API. A field left out of `update_variable` is left unchanged;
 `create_variable` makes a global variable unless an `environment_id` is
 given.
 
-## Auth profiles [pro]
+## Auth profiles
 
 An authorization profile binds a host pattern to credentials. When a
-probe, or a replay with re-authorization on, targets a matching host,
+replay with re-authorization on targets a matching host,
 the proxy fetches an access token, caches it, and writes it into the
 request's `Authorization` header before the request leaves the
 application. Existing header casing is kept; if the request already
@@ -144,9 +131,8 @@ carried an `Authorization` header only its value is replaced, and
 duplicate copies are dropped. Proxied traffic from your own clients is
 not touched, and neither are staleness checks, which send nothing:
 profiles apply only to requests the application originates. When the
-token cannot be obtained the request is not sent at all — a probe
-records an error with the reason `auth_token_fetch_failed` and the
-detail, the replay modal shows the detail — never sent without the
+token cannot be obtained the request is not sent at all — the
+replay modal shows the detail — never sent without the
 header.
 
 ### The Authorization tab
@@ -208,9 +194,7 @@ an unparseable one keeps the stored value.
 
 Among enabled profiles the exact hostname wins over a wildcard, and
 among wildcards the longest suffix wins. `*.example.com` matches
-`api.example.com` but not `example.com` itself. A probe can opt out
-with its `use_host_auth` flag, which is how a deliberate
-bad-credentials test is written.
+`api.example.com` but not `example.com` itself.
 
 ### Tokens
 
@@ -231,11 +215,8 @@ Tokens are kept in memory per profile and environment:
 - editing, disabling or deleting a profile drops its tokens, and a
   restart clears them all.
 
-Probes fetch under the environment of their run, while the tab's status
-column and **Fetch token now** work without an environment. On a tenant
-that uses environments the column can read *no token* for a profile
-whose environment-scoped token is fine, and a fetch from the tab warms
-an entry a scenario run will not use.
+The tab's status column and **Fetch token now** work without an
+environment.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
 `error` and `error_description` when it sent them, "token response
@@ -247,7 +228,7 @@ last check runs before any request goes out.
 
 Token requests go out through the proxy, attributed to the tenant, so
 they are recorded like any other exchange, and the fresh
-`Authorization` header on the probe or replay request is recorded with
+`Authorization` header on the replayed request is recorded with
 it. The form body of a token request carries the client secret or
 password, or the `Authorization: Basic` header does under **Basic auth
 header**. A tenant's masking lists start empty: add the header names and

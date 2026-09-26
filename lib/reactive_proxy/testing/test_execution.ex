@@ -140,6 +140,13 @@ defmodule ReactiveProxy.Testing.TestExecution do
       authorize_if always()
     end
 
+    # While probes are off, probe executions are invisible to every
+    # user-facing reader, like the probes themselves (see Test's policies).
+    policy action_type(:read) do
+      authorize_if {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :probes_enabled, log?: false}
+      authorize_if expr(execution_type != :probe)
+    end
+
     # Tenant actors (MCP API key authentication) can access their own resources
     bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
       authorize_if expr(tenant_id == ^actor(:id))

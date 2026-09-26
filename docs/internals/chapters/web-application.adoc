@@ -258,7 +258,12 @@ are not files: the generators under
 `UserDocs.Generated` emit Markdown from `Tenant.settings_field_groups/0`,
 `AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
 domains and `Licensing.features/0`, and it goes through the same builder,
-so the reference cannot drift from the code. Contextual help is
+so the reference cannot drift from the code. `UserDocs.Omitted` names the
+tools, tools modules, JSON:API resources and domains, and features the
+generators skip (the unfinished scenario and probe surfaces, and the
+Observatory); it depends on nothing, because the
+generators run inside `UserDocs` at compile time and `Coverage` already
+depends on `UserDocs` through `Help`. Contextual help is
 `<.help_link topic={:atom} />`: `UserDocs.Help` maps every topic to a page
 and heading and fails compilation when either is missing, and
 `UserDocs.Coverage` lists every page, tab and settings group with its topic

@@ -1467,6 +1467,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
     Test
     |> apply_type_filter(arguments[:type])
+    |> exclude_probes_unless_enabled()
     |> apply_enabled_filter(arguments[:enabled])
     |> sort(priority: :asc, inserted_at: :asc)
     |> limit(limit)
@@ -1479,6 +1480,18 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     import Ash.Query
     type_atom = String.to_existing_atom(type)
     filter(query, type == ^type_atom)
+  end
+
+  # Probes are an unfinished feature behind `Features.probes_enabled?/0`;
+  # with the flag off, list_tests does not return them.
+  defp exclude_probes_unless_enabled(query) do
+    import Ash.Query
+
+    if ReactiveProxy.Features.probes_enabled?() do
+      query
+    else
+      filter(query, type != :probe)
+    end
   end
 
   defp apply_enabled_filter(query, nil), do: query

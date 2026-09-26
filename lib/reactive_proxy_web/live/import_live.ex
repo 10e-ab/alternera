@@ -638,7 +638,7 @@ defmodule ReactiveProxyWeb.ImportLive do
   defp import_mode_help("overwrite_all"),
     do:
       "Adds new tests and rules and replaces matching ones with the file's version: " <>
-        "a field the file does not state is reset to its default or cleared, bodies and probe settings included."
+        "a field the file does not state is reset to its default or cleared, bodies included."
 
   defp import_mode_help(_mode), do: ""
 

@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompiledRulesLicenceLapseTest do
       refute has_element?(view, "#download-source-button")
       # The picker stands on the active version: nothing to apply yet.
       refute has_element?(view, "#activate-version-button")
-      assert has_element?(view, "#delete-version-button")
+      refute has_element?(view, "#delete-version-button")
     end
 
     test "None can be selected and applied", %{conn: conn, tenant: tenant} do
@@ -80,10 +80,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompiledRulesLicenceLapseTest do
       view |> element("#activate-version-button") |> render_click()
 
       assert active_version(tenant) == nil
-      # Versions are still stored, so the bar stays for deleting them.
-      assert has_element?(view, "#compilation-status-bar[data-licensed='false']")
-      assert has_element?(view, "#compiled-rules-lapsed-notice", "served interpreted")
-      assert has_element?(view, "#version-select option[selected]", "None")
+      # Nothing is active any more, so the bar goes; the versions stay stored.
+      refute has_element?(view, "#compilation-status-bar")
+      {:ok, status} = Storage.get_compilation_status(tenant.id)
+      assert Enum.sort(status.available_versions) == [1, 2]
     end
 
     test "another version can be selected but not applied", %{conn: conn, tenant: tenant} do
@@ -92,7 +92,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompiledRulesLicenceLapseTest do
       view |> form("#version-selector-form", %{"version" => "2"}) |> render_change()
 
       refute has_element?(view, "#activate-version-button")
-      assert has_element?(view, "#delete-version-button")
+      refute has_element?(view, "#delete-version-button")
       assert active_version(tenant) == 1
     end
 
@@ -124,25 +124,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompiledRulesLicenceLapseTest do
       assert Enum.sort(status.available_versions) == [1, 2]
     end
 
-    test "deleting the active version reverts to interpreted", %{conn: conn, tenant: tenant} do
+    test "a crafted delete_version event is refused", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/routing-rules")
 
-      view |> element("#delete-version-button") |> render_click()
+      render_click(view, "delete_version", %{"version" => "2"})
 
-      assert active_version(tenant) == nil
+      assert active_version(tenant) == 1
       {:ok, status} = Storage.get_compilation_status(tenant.id)
-      assert status.available_versions == [2]
-      assert has_element?(view, "#compilation-status-bar[data-licensed='false']")
-    end
-
-    test "deleting the last stored version removes the bar", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/routing-rules")
-
-      view |> element("#delete-version-button") |> render_click()
-      view |> form("#version-selector-form", %{"version" => "2"}) |> render_change()
-      view |> element("#delete-version-button") |> render_click()
-
-      refute has_element?(view, "#compilation-status-bar")
+      assert Enum.sort(status.available_versions) == [1, 2]
     end
   end
 
@@ -155,7 +144,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompiledRulesLicenceLapseTest do
     refute has_element?(view, "#compile-rules-button")
   end
 
-  test "without the licence, stored but inactive versions keep the bar for deletion", %{
+  test "without the licence, stored but inactive versions do not show the bar", %{
     conn: conn,
     tenant: tenant
   } do
@@ -164,9 +153,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompiledRulesLicenceLapseTest do
 
     {:ok, view, _html} = live(conn, "/routing-rules")
 
-    assert has_element?(view, "#compilation-status-bar[data-licensed='false']")
-    assert has_element?(view, "#compiled-rules-lapsed-notice", "served interpreted")
-    refute has_element?(view, "#compile-rules-button")
+    refute has_element?(view, "#compilation-status-bar")
   end
 
   describe "with the licence" do

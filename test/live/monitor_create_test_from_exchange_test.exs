@@ -228,6 +228,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   end
 
   test "a probe gets no test id", %{tenant: tenant} = ctx do
+    set_feature_flag(:probes_enabled, true)
     exchange = create_exchange(tenant)
 
     create_from_monitor(ctx, "create_probe", exchange)
@@ -241,6 +242,8 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   test "a probe gets no conditions at all, even from a request full of them",
        %{tenant: tenant} = ctx do
     # `TestMatcher` rejects probes outright, so conditions on one are dead data.
+    set_feature_flag(:probes_enabled, true)
+
     exchange =
       create_exchange(tenant, %{
         request_headers: %{

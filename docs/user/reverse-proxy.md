@@ -51,11 +51,8 @@ The gates open in this order:
 The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
 tab (`?tenants_tab=reverse_sites`) exists while the feature is
 licensed. Without it the tab is gone and a direct link lands on
-**Configuration** — unless the tenant still holds a site or a server
-certificate, when the tab stays in a delete-only form: a notice, both
-lists and their **Delete** buttons, and nothing else. The sites are not
-served in that state; they are kept visible because they block deleting
-the tenant. Delete a site before the certificate it uses. It starts with the tenant's **Reverse Proxy** switch: an
+**Configuration**; sites and server certificates already stored are
+kept but not served. It starts with the tenant's **Reverse Proxy** switch: an
 **Enabled** or **Disabled** pill, **Using n of m sites** against the
 tenant's `max_reverse_sites` (default 10), and **Enable Reverse Proxy**
 / **Disable Reverse Proxy**. Enabling turns on `reverse_proxy_enabled`,

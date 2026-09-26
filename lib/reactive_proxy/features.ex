@@ -2,19 +2,27 @@ defmodule ReactiveProxy.Features do
   @moduledoc """
   Feature flags for enabling/disabling optional features.
 
-  Feature flags are configured in config/config.exs under:
+  Feature flags are configured in config/config.exs (all off by default, in
+  every environment):
 
       config :reactive_proxy,
         features: %{
-          probes_enabled: true,
-          scenarios_enabled: true
+          probes_enabled: false,
+          scenarios_enabled: false
         }
 
-  When a feature is disabled:
-  - Its UI tab is hidden
-  - Related buttons in table views are hidden
+  and turned on at runtime with `PROBES_ENABLED=true` / `SCENARIOS_ENABLED=true`
+  (config/runtime.exs). Every check reads the flag when it runs, not at
+  compile time.
+
+  When a feature is disabled it is unreachable, not just hidden:
+  - Its UI tab, buttons and filter options are hidden, and the LiveView
+    events and URLs behind them are refused
   - Schedulers skip execution
-  - The feature's dropdown options are hidden in filters
+  - The Ash resources refuse user-facing actors
+    (`ReactiveProxy.Policies.FeatureFlagEnabled`), which covers JSON:API
+    and MCP; the MCP scenario tools are also dropped from the tool list
+  - The scenario webhook answers 404 and imports skip probe tests
   """
 
   @doc """

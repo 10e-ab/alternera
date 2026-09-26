@@ -2,9 +2,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTabForbiddenTest do
   @moduledoc """
   A refused variable save rendered the Ash error struct through `inspect` in
   the dialog. Rendered in an isolated host for a `log_viewer` member, so the
-  resource's role policy refuses the create. (An unlicensed feature no longer
-  gets this far: the tab is delete-only then and refuses before the resource
-  is asked — see variables_delete_only_test.exs.)
+  resource's role policy refuses the create. (An unlicensed feature never
+  gets this far: the tab is hidden then — see licensed_tabs_test.exs.)
   """
 
   use ReactiveProxyWeb.ConnCase, async: true

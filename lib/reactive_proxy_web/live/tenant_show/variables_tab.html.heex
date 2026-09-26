@@ -1,16 +1,5 @@
 <div id="variables-tab">
   <div class="space-y-6">
-    <%!-- Delete-only mode: the feature is unlicensed and rows are left. --%>
-    <.reactive_alert_box
-      :if={!@licensed}
-      id="variables-delete-only-notice"
-      variant="warning"
-      icon="hero-exclamation-triangle"
-      border
-    >
-      Licensing no longer covers variables. The variables and environments that remain can only be deleted, and they block deleting this tenant until they are gone. Values are not shown. Deleting an environment deletes its variables with it.
-    </.reactive_alert_box>
-
     <%!-- Environments Section --%>
     <.reactive_section
       title="Environments"
@@ -19,7 +8,6 @@
       <:action>
         <.help_link topic={:variables} />
         <.reactive_button
-          :if={@licensed}
           id="new-environment"
           type="button"
           variant="primary"
@@ -62,7 +50,6 @@
               </div>
               <div class="flex items-center space-x-2">
                 <button
-                  :if={@licensed}
                   id={"edit-environment-#{env.id}"}
                   type="button"
                   phx-click="edit_environment"
@@ -116,7 +103,6 @@
           </p>
         </div>
         <.reactive_button
-          :if={@licensed}
           id="new-global-variable"
           type="button"
           variant="primary"
@@ -141,7 +127,7 @@
             {var.key}
           </code>
         </:col>
-        <:col :let={var} :if={@licensed} label="Value" class="flex-1 min-w-0">
+        <:col :let={var} label="Value" class="flex-1 min-w-0">
           <%= if var.is_secret do %>
             <span class="inline-flex items-center gap-1 text-sm text-gray-500">
               <.icon name="hero-key" class="w-4 h-4" /> ••••••••
@@ -160,7 +146,6 @@
         <:col :let={var} label="Actions" class="w-28">
           <div class="flex items-center space-x-2">
             <button
-              :if={@licensed}
               id={"edit-variable-#{var.id}"}
               type="button"
               phx-click="edit_variable"
@@ -237,7 +222,6 @@
           </form>
 
           <.reactive_button
-            :if={@licensed}
             id="new-env-variable"
             type="button"
             variant="primary"
@@ -261,7 +245,7 @@
               {var.key}
             </code>
           </:col>
-          <:col :let={var} :if={@licensed} label="Value" class="flex-1 min-w-0">
+          <:col :let={var} label="Value" class="flex-1 min-w-0">
             <%= if var.is_secret do %>
               <span class="inline-flex items-center gap-1 text-sm text-gray-500">
                 <.icon name="hero-key" class="w-4 h-4" /> ••••••••
@@ -280,7 +264,6 @@
           <:col :let={var} label="Actions" class="w-28">
             <div class="flex items-center space-x-2">
               <button
-                :if={@licensed}
                 id={"edit-variable-#{var.id}"}
                 type="button"
                 phx-click="edit_variable"
@@ -321,7 +304,6 @@
 
   <%!-- Environment Modal --%>
   <.reactive_modal
-    :if={@licensed}
     id="environment-modal"
     show={@show_environment_modal}
     title={if @editing_environment, do: "Edit Environment", else: "New Environment"}
@@ -397,7 +379,6 @@
 
   <%!-- Variable Modal --%>
   <.reactive_modal
-    :if={@licensed}
     id="variable-modal"
     show={@show_variable_modal}
     title={if @editing_variable, do: "Edit Variable", else: "New Variable"}

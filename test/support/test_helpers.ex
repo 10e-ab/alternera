@@ -424,4 +424,17 @@ defmodule ReactiveProxy.TestHelpers do
     |> Plug.Conn.put_session("user_token", token)
     |> Plug.Conn.assign(:current_user, user)
   end
+
+  @doc """
+  Turns a `ReactiveProxy.Features` runtime flag (`:probes_enabled`,
+  `:scenarios_enabled`, `:observatory_enabled`) on or off for the calling
+  test's process tree, on top of whatever feature override it already has.
+  All three are off in config/test.exs.
+  """
+  def set_feature_flag(flag, enabled?)
+      when flag in [:probes_enabled, :scenarios_enabled, :observatory_enabled] and
+             is_boolean(enabled?) do
+    features = Map.new(ReactiveProxy.Licensing.configured_features())
+    ReactiveProxy.Licensing.put_test_override(:features, Map.put(features, flag, enabled?))
+  end
 end
