@@ -32,18 +32,26 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_transaction(changeset, fn changeset, result ->
-      with {:ok, tenant} <- result do
-        create_partitions(tenant, sync?(changeset))
+      with {:ok, tenant} <- result,
+           :ok <- create_partitions(tenant, sync?(changeset)) do
+        result
       end
-
-      result
     end)
   end
 
   # Inline, in the calling process: the seeds path. Under the SQL sandbox
-  # the DDL runs on the owning connection, so a test can assert on it.
+  # the DDL runs on the owning connection, so a test can assert on it. A
+  # failure becomes the action's result: the tenant row is committed, but the
+  # caller sees a raise from `Ash.create!` instead of a silently bare tenant,
+  # and the next seeds run repairs it.
   defp create_partitions(tenant, true) do
-    create_partitions_for_tenant(tenant.id, Tenant.effective_partition_interval(tenant))
+    case create_partitions_for_tenant(tenant.id, Tenant.effective_partition_interval(tenant)) do
+      :ok ->
+        :ok
+
+      {:error, errors} ->
+        {:error, "could not create partitions for tenant #{tenant.id}: #{inspect(errors)}"}
+    end
   end
 
   # Spawned, so the request that created the tenant is not held up by ~70
@@ -58,6 +66,8 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
         create_partitions_for_tenant(tenant_id, interval)
       end)
     end
+
+    :ok
   end
 
   defp sync?(changeset), do: Map.get(changeset.context, :provision_sync, false) == true
@@ -89,10 +99,14 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
       Logger.info(
         "[CreateTenantPartitions] Successfully created partitions for tenant #{tenant_id}"
       )
+
+      :ok
     else
       Logger.error(
         "[CreateTenantPartitions] Some partitions failed to create for tenant #{tenant_id}: #{inspect(errors)}"
       )
+
+      {:error, errors}
     end
   end
 

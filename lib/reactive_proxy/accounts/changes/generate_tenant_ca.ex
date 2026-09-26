@@ -32,24 +32,37 @@ defmodule ReactiveProxy.Accounts.Changes.GenerateTenantCa do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_transaction(changeset, fn changeset, result ->
-      with {:ok, tenant} <- result do
-        provision(tenant, sync?(changeset))
+      with {:ok, tenant} <- result,
+           :ok <- provision(tenant, sync?(changeset)) do
+        result
       end
-
-      result
     end)
   end
 
+  # Inline: a failure becomes the action's result. The tenant row is already
+  # committed, so the caller sees a raise from `Ash.create!` rather than a
+  # silently bare tenant, and the next seeds run repairs it through
+  # `Seeds.default_tenant!/0`'s existing-tenant branch.
   defp provision(tenant, true) do
-    TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+    case TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        {:error, "could not provision a default CA for tenant #{tenant.id}: #{inspect(reason)}"}
+    end
   end
 
+  # Spawned: the provisioner logs its own failure, and the "no active CA"
+  # notification is the safety net.
   defp provision(tenant, false) do
     unless using_sandbox_pool?() do
       Task.start(fn ->
         TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
       end)
     end
+
+    :ok
   end
 
   defp sync?(changeset), do: Map.get(changeset.context, :provision_sync, false) == true
