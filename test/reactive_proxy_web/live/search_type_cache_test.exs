@@ -222,6 +222,38 @@ defmodule ReactiveProxyWeb.SearchTypeCacheTest do
     assert Map.keys(assigns(view).type_cache) == ["websocket_messages"]
   end
 
+  # The tenant switcher is a live navigation to the same route, so the
+  # LiveView keeps its process and only re-runs handle_params: a snapshot
+  # held for another type must not survive into the next tenant.
+  test "a tenant switch drops the held snapshots", ctx do
+    other = create_tenant()
+    create_membership(ctx.user, other)
+    ex = ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://tenant-a.example.test/x"})
+
+    {:ok, view, _html} =
+      live(log_in_user(ctx.conn, ctx.user), "/search?url=tenant-a.example.test")
+
+    assert_row_rendered(view, ex.id)
+    wait_until(view, &settled?/1)
+
+    render_click(view, "switch_search_type", %{"tab" => "websocket_messages"})
+    assert_patch(view)
+    assert %{"http" => _} = assigns(view).type_cache
+
+    render_patch(view, "/search?search_type=websocket_messages&tenant_id=#{other.id}")
+
+    switched = assigns(view)
+    assert switched.current_tenant_id == other.id
+    assert switched.type_cache == %{}
+
+    render_click(view, "switch_search_type", %{"tab" => "http"})
+    assert_patch(view)
+    wait_until(view, &settled?/1)
+
+    refute render(view) =~ ~s(data-row-id="#{ex.id}")
+    assert assigns(view).accumulated_results == []
+  end
+
   # -- Helpers --
 
   defp settled?(assigns) do

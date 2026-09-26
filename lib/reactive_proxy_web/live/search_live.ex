@@ -5170,6 +5170,9 @@ defmodule ReactiveProxyWeb.SearchLive do
               ResultCache.key(user, tenant.id, socket.assigns[:browser_tab_id])
             )
             |> assign(:saved_searches, saved_searches)
+            # The tenant switcher navigates to the same route, so this process
+            # lives on: the other types' snapshots belong to the old tenant.
+            |> assign(:type_cache, %{})
             |> stream(:search_results, [], reset: true)
             |> assign(:tree_exchanges, [])
             |> assign(:tree_nodes, [])

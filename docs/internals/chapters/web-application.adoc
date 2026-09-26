@@ -208,7 +208,10 @@ the snapshot's, as an edited range does over results on screen. The cache
 is bounded by rows across the snapshots not on screen,
 `@max_accumulated_results` by default (`:proxy_defaults`,
 `:search_type_cache_max_rows`), oldest snapshot evicted first, so the page
-holds at most twice what one search could.
+holds at most twice what one search could. A tenant switch empties it: the
+switcher navigates to the same route, so the process and its assigns
+survive and only `handle_params/3` runs, and a snapshot kept for another
+type would otherwise come back under the new tenant.
 
 The same snapshots outlive the process through
 `Search.ResultCache`, a public named ETS table created at application
