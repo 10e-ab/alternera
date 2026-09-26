@@ -1006,46 +1006,34 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
-  Filter by request ID (supports partial matching with OR).
+  Filter by request ID: one full UUID. See `apply_uuid_filter/3`.
 
   ## Examples
 
-      apply_id_filter(query, "abc123")
-      apply_id_filter(query, "abc|def")  # match either
+      apply_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
   """
-  def apply_id_filter(query, id_filter), do: apply_uuid_list_filter(query, :id, id_filter)
+  def apply_id_filter(query, id_filter), do: apply_uuid_filter(query, :id, id_filter)
 
   @doc """
-  Filter a uuid attribute by partial match, with `|` for OR between terms.
+  Filter a uuid attribute to one full UUID.
 
-  Each term matches the id cast to text with ILIKE, so a pasted fragment
-  finds its row. Blank terms are dropped and an input that reduces to
-  nothing is a no-op. `apply_id_filter/2` is this on `:id`.
+  The value must pass `Ecto.UUID.cast/1` as given, the rule
+  `validate_uuid_filter/1` shows its message for; anything else — a
+  fragment, a `|` list, surrounding whitespace — matches no rows rather
+  than being searched or dropped, so the results never contradict the
+  field's error. Blank is a no-op.
 
   ## Examples
 
-      apply_uuid_list_filter(query, :id, "abc|def")
-      apply_uuid_list_filter(query, :session_id, "0199")
+      apply_uuid_filter(query, :session_id, "550e8400-e29b-41d4-a716-446655440000")
   """
-  def apply_uuid_list_filter(query, _field, nil), do: query
-  def apply_uuid_list_filter(query, _field, ""), do: query
+  def apply_uuid_filter(query, _field, nil), do: query
+  def apply_uuid_filter(query, _field, ""), do: query
 
-  def apply_uuid_list_filter(query, field, id_filter) do
-    case parse_or_terms(id_filter) do
-      [] ->
-        query
-
-      [first | rest] ->
-        fp = "%#{escape_like_pattern(first)}%"
-        initial = expr(fragment("CAST(? AS TEXT) ILIKE ?", ^ref(field), ^fp))
-
-        combined =
-          Enum.reduce(rest, initial, fn term, acc ->
-            p = "%#{escape_like_pattern(term)}%"
-            expr(^acc or fragment("CAST(? AS TEXT) ILIKE ?", ^ref(field), ^p))
-          end)
-
-        filter(query, ^combined)
+  def apply_uuid_filter(query, field, value) do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} -> filter(query, ^ref(field) == ^uuid)
+      :error -> filter(query, false)
     end
   end
 
@@ -1080,8 +1068,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   def apply_connection_id_filter(query, id) do
     case Ecto.UUID.cast(id) do
-      {:ok, _} -> filter(query, inbound_connection_id == ^id or outbound_connection_id == ^id)
-      :error -> query
+      {:ok, uuid} ->
+        filter(query, inbound_connection_id == ^uuid or outbound_connection_id == ^uuid)
+
+      # Matches nothing, like `apply_uuid_filter/3`: the field shows
+      # `validate_uuid_filter/1`'s error, so the results must not ignore it.
+      :error ->
+        filter(query, false)
     end
   end
 
@@ -1247,6 +1240,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   @doc """
   Validate a UUID filter string. Returns `:ok` or `{:error, message}`.
+
+  One full UUID as given; a fragment, a `|` list or surrounding whitespace
+  is refused. `apply_uuid_filter/3` and `apply_connection_id_filter/2`
+  apply the same rule, so a refused value matches no rows. The monitor
+  tabs' own filters cast the raw value too, so this must not trim unless
+  every caller's filter does.
 
   ## Examples
 

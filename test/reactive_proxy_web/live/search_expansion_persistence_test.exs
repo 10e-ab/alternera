@@ -15,7 +15,9 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
   # the primary key.
   @pk_sort_fields [:id, :requested_at]
 
-  @settle_timeout_ms 2_000
+  # A ceiling, not a wait: the poll returns as soon as the search settles.
+  # The module is async, and 2 s ran out on a loaded CI runner.
+  @settle_timeout_ms 10_000
   @poll_ms 20
 
   setup do

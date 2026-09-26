@@ -141,8 +141,8 @@ defmodule ReactiveProxy.FilterGenerators do
   # Only whole uuids: `FilterHelpers.validate_uuid_field/4` rejects anything
   # else for both id fields, and an invalid value stops the tab loading at all
   # rather than narrowing — a different behaviour from filtering, and not what
-  # this property is about. (`QueryBuilder.apply_id_filter/2` does support
-  # partial and `|` terms; the panel just will not submit them.)
+  # this property is about. (`QueryBuilder.apply_id_filter/2` matches no row
+  # for anything but one full uuid, the same rule.)
   #
   # Row ids are assigned by the database, so a literal cannot select one. The
   # placeholder is resolved against the inserted rows by `resolve_filters/2`.

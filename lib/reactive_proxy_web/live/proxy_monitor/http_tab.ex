@@ -1700,35 +1700,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_response_body_size_matches?(exchange, filters["response_body_size"])
   end
 
-  # `QueryBuilder.apply_id_filter/2` matches the id cast to text with a
-  # case-insensitive LIKE on each `|`-separated term, with the term's LIKE
-  # metacharacters escaped — so a plain substring, not a prefix.
-  defp exchange_id_matches?(_exchange, id_filter) when id_filter in [nil, ""], do: true
-
+  # `QueryBuilder.apply_id_filter/2` and `apply_connection_id_filter/2` take
+  # one full UUID as given; a value that is not one matches no row (the panel
+  # shows its error and does not load, so that arm is the query's mirror
+  # rather than a path the tab reaches). The connection id matches EITHER
+  # connection column.
   defp exchange_id_matches?(exchange, id_filter) do
-    case parse_or_terms_downcased(id_filter) do
-      [] ->
-        true
-
-      terms ->
-        id = exchange |> Map.get(:id) |> to_string() |> String.downcase()
-        Enum.any?(terms, &String.contains?(id, &1))
-    end
+    uuid_filter_matches?(id_filter, &(normalize_uuid(Map.get(exchange, :id)) == &1))
   end
 
-  # `QueryBuilder.apply_connection_id_filter/2` matches EITHER connection
-  # column, and silently ignores a value that is not a UUID rather than
-  # narrowing on it.
-  defp exchange_connection_id_matches?(_exchange, conn_id) when conn_id in [nil, ""], do: true
-
   defp exchange_connection_id_matches?(exchange, conn_id) do
-    case Ecto.UUID.cast(conn_id) do
-      {:ok, wanted} ->
-        normalize_uuid(Map.get(exchange, :inbound_connection_id)) == wanted or
-          normalize_uuid(Map.get(exchange, :outbound_connection_id)) == wanted
+    uuid_filter_matches?(conn_id, fn wanted ->
+      normalize_uuid(Map.get(exchange, :inbound_connection_id)) == wanted or
+        normalize_uuid(Map.get(exchange, :outbound_connection_id)) == wanted
+    end)
+  end
 
-      :error ->
-        true
+  defp uuid_filter_matches?(value, _match?) when value in [nil, ""], do: true
+
+  defp uuid_filter_matches?(value, match?) do
+    case Ecto.UUID.cast(value) do
+      {:ok, wanted} -> match?.(wanted)
+      :error -> false
     end
   end
 
@@ -1752,14 +1745,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     id = exchange |> Map.get(:id) |> to_string() |> String.downcase()
 
     (is_nil(from_id) or id >= from_id) and (is_nil(to_id) or id <= to_id)
-  end
-
-  defp parse_or_terms_downcased(value) do
-    value
-    |> String.downcase()
-    |> String.split("|")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
   end
 
   defp exchange_method_matches?(_exchange, methods) when methods in [nil, [], ""], do: true
