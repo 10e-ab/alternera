@@ -211,14 +211,12 @@ const TimelineChart = {
     this.destroyChart();
   },
 
-  // ApexCharts' destroy() does not cancel the 150ms update() its resize
-  // handler schedules. When the empty-state overlay goes away the container
-  // resizes, and that timer then fired on the dead chart and mounted an empty
-  // SVG over its replacement.
+  // ApexCharts 7's destroy() also cancels the redraw its resize handler has
+  // queued; 5 left it running, and it mounted an empty SVG over the chart
+  // that replaced this one.
   destroyChart() {
     if (!this.chart) return;
 
-    clearTimeout(this.chart.w?.globals?.resizeTimer);
     this.chart.destroy();
     this.chart = null;
   },
@@ -708,17 +706,14 @@ const TimelineChart = {
           speed: 300
         },
         events: {
-          selection: function(chartContext, { xaxis }) {
+          // The range arrives in axis values as drawn. ApexCharts 5 reported
+          // bar-chart selections off by the bar padding (apexcharts.js#2718)
+          // and this handler added it back; 7 maps the pointer from the plot
+          // origin itself, so the correction would now shift every zoom.
+          selection: function(_chartContext, { xaxis }) {
             if (xaxis && xaxis.min && xaxis.max) {
-              // ApexCharts bug: bar charts report wrong selection coordinates
-              // We need to correct using barPadForNumericAxis
-              // See: https://github.com/apexcharts/apexcharts.js/issues/2718
-              const barPad = chartContext.w.globals.barPadForNumericAxis || 0;
-              const correctedMin = xaxis.min + barPad;
-              const correctedMax = xaxis.max + barPad;
-
-              const selectedFrom = new Date(correctedMin).toISOString();
-              const selectedTo = new Date(correctedMax).toISOString();
+              const selectedFrom = new Date(xaxis.min).toISOString();
+              const selectedTo = new Date(xaxis.max).toISOString();
               self.pushEvent("timeline_zoom", { from: selectedFrom, to: selectedTo });
             }
           }

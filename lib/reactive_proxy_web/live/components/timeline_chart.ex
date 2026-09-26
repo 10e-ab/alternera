@@ -205,13 +205,17 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                element, so a server-rendered child here pushed the chart
                below it and out of the box, over the search form.
                `data-has-data` is still patched on an ignored element, and
-               the hook clears the chart when it turns false. --%>
+               the hook clears the chart when it turns false.
+               Clipped sideways only: a tooltip on a tall bar extends below
+               the box, and overflow-hidden cut its last rows off.
+               overflow-x: clip, unlike hidden, leaves the other axis
+               visible instead of turning it into a scroller. --%>
           <div
             id={@id}
             phx-hook="TimelineChart"
             phx-update="ignore"
             data-has-data={to_string(@has_data)}
-            class="h-44 w-full relative overflow-hidden"
+            class="h-44 w-full relative overflow-x-clip"
             style="touch-action: none;"
           >
           </div>
