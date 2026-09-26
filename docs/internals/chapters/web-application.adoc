@@ -34,8 +34,11 @@ Live routes are not gated by an authentication plug. They sit in
 own, `require_password_changed`, which redirects the dead render to
 `/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
 and `/sign-out` by exact path or true sub-path so a future
-`/sign-in-history` cannot slip through a prefix match. Authentication
-itself is the `on_mount` each LiveView declares for itself. `LiveUserAuth` offers
+`/sign-in-history` cannot slip through a prefix match. The live session
+itself declares one `on_mount`, `ReactiveProxyWeb.StaticVersion` (see
+<<web-new-deploys>>), which runs ahead of every page's own and never
+halts a mount. Authentication itself is the `on_mount` each LiveView
+declares for itself. `LiveUserAuth` offers
 `:live_user_required` (redirect to `/sign-in` when absent, then to
 `/change-password` while `must_change_password` is set, then resolve the
 tenant), `:live_no_user` for sign-in and setup, and
@@ -312,7 +315,9 @@ resizes, and a shadow root cannot be observed.
 === Forms and components
 
 `core_components.ex` provides the `<.input>`, `<.icon>` and layout
-components every page uses, and `Layouts.app` wraps every template. Two
+components every page uses, and `Layouts.app` wraps every template
+except the change-password and setup pages; its `static_changed?`
+attribute shows the new-deploy strip (<<web-new-deploys>>). Two
 LiveView behaviours are worth knowing before touching a form. A flash set
 inside a LiveComponent only reaches the parent if the same branch also
 navigates; a toast from a component is a `push_event` instead. And an
@@ -321,6 +326,38 @@ considers the value malformed, so server-side validation of junk text
 never runs; nothing in the app currently works around it, so a numeric
 field's server-side validation only sees values the browser already
 accepted.
+
+[[web-new-deploys]]
+=== New deploys
+
+A deploy restarts the app, and every open tab's socket reconnects to a
+server that renders with the new code while the tab still runs the old
+`app.js` and `app.css`. The root layout marks both `phx-track-static`, so
+each join reports the digested paths the tab loaded, and
+`ReactiveProxyWeb.StaticVersion`, the `:authenticated_routes` live
+session's `on_mount`, compares them with the endpoint's cache manifest
+through `Phoenix.LiveView.static_changed?/1`. `StaticVersion.action/3`
+decides from that result and two connect params the client sends,
+`_mounts` and `_live_referer`:
+
+* A reconnect (`_mounts` above 0) sets `:static_changed?`, and the page
+  shows `Layouts.new_version_strip/1` with a Reload button that dispatches
+  `rp:reload`, which `app.js` answers with `window.location.reload()`.
+  Nothing reloads by itself, so what is on screen survives.
+* The first join after a live navigation (`_mounts` 0 with a
+  `_live_referer`) attaches a `handle_params` hook that halts with a plain
+  `redirect` to the same path and query, so the page arrives as a full
+  load with the new files.
+* A first page load that still mismatches, a page the old instance served
+  whose socket the new one answered, gets the strip too; a reload there
+  could loop for as long as the swap lasts.
+
+`Layouts.app` is a function component and does not see socket assigns, so
+every page passes `static_changed?={@static_changed?}` on its tag;
+`ChangePasswordLive` and `SetupLive`, which do not use the layout, render
+the strip themselves. `SignInLive` is in its own live session and has no
+check. Dev and test have no cache manifest, so `static_changed?/1` is
+always false there.
 
 === The user guide
 
