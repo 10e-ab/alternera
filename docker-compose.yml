@@ -82,7 +82,7 @@ services:
       # Phoenix configuration
       PHX_HOST: localhost
       PORT: 4000
-      PROXY_PORT: 8888
+      REACTIVE_PROXY_PORT: 8888
       # Graceful shutdown drain window in seconds. Phase-based drain:
       #   ~half for mid-request HTTP/1 handlers to finish, ~half for socket
       #   nudge + HTTP/2 GOAWAY / WebSocket Close drain. Tune upward if you

@@ -12,6 +12,19 @@ defmodule ReactiveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
       default_tenant_id uuid;
       setting_record record;
     BEGIN
+      -- A fresh database has nothing to migrate. Until 2026-09-26 this block
+      -- still inserted the default tenant on a fresh database, straight into
+      -- the table: no :create action, so no configured masking defaults, no
+      -- tenant CA, no partitions, and the legacy protocol mapping below left
+      -- it accepting HTTP/1.1 only. The seeds then found that tenant and
+      -- returned it untouched. Leave a fresh database to the seeds.
+      IF NOT EXISTS (SELECT 1 FROM users)
+         AND NOT EXISTS (SELECT 1 FROM settings)
+         AND NOT EXISTS (SELECT 1 FROM proxy_credentials) THEN
+        RAISE NOTICE 'Fresh database: no legacy data to migrate; the seeds create the default tenant';
+        RETURN;
+      END IF;
+
       -- Create default tenant from existing settings
       SELECT id INTO default_tenant_id FROM tenants WHERE name = 'Default Organization';
       

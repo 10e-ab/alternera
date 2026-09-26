@@ -11,9 +11,14 @@ defmodule ReactiveProxy.SeedsTest do
   """
   use ReactiveProxy.DataCase, async: false
 
+  require Ash.Query
+
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Repo
   alias ReactiveProxy.Seeds
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SSL.TenantCertificate
 
   # The test database is already seeded with a default tenant, so exercising the
   # fresh-install branch means removing it first. Rolled back with the sandbox
@@ -63,6 +68,75 @@ defmodule ReactiveProxy.SeedsTest do
       assert tenant.redact_headers == []
       assert tenant.redact_query_params == []
       assert tenant.redact_body_patterns == []
+    end
+
+    # The create action provisions the CA and the partitions in hooks that
+    # normally run as spawned tasks. The seeding BEAM exits before a task runs,
+    # so on a real fresh install both were missing: HTTPS was blind passthrough
+    # and traffic landed in the catch-all partition. The seeds run the hooks
+    # inline; these two tests fail if that regresses to fire-and-forget,
+    # because the sandbox never runs a spawned task's DB work.
+    test "the fresh-install tenant has an active CA when the seeds return" do
+      tenant = Seeds.default_tenant!()
+
+      active =
+        TenantCertificate
+        |> Ash.Query.filter(active == true)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      assert [%TenantCertificate{}] = active
+    end
+
+    test "the fresh-install tenant has its own partitions when the seeds return" do
+      tenant = Seeds.default_tenant!()
+
+      for table_type <- Naming.table_types() do
+        name = Naming.tenant_partition_name(table_type, tenant.id)
+
+        assert partition_exists?(name),
+               "expected #{name} to exist for the seeded tenant (#{table_type})"
+      end
+    end
+  end
+
+  defp partition_exists?(name) do
+    %{rows: [[exists]]} =
+      Repo.query!("SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)", [name])
+
+    exists
+  end
+
+  describe "default_tenant!/0 on a tenant that exists but was never provisioned" do
+    setup do
+      simulate_fresh_install()
+
+      # As the multitenancy data migration created it until 2026-09-26, and as
+      # a fire-and-forget seeding left it: a bare row, no action hooks.
+      bare = Ash.Seed.seed!(Tenant, %{name: Seeds.default_tenant_name()})
+      %{bare: bare}
+    end
+
+    test "gets an active CA and its partitions on the next seeds run", %{bare: bare} do
+      tenant = Seeds.default_tenant!()
+      assert tenant.id == bare.id
+
+      active =
+        TenantCertificate
+        |> Ash.Query.filter(active == true)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      assert [%TenantCertificate{}] = active
+
+      for table_type <- Naming.table_types() do
+        assert partition_exists?(Naming.tenant_partition_name(table_type, tenant.id))
+      end
+    end
+
+    test "leaves the existing tenant's settings alone", %{bare: bare} do
+      tenant = Seeds.default_tenant!()
+
+      assert tenant.mask_headers == bare.mask_headers
+      assert tenant.allowed_inbound_protocols == bare.allowed_inbound_protocols
     end
   end
 

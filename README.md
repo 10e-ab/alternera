@@ -150,7 +150,7 @@ Settings come from `.env` (see `.env.example` for the full annotated list) and
 | | Default | |
 |---|---|---|
 | Web interface | `4000` | `PORT` |
-| HTTP proxy | `8888` | `PROXY_PORT` |
+| HTTP proxy | `8888` | `REACTIVE_PROXY_PORT` |
 | Reverse proxy | `8443` / `8080`, disabled | `REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT` |
 | Database | `postgres:postgres@localhost:5432/reactive_proxy_dev` | `DB_*` or `DATABASE_URL` |
 

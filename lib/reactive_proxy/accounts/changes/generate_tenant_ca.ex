@@ -4,17 +4,25 @@ defmodule ReactiveProxy.Accounts.Changes.GenerateTenantCa do
   created tenant, so every active tenant owns its own CA rather than relying on
   a shared installation-wide default CA.
 
-  Runs asynchronously in an `after_action` hook (same pattern as
-  `CreateTenantPartitions`): CA generation shells out to openssl (~tens of ms)
-  and the disk/cache side effects should not block or ride the tenant-create
-  transaction. The brief window before the CA lands is harmless — a
-  just-created tenant has no clients connecting yet, and traffic falls back to
-  the still-present system CA until the tenant CA is active.
+  Runs in an `after_transaction` hook (same pattern as
+  `CreateTenantPartitions`), so the certificate row can only ever reference a
+  committed tenant. By default the work is spawned as a task: CA generation
+  shells out to openssl (~tens of ms) and the disk/cache side effects should
+  not block the request that created the tenant. The brief window before the
+  CA lands is harmless for a tenant created from the UI or the API — it has no
+  clients connecting yet.
 
-  Skipped under the SQL sandbox (tests): spawned tasks don't inherit the
-  sandbox connection, and generating a real CA per tenant fixture would be slow
-  and pointless. `TenantCaProvisioner.provision_default_ca/3` is unit-tested
-  directly instead.
+  It is not harmless for the seeds: `mix run priv/repo/seeds.exs` returns as
+  soon as the script ends and the BEAM exits with the task still queued, so a
+  fresh install came up with no CA at all and every `CONNECT` was blind
+  passthrough. `ReactiveProxy.Seeds` therefore sets `provision_sync: true` in
+  the changeset context, which runs the provisioning inline in the calling
+  process before the create returns.
+
+  The async path is skipped under the SQL sandbox (tests): spawned tasks don't
+  inherit the sandbox connection, and generating a real CA per tenant fixture
+  would be slow and pointless. The sync path runs under the sandbox, because
+  it stays in the owning process; the seeds test relies on that.
   """
 
   use Ash.Resource.Change
@@ -23,16 +31,41 @@ defmodule ReactiveProxy.Accounts.Changes.GenerateTenantCa do
 
   @impl true
   def change(changeset, _opts, _context) do
-    Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
-      unless using_sandbox_pool?() do
-        Task.start(fn ->
-          TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
-        end)
+    Ash.Changeset.after_transaction(changeset, fn changeset, result ->
+      with {:ok, tenant} <- result,
+           :ok <- provision(tenant, sync?(changeset)) do
+        result
       end
-
-      {:ok, tenant}
     end)
   end
+
+  # Inline: a failure becomes the action's result. The tenant row is already
+  # committed, so the caller sees a raise from `Ash.create!` rather than a
+  # silently bare tenant, and the next seeds run repairs it through
+  # `Seeds.default_tenant!/0`'s existing-tenant branch.
+  defp provision(tenant, true) do
+    case TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        {:error, "could not provision a default CA for tenant #{tenant.id}: #{inspect(reason)}"}
+    end
+  end
+
+  # Spawned: the provisioner logs its own failure, and the "no active CA"
+  # notification is the safety net.
+  defp provision(tenant, false) do
+    unless using_sandbox_pool?() do
+      Task.start(fn ->
+        TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+      end)
+    end
+
+    :ok
+  end
+
+  defp sync?(changeset), do: Map.get(changeset.context, :provision_sync, false) == true
 
   defp using_sandbox_pool? do
     repo_config = Application.get_env(:reactive_proxy, ReactiveProxy.Repo, [])
