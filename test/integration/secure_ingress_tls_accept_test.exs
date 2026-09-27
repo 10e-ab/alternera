@@ -299,13 +299,16 @@ defmodule ReactiveProxy.Integration.SecureIngressTlsAcceptTest do
                RawTlsHello.signature_scheme(ctx.port, "localhost", [@rsa_sha1])
 
       # And the offer testssl is left with at the end of its walk — the one
-      # that used to be answered with RSA+SHA1. This door does NOT refuse it,
-      # the way the reverse listener does: `signature_algs_cert` is set here so
-      # SHA-1-signed CLIENT certificates keep authenticating, and OTP picks the
-      # handshake signature out of that list too. SHA-224 is what is left, and
-      # it is asserted rather than tolerated — a permissive `case` here hid
-      # this exact value until 2026-08-27. See TLSConfig.server_signature_algs_cert/0.
-      assert {:signed_with, :rsa_pkcs1_sha224} =
+      # that used to be answered with RSA+SHA1. `signature_algs_cert` is set
+      # on this door so SHA-1-signed CLIENT certificates keep authenticating,
+      # and before OTP 29.1.1 the handshake signature was picked out of that
+      # list too, which left SHA-224 reachable here. OTP 29.1.1 picks it from
+      # `signature_algs` alone and refuses the offer, as the reverse listener
+      # does. The outcome is asserted rather than tolerated — a permissive
+      # `case` here hid the SHA-224 answer until 2026-08-27 — so the next
+      # change in OTP's selection fails here too. See
+      # TLSConfig.server_signature_algs_cert/0.
+      assert {:alert, 2, @insufficient_security} =
                RawTlsHello.signature_scheme(
                  ctx.port,
                  "localhost",

@@ -423,10 +423,13 @@ OTP's TLS 1.3 defaults minus the static-ECDH key exchanges and the SHA-1
 signature schemes. The doors then diverge on certificates: the secure
 ingress also pins `signature_algs_cert` to OTP's full list, SHA-1
 included, because it authenticates client certificates that may have been
-signed years ago, and since OTP picks the handshake signature out of that
-list too, a client that narrows its offer far enough can still be answered
-with SHA-224 there. The reverse listener requests no client certificate,
-leaves the option unset, and refuses that walk outright. Pinning
+signed years ago. Before OTP 29.1.1 that list also fed the choice of
+handshake signature, so a client that narrowed its offer far enough was
+answered with SHA-224 there; on OTP 29.1.1, which `.tool-versions` pins,
+the signature comes from `signature_algs` alone and the ingress refuses
+that offer with `insufficient_security`. The reverse listener requests no
+client certificate, leaves the option unset, and refuses the same walk.
+Pinning
 `signature_algs` at all is the part
 that matters, because left unset OTP falls back to a wider list that will
 sign a TLS 1.2 ServerKeyExchange with RSA and SHA-1. The MITM handshake in

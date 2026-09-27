@@ -2916,6 +2916,15 @@ the **ingress keeps the full list and accepts the residue** (operator
 decision 2026-08-27: client-certificate compatibility wins; `testssl-ingress`
 is green regardless, its endpoint certificate being EC).
 
+**The residue is gone on OTP 29.1.1 (measured 2026-09-27).** The table above
+was measured on an earlier OTP 29 release. After the upgrade the ingress, with the same
+options, answers the legacy-only offer with `insufficient_security`: the
+handshake signature is chosen from `signature_algs` alone, and
+`signature_algs_cert` is left to judge certificates. SHA-1-signed client
+certificates still authenticate there. Nothing in OTP's documentation
+promises the separation, so `secure_ingress_tls_accept_test.exs` asserts the
+refusal and will fail if a later release changes the selection again.
+
 Measured after the pin: a client offering only SHA-1 gets
 `insufficient_security`; RSA, ECDSA and Ed25519 certificates still handshake
 over TLS 1.3 and TLS 1.2 exactly as before. Tests:
