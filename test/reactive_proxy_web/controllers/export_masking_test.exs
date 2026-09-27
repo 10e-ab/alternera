@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.ExportMaskingTest do
   sees the same export as before.
   """
 
+  # async: false — writes the tenant's settings into SettingsCache, which is global state.
   use ReactiveProxyWeb.ConnCase, async: false
 
   import ReactiveProxy.TestHelpers

@@ -7,6 +7,7 @@ defmodule ReactiveProxy.ExportImport.MaskedImportTest do
   imported exactly as before.
   """
 
+  # async: false — writes the tenant's settings into SettingsCache, which is global state.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers

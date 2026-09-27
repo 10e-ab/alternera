@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Mcp.UnmaskedViewerTest do
   they are stored, and a search of theirs matches the stored values.
   """
 
-  # SettingsCache is global state — keep this file sync.
+  # async: false — writes the tenant's settings into SettingsCache, which is global state.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers

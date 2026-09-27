@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Mcp.VersionToolsMaskingTest do
   controllers do.
   """
 
+  # async: false — writes the tenant's settings into SettingsCache, which is global state.
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.DataMasker

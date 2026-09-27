@@ -11,6 +11,8 @@ defmodule ReactiveProxyWeb.JsonApi.TrafficMaskingTest do
 
   use ReactiveProxyWeb.ConnCase, async: true
 
+  require Ash.Query
+
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.ListFixtures
   alias ReactiveProxy.Proxy.HttpExchange
@@ -48,6 +50,8 @@ defmodule ReactiveProxyWeb.JsonApi.TrafficMaskingTest do
         request_headers: %{"authorization" => @bearer},
         query_params: %{"token" => @secret},
         response_headers: %{},
+        request_trailing_headers: %{"authorization" => @bearer},
+        response_trailing_headers: %{"authorization" => @bearer},
         request_storage_type: :inline_text,
         request_text_body: "client_secret=#{@secret}",
         request_body_size: byte_size("client_secret=#{@secret}"),
@@ -171,6 +175,37 @@ defmodule ReactiveProxyWeb.JsonApi.TrafficMaskingTest do
         |> json_response(200)
 
       refute single["data"]["attributes"]["request_headers"]["authorization"] == @bearer
+    end
+
+    test "trailers are not served, and are masked where the API actions load them", ctx do
+      # The trailer attributes are private, so a sparse fieldset cannot ask
+      # for them.
+      path =
+        "/api/json/tenants/#{ctx.tenant.id}/http-exchanges/#{ctx.exchange.id}" <>
+          "?fields[http_exchange]=request_trailing_headers"
+
+      assert %{"errors" => [%{"code" => "invalid_field"}]} =
+               ctx.conn
+               |> authed_conn(ctx.viewer, :log_viewer)
+               |> get(path)
+               |> json_response(400)
+
+      # Should they be made public, the API actions already mask them.
+      read = fn actor ->
+        HttpExchange
+        |> Ash.Query.for_read(:api_get, %{}, actor: actor, tenant: ctx.tenant.id)
+        |> Ash.Query.filter(id == ^ctx.exchange.id)
+        |> Ash.read_one!()
+      end
+
+      masked = read.(ctx.viewer)
+      assert Map.has_key?(masked.request_trailing_headers, "authorization")
+      refute masked.request_trailing_headers["authorization"] == @bearer
+      refute masked.response_trailing_headers["authorization"] == @bearer
+
+      stored = read.(ctx.admin)
+      assert stored.request_trailing_headers["authorization"] == @bearer
+      assert stored.response_trailing_headers["authorization"] == @bearer
     end
 
     test "a tenant-admin key whose user was demoted reads masked", ctx do

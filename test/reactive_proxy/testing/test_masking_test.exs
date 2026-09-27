@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Testing.TestMaskingTest do
   this covers the rest of the fields and the shapes.
   """
 
+  # async: false — writes the tenant's settings into SettingsCache, which is global state.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers

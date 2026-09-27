@@ -36,6 +36,11 @@ defmodule ReactiveProxy.Proxy.Preparations.MaskApiResults do
     exchange
     |> mask_field(:request_headers, &DataMasker.mask_headers(&1, scope))
     |> mask_field(:response_headers, &DataMasker.mask_headers(&1, scope))
+    # Trailers are private attributes today, which the JSON:API does not
+    # serve; masked all the same, by the header list as the screen does, so
+    # that making them public cannot open a hole.
+    |> mask_field(:request_trailing_headers, &DataMasker.mask_headers(&1, scope))
+    |> mask_field(:response_trailing_headers, &DataMasker.mask_headers(&1, scope))
     |> mask_field(:query_params, &DataMasker.mask_query_params(&1, scope))
     |> mask_field(:url, &DataMasker.mask_url_query(&1, scope))
     |> mask_field(:request_text_body, &DataMasker.mask_body(&1, scope))

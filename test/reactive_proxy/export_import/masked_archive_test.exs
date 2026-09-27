@@ -7,6 +7,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
   (`scope: :unmasked`, the default) is unaffected.
   """
 
+  # async: false — writes the tenant's settings into SettingsCache, which is global state.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers

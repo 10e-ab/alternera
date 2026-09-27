@@ -76,7 +76,8 @@ defmodule ReactiveProxyWeb.TestBodyController do
       decompressed: false
     }
 
-    with {:ok, stored} <- File.read(path),
+    # Through BodyStorage, which refuses a path outside the storage root.
+    with {:ok, stored} <- BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}),
          {:ok, content, _decompressed?} <- BodyEgress.decompress(stored, fields, scope) do
       {masked, _masked?} = BodyEgress.mask_text(content, fields, scope)
       {:ok, {:binary, masked}}
