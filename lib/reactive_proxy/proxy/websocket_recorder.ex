@@ -1136,6 +1136,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
                messages_received = COALESCE($7, messages_received),
                updated_at = $1
            WHERE id = $8
+           RETURNING bytes_sent, bytes_received, messages_sent, messages_received,
+                     messages_recording_skipped, recording_stopped_reason
            """,
            [
              now,
@@ -1148,15 +1150,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
              Ecto.UUID.dump!(session.id)
            ]
          ) do
-      {:ok, _} ->
-        # The counters mirror the UPDATE's COALESCE: a nil keeps what the
-        # session already holds, a value replaces it. Leaving them out
-        # broadcast the tracked session's zeros as the closed row's totals.
-        counters =
-          attrs
-          |> Map.take([:bytes_sent, :bytes_received, :messages_sent, :messages_received])
-          |> Map.reject(fn {_key, value} -> is_nil(value) end)
-
+      {:ok, %{rows: rows}} ->
         updated_session =
           session
           |> Map.merge(%{
@@ -1165,7 +1159,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
             close_code: attrs[:close_code],
             close_reason: attrs[:close_reason]
           })
-          |> Map.merge(counters)
+          |> Map.merge(closed_row_fields(rows, attrs))
 
         broadcast_session_updated(updated_session)
         {:ok, updated_session}
@@ -1174,6 +1168,29 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         Logger.error("Failed to close session (raw): #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  # The closed row's totals and recording-gap stamps, as the UPDATE left
+  # them. The tracked session holds neither: its counters start at zero and
+  # the gap stamps are written to the row only, by the gap writer, so a
+  # broadcast built from it showed a closed session with 0 messages and no
+  # "not recorded" count. With no row updated, the counters mirror the
+  # UPDATE's COALESCE instead: a nil keeps what the session already holds.
+  defp closed_row_fields([[bytes_sent, bytes_received, sent, received, skipped, stopped]], _) do
+    %{
+      bytes_sent: bytes_sent,
+      bytes_received: bytes_received,
+      messages_sent: sent,
+      messages_received: received,
+      messages_recording_skipped: skipped,
+      recording_stopped_reason: stopped
+    }
+  end
+
+  defp closed_row_fields([], attrs) do
+    attrs
+    |> Map.take([:bytes_sent, :bytes_received, :messages_sent, :messages_received])
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
 
   defp opcode_for_message_type("text"), do: 1

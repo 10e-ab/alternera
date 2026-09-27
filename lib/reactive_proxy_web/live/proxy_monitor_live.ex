@@ -1364,7 +1364,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             if should_handle_ws_session?(socket, session) do
               send_update(ReactiveProxyWeb.ProxyMonitor.WebSocketTab,
                 id: "websocket-tab",
-                websocket_session: session
+                websocket_session: session,
+                session_event: event
               )
             end
 

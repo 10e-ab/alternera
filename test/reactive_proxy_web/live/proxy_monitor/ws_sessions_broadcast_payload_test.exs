@@ -155,6 +155,41 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
       assert closed.messages_sent == 25
       assert closed.messages_received == 15
     end
+
+    # The gap writer stamps these on the row only; the tracked session keeps
+    # the 0 and nil it was registered with. The close broadcast built from it
+    # cleared "Messages Not Recorded" on the live row until a reload.
+    test "carries the row's recording-gap stamps", %{tenant: tenant} do
+      attrs = session_attrs(tenant, %{})
+
+      {1, _} =
+        ReactiveProxy.TrafficRepo.insert_all("websocket_sessions", [
+          WebSocketRecorder.build_db_record(attrs, attrs.connected_at)
+        ])
+
+      {1, _} =
+        from(s in "websocket_sessions", where: s.id == type(^attrs.id, :binary_id))
+        |> ReactiveProxy.TrafficRepo.update_all(
+          set: [messages_recording_skipped: 5, recording_stopped_reason: "size_limit"]
+        )
+
+      {:noreply, state} =
+        WebSocketRecorder.handle_cast({:register_session, attrs}, %{sessions: %{}})
+
+      stream = ReactiveProxy.StreamTypes.websocket_sessions(tenant.id)
+      :ok = ReactiveProxy.StreamBuffer.subscribe([stream], self())
+      on_exit(fn -> ReactiveProxy.StreamBuffer.unsubscribe(self()) end)
+
+      {:noreply, _state} =
+        WebSocketRecorder.handle_cast({:record_close, attrs.session_id, 1000, "normal"}, state)
+
+      assert_receive {:stream_batch, ^stream,
+                      %{messages: [{:websocket_session_updated, closed}]}},
+                     2000
+
+      assert closed.messages_recording_skipped == 5
+      assert closed.recording_stopped_reason == "size_limit"
+    end
   end
 
   describe "the raw row the buffered path inserts" do

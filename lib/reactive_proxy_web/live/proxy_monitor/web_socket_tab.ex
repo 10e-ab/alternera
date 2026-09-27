@@ -78,15 +78,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:filter_errors, %{})
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:loaded_rows, [])
+     |> assign(:ws_row_ids, [])
+     |> assign(:ws_window_to_id, nil)
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
      |> stream(:websocket_sessions, [])}
   end
 
   @impl true
-  def update(%{websocket_session: session}, socket) do
+  def update(%{websocket_session: session, session_event: event}, socket) do
     # Handle real-time WebSocket session updates from parent
-    socket = handle_session_update(socket, session)
+    socket = handle_session_update(socket, event, session)
     {:ok, socket}
   end
 
@@ -493,26 +495,99 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     }
   end
 
-  defp handle_session_update(socket, session) do
+  # A live session lands where the list query would put it, or nowhere:
+  #
+  #   * a row already on the page is replaced in place, or removed once it
+  #     stops matching (a close under the "active" status filter);
+  #   * any other session that matches the filters and the window is placed
+  #     by id, the page's order, and only when it falls inside the page — a
+  #     close of an hour-old session belongs on a later page, not on top;
+  #   * off page 1 only a newly created matching session counts as new.
+  #
+  # Nothing is counted while paused: StreamBuffer holds broadcasts back then,
+  # and the parent counts the pending rows from the database instead.
+  defp handle_session_update(socket, event, session) do
     session = DataMasker.mask_session_for_display(session, socket.assigns.tenant_id)
+    id = to_string(session.id)
 
-    if socket.assigns.paused do
-      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
-    else
-      # Only stream updates when on page 1 - otherwise just count new sessions
-      if socket.assigns.ws_page == 1 do
-        # Check if session passes current filters
-        if session_passes_filters?(session, socket.assigns.ws_session_filters) do
-          stream_insert(socket, :websocket_sessions, session, at: 0, limit: @page_size)
-        else
-          socket
-        end
-      else
-        # Not on page 1 - just increment the new sessions counter
-        update(socket, :new_ws_sessions_count, &(&1 + 1))
-      end
+    shown? =
+      session_passes_filters?(session, socket.assigns.ws_session_filters) and
+        session_in_window?(id, socket.assigns.ws_window_to_id)
+
+    cond do
+      socket.assigns.paused ->
+        socket
+
+      socket.assigns.ws_page != 1 ->
+        if event == :websocket_session_created and shown?,
+          do: update(socket, :new_ws_sessions_count, &(&1 + 1)),
+          else: socket
+
+      true ->
+        apply_to_first_page(socket, id, session, shown?)
     end
   end
+
+  defp apply_to_first_page(socket, id, session, shown?) do
+    row_ids = socket.assigns.ws_row_ids
+
+    case {id in row_ids, shown?} do
+      {true, true} ->
+        stream_insert(socket, :websocket_sessions, session)
+
+      {true, false} ->
+        socket
+        |> delete_row(id)
+        |> put_row_ids(List.delete(row_ids, id))
+
+      {false, true} ->
+        place_session(socket, id, session)
+
+      {false, false} ->
+        socket
+    end
+  end
+
+  # Page 1 is sorted by id, newest first. A session older than every row on a
+  # full page belongs on a later one.
+  #
+  # The client counts a positive `at:` and `limit:` over every child of the
+  # container, and `reactive_expandable_table` renders its empty-state div as
+  # the first child. So the row goes in at `index + 1`, which keeps that div
+  # first, and the row pushed off the page is deleted by id: a `limit:` would
+  # count the div as a row and, once it slid past the limit, remove it.
+  defp place_session(socket, id, session) do
+    %{ws_row_ids: row_ids, ws_per_page: per_page} = socket.assigns
+    index = Enum.count(row_ids, &(&1 > id))
+
+    if index < per_page do
+      {kept, dropped} = row_ids |> List.insert_at(index, id) |> Enum.split(per_page)
+
+      socket
+      |> stream_insert(:websocket_sessions, session, at: index + 1)
+      |> then(&Enum.reduce(dropped, &1, fn row_id, acc -> delete_row(acc, row_id) end))
+      |> put_row_ids(kept)
+    else
+      socket
+    end
+  end
+
+  defp delete_row(socket, row_id) do
+    stream_delete_by_dom_id(socket, :websocket_sessions, "websocket_sessions-#{row_id}")
+  end
+
+  defp put_row_ids(socket, row_ids) do
+    socket
+    |> assign(:ws_row_ids, row_ids)
+    |> assign(:ws_displayed_count, length(row_ids))
+  end
+
+  # The list's window selects sessions alive during it (see
+  # `build_session_query/5`). A live update is about a session alive now, so
+  # only the window's end can exclude it: a session that connected after a
+  # custom range ended never overlaps that range.
+  defp session_in_window?(_id, nil), do: true
+  defp session_in_window?(id, window_to_id), do: id <= window_to_id
 
   defp session_passes_filters?(session, filters) do
     url_match = session_url_matches?(session, filters["url"])
@@ -840,8 +915,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> assign(:loading, false)
     |> assign(:ws_stats, stats)
     |> assign(:has_next_page, has_next_page)
-    |> assign(:ws_displayed_count, length(sessions))
     |> assign(:ws_sessions_empty, Enum.empty?(sessions))
+    |> assign(:ws_window_to_id, to_date && UUIDv7.upper_bound(to_date))
+    |> put_row_ids(Enum.map(sessions, &to_string(&1.id)))
     |> assign(:scan_capped_from, scan_capped_from)
     |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:websocket_sessions, sessions, reset: true)

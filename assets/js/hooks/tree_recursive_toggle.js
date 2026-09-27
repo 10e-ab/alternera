@@ -96,25 +96,30 @@ export default {
       });
     };
 
-    this.el.addEventListener("click", this.onClick, true);
-    this.applyHints();
-  },
+    // The hint is set on the node the pointer (or focus) reaches, not on every
+    // node after a patch. Tree levels are LiveComponents, so an update that
+    // touches only one of them is patched without this container, `updated()`
+    // never runs, and the level comes back from the server's markup without
+    // its titles. Setting it on the way in holds whatever was patched, and a
+    // title only ever shows on hover anyway.
+    this.onEnter = (event) => {
+      const node =
+        event.target instanceof Element && event.target.closest(NODE_SELECTOR);
 
-  // A patch re-renders the nodes from the server's markup, which has no title.
-  updated() {
-    this.applyHints();
-  },
+      if (!node || !this.el.contains(node)) return;
 
-  applyHints() {
-    const titles = modifierHints();
-
-    for (const node of this.el.querySelectorAll(NODE_SELECTOR)) {
-      const title = titles[node.dataset.treeNode];
+      const title = modifierHints()[node.dataset.treeNode];
       if (title && node.title !== title) node.title = title;
-    }
+    };
+
+    this.el.addEventListener("click", this.onClick, true);
+    this.el.addEventListener("pointerover", this.onEnter);
+    this.el.addEventListener("focusin", this.onEnter);
   },
 
   destroyed() {
     this.el.removeEventListener("click", this.onClick, true);
+    this.el.removeEventListener("pointerover", this.onEnter);
+    this.el.removeEventListener("focusin", this.onEnter);
   },
 };
