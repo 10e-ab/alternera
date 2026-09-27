@@ -115,6 +115,21 @@
 
 /* This file is for your main application CSS */
 
+/* A stream table's empty state (reactive_simple_table and
+ * reactive_expandable_table). It is the sibling right after the stream
+ * container rather than a `hidden only:block` child of it: LiveView's client
+ * counts a positive `at:` and `limit:` over every child of the container, so a
+ * child empty state cost a full page one row and was eventually removed by the
+ * limit. Shown while the container holds no element, which is the same test
+ * `:only-child` made from the inside. */
+.rp-stream-empty {
+  display: none;
+}
+
+[phx-update="stream"]:not(:has(> *)) + .rp-stream-empty {
+  display: block;
+}
+
 /* Expandable-table row state. Deliberately NOT colocated into
  * reactive_expandable_table.ex: .row-expanded is a contract between that
  * template and ServerRowExpander in assets/js/app.js, which toggles it from a

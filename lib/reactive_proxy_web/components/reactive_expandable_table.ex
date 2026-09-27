@@ -261,15 +261,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
               phx-hook={if @expanded_ids != nil, do: "ServerRowExpander", else: "RowExpander"}
               class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
-              <%!-- Empty state --%>
-              <%= if @is_stream do %>
-                <div
-                  id={"#{@id}-empty"}
-                  class="hidden only:block px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
-                >
-                  {@empty_message}
-                </div>
-              <% end %>
               <%= if !@is_stream && @rows == [] do %>
                 <div class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300">
                   {@empty_message}
@@ -363,6 +354,19 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   </div>
                 <% end %>
               <% end %>
+            </div>
+            <%!-- The stream's empty state, after the container rather than in
+                 it: the client counts a positive `at:` and `limit:` over
+                 every child of a stream container, so a div inside it made a
+                 full page keep one row fewer and was eventually removed by
+                 the limit. `.rp-stream-empty` in app.css shows it while the
+                 container has no rows. --%>
+            <div
+              :if={@is_stream}
+              id={"#{@id}-empty"}
+              class="rp-stream-empty px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
+            >
+              {@empty_message}
             </div>
           </div>
         </div>

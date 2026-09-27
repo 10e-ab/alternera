@@ -537,7 +537,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
       {true, false} ->
         socket
-        |> delete_row(id)
+        |> stream_delete(:websocket_sessions, session)
         |> put_row_ids(List.delete(row_ids, id))
 
       {false, true} ->
@@ -550,30 +550,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   # Page 1 is sorted by id, newest first. A session older than every row on a
   # full page belongs on a later one.
-  #
-  # The client counts a positive `at:` and `limit:` over every child of the
-  # container, and `reactive_expandable_table` renders its empty-state div as
-  # the first child. So the row goes in at `index + 1`, which keeps that div
-  # first, and the row pushed off the page is deleted by id: a `limit:` would
-  # count the div as a row and, once it slid past the limit, remove it.
   defp place_session(socket, id, session) do
     %{ws_row_ids: row_ids, ws_per_page: per_page} = socket.assigns
     index = Enum.count(row_ids, &(&1 > id))
 
     if index < per_page do
-      {kept, dropped} = row_ids |> List.insert_at(index, id) |> Enum.split(per_page)
-
       socket
-      |> stream_insert(:websocket_sessions, session, at: index + 1)
-      |> then(&Enum.reduce(dropped, &1, fn row_id, acc -> delete_row(acc, row_id) end))
-      |> put_row_ids(kept)
+      |> stream_insert(:websocket_sessions, session, at: index, limit: per_page)
+      |> put_row_ids(row_ids |> List.insert_at(index, id) |> Enum.take(per_page))
     else
       socket
     end
-  end
-
-  defp delete_row(socket, row_id) do
-    stream_delete_by_dom_id(socket, :websocket_sessions, "websocket_sessions-#{row_id}")
   end
 
   defp put_row_ids(socket, row_ids) do

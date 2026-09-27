@@ -145,9 +145,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
       assert visible_row_ids(view, @table) == expected
     end
 
-    # The empty-state div is the container's first child, and a `limit:`
-    # counted it as a row: the page kept 19 sessions, and the div was
-    # removed once enough inserts had pushed it past the limit.
+    # The client counts `at:` and `limit:` over every child of the stream
+    # container; an empty state inside it made the page keep 19 sessions
+    # and was removed once enough inserts pushed it past the limit.
     test "new on a full page pushes the oldest row off and keeps the empty state",
          %{conn: conn, tenant: tenant} do
       rows = for i <- 1..20, do: create_session(tenant, ago(i * 10))

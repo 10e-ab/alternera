@@ -548,15 +548,6 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               phx-update={@is_stream && "stream"}
               class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
-              <%!-- Empty state for streams uses CSS :only-child since we can't check stream emptiness --%>
-              <%= if @is_stream do %>
-                <div
-                  id={"#{@id}-empty"}
-                  class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
-                >
-                  {@empty_message}
-                </div>
-              <% end %>
               <%= if !@is_stream && @rows == [] do %>
                 <div class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300">
                   {@empty_message}
@@ -627,6 +618,15 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   <% end %>
                 <% end %>
               <% end %>
+            </div>
+            <%!-- The stream's empty state sits after the container, not in it:
+                 see the same div in `reactive_expandable_table/1`. --%>
+            <div
+              :if={@is_stream}
+              id={"#{@id}-empty"}
+              class="rp-stream-empty px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
+            >
+              {@empty_message}
             </div>
           </div>
         </div>
