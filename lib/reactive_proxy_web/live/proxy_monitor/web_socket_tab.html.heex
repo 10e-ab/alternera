@@ -282,6 +282,7 @@
       timezone={@timezone}
       target={@myself}
       expanded_rows={@expanded_rows}
+      peek={if(@masking_permitted, do: %{target: @myself, values: @peeked})}
     />
 
     <%!-- New Sessions Notification --%>

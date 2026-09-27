@@ -418,11 +418,12 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       signature_algs: TLSConfig.server_signature_algs(),
       # …while client certificates keep being judged by OTP's full list: a
       # SHA-1-signed client certificate is not what F34 is about, and this
-      # door authenticates them. The cost is known and accepted: OTP also
-      # picks the handshake signature out of this list, so a client that
-      # narrows its offer far enough can still be answered with SHA-224 or
-      # SHA-1 here. The reverse listener, which requests no client
-      # certificate, leaves the option unset and has no such residue.
+      # door authenticates them. Before OTP 29.1.1 that had a cost: OTP
+      # picked the handshake signature out of this list too, so a client
+      # that narrowed its offer far enough was answered with SHA-224 here.
+      # OTP 29.1.1 refuses that offer (TLSConfig.server_signature_algs_cert/0).
+      # The reverse listener requests no client certificate and leaves the
+      # option unset.
       signature_algs_cert: TLSConfig.server_signature_algs_cert(),
       verify: :verify_peer,
       fail_if_no_peer_cert: false,

@@ -11,16 +11,20 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
     * **Reach** — `ReactiveProxyWeb.TenantAccess.reach/2`, the rule the
       JSON:API router and the webhook use (they ask it as `allows?/2`). A
-      tenant-bound key reaches its own tenant only; a tenant-less key reaches
-      every tenant under the licensed super-admin bypass, otherwise the
-      tenants its user is an enabled member of.
+      tenant-bound key reaches no further than its user does IN that tenant
+      (an enabled membership, or the licensed super-admin bypass) — pinning
+      only narrows which tenant is asked about, it does not skip asking; a
+      tenant-less key reaches every tenant under the licensed super-admin
+      bypass, otherwise the tenants its user is an enabled member of.
     * **Role** — the *effective* role, the lower of the key's role and its
       user's role in that tenant, must reach the endpoint's required role. The
       user's role is their enabled membership's, or `:super_admin` under the
       licensed bypass. A key's role is capped by its creator's membership only
       when it is created, so without this read a key outlives a demotion or a
-      removal from the tenant. Where the membership is what granted reach,
-      `reach/2` hands that row over rather than let this read it again.
+      removal from the tenant. `reach/2` already read that membership to
+      answer reach, and hands the row over so this does not read it again —
+      true for a tenant-bound key exactly as for an open one now, since both
+      reach through the same `{:membership, membership}` grant.
 
   One exception, and only while `:test_mode_enabled` is true: a tenant-bound
   key may reach another tenant. The role question still applies, answered by
@@ -217,21 +221,15 @@ defmodule ReactiveProxyWeb.OperationalApiAccess do
 
   # Reached *by* that membership: the row `TenantAccess` read to answer reach
   # is the one `membership_role/2` would fetch, so the request reads it once.
-  # A licensed super admin never arrives here — the bypass answers reach
-  # before the membership is looked at — so this does not shadow `:super_admin`.
+  # Covers a tenant-bound key too — `TenantAccess.reach/2` now answers a
+  # pinned key's reach through this same grant, not a separate `:key_pinned`
+  # atom, so there is nothing left to special-case here.
   defp user_role(_actor, _tenant_id, {:membership, membership}), do: {:ok, membership.role}
 
+  # A licensed super admin never arrives here via a bare membership lookup —
+  # `TenantAccess.reach/2` answers reach with this grant before any
+  # membership is looked at, whether the actor's key is pinned or not.
   defp user_role(_actor, _tenant_id, :super_admin_bypass), do: {:ok, :super_admin}
-
-  # Pinned by its own key. The user may still hold the licensed bypass, which
-  # outranks whatever membership they have here.
-  defp user_role(actor, tenant_id, :key_pinned) do
-    if super_admin_bypass?(actor) do
-      {:ok, :super_admin}
-    else
-      membership_role(actor, tenant_id)
-    end
-  end
 
   defp membership_role(actor, tenant_id) do
     query =

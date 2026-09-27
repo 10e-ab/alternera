@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Shared helper modules
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -253,6 +254,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Handle batched messages from StreamBuffer
+  # A tab read the viewer's permission as it loaded rows, or as the viewer
+  # peeked at a value, and found it changed (MaskingReveal). The page's
+  # assigns follow; the tab has already corrected its own.
+  def handle_info({:masking_permission_changed, _permitted?}, socket) do
+    {_changed, socket} = MaskingReveal.refresh(socket, "ProxyMonitor")
+    {:noreply, socket}
+  end
+
   def handle_info({:stream_batch, stream_type, batch}, socket) do
     # Track dropped messages - but only log/notify when tab is visible and not paused
     # When paused or hidden, dropping messages is expected behavior
@@ -1566,7 +1575,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:auto_pause_enabled, user_prefs.auto_pause_enabled)
     |> assign(:pause_on_focus_lost, user_prefs.pause_on_focus_lost)
     |> assign(:timezone, user_prefs.timezone)
-    |> assign(:masking_enabled, true)
+    |> MaskingReveal.assign_masking(current_user, tenant_settings.tenant_id)
     |> assign(:mask_headers, tenant_settings.mask_headers)
     |> assign(:mask_query_params, tenant_settings.mask_query_params)
   end
@@ -1878,6 +1887,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               |> assign(:mask_query_params, mask_query_params)
               |> assign(:recording_mode, recording_mode)
               |> assign(:rate_limit_stats, rate_limit_stats)
+              # The permission is the viewer's in this tenant.
+              |> MaskingReveal.assign_masking(user, tenant.id)
 
             # Subscribe to new tenant's streams if connected
             if connected?(socket) do

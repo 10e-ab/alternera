@@ -81,6 +81,7 @@
       return_to={@return_to}
       recording_mode={@recording_mode}
       masking_enabled={@masking_enabled}
+      masking_permitted={@masking_permitted}
       mask_headers={@mask_headers}
       mask_query_params={@mask_query_params}
       initial_filters={@filters}
@@ -159,6 +160,7 @@
       tab_visit={@tab_visit}
       id="websocket-tab"
       tenant_id={@current_tenant_id}
+      masking_permitted={@masking_permitted}
       current_user={@current_user}
       timezone={@timezone}
       stats_collapsed={@stats_collapsed}
@@ -185,6 +187,7 @@
       tab_visit={@tab_visit}
       id="websocket-messages-tab"
       tenant_id={@current_tenant_id}
+      masking_permitted={@masking_permitted}
       current_user={@current_user}
       timezone={@timezone}
       filters_collapsed={@filters_collapsed}

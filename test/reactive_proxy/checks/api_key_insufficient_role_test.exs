@@ -1,83 +1,86 @@
 defmodule ReactiveProxy.Checks.ApiKeyInsufficientRoleTest do
-  use ExUnit.Case, async: true
+  @moduledoc """
+  `ApiKeyInsufficientRole.match?/3` is `not ApiKeyRole.match?/3` for a
+  key-bearing actor, and always `false` (never forbid) for a session actor —
+  see `ApiKeyRoleTest` for the effective-role judgment itself; this file
+  pins the forbid polarity and the session passthrough this check exists for.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers,
+    only: [create_user: 1, create_tenant: 1, create_membership: 3, with_api_key: 2]
 
   alias ReactiveProxy.Checks.ApiKeyInsufficientRole
+  alias ReactiveProxy.Licensing
 
-  defp actor_with_api_key(role) do
-    %{__metadata__: %{api_key: %{role: role}}}
+  setup do
+    %{tenant: create_tenant(%{})}
   end
 
-  defp actor_without_api_key do
-    %{__metadata__: %{}}
-  end
+  defp subject(tenant_id), do: %{subject: %{tenant: tenant_id}}
 
-  describe "match?/3 — returns true (i.e. should forbid) when role is insufficient" do
-    test "log_viewer is insufficient when only tenant_admin is allowed" do
-      actor = actor_with_api_key(:log_viewer)
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin]) == true
+  describe "match?/3 — forbids an API-key actor below the bar" do
+    test "log_viewer is insufficient when only tenant_admin is allowed", %{tenant: tenant} do
+      user = create_user(%{})
+      create_membership(user, tenant, "log_viewer")
+      actor = with_api_key(user, :log_viewer)
+
+      assert ApiKeyInsufficientRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
     end
 
-    test "test_admin is insufficient when only tenant_admin is allowed" do
-      actor = actor_with_api_key(:test_admin)
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin]) == true
-    end
+    test "a demoted membership is insufficient even though the key still says tenant_admin", %{
+      tenant: tenant
+    } do
+      user = create_user(%{})
+      create_membership(user, tenant, "log_viewer")
+      actor = with_api_key(user, :tenant_admin)
 
-    test "log_viewer is insufficient when tenant_admin or test_admin is required" do
-      actor = actor_with_api_key(:log_viewer)
-
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin, :test_admin]) ==
-               true
-    end
-  end
-
-  describe "match?/3 — returns false (i.e. should not forbid) when role is sufficient" do
-    test "tenant_admin is sufficient for tenant_admin" do
-      actor = actor_with_api_key(:tenant_admin)
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin]) == false
-    end
-
-    test "test_admin is sufficient when test_admin is in allowed list" do
-      actor = actor_with_api_key(:test_admin)
-
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin, :test_admin]) ==
-               false
-    end
-
-    test "log_viewer is sufficient when log_viewer is in allowed list" do
-      actor = actor_with_api_key(:log_viewer)
-
-      assert ApiKeyInsufficientRole.match?(actor, %{},
-               roles: [:tenant_admin, :test_admin, :log_viewer]
-             ) ==
-               false
+      assert ApiKeyInsufficientRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
     end
   end
 
-  describe "match?/3 — super_admin always passes (returns false)" do
-    test "super_admin is never forbidden regardless of allowed roles" do
-      actor = actor_with_api_key(:super_admin)
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin]) == false
+  describe "match?/3 — does not forbid a qualifying API-key actor" do
+    test "tenant_admin is sufficient for tenant_admin", %{tenant: tenant} do
+      user = create_user(%{})
+      create_membership(user, tenant, "tenant_admin")
+      actor = with_api_key(user, :tenant_admin)
+
+      refute ApiKeyInsufficientRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
     end
 
-    test "super_admin passes even with empty roles list" do
-      actor = actor_with_api_key(:super_admin)
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: []) == false
+    test "a licensed super_admin key always passes", %{tenant: tenant} do
+      admin = create_user(%{is_super_admin: true})
+      actor = with_api_key(admin, :super_admin)
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+
+      refute ApiKeyInsufficientRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
+    end
+
+    test "an unlicensed super_admin key is NOT exempt", %{tenant: tenant} do
+      admin = create_user(%{is_super_admin: true})
+      create_membership(admin, tenant, "log_viewer")
+      actor = with_api_key(admin, :super_admin)
+      Licensing.put_test_override(:features, %{super_admin_bypass: false})
+
+      assert ApiKeyInsufficientRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
     end
   end
 
   describe "match?/3 — no API key (session user) is never forbidden" do
-    test "actor without api_key in metadata returns false" do
-      actor = actor_without_api_key()
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin]) == false
+    test "a session actor below the bar is not forbidden by this check", %{tenant: tenant} do
+      user = create_user(%{})
+      create_membership(user, tenant, "log_viewer")
+      refute ApiKeyInsufficientRole.match?(user, subject(tenant.id), roles: [:tenant_admin])
     end
 
     test "actor with nil metadata returns false" do
-      actor = %{__metadata__: nil}
-      assert ApiKeyInsufficientRole.match?(actor, %{}, roles: [:tenant_admin]) == false
+      refute ApiKeyInsufficientRole.match?(%{__metadata__: nil}, %{subject: %{}},
+               roles: [:tenant_admin]
+             )
     end
 
     test "nil actor returns false" do
-      assert ApiKeyInsufficientRole.match?(nil, %{}, roles: [:tenant_admin]) == false
+      refute ApiKeyInsufficientRole.match?(nil, %{subject: %{}}, roles: [:tenant_admin])
     end
   end
 

@@ -111,6 +111,8 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
     # can be opened for any tenant the actor administers, not only the
     # account's default one.
     policy action_type([:create, :update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,

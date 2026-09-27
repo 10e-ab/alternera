@@ -4,6 +4,16 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
   Displays all tenant-scoped API keys for this tenant, as well as super admin keys
   belonging to users who are members of this tenant.
+
+  ## May see masked values
+
+  The Edit dialog carries the `view_unmasked` checkbox of
+  `ReactiveProxyWeb.Components.UnmaskedAccess` when the `:masking_access`
+  gate is on AND the user may see the recorded values of the key's tenant
+  (`ReactiveProxy.MaskingAccess.user_permits_unmasked?/2`). The dialog sends
+  what was submitted; `ReactiveProxy.Accounts.ApiKey` refuses a grant, and
+  the refusal is shown on the checkbox with the dialog left open. This tab
+  creates no keys.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -11,11 +21,17 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
   import ReactiveProxyWeb.Components.Clipboard, only: [clipboard: 1]
 
   import ReactiveProxyWeb.Components.ReactiveDetailsView
+
+  import ReactiveProxyWeb.Components.UnmaskedAccess,
+    only: [view_unmasked_field: 1, view_unmasked_mark: 1]
+
   require Logger
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxyWeb.Components.UnmaskedAccess
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
@@ -30,6 +46,11 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       |> assign(:edit_role_api_key_id, nil)
       |> assign(:edit_role_value, nil)
       |> assign(:edit_role_key_is_super_admin, false)
+      |> assign(:edit_may_grant, false)
+      |> assign(:edit_view_unmasked, false)
+      |> assign(:edit_flag_errors, [])
+      |> assign(:edit_form_error, nil)
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
       |> assign(:regenerate_api_key_id, nil)
       |> assign(:regenerate_expires_days, "30")
       |> assign(:regenerated_key_value, nil)
@@ -44,6 +65,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
       |> assign(:can_manage_super_admin_keys, can_manage_super_admin_keys?(current_user))
 
     # Load API keys if not already loaded or if tenant changed
@@ -115,6 +137,11 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
         |> assign(:edit_role_api_key_id, api_key_id)
         |> assign(:edit_role_value, to_string(api_key.role))
         |> assign(:edit_role_key_is_super_admin, is_nil(api_key.tenant_id))
+        |> assign(:edit_may_grant, may_grant?(current_user, api_key.tenant_id))
+        |> assign(:edit_view_unmasked, api_key.view_unmasked == true)
+        |> assign(:edit_flag_errors, [])
+        |> assign(:edit_form_error, nil)
+        |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
       {:noreply, socket}
     else
@@ -123,16 +150,22 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
   end
 
   def handle_event("cancel_edit_role", _params, socket) do
+    {:noreply, close_editor(socket)}
+  end
+
+  # The dialog follows its role select: the role decides whether the
+  # checkbox is the editor's to tick or implied. A disabled checkbox sends
+  # nothing, and the state keeps what was ticked before the role implied it.
+  def handle_event("edit_form_change", params, socket) do
     socket =
       socket
-      |> assign(:edit_role_api_key_id, nil)
-      |> assign(:edit_role_value, nil)
-      |> assign(:edit_role_key_is_super_admin, false)
+      |> assign(:edit_role_value, params["role"] || socket.assigns.edit_role_value)
+      |> assign(:edit_view_unmasked, submitted_flag(params, socket.assigns.edit_view_unmasked))
 
     {:noreply, socket}
   end
 
-  def handle_event("update_api_key", %{"role" => role_str}, socket) do
+  def handle_event("update_api_key", %{"role" => role_str} = params, socket) do
     api_key =
       Enum.find(socket.assigns.all_api_keys, &(&1.id == socket.assigns.edit_role_api_key_id))
 
@@ -144,25 +177,22 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
         {:ok, role} ->
           case ApiKey.update(
                  api_key,
-                 %{role: role},
+                 UnmaskedAccess.put_submitted(%{role: role}, params),
                  actor: current_user,
                  tenant: tenant.id
                ) do
             {:ok, _updated} ->
               socket =
                 socket
-                |> assign(:edit_role_api_key_id, nil)
-                |> assign(:edit_role_value, nil)
-                |> assign(:edit_role_key_is_super_admin, false)
+                |> close_editor()
                 |> load_api_keys()
 
               notify_parent({:success, "API key updated successfully"})
               {:noreply, socket}
 
             {:error, error} ->
-              Logger.error("Failed to update API key: #{inspect(error)}")
-              notify_parent({:error, "Failed to update API key"})
-              {:noreply, socket}
+              Logger.error("Failed to update API key #{api_key.id}: #{inspect(error)}")
+              {:noreply, show_update_refusal(socket, error, params)}
           end
 
         {:error, msg} ->
@@ -227,6 +257,80 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
   # Private helpers
 
+  defp close_editor(socket) do
+    socket
+    |> assign(:edit_role_api_key_id, nil)
+    |> assign(:edit_role_value, nil)
+    |> assign(:edit_role_key_is_super_admin, false)
+    |> assign(:edit_flag_errors, [])
+    |> assign(:edit_form_error, nil)
+  end
+
+  # The dialog stays open on what was submitted. A refusal of the flag is
+  # shown on the checkbox; without the checkbox on the page (the event was
+  # hand-made) the dialog's error box names it. Any other failure keeps the
+  # toast it always had.
+  defp show_update_refusal(socket, error, params) do
+    flag_errors = UnmaskedAccess.errors(error)
+
+    field_shown? =
+      socket.assigns.masking_access and socket.assigns.edit_may_grant and flag_errors != []
+
+    form_error =
+      if flag_errors == [] do
+        notify_parent({:error, "Failed to update API key"})
+        nil
+      else
+        UnmaskedAccess.general_message(error, field_shown?)
+      end
+
+    socket
+    |> assign(:edit_role_value, params["role"])
+    |> assign(:edit_view_unmasked, submitted_flag(params, socket.assigns.edit_view_unmasked))
+    |> assign(:edit_flag_errors, if(field_shown?, do: flag_errors, else: []))
+    |> assign(:edit_form_error, form_error)
+  end
+
+  defp submitted_flag(params, current) do
+    case UnmaskedAccess.submitted(params) do
+      {:ok, value} -> value
+      :unchanged -> current
+    end
+  end
+
+  # The checkbox is offered only for a flag the resource would accept from
+  # this user: the gate is on and the user may see the tenant's recorded
+  # values themselves. `ReactiveProxy.Accounts.ApiKey` decides on save.
+  defp may_grant?(current_user, tenant_id) do
+    UnmaskedAccess.gate_on?() and MaskingAccess.user_permits_unmasked?(current_user, tenant_id)
+  end
+
+  # The replacement carries the old key's flag when the resource would accept
+  # it from this user now. When it would not (the gate went off, or the user
+  # lost the permission), the key is regenerated without it rather than not
+  # at all: a stored flag that nothing honours is no reason to refuse a new
+  # secret.
+  defp carried_view_unmasked(%{view_unmasked: true} = old_key, current_user) do
+    if may_grant?(current_user, old_key.tenant_id) do
+      true
+    else
+      Logger.warning(
+        "API key #{old_key.id} regenerated without view_unmasked: " <>
+          "user #{current_user.id} may not grant it for tenant #{inspect(old_key.tenant_id)}"
+      )
+
+      if UnmaskedAccess.gate_on?() do
+        notify_parent(
+          {:info, "The regenerated key no longer carries \"#{UnmaskedAccess.label()}\""}
+        )
+      end
+
+      false
+    end
+  end
+
+  defp carried_view_unmasked(_old_key, _current_user), do: false
+
   # Tenant-less super-admin keys can only be changed or deleted by a super
   # admin whose bypass is licensed; the buttons follow the same rule.
   defp can_manage_super_admin_keys?(current_user) do
@@ -256,7 +360,8 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
              name: old_key.name,
              expires_at: expires_at,
              role: old_key.role,
-             default_tenant_id: old_key.default_tenant_id
+             default_tenant_id: old_key.default_tenant_id,
+             view_unmasked: carried_view_unmasked(old_key, current_user)
            },
            actor: current_user
          ) do

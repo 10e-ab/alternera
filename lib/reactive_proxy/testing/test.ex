@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Testing.Test do
 
     routes do
       base "/tenants/:tenant_id/tests"
-      get :read
+      get :api_get
       post :create
       patch :update
       delete :destroy
@@ -195,6 +195,14 @@ defmodule ReactiveProxy.Testing.Test do
       primary? true
       accept [:tenant_id | @test_fields]
 
+      # A caller who reads this tenant's tests masked (JSON:API, MCP) must not
+      # be able to write the mask token back as a literal value — restore it
+      # to the stored value, or refuse, before anything below reads the
+      # incoming response/condition data. See TestMasking.restore/3. A no-op
+      # for a caller who reads unmasked, and harmless for the internal
+      # (system-actor) writers that never send the mask token.
+      change {ReactiveProxy.Testing.Changes.RestoreMaskedWrites, []}
+
       # Automatically store large response bodies to disk and set storage type
       change fn changeset, _context ->
         changeset = maybe_store_large_response_body_to_file(changeset)
@@ -237,6 +245,10 @@ defmodule ReactiveProxy.Testing.Test do
       primary? true
       require_atomic? false
       accept @test_fields
+
+      # See the :create action above — restore a masked-read caller's mask
+      # token before anything else reads the incoming values.
+      change {ReactiveProxy.Testing.Changes.RestoreMaskedWrites, []}
 
       # Automatically store large response bodies to disk and set storage type
       change fn changeset, _context ->
@@ -303,6 +315,19 @@ defmodule ReactiveProxy.Testing.Test do
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [priority: :asc, inserted_at: :asc])
       pagination offset?: true, default_limit: 100, max_page_size: 1000
+
+      # JSON:API only: masks the response for a caller who may not see the
+      # tenant's recorded values unmasked. The internal :read action below
+      # stays raw for the web test editor, which needs the real values.
+      prepare ReactiveProxy.Testing.Preparations.MaskApiResults
+    end
+
+    read :api_get do
+      description "API get for a single test, masked for a caller who may not " <>
+                    "see the tenant's recorded values unmasked " <>
+                    "(ReactiveProxy.MaskingAccess); the internal :read action stays raw"
+
+      prepare ReactiveProxy.Testing.Preparations.MaskApiResults
     end
 
     read :by_tenant do
@@ -494,8 +519,9 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
-    # Super admins can manage all tests
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    # Super admins can manage all tests — licensed check, not the bare
+    # `is_super_admin` flag (see ReactiveProxy.Proxy.HttpExchange for why).
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 
@@ -513,6 +539,8 @@ defmodule ReactiveProxy.Testing.Test do
 
     # Tenant admins and mock admins can update/destroy tests in their tenant
     policy action_type([:update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,

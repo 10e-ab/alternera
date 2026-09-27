@@ -131,7 +131,10 @@ collapses them.
 The tenant's body masking patterns apply to a payload when it is shown,
 and its redaction patterns when it is written, exactly as for an HTTP
 body; the session's headers and query parameters shown with a message
-are masked too. See [masking](recording.md#masking).
+are masked too. See [masking](recording.md#masking). Whoever may see
+the recorded values gets an eye button, **Show value**, next to each
+masked value on this tab, the HTTP tab and the WebSocket Sessions tab
+([who sees the recorded values](recording.md#who-sees-the-recorded-values)).
 
 Messages older than the live window are found on the
 [Search](app:/search?search_type=websocket_messages) page's **WebSocket

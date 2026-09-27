@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
 
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline, TimelineBytes}
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader, as: Loader
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -223,7 +224,11 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   # A message has one body; the DOM id the control named does not matter.
   @impl true
   def body_content(assigns, _body_id, record_id) do
-    case Loader.fetch_payload(record_id, assigns[:current_tenant_id]) do
+    tenant_id = assigns[:current_tenant_id]
+
+    scope = MaskingReveal.body_scope(assigns, "wsm", record_id, "payload")
+
+    case Loader.fetch_payload(record_id, tenant_id, scope) do
       {:ok, payload} -> {:ok, :text, payload}
       {:error, _reason} -> :error
     end
@@ -390,6 +395,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
+  attr :peek, :map, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
@@ -407,6 +413,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
       sort_restricted={@sort_restricted}
       unrestricted_sort_fields={unrestricted_sort_fields()}
       expanded_rows={@expanded_rows}
+      peek={assigns[:peek]}
     />
     """
   end
@@ -432,12 +439,13 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
 
   attr :row, :map, required: true
   attr :timezone, :string, required: true
+  attr :peek, :map, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.websocket_message_details message={@row} timezone={@timezone} />
+    <.websocket_message_details message={@row} timezone={@timezone} peek={assigns[:peek]} />
     """
   end
 

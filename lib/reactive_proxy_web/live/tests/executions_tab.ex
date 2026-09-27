@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -162,6 +163,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:id, assigns[:id])
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
+      |> assign_masking_scope(assigns.current_user, assigns.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:probes_enabled, assigns[:probes_enabled] || false)
       |> assign(:url_params, assigns[:url_params] || %{})
@@ -189,6 +191,22 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       end
 
     {:ok, socket}
+  end
+
+  # The scope the viewer is shown an execution's recorded values under
+  # (`TestDisplayMasking`). The rows in the stream are the records; what a
+  # row renders of them passes this scope first. Read when the viewer or the
+  # tenant changes, not on every update of the tab.
+  defp assign_masking_scope(socket, current_user, tenant_id) do
+    viewer = {current_user && Map.get(current_user, :id), tenant_id}
+
+    if socket.assigns[:masking_viewer] == viewer do
+      socket
+    else
+      socket
+      |> assign(:masking_viewer, viewer)
+      |> assign(:masking_scope, TestDisplayMasking.scope(current_user, tenant_id))
+    end
   end
 
   # Apply URL params to socket assigns on init
@@ -662,10 +680,15 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    case load_test_for_execution(execution_id, socket) do
-      {:ok, test} ->
-        # Parse actual value (it may be a JSON string)
-        parsed_actual = parse_actual_value(actual)
+    case load_execution_with_test(execution_id, socket) do
+      {:ok, %{test: test} = execution} ->
+        # The observed value is read from the execution, not from the page:
+        # the page is sent it masked, and what is accepted is what was seen.
+        parsed_actual =
+          execution
+          |> enrich_assertion_results()
+          |> TestDisplayMasking.observed_actual(assertion_id, actual)
+          |> parse_actual_value()
 
         # Update the assertion's value in the test's assertions structure
         updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
@@ -833,6 +856,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # Load the test behind an execution (for assertion updates from expanded rows)
   defp load_test_for_execution(execution_id, socket) do
+    with {:ok, execution} <- load_execution_with_test(execution_id, socket) do
+      {:ok, execution.test}
+    end
+  end
+
+  defp load_execution_with_test(execution_id, socket) do
     case Ash.get(TestExecution, execution_id,
            load: [:test],
            actor: socket.assigns.current_user,
@@ -846,7 +875,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         {:error, :test_not_found}
 
       {:ok, execution} ->
-        {:ok, execution.test}
+        {:ok, execution}
 
       {:error, error} ->
         Logger.error(

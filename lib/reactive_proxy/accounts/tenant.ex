@@ -122,6 +122,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :staleness_max_pending_candidates
   ]
 
+  # Fields gated behind the licensed `:masking_access` feature. They share
+  # `:update_masking` with the free-tier mask/redact lists — only whether
+  # search may match masked values is licensed, not masking itself.
+  @masking_access_fields [:allow_filter_on_masked_data]
+
   @rate_limit_fields [
     :rate_limit_enabled,
     :rate_limit_http_per_second,
@@ -555,12 +560,32 @@ defmodule ReactiveProxy.Accounts.Tenant do
       authorize_if always()
     end
 
+    # Whether search may match masked values is the licensed `:masking_access`
+    # feature (masking itself, and the mask/redact lists, stay free). Same
+    # rationale as the gates above: only engage when `allow_filter_on_masked_data`
+    # is changing to a non-default (true) value; reverting to the restricted
+    # default stays possible after a license lapse.
+    policy [
+      action_type(:update),
+      {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: @masking_access_fields}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :masking_access}
+      authorize_if always()
+    end
+
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:memberships, :user])
     end
 
     policy action_type(:update) do
+      # An API-key actor also needs the effective role of a tenant_admin —
+      # every `update_*` settings route (masking, recording, retention,
+      # pool, rate limits, ...) shares this one `:update` action_type, and
+      # without this bar a `log_viewer` key of a tenant_admin user could
+      # PATCH any of them (ReactiveProxy.Checks.ApiKeyInsufficientRole judges
+      # the key's EFFECTIVE role, capped by its user's current membership).
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if expr(exists(memberships, user_id == ^actor(:id) and role == :tenant_admin))
     end
 
@@ -1744,6 +1769,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
   @spec advanced_staleness_fields() :: [atom()]
   def advanced_staleness_fields, do: @advanced_staleness_fields
 
+  @doc "Fields gated behind the `:masking_access` license (`allow_filter_on_masked_data`)."
+  @spec masking_access_fields() :: [atom()]
+  def masking_access_fields, do: @masking_access_fields
+
   @doc """
   Which licensed feature gates which settings fields — the one table behind
   the `ChangingAnyAttribute` + `FeatureEnabled` policies above and behind
@@ -1757,7 +1786,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       {:rate_limiting, @rate_limit_fields},
       {:protocol_bridging, @protocol_bridging_fields},
       {:advanced_retention, @advanced_retention_fields},
-      {:advanced_staleness, @advanced_staleness_fields}
+      {:advanced_staleness, @advanced_staleness_fields},
+      {:masking_access, @masking_access_fields}
     ]
   end
 

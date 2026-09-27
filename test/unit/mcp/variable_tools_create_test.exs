@@ -11,11 +11,11 @@ defmodule ReactiveProxy.Mcp.VariableToolsCreateTest do
   alias ReactiveProxy.TestHelpers
   alias ReactiveProxy.Testing.Environment
 
-  defp actor, do: %{__metadata__: %{api_key: %{role: :tenant_admin}}}
-
   defp run(args, tenant) do
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
+
     AdminTools
-    |> Ash.ActionInput.for_action(:create_variable, args, actor: actor(), tenant: tenant.id)
+    |> Ash.ActionInput.for_action(:create_variable, args, actor: actor, tenant: tenant.id)
     |> Ash.run_action()
   end
 

@@ -371,7 +371,8 @@ as** (**Not compressed**, gzip, br, zstd, deflate or **Negotiate with
 client**), **Response Headers** and **Response Body**. **Add Header**
 adds a row; a row whose checkbox is off is dropped when you save, so
 untick to delete. Names that look like credentials are shown as
-password fields with an eye toggle. An invalid name refuses the save,
+password fields with an eye toggle; a value the tenant masks is handled
+as described under [masked values in a test](#masked-values-in-a-test). An invalid name refuses the save,
 and so does a reserved one: `content-length`, `transfer-encoding`,
 `date`, `connection`, `keep-alive`, `host`, `upgrade`, `te`,
 `trailer`, `proxy-connection`, `proxy-authenticate`,
@@ -428,6 +429,42 @@ side. A disabled assertion or group is skipped; an empty group passes.
   ]
 }
 ```
+
+
+### Masked values in a test
+
+A test stores what was recorded: a mock has to serve the real response
+and a probe has to send the real credentials. What the tenant
+[masks](recording.md#masking) is hidden when the test is shown, in the
+editor, in the tests list, in execution details, in the update review
+and in the version history, and the stored value is not sent to the
+browser.
+
+A member who may not see recorded values
+([who sees the recorded values](recording.md#who-sees-the-recorded-values))
+can replace a masked value but not read it:
+
+- A masked header, query parameter, condition or assertion value is
+  shown as the mask token in a disabled field. The pencil button
+  ("Override — set a new value instead of the stored one") opens an
+  empty field for a new value; the same button discards the override.
+  Saving without an override keeps what is stored.
+- A body with masked parts carries a note saying so. Save it as it is to
+  keep what is stored, or replace all of it. Text edited around a masked
+  part cannot be saved, because the hidden parts cannot be put back.
+- Creating a test from an exchange stores the recorded values and shows
+  them masked.
+- The compiled source cannot be masked, so its download is not offered.
+
+A member who may see them gets the same masked view first. The eye on a
+row shows its value, and **Show masked content** under a body shows the
+stored body and unlocks it for editing. In the read-only views, the
+tests list, execution details, update review and version history, such
+a member sees the stored values.
+
+Two things are not hidden. A binary body cannot be masked. And a mock
+serves its stored response to every client whose request matches, which
+is what it is for.
 
 ### Diff ignore rules
 

@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
   require Logger
 
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.TenantCache
   alias ReactiveProxy.Mcp.SessionStore
 
@@ -73,9 +74,16 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
 
     tenant_id =
       cond do
-        # Tenant-scoped key: pinned to its tenant, no session switching
+        # Tenant-scoped key: pinned to its tenant, no session switching — but
+        # only as far as its user currently stands there (an enabled
+        # membership, or the licensed super-admin bypass). A key survives its
+        # user being demoted out of the tenant or having their membership
+        # disabled; without this check the key still resolved straight to
+        # its pinned tenant and every MCP tool policy trusted that tenant
+        # context, same gap as `ReactiveProxyWeb.TenantAccess.reach/2` closed
+        # for the JSON:API router.
         api_key && !is_nil(api_key.tenant_id) ->
-          api_key.tenant_id
+          refuse_unreachable_key_tenant(actor, api_key.tenant_id)
 
         # Super admin key: session → default_tenant_id → first membership
         api_key && api_key.role == :super_admin ->
@@ -89,6 +97,19 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
       end
 
     {tenant_id, api_key}
+  end
+
+  defp refuse_unreachable_key_tenant(actor, tenant_id) do
+    if EffectiveRole.at_least?(actor, tenant_id, :log_viewer) do
+      tenant_id
+    else
+      Logger.warning(
+        "[McpSessionTenant] Refused tenant-bound key of user #{actor.id}: no enabled " <>
+          "membership in tenant #{tenant_id} and no licensed super-admin bypass"
+      )
+
+      nil
+    end
   end
 
   defp session_tenant(session_id) do

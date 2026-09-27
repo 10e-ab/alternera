@@ -87,10 +87,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityToolsNotificationsTest do
   end
 
   defp run(action, args, tenant) do
-    actor = %{
-      tenant
-      | __metadata__: Map.put(tenant.__metadata__ || %{}, :api_key, %{role: :tenant_admin})
-    }
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
 
     ObservabilityTools
     |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)

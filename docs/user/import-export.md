@@ -47,7 +47,9 @@ profiles, no proxy users or members, and no recorded traffic.
 ## Exporting
 
 Every export is a browser download authenticated by your session, and any
-member of the tenant may take one:
+member of the tenant may take one; what a member who may not see
+recorded values gets is described under
+[a masked export](#a-masked-export):
 
 | Where                                   | Button / URL                    | Produces                                     |
 |-----------------------------------------|---------------------------------|----------------------------------------------|
@@ -56,6 +58,40 @@ member of the tenant may take one:
 | [Tenant page](app:/tenants/{tenant}), [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, rules and settings |
 | Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/rules/<id>` | no button                    | One resource as `test-<name>.yaml` or `rule-<name>.yaml` |
+
+### A masked export
+
+A test stores recorded values, and an export follows
+[who may see them](recording.md#who-sees-the-recorded-values). For a
+member or key that may, the export is the stored test. For anyone else
+every test in it is masked the way the screen masks it, and the file
+says so at its top level, in a single test's YAML and in an archive's
+`meta.yaml`:
+
+```yaml
+masked: true
+mask_token: '**********'
+```
+
+A text body stored as a file is masked too; one that is stored
+compressed and cannot be decompressed is left out of the archive, and
+the test imports without that body. Binary bodies, rules and settings
+are exported the same for everyone.
+
+A masked file does not hold the values, so on import the mask token
+means "keep what is stored", whoever imports it:
+
+- A test the tenant already has keeps its stored value wherever the
+  file holds the token, and takes everything else from the file. That
+  is how to export, edit a name or an unmasked header, and import again
+  without touching a secret.
+- A test the tenant does not have cannot be created from a file that
+  holds the token in it. The preview names it, the import counts it as
+  **Failed**, and the rest of the file is imported.
+- A body that was edited around a masked part is refused for that test.
+
+To move tests with their recorded values to another tenant or
+installation, export as someone who may see them.
 
 ### Exporting another tenant, or a single test or rule
 
@@ -114,7 +150,10 @@ whoever may open that tenant's page — an enabled member of any role, or a
 super admin with the `super_admin_bypass` gate; anyone else is sent to
 the Tests page with "You do not have access to this tenant" — but the
 writes need the roles the resources demand, and a member who lacks them
-sees the results as **Failed** counts. Drop a `.yaml`, `.yml` or `.zip`
+sees the results as **Failed** counts. Rules need `tenant_admin`: for
+anyone else the **Rules** checkbox of the Include row is unticked and
+disabled, marked "(needs the tenant admin role)", and the rest of the
+file imports without them. Drop a `.yaml`, `.yml` or `.zip`
 file, up to 50 MB; any other extension is refused with "Invalid file
 type. Use .yaml, .yml, or .zip" when you validate it. A ZIP may hold at
 most 10,000 entries and 100 MB uncompressed.

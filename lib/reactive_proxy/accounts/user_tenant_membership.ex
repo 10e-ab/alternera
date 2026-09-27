@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       :id,
       :role,
       :disabled,
+      :view_unmasked,
       :user_id,
       :tenant_id,
       :joined_at,
@@ -51,12 +52,21 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
 
     create :create do
       primary? true
-      accept [:user_id, :tenant_id, :role]
+      accept [:user_id, :tenant_id, :role, :view_unmasked]
+
+      validate fn changeset, context ->
+        validate_view_unmasked(changeset, context.actor)
+      end
     end
 
     update :update do
       primary? true
-      accept [:role, :disabled]
+      require_atomic? false
+      accept [:role, :disabled, :view_unmasked]
+
+      validate fn changeset, context ->
+        validate_view_unmasked(changeset, context.actor)
+      end
     end
 
     read :api_read do
@@ -139,6 +149,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     # membership creation) and background jobs.
     policy action_type(:create) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_tenant}
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if actor_present()
     end
 
@@ -146,6 +157,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     # Same licensing rationale as :create above.
     policy action_type(:update) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_tenant}
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
@@ -156,6 +168,8 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     # toward the free-tier single-user shape, and must stay possible after a
     # license lapse (otherwise a downgraded tenant is stuck with its members).
     policy action_type(:destroy) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )
@@ -188,6 +202,18 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       description "Whether this membership is disabled"
     end
 
+    attribute :view_unmasked, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether this membership may see the tenant's recorded data unmasked \
+      even below the tenant_admin role, when the masking_access feature is \
+      licensed (ReactiveProxy.MaskingAccess).
+      """
+    end
+
     create_timestamp :joined_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -214,4 +240,52 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
   identities do
     identity :unique_user_tenant, [:user_id, :tenant_id]
   end
+
+  # `view_unmasked` grants a membership below tenant_admin the right to see
+  # recorded values unmasked (`ReactiveProxy.MaskingAccess`). Setting it to
+  # `true` is gated the same way a role assignment is (`ApiKey.role_weight`
+  # cap): the `:masking_access` feature must be licensed, and whoever is
+  # writing it must ALREADY be allowed to see the tenant's data unmasked
+  # themselves (a licensed super admin, an enabled tenant_admin membership,
+  # or an enabled membership with its own `view_unmasked`) — the writer
+  # cannot grant more than they hold. This applies on :create too, where the
+  # base policy only checks the API key floor (see the :create policy
+  # comment above) — the record does not exist yet for an `exists(...)`
+  # expression, so this validation is where the check actually lives.
+  # Clearing the flag back to `false` is always allowed (a licence lapse
+  # must not lock a tenant into a flag it can no longer clear). The system
+  # actor (seeding, background jobs) is exempt: it acts with no membership
+  # of its own.
+  defp validate_view_unmasked(changeset, actor) do
+    if changing_view_unmasked_to_true?(changeset) do
+      cond do
+        system_actor?(actor) ->
+          :ok
+
+        not ReactiveProxy.Licensing.feature_enabled?(:masking_access) ->
+          {:error, field: :view_unmasked, message: "requires a license"}
+
+        true ->
+          tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+          if ReactiveProxy.MaskingAccess.user_permits_unmasked?(actor, tenant_id) do
+            :ok
+          else
+            {:error,
+             field: :view_unmasked,
+             message: "you may not grant unmasked viewing beyond your own access"}
+          end
+      end
+    else
+      :ok
+    end
+  end
+
+  defp changing_view_unmasked_to_true?(changeset) do
+    Ash.Changeset.get_attribute(changeset, :view_unmasked) == true and
+      Ash.Changeset.get_data(changeset, :view_unmasked) != true
+  end
+
+  defp system_actor?(%{system: true}), do: true
+  defp system_actor?(_actor), do: false
 end

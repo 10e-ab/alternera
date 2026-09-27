@@ -31,10 +31,33 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
   @write {:import_apply, %{data: Base.encode64("not-an-archive"), mode: "skip"}}
 
   setup do
+    # ApiKeyRole/ApiKeyInsufficientRole now judge the actor's EFFECTIVE role
+    # in `tenant` (ReactiveProxy.Accounts.EffectiveRole) — `run/4` passes a
+    # real `tenant`, so a `:super_admin` key needs the licensed bypass to
+    # pass here, the same way it would against a real tenant.
+    ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
     %{tenant: TestHelpers.create_tenant()}
   end
 
-  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+  # A real member of `tenant` carrying a key of `role` — EffectiveRole reads
+  # the lower of the two, so the key must be backed by a real membership of
+  # the SAME role to test "this role qualifies" rather than "this role is
+  # capped down to nothing". `:super_admin` has no membership (there is no
+  # such membership role); `:nobody` is an unknown KEY role tested against a
+  # real (tenant_admin) membership, to isolate "the key itself doesn't
+  # qualify" from "there is no membership at all".
+  defp actor(_tenant, :super_admin) do
+    user = TestHelpers.create_user(%{is_super_admin: true})
+    TestHelpers.with_api_key(user, :super_admin)
+  end
+
+  defp actor(tenant, :nobody) do
+    user = TestHelpers.create_user()
+    TestHelpers.create_membership(user, tenant, "tenant_admin")
+    TestHelpers.with_api_key(user, :nobody)
+  end
+
+  defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
   defp run(action, args, tenant, actor) do
     VersionTools
@@ -48,7 +71,7 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
   test "reads are open to every tenant role and super_admin", %{tenant: tenant} do
     for {action, args} <- @reads,
         role <- [:tenant_admin, :test_admin, :log_viewer, :super_admin] do
-      result = run(action, args, tenant, actor(role))
+      result = run(action, args, tenant, actor(tenant, role))
       refute forbidden?(result), "#{action} forbidden for #{role}: #{inspect(result)}"
     end
   end
@@ -57,19 +80,19 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
     {action, args} = @write
 
     for role <- [:tenant_admin, :super_admin] do
-      result = run(action, args, tenant, actor(role))
+      result = run(action, args, tenant, actor(tenant, role))
       refute forbidden?(result), "#{action} forbidden for #{role}: #{inspect(result)}"
     end
 
     for role <- [:test_admin, :log_viewer] do
-      assert forbidden?(run(action, args, tenant, actor(role))),
+      assert forbidden?(run(action, args, tenant, actor(tenant, role))),
              "#{action} must be forbidden for #{role}"
     end
   end
 
   test "an unknown role and a missing actor are forbidden everywhere", %{tenant: tenant} do
     for {action, args} <- [@write | @reads] do
-      assert forbidden?(run(action, args, tenant, actor(:nobody))),
+      assert forbidden?(run(action, args, tenant, actor(tenant, :nobody))),
              "#{action} must be forbidden for an unknown role"
 
       assert forbidden?(run(action, args, tenant, nil)),

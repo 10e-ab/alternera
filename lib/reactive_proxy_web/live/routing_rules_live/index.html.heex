@@ -41,7 +41,11 @@
           >
             <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
           </a>
+          <%!-- An import writes rules (and tests, and settings), so it is
+                offered to whoever may write them. --%>
           <.link
+            :if={@can_write_rules}
+            id="rules-import-link"
             navigate={~p"/import"}
             class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
           >
@@ -73,8 +77,7 @@
         <.compilation_status_bar
           :if={
             show_compilation_bar?(
-              @current_user,
-              @tenant_id,
+              @can_write_rules,
               @compiled_rules_licensed,
               @active_version
             )
@@ -138,6 +141,8 @@
                  follows the current URL, so the class was re-sent on every
                  tree toggle and filter change. --%>
             <a
+              :if={@can_write_rules}
+              id="new-rule-link"
               href={editor_path(@current_uri, ~p"/routing-rules/new")}
               data-phx-link="patch"
               data-phx-link-state="push"
@@ -288,6 +293,7 @@
               nodes={@labels_tree}
               expanded={@labels_expanded}
               node_bulk_running={@node_bulk_running}
+              ctx={@rules_tree_ctx}
             />
           <% end %>
         </div>
@@ -299,7 +305,11 @@
             rows={@streams.rules}
             row_id={fn rule -> rule.id end}
             row_label={fn rule -> rule.name end}
-            empty_message="No routing rules found. Create a new rule to get started."
+            empty_message={
+              if @can_write_rules,
+                do: "No routing rules found. Create a new rule to get started.",
+                else: "No routing rules found."
+            }
             sort_field={@sort_field}
             sort_direction={@sort_direction}
             sort_event="sort"
@@ -350,7 +360,24 @@
               sortable={true}
               class="hidden sm:block w-24"
             >
+              <%!-- Read-only for a member who may not write rules: the same
+                   badge without the click. --%>
+              <span
+                :if={not @can_write_rules}
+                id={"rule-status-#{rule.id}"}
+                class={[
+                  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium select-none",
+                  if(rule.enabled,
+                    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                    else: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+                  )
+                ]}
+              >
+                {if rule.enabled, do: "Enabled", else: "Disabled"}
+              </span>
               <.link
+                :if={@can_write_rules}
+                id={"rule-status-toggle-#{rule.id}"}
                 phx-click="toggle_enabled"
                 phx-value-rule_id={rule.id}
                 data-no-expand
@@ -419,6 +446,8 @@
                   >
                     <div class="py-1">
                       <button
+                        :if={@can_write_rules}
+                        id={"rule-menu-toggle-#{rule.id}"}
                         type="button"
                         data-no-expand
                         phx-click="toggle_enabled"
@@ -451,17 +480,20 @@
                         <span>Test Rule</span>
                       </button>
                       <.link
+                        id={"rule-menu-edit-#{rule.id}"}
                         patch={editor_path(@current_uri, ~p"/routing-rules/#{rule}/edit")}
                         data-no-expand
                         class="rp-menu-item"
                       >
                         <.icon
-                          name="hero-pencil"
+                          name={if @can_write_rules, do: "hero-pencil", else: "hero-eye"}
                           class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
                         />
-                        <span>Edit</span>
+                        <span>{if @can_write_rules, do: "Edit", else: "View"}</span>
                       </.link>
                       <button
+                        :if={@can_write_rules}
+                        id={"rule-menu-delete-#{rule.id}"}
                         type="button"
                         data-no-expand
                         phx-click="delete"
@@ -497,7 +529,13 @@
         <.reactive_modal
           id="rule-editor-modal"
           show={@show_editor}
-          title={if @selected_rule && @selected_rule.id, do: "Edit Rule", else: "New Rule"}
+          title={
+            cond do
+              not @can_write_rules -> "View Rule"
+              @selected_rule && @selected_rule.id -> "Edit Rule"
+              true -> "New Rule"
+            end
+          }
           on_cancel="close_editor"
           size="2xl"
         >
@@ -509,6 +547,7 @@
                 rule={@selected_rule}
                 tenant_id={@tenant_id}
                 current_user={@current_user}
+                read_only={not @can_write_rules}
               />
             <% end %>
           </:body>

@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     routes do
       base "/tenants/:tenant_id/websocket-messages"
       index :api_read
-      get :read
+      get :api_get
     end
 
     default_fields [
@@ -93,6 +93,23 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
       prepare build(sort: [id: :desc])
       prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+
+      # JSON:API only: masks the response for a caller who may not see the
+      # tenant's recorded values unmasked. The internal :read action below
+      # stays raw for the web UI, which masks for display itself.
+      prepare ReactiveProxy.Proxy.Preparations.MaskApiResults
+    end
+
+    read :api_get do
+      description "API get for a single WebSocket message, masked for a caller " <>
+                    "who may not see the tenant's recorded values unmasked " <>
+                    "(ReactiveProxy.MaskingAccess); the internal :read action stays raw"
+
+      # See the equivalent action on HttpExchange for why this is here: the
+      # real route always filters on `id` first, so this only guards a direct
+      # call with no filter.
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
+      prepare ReactiveProxy.Proxy.Preparations.MaskApiResults
     end
 
     read :by_session do
@@ -335,14 +352,14 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       authorize_if always()
     end
 
-    # Tenant admins and owners can delete messages
+    # No membership role reaches `:admin`/`:owner` (see
+    # ReactiveProxy.Proxy.HttpExchange for the same defect, found in the same
+    # audit); only the super-admin bypass above ever deleted a message. No
+    # user-facing destroy today (checked: no LiveView, JSON:API route or MCP
+    # tool calls this action). Spelled out as an explicit refusal — see
+    # HttpExchange.
     policy action_type(:destroy) do
-      authorize_if expr(
-                     exists(
-                       session.tenant.memberships,
-                       user_id == ^actor(:id) and role in [:admin, :owner]
-                     )
-                   )
+      forbid_if always()
     end
   end
 

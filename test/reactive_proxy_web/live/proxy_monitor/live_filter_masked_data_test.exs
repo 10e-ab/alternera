@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.MaskingFixtures
   alias ReactiveProxy.SettingsCache
 
   setup %{conn: conn} do
@@ -31,11 +32,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
+    # A log viewer: a tenant admin may see the recorded values, so their
+    # filters match them as stored (MaskingAccess; the last test here).
     user =
-      create_user(%{
+      MaskingFixtures.member(tenant, "log_viewer", %{
         name: "Live Masked Filter User",
-        current_tenant_id: tenant.id,
-        timezone: "UTC",
         auto_pause_on_expand: false
       })
 
@@ -171,6 +172,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
       html = render(view)
       refute html =~ "hidden-ws-row"
       assert html =~ "visible-ws-row"
+    end
+  end
+
+  describe "a viewer who may see the recorded values" do
+    setup %{tenant: tenant} do
+      admin = MaskingFixtures.member(tenant, "tenant_admin", %{auto_pause_on_expand: false})
+      {:ok, conn: log_in_user(build_conn(), admin)}
+    end
+
+    test "matches a live row on a masked header value, shown masked", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor")
+      filter(view, %{"headers" => "sekrit"})
+
+      broadcast_exchange(view, "admin-header-row", %{
+        request_headers: %{"Authorization" => "Bearer sekrit"}
+      })
+
+      html = render(view)
+      assert html =~ "admin-header-row"
+      refute html =~ "Bearer sekrit"
+    end
+
+    test "matches a live message inside a masked span, shown masked", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+
+      view
+      |> form("#ws-message-filter-form", %{"ws_message_filters" => %{"payload" => "hunter2"}})
+      |> render_change()
+
+      broadcast_message(view, ~s({"password": "hunter2", "marker": "admin-ws-row"}))
+
+      # The filter field carries the bare term; the payload would carry it
+      # quoted.
+      html = render(view)
+      assert html =~ "admin-ws-row"
+      refute html =~ "&quot;hunter2&quot;"
     end
   end
 end

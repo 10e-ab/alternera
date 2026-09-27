@@ -81,7 +81,10 @@ the request path with a regex, because `forward/2` has already stripped
 `path_params` by the time this router is reached, then sets it as the Ash
 tenant. Two checks stand between the path and the action. An API-key
 request is pinned to the key's own tenant and refused for any other, super
-admin or not, so a leaked tenant key cannot be aimed elsewhere. A session
+admin or not, so a leaked tenant key cannot be aimed elsewhere. Inside its
+tenant it reaches as far as its user does: the key's user must hold an
+enabled membership there, with the same licensed exception as a session
+actor, so a key does not outlive its user's membership. A session
 actor must hold an active membership, except a super admin on a licensed
 installation, where `:super_admin_bypass` (<<tenancy-and-auth>>) skips the
 membership check for any tenant id; on the free tier the same actor falls

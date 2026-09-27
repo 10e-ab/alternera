@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline}
   alias ReactiveProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   # Base fields needed for table display (excludes large body/header fields)
@@ -277,12 +278,12 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   # columns, so it needs the whole exchange.
   @impl true
   def body_content(assigns, body_id, record_id) do
-    tenant_id = assigns.current_user.current_tenant_id
-
     with body_type when is_binary(body_type) <- body_type_from_id(body_id),
+         field = if(body_type == "response", do: "response_body", else: "request_body"),
+         scope = MaskingReveal.body_scope(assigns, "http", record_id, field),
          {:ok, exchange} <-
            load_row(record_id, assigns[:current_user], assigns[:current_tenant_id]) do
-      ReactiveProxy.DataMasker.get_displayable_body_content(exchange, tenant_id, body_type)
+      ReactiveProxy.DataMasker.get_displayable_body_content(exchange, scope, body_type)
     else
       _ -> :error
     end
@@ -566,6 +567,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :masking_enabled, :boolean, required: true
   attr :mask_headers, :list, required: true
   attr :mask_query_params, :list, required: true
+  attr :peek, :map, default: nil
   attr :tenant_id, :string, default: nil
   attr :probes_enabled, :boolean, required: true
   attr :sort_field, :atom, required: true
@@ -589,6 +591,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       masking_enabled={@masking_enabled}
       mask_headers={@mask_headers}
       mask_query_params={@mask_query_params}
+      peek={assigns[:peek]}
       tenant_id={@tenant_id}
       probes_enabled={@probes_enabled}
       sort_field={@sort_field}
@@ -634,6 +637,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :masking_enabled, :boolean, required: true
   attr :mask_headers, :list, required: true
   attr :mask_query_params, :list, required: true
+  attr :peek, :map, default: nil
   attr :tenant_id, :string, default: nil
   attr :probes_enabled, :boolean, required: true
   attr :return_to, :string, default: nil
@@ -648,6 +652,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       masking_enabled={@masking_enabled}
       mask_headers={@mask_headers}
       mask_query_params={@mask_query_params}
+      peek={assigns[:peek]}
       tenant_id={@tenant_id}
       recording_mode={@recording_mode}
       probes_enabled={@probes_enabled}

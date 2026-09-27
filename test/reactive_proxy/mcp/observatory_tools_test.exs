@@ -29,10 +29,25 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
   setup do
     features = Application.get_env(:reactive_proxy, :features, %{})
 
+    # `super_admin_bypass` alongside `observatory_enabled`: since
+    # `ReactiveProxy.Checks.ApiKeyRole` now requires the LICENSED bypass
+    # (`ReactiveProxy.Policies.SuperAdminCheck`) for a `:super_admin` key on
+    # a tenant-less action like these, `actor(:super_admin)` needs it turned
+    # on for every test in this file, not opted into per test.
     ReactiveProxy.Licensing.put_test_override(
       :features,
-      Map.put(features, :observatory_enabled, true)
+      features |> Map.put(:observatory_enabled, true) |> Map.put(:super_admin_bypass, true)
     )
+  end
+
+  # Observatory tools are tenant-less (no `tenant:` is ever passed to
+  # `run_tool` below), so `ApiKeyRole` falls back to the key's own stored
+  # role for every role except `:super_admin` — which still needs a real,
+  # licensed super admin behind it (see the check's moduledoc). A bare map
+  # actor is enough for the other roles; `:super_admin` needs a real user.
+  defp actor(:super_admin) do
+    user = ReactiveProxy.TestHelpers.create_user(%{is_super_admin: true})
+    ReactiveProxy.TestHelpers.with_api_key(user, :super_admin)
   end
 
   defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}

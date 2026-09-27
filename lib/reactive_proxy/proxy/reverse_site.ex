@@ -209,6 +209,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
     policy action_type([:create, :update]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :reverse_proxy}
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
                      tenant.id == ^actor(:current_tenant_id) and
@@ -225,6 +226,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     # folded into the block above) so that requirement isn't accidentally
     # lost if the gate is ever restructured.
     policy action_type(:destroy) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(

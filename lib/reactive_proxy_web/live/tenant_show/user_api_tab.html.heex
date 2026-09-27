@@ -70,6 +70,12 @@
       >
         {Layouts.format_role(api_key.role)}
       </.reactive_badge>
+      <.view_unmasked_mark
+        :if={@masking_access}
+        id={"user-api-key-view-unmasked-#{api_key.id}"}
+        role={api_key.role}
+        view_unmasked={api_key.view_unmasked}
+      />
     </:col>
     <:col label="Expires" class="w-40 hidden lg:block" type="datetime" field={:expires_at}></:col>
     <:col :let={api_key} label="Status" class="w-24">
@@ -233,6 +239,16 @@
                 <% end %>
               </select>
             </div>
+
+            <.view_unmasked_field
+              :if={@masking_access and @edit_form_may_grant}
+              id="edit-api-key-view-unmasked"
+              name="edit_api_key[view_unmasked]"
+              subject={:key}
+              checked={@edit_form_view_unmasked}
+              implied={UnmaskedAccess.implied_by_role?(@edit_form_selected_role)}
+              errors={@edit_form_flag_errors}
+            />
 
             <%!-- Default tenant selector: only shown for super admin keys on PRO --%>
             <%= if is_nil(@edit_form_selected_tenant_id) and @current_user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
@@ -413,6 +429,7 @@
                 type="text"
                 id="create_api_key_name"
                 name="create_api_key[name]"
+                value={@create_form_name}
                 class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 placeholder="e.g., Production API Key"
               />
@@ -471,6 +488,16 @@
                 <% end %>
               </select>
             </div>
+
+            <.view_unmasked_field
+              :if={@masking_access and @create_form_may_grant}
+              id="create-api-key-view-unmasked"
+              name="create_api_key[view_unmasked]"
+              subject={:key}
+              checked={@create_form_view_unmasked}
+              implied={UnmaskedAccess.implied_by_role?(@create_form_selected_role)}
+              errors={@create_form_flag_errors}
+            />
 
             <%!-- Default tenant selector: only shown when creating a super admin key on PRO --%>
             <%= if is_nil(@create_form_selected_tenant_id) and @current_user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>

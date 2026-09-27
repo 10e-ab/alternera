@@ -102,7 +102,9 @@ defmodule ReactiveProxyWeb.Search.Target do
   @callback row_loads() :: list()
   @doc """
   Post-read per-row preparation (derived fields, `expanded: false`, and any
-  masking the tenant's settings ask for on what the row shows).
+  masking the tenant's settings ask for on what the row shows). Rows are
+  always masked: a viewer who may look at a masked value asks for it one
+  at a time (`ReactiveProxyWeb.Live.Shared.MaskingReveal`).
   """
   @callback prepare_rows([row], tenant_id) :: [row]
   @doc "The full record for an expanded row (bodies, headers, session)."
@@ -112,7 +114,8 @@ defmodule ReactiveProxyWeb.Search.Target do
   @doc """
   The body the display controls (Prettify, Raw, Expand nested) act on.
   `assigns` are the LiveView assigns; `body_id` is the DOM id the control
-  named; `record_id` is the row id.
+  named; `record_id` is the row id. The body is masked, unless the viewer
+  is peeking at it (`MaskingReveal.body_scope/4`).
   """
   @callback body_content(map(), String.t(), String.t()) ::
               {:ok, :text, String.t()}

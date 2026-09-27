@@ -314,7 +314,10 @@ Params**, **Body** or any other text search while **Allow filtering on
 masked data** is off, its default: searching for a hidden token finds
 nothing, as the screen shows nothing. A masked header's name still
 matches. See [tenant settings](tenant-settings.md#masking), which also
-explains why such searches take longer.
+explains why such searches take longer. Whoever may see the recorded
+values is not bound by the switch, and gets an eye button, **Show
+value**, next to each masked value in the results
+([who sees the recorded values](recording.md#who-sees-the-recorded-values)).
 
 **Time Range** offers the last 5, 15 or 30 minutes, 1, 3, 6, 12 or 24
 hours, 3 or 7 days (default the last hour) or a **Custom Range**,

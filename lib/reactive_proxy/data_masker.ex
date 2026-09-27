@@ -1,6 +1,11 @@
 defmodule ReactiveProxy.DataMasker do
   @moduledoc """
   Utilities for masking data in headers, query parameters, and request/response bodies based on user settings.
+
+  Every masking function takes a `t:scope/0` where it used to take a tenant
+  id: the tenant whose mask lists apply, or `:unmasked` for a viewer who may
+  see the recorded values (`ReactiveProxy.MaskingAccess.scope/2` decides).
+  Under `:unmasked` the data comes back as it is stored.
   """
 
   require Logger
@@ -10,6 +15,9 @@ defmodule ReactiveProxy.DataMasker do
   alias ReactiveProxy.Settings
 
   @mask_value Settings.default_mask_value()
+
+  @typedoc "The tenant whose masking applies, or `:unmasked` for none."
+  @type scope :: Ash.UUID.t() | String.t() | nil | :unmasked
 
   @doc """
   Mask headers based on current settings.
@@ -21,6 +29,8 @@ defmodule ReactiveProxy.DataMasker do
       %{"authorization" => "**********", "user-agent" => "Chrome"}
   """
   def mask_headers(headers, tenant_id \\ nil)
+
+  def mask_headers(headers, :unmasked), do: headers
 
   def mask_headers(headers, tenant_id) when is_map(headers) do
     mask_headers_list = Settings.get_mask_headers(tenant_id)
@@ -39,6 +49,8 @@ defmodule ReactiveProxy.DataMasker do
       %{"token" => "**********", "search" => "elixir"}
   """
   def mask_query_params(query_params, tenant_id \\ nil)
+
+  def mask_query_params(query_params, :unmasked), do: query_params
 
   def mask_query_params(query_params, tenant_id) when is_map(query_params) do
     mask_query_params_list = Settings.get_mask_query_params(tenant_id)
@@ -102,11 +114,18 @@ defmodule ReactiveProxy.DataMasker do
   def mask_body(body, tenant_id \\ nil)
 
   def mask_body(body, tenant_id) when is_binary(body) do
-    mask_patterns = Settings.get_mask_body_patterns(tenant_id)
-    mask_body_with_patterns(body, mask_patterns)
+    mask_body_with_patterns(body, body_patterns(tenant_id))
   end
 
   def mask_body(body, _tenant_id), do: body
+
+  @doc """
+  The body patterns that apply under `scope`: the tenant's
+  `mask_body_patterns`, or none for `:unmasked`.
+  """
+  @spec body_patterns(scope()) :: [String.t()]
+  def body_patterns(:unmasked), do: []
+  def body_patterns(tenant_id), do: Settings.get_mask_body_patterns(tenant_id)
 
   @doc """
   Mask data in body content using specific regex patterns, replacing with empty strings for search.
@@ -332,6 +351,8 @@ defmodule ReactiveProxy.DataMasker do
       iex> ReactiveProxy.DataMasker.mask_url_query("https://a.test/p?q=1", nil)
       "https://a.test/p?q=1"
   """
+  def mask_url_query(url, :unmasked), do: url
+
   def mask_url_query(url, tenant_id) when is_binary(url) do
     case Settings.get_mask_query_params(tenant_id) do
       [] -> url
@@ -415,8 +436,13 @@ defmodule ReactiveProxy.DataMasker do
 
   @doc """
   Get displayable body content for UI, handling all storage types.
-  Applies masking for inline text bodies only.
-  Accepts an optional tenant_id for multi-tenant support.
+
+  A text body is masked by the patterns of `tenant_id` (a `t:scope/0`)
+  wherever it is stored: inline, or in a file, where the whole body is masked
+  before the preview is cut from it, since a masked span may straddle the
+  cut. A binary body is shown as a hex preview, unmasked: patterns cannot be
+  applied to it.
+
   Accepts an optional body_type to specify which body content to retrieve
   (for HttpExchange records that have both request and response bodies).
   """
@@ -428,7 +454,7 @@ defmodule ReactiveProxy.DataMasker do
     case storage_type do
       :inline_text -> handle_inline_text_body(record, tenant_id, body_type)
       :inline_binary -> handle_inline_binary_body(record, body_type)
-      :file -> handle_file_body(record, body_type)
+      :file -> handle_file_body(record, tenant_id, body_type)
       _ -> {:ok, :empty, ""}
     end
   rescue
@@ -443,6 +469,64 @@ defmodule ReactiveProxy.DataMasker do
   end
 
   def get_displayable_body_content(_, _, _), do: {:ok, :empty, ""}
+
+  @doc """
+  `get_displayable_body_content/3` with whether the masking changed what is
+  shown: `{result, masked?}`. `masked?` is what decides that a body gets a
+  control to show the stored form (the monitor's peek button); it is false
+  for a binary or empty body, under `:unmasked`, and when the patterns match
+  nothing in the part that is shown. A file-stored body is read once.
+  """
+  @spec get_displayable_body_content_flagged(term(), scope(), String.t() | nil) ::
+          {{:ok, atom(), binary()} | {:error, term()}, boolean()}
+  def get_displayable_body_content_flagged(record, scope, body_type) when is_map(record) do
+    case get_storage_type(record, body_type) do
+      :inline_text ->
+        flag_inline_text_body(record, scope, body_type)
+
+      :file ->
+        flag_file_body(record, scope, body_type)
+
+      _other ->
+        {get_displayable_body_content(record, scope, body_type), false}
+    end
+  rescue
+    error ->
+      Logger.error("Error displaying body content: #{inspect(error)}")
+      {{:error, :display_error}, false}
+  end
+
+  def get_displayable_body_content_flagged(_, _, _), do: {{:ok, :empty, ""}, false}
+
+  defp flag_inline_text_body(record, scope, body_type) do
+    case Map.get(record, body_type_field(body_type, :text_body)) do
+      text when is_binary(text) ->
+        masked = mask_body(text, scope)
+        {{:ok, :text, masked}, masked != text}
+
+      _none ->
+        {{:ok, :empty, ""}, false}
+    end
+  end
+
+  defp flag_file_body(record, scope, body_type) do
+    path = Map.get(record, body_type_field(body_type, :file_path))
+    content_type = get_content_type(record, body_type)
+
+    with true <- is_binary(path),
+         {:ok, content} <- BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
+      if BodyStorage.is_binary_content?(content, content_type) do
+        {{:ok, :binary, BodyStorage.create_preview(content, content_type)}, false}
+      else
+        shown = content |> mask_body(scope) |> BodyStorage.create_preview(content_type)
+        {{:ok, :text, shown}, shown != BodyStorage.create_preview(content, content_type)}
+      end
+    else
+      false -> {{:ok, :empty, ""}, false}
+      # retrieve_body/1 has logged the reason
+      {:error, reason} -> {{:error, reason}, false}
+    end
+  end
 
   defp get_storage_type(record, body_type) do
     field = body_type_field(body_type, :storage_type)
@@ -478,9 +562,7 @@ defmodule ReactiveProxy.DataMasker do
     text_body = Map.get(record, field)
 
     if is_binary(text_body) do
-      mask_patterns = Settings.get_mask_body_patterns(tenant_id)
-      masked_body = mask_body_with_patterns(text_body, mask_patterns)
-      {:ok, :text, masked_body}
+      {:ok, :text, mask_body(text_body, tenant_id)}
     else
       {:ok, :empty, ""}
     end
@@ -499,30 +581,32 @@ defmodule ReactiveProxy.DataMasker do
     end
   end
 
-  defp handle_file_body(record, body_type) do
+  defp handle_file_body(record, tenant_id, body_type) do
     field = body_type_field(body_type, :file_path)
     body_file_path = Map.get(record, field)
 
     if is_binary(body_file_path) do
-      retrieve_and_preview_file(body_file_path, record, body_type)
+      retrieve_and_preview_file(body_file_path, record, tenant_id, body_type)
     else
       {:ok, :empty, ""}
     end
   end
 
-  defp retrieve_and_preview_file(body_file_path, record, body_type) do
+  defp retrieve_and_preview_file(body_file_path, record, tenant_id, body_type) do
     case ReactiveProxy.BodyStorage.retrieve_body(%{
            storage_type: :file,
            file_path: body_file_path
          }) do
       {:ok, content} ->
         content_type = get_content_type(record, body_type)
-        preview = ReactiveProxy.BodyStorage.create_preview(content, content_type)
 
         if ReactiveProxy.BodyStorage.is_binary_content?(content, content_type) do
-          {:ok, :binary, preview}
+          {:ok, :binary, ReactiveProxy.BodyStorage.create_preview(content, content_type)}
         else
-          {:ok, :text, preview}
+          # Masked whole, then cut: a span the patterns match may straddle
+          # the preview's end.
+          masked = mask_body(content, tenant_id)
+          {:ok, :text, ReactiveProxy.BodyStorage.create_preview(masked, content_type)}
         end
 
       {:error, reason} ->
@@ -560,10 +644,11 @@ defmodule ReactiveProxy.DataMasker do
 
   def get_body_for_search(record, tenant_id) when is_map(record) do
     settings = Settings.get_settings(tenant_id)
+    unrestricted? = Settings.get_effective_allow_filter_on_masked_data(tenant_id)
 
     case record.storage_type do
       :inline_text when is_binary(record.text_body) ->
-        if settings.allow_filter_on_masked_data do
+        if unrestricted? do
           record.text_body
         else
           mask_body_with_empty_strings(record.text_body, settings.mask_body_patterns)
@@ -573,7 +658,7 @@ defmodule ReactiveProxy.DataMasker do
         # For file-stored bodies, read first 64KB for search to balance performance vs searchability
         case get_file_content_for_search(record.body_file_path, record.content_type) do
           {:ok, content} ->
-            if settings.allow_filter_on_masked_data do
+            if unrestricted? do
               content
             else
               mask_body_with_empty_strings(content, settings.mask_body_patterns)

@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   require Ash.Query
   require Logger
 
+  alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -20,7 +21,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.TestExecutionComponents
+  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
+  alias ReactiveProxyWeb.Tests.AssertionHelpers
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
   # Import details view components
@@ -281,6 +285,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
+
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values; nil renders no peek button.
+    """
+
   attr :tenant_id, :string, default: nil
   attr :show_test_details, :boolean, default: true
   attr :show_filter_buttons, :boolean, default: true
@@ -472,6 +484,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           masking_enabled={@masking_enabled}
           mask_headers={@mask_headers}
           mask_query_params={@mask_query_params}
+          peek={@peek}
           tenant_id={@tenant_id}
           return_to={@return_to}
           probes_enabled={@probes_enabled}
@@ -496,6 +509,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
+
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values; nil renders no peek button.
+    """
+
   attr :tenant_id, :string, default: nil
   attr :return_to, :string, default: nil
   attr :show_filter_buttons, :boolean, default: true
@@ -776,6 +797,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             test_execution_id={Map.get(@full_exchange, :test_execution_id)}
             exchange_id={Map.get(@full_exchange, :id)}
             tenant_id={@tenant_id}
+            peek={@peek}
             return_to={@return_to}
           />
 
@@ -941,6 +963,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               filter_field={if @show_filter_buttons, do: "headers"}
               show_filter_buttons={@show_filter_buttons}
               value_class_fn={&masked_value_class/1}
+              peek={@peek}
+              peek_ref={@peek && http_peek_ref(@full_exchange, "request_header")}
             />
 
             <.details_kv_list
@@ -963,6 +987,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               region_label="Request trailing headers"
               show_filter_buttons={false}
               value_class_fn={&masked_value_class/1}
+              peek={@peek}
+              peek_ref={@peek && http_peek_ref(@full_exchange, "request_trailer")}
             />
 
             <.details_kv_list
@@ -987,12 +1013,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               copy_pair_sep="="
               copy_line_sep="&"
               value_class_fn={&masked_value_class/1}
+              peek={@peek}
+              peek_ref={@peek && http_peek_ref(@full_exchange, "query_param")}
             />
 
             <.body_display
               :if={has_request_body?(@full_exchange)}
               record={@full_exchange}
               tenant_id={@tenant_id}
+              peek={@peek}
+              peek_ref={@peek && http_peek_ref(@full_exchange, "request_body")}
               body_type="probe"
               id={"request-body-container-#{@request.id}"}
               target={@target}
@@ -1134,6 +1164,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 region_label="Response headers"
                 show_filter_buttons={false}
                 value_class_fn={&masked_value_class/1}
+                peek={@peek}
+                peek_ref={@peek && http_peek_ref(@full_exchange, "response_header")}
               />
 
               <.details_kv_list
@@ -1156,12 +1188,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 region_label="Response trailing headers"
                 show_filter_buttons={false}
                 value_class_fn={&masked_value_class/1}
+                peek={@peek}
+                peek_ref={@peek && http_peek_ref(@full_exchange, "response_trailer")}
               />
 
               <.body_display
                 :if={has_response_body?(@full_exchange)}
                 record={@full_exchange}
                 tenant_id={@tenant_id}
+                peek={@peek}
+                peek_ref={@peek && http_peek_ref(@full_exchange, "response_body")}
                 body_type="response"
                 id={"response-body-container-#{@response.id || @request.id}"}
                 target={@target}
@@ -1772,6 +1808,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_file_size(_), do: "0 B"
 
+  # The ref of one masked value of an exchange (or of one of its lists of
+  # them), which its peek button names. The row and the record are the same.
+  defp http_peek_ref(exchange, field),
+    do: MaskedValue.peek_ref("http", exchange.id, exchange.id, field)
+
   defp mask_sensitive_data_with_list(data, masking_enabled, mask_list, _type) when is_map(data) do
     # Masking follows the TENANT'S configured mask list only — a key is masked
     # iff the tenant listed it (case-insensitive). The built-in always-on
@@ -2313,6 +2354,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :test_execution_id, :string, default: nil
   attr :exchange_id, :string, default: nil
   attr :tenant_id, :string, default: nil
+
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values. What an assertion expected and observed is
+    recorded data, masked like the exchange it belongs to; a result with
+    masked parts gets a peek button of its own.
+    """
+
   attr :return_to, :string, default: nil
 
   def test_execution_details(assigns) do
@@ -2321,7 +2372,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     test_execution =
       load_test_execution(assigns.test_execution_id, assigns.exchange_id, assigns.tenant_id)
 
-    assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
+    assertion_results =
+      if test_execution do
+        # The results name no header; the test's assertions do.
+        TestDisplayMasking.assertion_results(
+          %{assertion_results: test_execution.assertion_results, test: test},
+          assigns.tenant_id
+        )
+      end
+
+    assigns =
+      assigns
+      |> assign(:test, test)
+      |> assign(:test_execution, test_execution)
+      |> assign(:assertion_results, assertion_results)
+      |> assign(
+        :result_rows,
+        assertion_result_rows(assertion_results, test_execution, assigns)
+      )
 
     ~H"""
     <%= if @test_executed && @test do %>
@@ -2357,7 +2425,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
 
           <%!-- Assertion Results Section --%>
-          <%= if @test_execution && @test_execution.assertion_results do %>
+          <%= if @test_execution && @assertion_results do %>
             <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Test Result:</span>
@@ -2386,15 +2454,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
 
               <%!-- Individual Assertion Results --%>
-              <%= if @test_execution.assertion_results["assertions"] do %>
+              <%= if @assertion_results["assertions"] do %>
                 <div class="mt-2 space-y-2">
                   <div class="flex items-center justify-between mb-1">
                     <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
                       Request Assertions:
                     </span>
                     <span class="text-xs text-gray-500 dark:text-gray-300">
-                      {Map.get(@test_execution.assertion_results, "passed_count", 0)} passed, {Map.get(
-                        @test_execution.assertion_results,
+                      {Map.get(@assertion_results, "passed_count", 0)} passed, {Map.get(
+                        @assertion_results,
                         "failed_count",
                         0
                       )} failed
@@ -2402,7 +2470,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   </div>
                   <%!-- Grouped assertions count toward the totals above, so
                         they are rendered here too. --%>
-                  <%= for result <- ReactiveProxyWeb.Tests.AssertionHelpers.flatten_assertion_results(@test_execution.assertion_results) do %>
+                  <%= for {result, peek_ref, peek_shown} <- @result_rows do %>
                     <div class={[
                       "p-2 rounded border text-xs",
                       if(result["passed"],
@@ -2428,26 +2496,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                             <span class="font-medium text-gray-700 dark:text-gray-300">
                               {result["assertion_type"] || "Assertion"}
                             </span>
+                            <MaskedValue.peek_button
+                              :if={peek_ref}
+                              ref={peek_ref}
+                              shown={peek_shown}
+                              target={@peek.target}
+                            />
                           </div>
-                          <%= if result["description"] do %>
-                            <p class="text-gray-600 dark:text-gray-300 ml-4 mb-1">
-                              {result["description"]}
-                            </p>
-                          <% end %>
-                          <%= if not result["passed"] && result["reason"] do %>
-                            <div class="ml-4 mt-1 p-1.5 bg-red-100 dark:bg-red-900/40 rounded">
-                              <span class="text-red-800 dark:text-red-200 font-mono text-xs">
-                                {assertion_reason_text(result["reason"])}
-                              </span>
-                            </div>
-                          <% end %>
-                          <%= if result["expected"] || result["actual"] do %>
-                            <div class="ml-4 mt-1">
-                              <div class="max-h-64 overflow-auto bg-gray-900 rounded">
-                                <pre class="p-3 text-xs font-mono whitespace-pre-wrap break-words"><code><%= for {type, line} <- build_assertion_diff(result["expected"], result["actual"]) do %><span class={assertion_diff_class(type)}>{line}</span><% end %></code></pre>
-                              </div>
-                            </div>
-                          <% end %>
+                          <%!-- Named for the `peek_value` event when the
+                               result has masked values: the page swaps what
+                               is in it for the stored form and back. --%>
+                          <div data-peek-value={peek_ref}>
+                            <.assertion_result_values result={result} />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2624,6 +2685,146 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp assertion_diff_class(:added), do: "block text-blue-400 bg-blue-900/20"
   defp assertion_diff_class(:removed), do: "block text-red-400 bg-red-900/20"
   defp assertion_diff_class(_), do: "block text-gray-400"
+
+  @doc """
+  What an assertion result says it expected and observed: its description,
+  the reason it failed and the diff of the two values. The part of a result
+  a peek changes (`assertion_result_html/1`).
+  """
+  attr :result, :map, required: true
+
+  def assertion_result_values(assigns) do
+    ~H"""
+    <%= if @result["description"] do %>
+      <p class="text-gray-600 dark:text-gray-300 ml-4 mb-1">
+        {@result["description"]}
+      </p>
+    <% end %>
+    <%= if not @result["passed"] && @result["reason"] do %>
+      <div class="ml-4 mt-1 p-1.5 bg-red-100 dark:bg-red-900/40 rounded">
+        <span class="text-red-800 dark:text-red-200 font-mono text-xs">
+          {assertion_reason_text(@result["reason"])}
+        </span>
+      </div>
+    <% end %>
+    <%= if @result["expected"] || @result["actual"] do %>
+      <div class="ml-4 mt-1">
+        <div class="max-h-64 overflow-auto bg-gray-900 rounded">
+          <pre class="p-3 text-xs font-mono whitespace-pre-wrap break-words"><code><%= for {type, line} <- build_assertion_diff(@result["expected"], @result["actual"]) do %><span class={assertion_diff_class(type)}>{line}</span><% end %></code></pre>
+        </div>
+      </div>
+    <% end %>
+    """
+  end
+
+  @doc """
+  `assertion_result_values/1` of `result` as HTML, for the `peek_value`
+  event that changes a result in place.
+  """
+  @spec assertion_result_html(map()) :: String.t()
+  def assertion_result_html(result) do
+    %{__changed__: nil, result: result}
+    |> assertion_result_values()
+    |> Safe.to_iodata()
+    |> IO.iodata_to_binary()
+  end
+
+  @doc """
+  Assertion result `index` of the execution recorded for `exchange` as the
+  panel draws it for a viewer who is not looking at it: masked by the
+  tenant's settings. `{:ok, result}` or `{:error, reason}`.
+  """
+  @spec masked_assertion_result(map(), non_neg_integer(), String.t()) ::
+          {:ok, map()} | {:error, term()}
+  def masked_assertion_result(exchange, index, tenant_id) do
+    execution =
+      load_test_execution(
+        Map.get(exchange, :test_execution_id),
+        Map.get(exchange, :id),
+        tenant_id
+      )
+
+    test =
+      load_test(
+        Map.get(exchange, :test_executed) == true,
+        Map.get(exchange, :executed_test_id),
+        tenant_id
+      )
+
+    results =
+      if execution do
+        %{assertion_results: execution.assertion_results, test: test}
+        |> TestDisplayMasking.assertion_results(tenant_id)
+        |> AssertionHelpers.flatten_assertion_results()
+      else
+        []
+      end
+
+    case Enum.at(results, index) do
+      %{} = result -> {:ok, result}
+      _none -> {:error, {:no_such_assertion_result, index}}
+    end
+  end
+
+  # `{result, peek_ref, peek_shown?}` per assertion result, in the order
+  # they are drawn. For a viewer who may look at masked values, a result
+  # whose masked form differs from the stored one gets a ref (and with it a
+  # peek button); the stored form is drawn only once the page holds it for
+  # that ref. Everyone else gets the masked results and no refs.
+  defp assertion_result_rows(nil, _execution, _assigns), do: []
+
+  defp assertion_result_rows(masked, execution, %{peek: %{} = peek} = assigns) do
+    stored = AssertionHelpers.flatten_assertion_results(execution.assertion_results)
+
+    masked
+    |> AssertionHelpers.flatten_assertion_results()
+    |> Enum.with_index()
+    |> Enum.map(fn {result, index} ->
+      id = assigns.exchange_id
+      ref = MaskedValue.peek_ref("http", id, id, "assertion", index)
+
+      if result == Enum.at(stored, index) do
+        {result, nil, false}
+      else
+        case MaskedValue.peeked(peek, ref) do
+          {:ok, %{} = shown} -> {shown, ref, true}
+          _not_peeked -> {result, ref, false}
+        end
+      end
+    end)
+  end
+
+  defp assertion_result_rows(masked, _execution, _assigns) do
+    masked
+    |> AssertionHelpers.flatten_assertion_results()
+    |> Enum.map(&{&1, nil, false})
+  end
+
+  @doc """
+  The stored form of assertion result `index` (its place among the results
+  the Test Executed panel draws) of the test execution recorded for
+  `exchange`, for a peek: `{:ok, result}` or `{:error, reason}`.
+  """
+  @spec stored_assertion_result(map(), non_neg_integer(), String.t()) ::
+          {:ok, map()} | {:error, term()}
+  def stored_assertion_result(exchange, index, tenant_id) do
+    execution =
+      load_test_execution(
+        Map.get(exchange, :test_execution_id),
+        Map.get(exchange, :id),
+        tenant_id
+      )
+
+    results =
+      AssertionHelpers.flatten_assertion_results(
+        (execution && execution.assertion_results) || %{}
+      )
+
+    case Enum.at(results, index) do
+      %{} = result -> {:ok, result}
+      _none -> {:error, {:no_such_assertion_result, index}}
+    end
+  end
 
   defp load_test(_test_executed = true, test_id, tenant_id)
        when is_binary(test_id) and is_binary(tenant_id) do

@@ -59,15 +59,19 @@ defmodule ReactiveProxy.Mcp.ProxyToolsBodyMaskingTest do
     {:ok, tenant: tenant, exchange: exchange}
   end
 
-  # MCP API-key authentication resolves the actor to the Tenant struct with
-  # the api_key in its Ash metadata: the ProxyTools policy checks
-  # `__metadata__.api_key.role`, and HttpExchange's read policy matches the
-  # Tenant-struct actor against `tenant_id`.
+  # MCP API-key authentication resolves the actor to the real User the key
+  # belongs to, with the key in its Ash metadata
+  # (`ReactiveProxy.Accounts.ApiKey.from_actor/1`): the ProxyTools policy
+  # checks the actor's EFFECTIVE role (`ReactiveProxy.Accounts.EffectiveRole`,
+  # the lower of the key's role and the user's current membership role), and
+  # HttpExchange's read policy matches the user against `tenant.memberships`.
   defp run(action, args, tenant) do
-    actor = %{
-      tenant
-      | __metadata__: Map.put(tenant.__metadata__ || %{}, :api_key, %{role: :tenant_admin})
-    }
+    # log_viewer, not tenant_admin: this tool authorizes any real tenant
+    # role, but a tenant_admin has UNMASKED view of recorded values
+    # (ReactiveProxy.MaskingAccess) — this file is about masking being
+    # applied, so the actor must qualify for the tool without also
+    # qualifying to see the raw bodies.
+    actor = member_with_key(tenant, :log_viewer)
 
     ProxyTools
     |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)

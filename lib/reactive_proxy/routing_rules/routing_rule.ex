@@ -257,18 +257,27 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     end
 
     # For create: API key actors are handled by the bypass above.
-    # Session actors need membership in the target tenant.
-    # (relates_to_actor_via doesn't work for create — record doesn't exist yet)
+    # Session actors need an enabled tenant_admin membership in the target
+    # tenant. (relates_to_actor_via doesn't work for create — record doesn't
+    # exist yet)
     policy action_type(:create) do
       forbid_if actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant)
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if {ReactiveProxy.Checks.ActorTenantMembership, []}
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
-    # For update and destroy: API key actors need tenant_admin role; session actors need membership
+    # For update and destroy: API key actors need tenant_admin role; session
+    # actors need an enabled tenant_admin membership. Any other role
+    # (log_viewer, test_admin) may read a rule but must not write it.
     policy action_type([:update, :destroy]) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role == :tenant_admin and disabled == false
+                     )
+                   )
     end
   end
 

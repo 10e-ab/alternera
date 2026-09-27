@@ -6,6 +6,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Compression
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.ScenarioExecution
@@ -13,6 +15,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestFromExchange
+  alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxy.Testing.TestsCompiler
   alias ReactiveProxy.Testing.TestsRuntime
   alias ReactiveProxy.Testing.TestsStorage
@@ -67,7 +70,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           case Ash.read(query, read_opts) do
             {:ok, tests} ->
-              results = Enum.map(tests, &format_test/1)
+              scope = MaskingAccess.scope(actor, tenant_id)
+              results = Enum.map(tests, &(&1 |> TestMasking.mask(scope) |> format_test()))
               {:ok, %{tests: results, count: length(results)}}
 
             {:error, error} ->
@@ -111,7 +115,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:error, "Test not found"}
 
             {:ok, test} ->
-              {:ok, format_test(test)}
+              scope = MaskingAccess.scope(actor, tenant_id)
+              {:ok, test |> TestMasking.mask(scope) |> format_test()}
 
             {:error, error} ->
               ErrorLog.log("get test", error)
@@ -231,7 +236,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           case Ash.create(Test, attrs, create_opts) do
             {:ok, test} ->
-              {:ok, format_test(test)}
+              scope = MaskingAccess.scope(actor, tenant_id)
+              {:ok, test |> TestMasking.mask(scope) |> format_test()}
 
             {:error, error} ->
               ErrorLog.log("create test", error)
@@ -335,7 +341,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
               case Ash.update(test, attrs, update_opts) do
                 {:ok, updated_test} ->
-                  {:ok, format_test(updated_test)}
+                  scope = MaskingAccess.scope(actor, tenant_id)
+                  {:ok, updated_test |> TestMasking.mask(scope) |> format_test()}
 
                 {:error, error} ->
                   ErrorLog.log("update test", error)
@@ -543,7 +550,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
               case Ash.create(Test, test_params, create_opts) do
                 {:ok, test} ->
-                  {:ok, format_test_with_exchange_info(test, exchange)}
+                  scope = MaskingAccess.scope(actor, tenant_id)
+
+                  {:ok,
+                   format_test_with_exchange_info(TestMasking.mask(test, scope), exchange, scope)}
 
                 {:error, error} ->
                   ErrorLog.log("create test from exchange", error)
@@ -1594,14 +1604,17 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     end
   end
 
-  # Format test with additional exchange info for create_test_from_exchange
-  defp format_test_with_exchange_info(test, exchange) do
+  # Format test with additional exchange info for create_test_from_exchange.
+  # `test` is expected already masked (TestMasking.mask/2); the source
+  # exchange's URL is masked here with the same scope, since its query
+  # string can carry the same values the exchange masking hides elsewhere.
+  defp format_test_with_exchange_info(test, exchange, scope) do
     format_test(test)
     |> Map.merge(%{
       created_from_exchange: %{
         exchange_id: exchange.id,
         method: exchange.method,
-        url: exchange.url,
+        url: DataMasker.mask_url_query(exchange.url, scope),
         status_code: exchange.status_code,
         captured_at: exchange.created_at
       }

@@ -178,10 +178,12 @@ the exchange is stored.
 takes header names, query parameter names and body regex patterns, one
 per line, with the installation's defaults as placeholders and a **Load
 Defaults** button that fills the three boxes from them. Masking applies
-to what the monitor and search display, with one limit the card's own
-note spells out: a body stored on disk (above the installation's inline
-threshold, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is shown as a
-1 KB preview that is not masked.
+to everything that shows recorded data, for everyone who does not act
+as an Administrator of the tenant; see
+[who sees the recorded values](recording.md#who-sees-the-recorded-values).
+A body stored on disk (above the installation's inline threshold,
+`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is masked whole before its
+1 KB preview is cut.
 
 The switch **Allow filtering on masked data** decides whether a search
 may still match the hidden values. Off, the default, every search and
@@ -193,7 +195,15 @@ exchange search. Nobody can confirm a hidden value by searching for it
 and reading the row count. A masked header's *name* still matches, since
 the screen shows it; the text a body pattern matches is left out whole,
 key included. On, a search matches the stored values whether they are
-shown or not.
+shown or not. The switch does not bind whoever may see the recorded
+values ([who that is](recording.md#who-sees-the-recorded-values)),
+whose searches always match them.
+
+The switch needs the `masking_access` gate. Without it the switch is
+shown on and disabled with the note "Every search matches the recorded
+values. Keeping masked values out of search is not covered by
+licensing, so this setting cannot be changed.", a stored value is left
+as it is and ignored, and the rest of the card saves as usual.
 
 Off costs search time, which the card's info box says too. A body search
 applies every body pattern to each row that contains the search term, so

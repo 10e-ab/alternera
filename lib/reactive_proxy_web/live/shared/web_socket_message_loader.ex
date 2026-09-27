@@ -35,7 +35,13 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   `mask_body_patterns` are applied to `payload_preview` and `payload_text`
   by `prepare_row/2`, which also masks a loaded session's upgrade headers
   and query params (`DataMasker.mask_session_for_display/2`), and
-  `fetch_payload/2` masks the text it returns.
+  `fetch_payload/3` masks the text it returns.
+
+  Each function that masks takes a `t:ReactiveProxy.DataMasker.scope/0`
+  next to the tenant the row is read in: the tenant id to mask by its
+  settings, or `:unmasked` for a viewer who revealed the recorded values
+  (`ReactiveProxyWeb.Live.Shared.MaskingReveal`). The shorter arities mask
+  by the tenant.
   Masking happens here and never in storage: the recorder redacts, the
   pages mask (docs/internals/chapters/recording.adoc, "Masking").
   `payload_binary` is left alone, as `DataMasker.mask_record_body/1` leaves
@@ -103,14 +109,14 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   @doc """
   Everything a row needs before it is rendered: the session URL cached on
   the map (`cache_session_url/1`), and the payload and the loaded session's
-  headers and query params masked for the tenant.
+  headers and query params masked under `scope`.
   """
-  @spec prepare_row(map(), String.t() | nil) :: map()
-  def prepare_row(message, tenant_id) do
+  @spec prepare_row(map(), DataMasker.scope()) :: map()
+  def prepare_row(message, scope) do
     message
     |> cache_session_url()
-    |> mask_payload_for_display(tenant_id)
-    |> mask_session_for_display(tenant_id)
+    |> mask_payload_for_display(scope)
+    |> mask_session_for_display(scope)
   end
 
   # The expanded row shows the session's upgrade headers and query params;
@@ -160,11 +166,15 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   `{:error, reason}` for any other failure.
   """
   @spec load_expanded(String.t(), term(), String.t()) :: {:ok, map()} | {:error, term()}
-  def load_expanded(id, actor, tenant_id) do
+  def load_expanded(id, actor, tenant_id), do: load_expanded(id, actor, tenant_id, tenant_id)
+
+  @spec load_expanded(String.t(), term(), String.t(), DataMasker.scope()) ::
+          {:ok, map()} | {:error, term()}
+  def load_expanded(id, actor, tenant_id, scope) do
     with {:ok, id} <- cast_id(id),
          {:ok, message} <- get(id, actor, tenant_id),
          {:ok, loaded} <- load_expand_fields(message, actor, tenant_id) do
-      {:ok, loaded |> prepare_row(tenant_id) |> Map.put(:expanded, true)}
+      {:ok, loaded |> prepare_row(scope) |> Map.put(:expanded, true)}
     end
   end
 
@@ -178,7 +188,11 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   """
   @spec load_base(String.t(), term(), String.t()) ::
           {:ok, map()} | {:error, :not_found | :invalid_id | term()}
-  def load_base(id, actor, tenant_id) do
+  def load_base(id, actor, tenant_id), do: load_base(id, actor, tenant_id, tenant_id)
+
+  @spec load_base(String.t(), term(), String.t(), DataMasker.scope()) ::
+          {:ok, map()} | {:error, :not_found | :invalid_id | term()}
+  def load_base(id, actor, tenant_id, scope) do
     with {:ok, id} <- cast_id(id) do
       result =
         WebSocketMessage
@@ -190,7 +204,7 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
 
       case result do
         {:ok, %WebSocketMessage{} = message} ->
-          {:ok, prepare_row(message, tenant_id)}
+          {:ok, prepare_row(message, scope)}
 
         {:ok, nil} ->
           Logger.debug("[WS Messages] Message #{id} not in DB yet")
@@ -209,10 +223,14 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   Reads as the system actor: the button lives inside a details panel the
   current user has already been allowed to load. Returns `payload_text`,
   else the base64 of `payload_binary`, else `payload_preview` (or `""`),
-  the text forms masked for the tenant.
+  the text forms masked under `scope`.
   """
   @spec fetch_payload(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
-  def fetch_payload(id, tenant_id) do
+  def fetch_payload(id, tenant_id), do: fetch_payload(id, tenant_id, tenant_id)
+
+  @spec fetch_payload(String.t(), String.t(), DataMasker.scope()) ::
+          {:ok, String.t()} | {:error, term()}
+  def fetch_payload(id, tenant_id, scope) do
     result =
       WebSocketMessage
       |> Ash.Query.filter(id == ^id)
@@ -227,9 +245,9 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
       {:ok, message} ->
         payload =
           cond do
-            message.payload_text -> DataMasker.mask_body(message.payload_text, tenant_id)
+            message.payload_text -> DataMasker.mask_body(message.payload_text, scope)
             message.payload_binary -> Base.encode64(message.payload_binary)
-            true -> DataMasker.mask_body(message.payload_preview || "", tenant_id)
+            true -> DataMasker.mask_body(message.payload_preview || "", scope)
           end
 
         {:ok, payload}

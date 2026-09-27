@@ -49,13 +49,11 @@ defmodule ReactiveProxy.Mcp.ProxyToolsTerminationTest do
     %{tenant: tenant}
   end
 
-  # MCP API-key authentication resolves the actor to the Tenant struct with the
-  # api_key in its metadata (same as proxy_tools_body_masking_test.exs).
+  # MCP API-key authentication resolves the actor to the real User the key
+  # belongs to, with the key in its metadata (same as
+  # proxy_tools_body_masking_test.exs).
   defp run(args, tenant) do
-    actor = %{
-      tenant
-      | __metadata__: Map.put(tenant.__metadata__ || %{}, :api_key, %{role: :tenant_admin})
-    }
+    actor = member_with_key(tenant, :tenant_admin)
 
     ProxyTools
     |> Ash.ActionInput.for_action(:search_http_proxy_logs, Map.put(args, :hours, 1),

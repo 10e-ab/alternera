@@ -4,9 +4,13 @@ defmodule ReactiveProxyWeb.TenantAccess do
 
   Three rules, in this order:
 
-    * a **tenant-bound API key** is confined to its own tenant, whatever its
-      user could otherwise reach — including a super admin's bypass. The key
-      names the tenant; the user's other memberships are irrelevant.
+    * a **tenant-bound API key** is confined to its own tenant — it can never
+      reach any OTHER tenant, whatever its user could otherwise reach
+      (including a super admin's bypass). WITHIN its own tenant it reaches no
+      further than its user does: the same standing rule below applies to the
+      user behind the key, so a key outlives neither a demotion out of the
+      tenant nor a disabled membership. A key bound elsewhere is refused
+      outright, no standing check needed.
     * a **super admin** reaches every tenant, but only where
       `:super_admin_bypass` is licensed. Without the licence they fall back to
       the membership rule like anyone else.
@@ -14,6 +18,15 @@ defmodule ReactiveProxyWeb.TenantAccess do
       membership revokes access without deleting the row, so it grants
       nothing (see `Accounts.UserTenantMembership`'s `enabled_*` read
       actions).
+
+  The first rule used to stop at "the key names this tenant" — a pinned key
+  reached with no further question, so a key survived its user being
+  disabled out of the tenant or removed from it outright (the resource's own
+  `exists(tenant.memberships, ...)` policies don't filter `disabled` either,
+  so nothing caught it downstream). It now asks the SAME standing question
+  of the user behind a pinned key that it already asked of an unpinned one,
+  which is why a pinned key's reach and an open user's reach share one
+  function (`user_allows?/2`) below.
 
   This lived twice — once in `AshJsonApiRouter.validate_tenant_access/2`, once
   hand-copied into `WebhookController` — which is a poor shape for a tenant
@@ -34,9 +47,11 @@ defmodule ReactiveProxyWeb.TenantAccess do
   @typedoc """
   Which of the three rules let the actor in. `{:membership, membership}`
   carries the row that allowed it, so a caller that also needs the role does
-  not read it again.
+  not read it again — including for a tenant-bound key: it reaches through
+  the same membership row its user would, not a separate `:key_pinned`
+  grant, so there is nothing distinct left for a caller to special-case.
   """
-  @type grant :: :key_pinned | :super_admin_bypass | {:membership, struct()}
+  @type grant :: :super_admin_bypass | {:membership, struct()}
 
   @doc """
   `:ok` when `actor` may act in `tenant_id`, `{:error, :forbidden}` otherwise.
@@ -63,7 +78,12 @@ defmodule ReactiveProxyWeb.TenantAccess do
   def reach(actor, tenant_id) when is_binary(tenant_id) do
     case ApiKey.from_actor(actor) do
       %{tenant_id: key_tenant_id} when is_binary(key_tenant_id) and key_tenant_id == tenant_id ->
-        {:ok, :key_pinned}
+        # Pinned to THIS tenant: reaches no further than its user does here —
+        # see the moduledoc. `user_allows?/2` already logs a warning when it
+        # refuses, so a demoted, disabled or removed membership behind a
+        # still-valid key is refused with the same log line an unpinned
+        # actor would get.
+        user_allows?(actor, tenant_id)
 
       %{tenant_id: key_tenant_id} when is_binary(key_tenant_id) ->
         Logger.warning(

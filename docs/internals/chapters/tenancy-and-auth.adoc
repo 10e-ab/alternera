@@ -451,6 +451,62 @@ footer already guards for. The stored default is untouched, and the next
 mount that can read the tenant restores it. Both the failed load and the
 refusal are logged; nothing else marks a mount that ran without a tenant.
 
+An API key carries a role of its own, capped by its creator's enabled
+membership when the key is created or re-roled
+(`ApiKey.validate_role_cap/3`; a `:super_admin` key needs
+`SuperAdminCheck`, the flag alone is not enough). The cap is a statement
+about that moment, so no surface trusts the key's role alone.
+`Accounts.EffectiveRole.fetch/2` is the role an actor acts with in a
+tenant now: the lower, by `ApiKey.role_weight/1`, of the key's role and
+the user's, where the user's is `:super_admin` under `SuperAdminCheck`,
+otherwise the role of their enabled membership, otherwise none. It costs
+one read of `:enabled_for_user_and_tenant`. A demotion, a disabled or
+removed membership and a lapsed licence therefore reach the keys that
+already exist, and restoring the membership restores them. Four places
+apply it:
+
+* `Checks.ApiKeyRole` and `Checks.ApiKeyInsufficientRole`, the two policy
+  checks that judge a key. They read the tenant the action runs in from
+  the authorizer (`Checks.PolicyContext.tenant_id/1`: the subject's
+  `tenant`, else a `tenant_id` attribute or argument) and ask the
+  effective role there. `ApiKeyRole` is the gate on every MCP tool;
+  `ApiKeyInsufficientRole` is its negation for an actor with a key and
+  never forbids a session actor, so `forbid_if` with it puts a floor under
+  a key and leaves the resource's own clause to judge everyone. Every
+  JSON:API resource whose policy restricts an action to a role carries
+  that floor with the same roles. An action with no tenant
+  (`list_tenants`, `switch_tenant`, the Observatory tools) is judged by
+  the key's stored role, a `:super_admin` key still needing
+  `SuperAdminCheck`;
+* `TenantAccess.reach/2`, in front of the JSON:API, the export, import and
+  certificate-download routes and the operational controllers. A key
+  bound to the tenant reaches it as far as its user does, through an
+  enabled membership or the licensed bypass, and the membership row it
+  reads is the one `OperationalApiAccess` takes the user's role from;
+* `Plugs.McpSessionTenant`, which gives a tenant-bound key its tenant only
+  while its effective role there is at least `:log_viewer`. A refused key
+  gets no tenant and no key in the actor's metadata, so every tool
+  refuses;
+* `MaskingAccess` (<<recording>>), which asks the role and, with the
+  `:masking_access` feature, the `view_unmasked` flag of the membership
+  and of the key.
+
+`CachedApiKeyAuth` caches the authenticated subject for up to a minute and
+nothing about the membership, so none of this is delayed by it.
+
+The resource policies that match a membership
+(`exists(tenant.memberships, ...)`, `relates_to_actor_via/1`) do not test
+`disabled`. For a key that is unreachable, since reach and the session
+plug refuse first. For a signed-in user it is closed at mount and on
+every tenant switch; a LiveView that was already open when the membership
+was disabled keeps passing those policies until it remounts.
+
+Several resources (`RoutingRule`, `HttpExchange`, `Test`, `TestExecution`,
+`Scenario`, `TestCompilationStatus`, `RuleExecution`) carry a bypass for
+an actor that is a `Tenant` struct. Nothing authenticates as one: only
+`User` has an authentication block, and an API key's actor is its user.
+The bypasses never match.
+
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:
 
@@ -569,8 +625,11 @@ needs attention and nothing else in that scope.
 
 For MCP, `Plugs.McpSessionTenant` resolves the tenant per request, and
 what it consults depends on the credential. A tenant-scoped API key is
-pinned to its own `tenant_id`: session state, the key's default tenant and
-memberships are never consulted, so `switch_tenant` cannot move it. A
+pinned to its own `tenant_id`: session state and the key's default tenant
+are never consulted, so `switch_tenant` cannot move it, and the key gets
+that tenant only while its effective role there is at least `:log_viewer`
+(`Accounts.EffectiveRole`), which is to say while its user holds an
+enabled membership or the licensed bypass. A
 super-admin key walks the session's stored state, then the key's
 `default_tenant_id`, then the actor's current tenant and first enabled
 membership; only here does `switch_tenant` have anything to update. Any
@@ -789,6 +848,13 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | `advanced_retention`
 | Per-table retention, non-week partition periods and cleanup-cadence
   tuning. Unlicensed, one weekly retention value drives every table.
+
+| `masking_access`
+| The `view_unmasked` flag on a membership and on an API key, written and
+  read, and the tenant setting `allow_filter_on_masked_data`. Masking and
+  the tenant admin's view of recorded values are free. Unlicensed, a
+  stored flag is kept and ignored, and every search matches stored values
+  whatever the setting holds (<<recording>>).
 |===
 
 `ReactiveProxy.Features` is a separate

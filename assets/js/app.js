@@ -729,7 +729,43 @@ const BodyDisplay = {
         
         const container = this.el.parentElement;
         
-        if (payload.is_expanded) {
+        if (payload.swap_content) {
+          // The body itself changed under the pane (a peek at a body with
+          // masked parts, or hiding it again): `content` is the body as it
+          // is now and `prettified` its formatted form, when it has one. The
+          // pane keeps the view it is in, Raw or formatted.
+          this.originalContent = payload.content;
+
+          const formatted =
+            this.isPrettified && typeof payload.prettified === "string"
+              ? payload.prettified
+              : null;
+
+          this.el.textContent = formatted !== null ? formatted : payload.content;
+
+          const colorized = this.colorizeFor(this.el.textContent);
+          if (colorized !== null) this.el.innerHTML = colorized;
+
+          this.originalTextContent = this.el.textContent;
+          if (this.isPrettified) this.prettifiedContent = this.el.innerHTML;
+
+          // The expanded nested form was made of the other body; the pane
+          // goes back to the formatted one, and its button with it.
+          if (this.isExpanded) {
+            this.isExpanded = false;
+            const expandBtn = container.querySelector('button[phx-click="collapse_nested_json"]');
+            if (expandBtn) {
+              expandBtn.innerHTML = '';
+              const iconSpan = document.createElement('span');
+              iconSpan.innerHTML = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>';
+              expandBtn.appendChild(iconSpan.firstChild);
+              expandBtn.appendChild(document.createTextNode(' Prettify nested'));
+              expandBtn.setAttribute('phx-click', 'expand_nested_json');
+              expandBtn.setAttribute('title', 'Prettify nested JSON strings');
+              if (this.phxTarget) expandBtn.setAttribute('phx-target', this.phxTarget);
+            }
+          }
+        } else if (payload.is_expanded) {
           // Handle expanded nested JSON
           if (!this.isPrettified) {
             this.originalContent = this.el.textContent;
@@ -2430,6 +2466,67 @@ window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());
 // If the chevron is already close to the 90° "home" position, remove
 // immediately; otherwise wait for the current spin iteration to finish so
 // it lands smoothly at 90° (no mid-lap snap).
+// A peek at a masked value (the eye beside it), and hiding it again.
+//
+// The server answers the click with this event rather than by drawing the
+// row again. A row of a stream that is inserted again is morphed back to
+// what the server renders, which throws away everything the page did to it
+// since: a body switched to Raw or to its expanded nested form (BodyDisplay
+// rewrites the pane and its buttons), an opened <details>, the scroll
+// position of a header list. The row changes height and the page moves.
+// Here only the value and its button change.
+//
+//   ref       the value, as the button names it (phx-value-row)
+//   shown     whether the stored value is what is drawn now
+//   text      the value cell's text (or `html`, rendered by the server)
+//   copy_id   a copy button that carries the value, with `copy_text`
+//
+// The same elements are rendered by the server whenever the row is drawn
+// again for a reason of its own, from what the page holds as peeked at, so
+// the two agree.
+const PEEK_LABELS = { show: "Show value", hide: "Hide value" };
+const PEEK_EVENTS = { show: "reveal_masked_value", hide: "hide_masked_value" };
+
+window.addEventListener("phx:peek_value", (e) => {
+  const { ref, shown, text, html, copy_id: copyId, copy_text: copyText } = e.detail;
+  if (typeof ref !== "string") return;
+
+  const named = (attr) =>
+    Array.from(document.querySelectorAll(`[${attr}]`)).filter(
+      (el) => el.getAttribute(attr) === ref
+    );
+
+  named("data-peek-value").forEach((el) => {
+    if (typeof html === "string") {
+      el.innerHTML = html;
+    } else if (typeof text === "string") {
+      el.textContent = text;
+    }
+
+    // The classes a masked value is drawn in (the red of the mask token).
+    (el.dataset.maskedClass || "")
+      .split(" ")
+      .filter(Boolean)
+      .forEach((name) => el.classList.toggle(name, !shown));
+  });
+
+  if (copyId && typeof copyText === "string") {
+    const copy = document.getElementById(copyId);
+    if (copy) copy.setAttribute("data-copy-text", copyText);
+  }
+
+  // One button, switched; replacing it would take the keyboard focus with it.
+  named("phx-value-row").forEach((button) => {
+    if (!button.hasAttribute("data-peek")) return;
+    const state = shown ? "hide" : "show";
+
+    button.setAttribute("data-peek", state);
+    button.setAttribute("phx-click", PEEK_EVENTS[state]);
+    button.setAttribute("title", PEEK_LABELS[state]);
+    button.setAttribute("aria-label", PEEK_LABELS[state]);
+  });
+});
+
 window.addEventListener("phx:mark_row_expand_queued", (e) => {
   const { id, queued } = e.detail || {};
   if (!id) return;

@@ -157,6 +157,8 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
     # Only tenant admins can create/delete compiled modules
     policy action_type([:create, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )
@@ -164,6 +166,8 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
     # Only tenant admins can manage modules
     policy action([:load_module]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )

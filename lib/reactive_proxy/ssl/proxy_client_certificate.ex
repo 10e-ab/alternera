@@ -233,6 +233,8 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
 
     # Tenant admins can manage proxy client certificates.
     policy action_type([:create, :update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(

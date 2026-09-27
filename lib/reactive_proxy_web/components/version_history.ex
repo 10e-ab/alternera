@@ -14,6 +14,11 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
         tenant_id={@tenant_id}
         resource_label="Test"
       />
+
+  `can_restore` (default `true`) is whether the viewer may write the resource.
+  With `false` the Restore button is not rendered and a `restore_version`
+  event is refused: the parent gets `{:version_restore_refused, resource_id}`
+  and owns the message, since only it knows why the viewer may not write.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -23,6 +28,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
 
   alias ReactiveProxy.ExportImport.VersionCompare
   alias ReactiveProxyWeb.Components.VersionDiff
+  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
   @versions_per_page 20
 
@@ -40,7 +46,11 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   end
 
   def update(assigns, socket) do
-    socket = assign(socket, assigns)
+    socket =
+      socket
+      |> assign(assigns)
+      |> assign_new(:can_restore, fn -> true end)
+      |> assign_masking_scope()
 
     socket =
       if socket.assigns.loading do
@@ -213,8 +223,10 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                 class="px-3 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50"
               >
                 <div class="space-y-2">
+                  <%!-- What a test's version holds is shown as the viewer may
+                       see it; restoring the version writes what it holds. --%>
                   <div
-                    :for={{field, value} <- Enum.sort(version.changes || %{})}
+                    :for={{field, value} <- Enum.sort(shown_changes(version, @masking_scope))}
                     class="flex items-start gap-2 text-xs"
                   >
                     <span class="font-mono font-semibold text-gray-600 dark:text-gray-300 min-w-[120px]">
@@ -227,7 +239,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                 </div>
 
                 <%!-- Restore button --%>
-                <%= if version.version_action_type != :destroy do %>
+                <%= if @can_restore and version.version_action_type != :destroy do %>
                   <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
                     <button
                       type="button"
@@ -303,7 +315,16 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
           do: {version_a, version_b},
           else: {version_b, version_a}
 
-      diff = VersionCompare.compare(va, vb)
+      # The diff is rendered, so it is taken between what the viewer may see
+      # of each version.
+      scope = socket.assigns.masking_scope
+
+      diff =
+        VersionCompare.compare(
+          %{va | changes: shown_changes(va, scope)},
+          %{vb | changes: shown_changes(vb, scope)}
+        )
+
       {:noreply, socket |> assign(:comparing, true) |> assign(:comparison_diff, diff)}
     else
       {:noreply, socket}
@@ -334,6 +355,23 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
     {:noreply, load_versions(socket)}
   end
 
+  def handle_event(
+        "restore_version",
+        %{"version-id" => version_id},
+        %{assigns: %{can_restore: false}} = socket
+      ) do
+    actor = Map.get(socket.assigns, :current_user)
+
+    Logger.warning(
+      "restore_version refused for #{socket.assigns.resource_label} " <>
+        "#{socket.assigns.resource_id} (version #{version_id}), user " <>
+        "#{inspect(actor && actor.id)}: the history was opened read-only"
+    )
+
+    send(self(), {:version_restore_refused, socket.assigns.resource_id})
+    {:noreply, socket}
+  end
+
   def handle_event("restore_version", %{"version-id" => version_id}, socket) do
     version = Enum.find(socket.assigns.versions, &(&1.id == version_id))
 
@@ -360,6 +398,36 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
       {:noreply, socket}
     end
   end
+
+  # A test's versions hold the values the test held: a response header, a
+  # body, the header a condition matches on. They are shown under the
+  # viewer's scope (`TestDisplayMasking`), read when the component gets its
+  # viewer and again when the viewer or the tenant changes. The versions of
+  # the other resources hold no recorded data and are shown as they are.
+  defp assign_masking_scope(socket) do
+    assigns = socket.assigns
+    user = Map.get(assigns, :current_user)
+    tenant_id = Map.get(assigns, :tenant_id)
+    viewer = {assigns.version_module, user && Map.get(user, :id), tenant_id}
+
+    cond do
+      assigns[:masking_viewer] == viewer ->
+        socket
+
+      TestDisplayMasking.test_versions?(assigns.version_module) ->
+        socket
+        |> assign(:masking_viewer, viewer)
+        |> assign(:masking_scope, TestDisplayMasking.scope(user, tenant_id))
+
+      true ->
+        socket
+        |> assign(:masking_viewer, viewer)
+        |> assign(:masking_scope, :unmasked)
+    end
+  end
+
+  defp shown_changes(version, scope),
+    do: TestDisplayMasking.version_changes(version.changes || %{}, scope)
 
   # Restore logic
 

@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.TenantRole
+  alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.Assertions.Evaluator
@@ -28,6 +29,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
@@ -95,6 +97,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
+     # Masked until the tab knows its viewer (`assign_masking_scope/3`).
+     |> assign(:masking_scope, nil)
      |> assign(:assertion_ignore_globals, [])
      |> assign(:resolved_assertions, MapSet.new())
      |> assign(:assertion_states, %{})
@@ -230,10 +234,28 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:url_params, url_params)
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
     |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
+    |> assign_masking_scope(current_user, tenant_id)
     |> maybe_refresh_after_editor_close(assigns)
   end
 
   defp maybe_update_core_assigns(socket, _), do: socket
+
+  # The scope the viewer is shown a test's stored values under
+  # (`TestDisplayMasking`): what the tab holds are the records, and what it
+  # renders of them passes this scope first. Read when the tab gets its
+  # viewer and again when the viewer or the tenant changes, not on every
+  # update of the tab.
+  defp assign_masking_scope(socket, current_user, tenant_id) do
+    viewer = {current_user && Map.get(current_user, :id), tenant_id}
+
+    if socket.assigns[:masking_viewer] == viewer do
+      socket
+    else
+      socket
+      |> assign(:masking_viewer, viewer)
+      |> assign(:masking_scope, TestDisplayMasking.scope(current_user, tenant_id))
+    end
+  end
 
   defp maybe_refresh_after_editor_close(socket, _assigns), do: socket
 
@@ -1516,7 +1538,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
       {:noreply, socket}
     else
-      parsed_actual = AssertionHelpers.accepted_assertion_value(actual)
+      # The observed value is read from the execution, not from the page:
+      # the page is sent it masked, and what is accepted is what was seen.
+      parsed_actual =
+        execution
+        |> TestDisplayMasking.observed_actual(assertion_id, actual)
+        |> AssertionHelpers.accepted_assertion_value()
 
       updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
 
@@ -4204,6 +4231,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :expanded_sections, :map, default: %{}
   attr :test_executions, :map, default: %{}
   attr :timezone, :string, default: "UTC"
+  attr :masking_scope, :any, default: nil
 
   def labels_tree_nodes(assigns) do
     ~H"""
@@ -4219,7 +4247,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         )
       }
       renderer={__MODULE__}
-      ctx={%{myself: @myself, scenarios_enabled: @scenarios_enabled, timezone: @timezone}}
+      ctx={
+        %{
+          myself: @myself,
+          scenarios_enabled: @scenarios_enabled,
+          timezone: @timezone,
+          masking_scope: @masking_scope
+        }
+      }
       target={@myself}
     />
     """
@@ -4606,6 +4641,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         test_executions={@state.test_executions}
         timezone={@ctx.timezone}
         scenarios_enabled={@ctx.scenarios_enabled}
+        masking_scope={Map.get(@ctx, :masking_scope)}
       />
     </div>
     """
@@ -4649,6 +4685,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :test_executions, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :scenarios_enabled, :boolean, default: false
+  attr :masking_scope, :any, default: nil
 
   def tree_test_details(assigns) do
     ~H"""
@@ -4670,7 +4707,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         :if={
           is_map(@test.conditions) && !is_struct(@test.conditions) && map_size(@test.conditions) > 0
         }
-        items={conditions_to_kv_list(@test.conditions)}
+        items={conditions_to_kv_list(TestDisplayMasking.typed(@test.conditions, @masking_scope))}
         id={"tree-conditions-#{@test.id}"}
         label="Match Conditions"
         show_filter_buttons={false}
@@ -6461,8 +6498,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         nil
 
       execution ->
+        # Masked as `body_display` shows it: the modal's Raw, Prettify and
+        # nested-JSON controls send this text to the page.
         case TestExecutionComponents.response_body_record(execution) do
-          %{response_text_body: body} -> body
+          %{response_text_body: body} -> TestDisplayMasking.body(body, socket.assigns.tenant_id)
           _ -> nil
         end
     end
@@ -6475,8 +6514,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # The licensed super admin, or a tenant admin: without the
+  # super_admin_bypass gate the flag alone grants nothing
+  # (Policies.SuperAdminCheck).
   defp tenant_admin?(user, tenant_id) do
-    user.is_super_admin || TenantRole.tenant_admin?(user, tenant_id)
+    SuperAdminCheck.match?(user, %{}, []) or
+      TenantRole.tenant_admin?(user, tenant_id)
   end
 
   defp apply_assertion_edit(assertions, id, {:value, value}),

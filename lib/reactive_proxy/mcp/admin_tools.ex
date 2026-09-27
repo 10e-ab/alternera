@@ -685,16 +685,27 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
       end
 
+      argument :view_unmasked, :boolean do
+        description """
+        Whether this membership may see recorded data unmasked below \
+        tenant_admin. Requires the masking_access feature; defaults to false.
+        """
+      end
+
       run fn input, context ->
         try do
           ensure_multi_tenant_enabled!()
+          ensure_masking_access_enabled!(input.arguments[:view_unmasked])
           {_actor, tenant_id, opts} = extract_context(context)
 
-          attrs = %{
-            user_id: input.arguments[:user_id],
-            tenant_id: tenant_id,
-            role: input.arguments[:role]
-          }
+          attrs =
+            %{
+              user_id: input.arguments[:user_id],
+              tenant_id: tenant_id,
+              role: input.arguments[:role],
+              view_unmasked: input.arguments[:view_unmasked]
+            }
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
           case Ash.create(UserTenantMembership, attrs, opts) do
             {:ok, membership} ->
@@ -729,9 +740,18 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         description "Whether the membership is disabled"
       end
 
+      argument :view_unmasked, :boolean do
+        description """
+        Whether this membership may see recorded data unmasked below \
+        tenant_admin. Requires the masking_access feature; clearing it is \
+        always allowed.
+        """
+      end
+
       run fn input, context ->
         try do
           ensure_multi_tenant_enabled!()
+          ensure_masking_access_enabled!(input.arguments[:view_unmasked])
           {_actor, tenant_id, opts} = extract_context(context)
 
           case Ash.get(UserTenantMembership, input.arguments[:membership_id], get_opts(opts)) do
@@ -1529,6 +1549,20 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     end
   end
 
+  # `view_unmasked` is also enforced by UserTenantMembership's own validation
+  # (which runs regardless of authorize?: false, unlike a policy), but that
+  # surfaces as a generic "Failed to add/update member" here — check it
+  # first for a clear message, the same courtesy `ensure_multi_tenant_enabled!`
+  # gives the :multi_tenant gate above.
+  defp ensure_masking_access_enabled!(true) do
+    unless ReactiveProxy.Licensing.feature_enabled?(:masking_access) do
+      Logger.warning("Tenant-membership MCP action blocked: :masking_access not enabled")
+      raise "Granting unmasked viewing requires a license for masking_access"
+    end
+  end
+
+  defp ensure_masking_access_enabled!(_view_unmasked), do: :ok
+
   # Builds the {mock_version, spy_version, rule_version} attrs update_proxy_user
   # should apply, from `clear_version_pins` (never gated — resets to nil) and
   # the explicit mock_version/spy_version/rule_version arguments (gated: a
@@ -1612,6 +1646,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       tenant_id: membership.tenant_id,
       role: to_string(membership.role),
       disabled: membership.disabled,
+      view_unmasked: membership.view_unmasked,
       joined_at: membership.joined_at
     }
 

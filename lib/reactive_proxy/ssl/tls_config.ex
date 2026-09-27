@@ -131,22 +131,22 @@ defmodule ReactiveProxy.SSL.TLSConfig do
   signature WE produce in the handshake, not what a peer's certificate was
   signed with years ago.
 
-  ⚠️ The two are NOT cleanly separated in OTP: whatever is in this list can
-  also be chosen as the handshake signature, so a door that sets it can still
-  be walked down by a client that narrows its offer. Measured against a
-  SHA-1-signed chain on OTP 29, with the legacy-only offer `testssl.sh` ends
-  its walk on:
+  ⚠️ Whether the two are separated depends on the OTP release. Before OTP
+  29.1.1 whatever was in this list could also be chosen as the handshake
+  signature, so a door that set it could still be walked down by a client
+  that narrowed its offer. Measured against a SHA-1-signed chain, with the
+  legacy-only offer `testssl.sh` ends its walk on:
 
-      reverse door (this option unset)  -> {:alert, 2, 71}  # refused
-      ingress door (this option set)    -> {:signed_with, {:sha224, :rsa}}
+                                         before 29.1.1                    OTP 29.1.1
+      reverse door (this option unset)   {:alert, 2, 71}                  {:alert, 2, 71}
+      ingress door (this option set)     {:signed_with, {:sha224, :rsa}}  {:alert, 2, 71}
 
-  So F34 is closed at the reverse door and only narrowed at the ingress:
-  SHA-1 is gone from both, SHA-224 is still reachable here. `RSA+SHA1` did
-  not come back in that measurement, but nothing in OTP's selection rules
-  promises it cannot — the list is the list. That is the price of
-  authenticating SHA-1-signed client certificates, and it is why only the
-  secure ingress sets this; the reverse listener requests no client
-  certificate, leaves it unset, and gets a SHA-2-only list.
+  On OTP 29.1.1 the handshake signature comes from `signature_algs` alone,
+  so F34 is closed at both doors while SHA-1-signed client certificates
+  still authenticate at the ingress. Nothing in OTP's documentation promises
+  the separation, which is why `secure_ingress_tls_accept_test.exs` asserts
+  the measured outcome. Only the secure ingress sets this option; the
+  reverse listener requests no client certificate and leaves it unset.
   """
   @spec server_signature_algs_cert() :: [atom() | {atom(), atom()}]
   def server_signature_algs_cert do

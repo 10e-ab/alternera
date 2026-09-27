@@ -116,8 +116,8 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
-| Routing rules             | `list_rules`, `create_rule`, `compile_rules`, `set_active_rule_version`          | Writes need `test_admin` or above            |
-| Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | `tenant_admin`                               |
+| Routing rules             | `list_rules`, `create_rule`, `compile_rules`, `set_active_rule_version`          | Reads any role; writes `tenant_admin`        |
+| Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
 | Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
@@ -126,12 +126,19 @@ The full list, with every argument, is generated from the code on
 | Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 
-`log_viewer` reads; `test_admin` also writes tests, rules and
-variables;
-`tenant_admin` also changes the tenant's configuration and its people and
-certificates; `super_admin` passes every check. A key's role can never
-exceed the role its owner holds in the tenant, so the assistant cannot do
-more than the person who set it up.
+`log_viewer` reads; `test_admin` also writes tests and variables;
+`tenant_admin` also writes routing rules and changes the tenant's
+configuration, its people and its certificates; `super_admin` passes
+every check. A key acts with the lower of its own role and the role its
+owner holds in the tenant now
+([which role is asked](members-and-proxy-users.md#which-role-is-asked)),
+and a key whose owner has no enabled membership in the key's tenant gets
+no tenant, so its tools fail with their missing-tenant error. The same capabilities on the other
+surfaces are compared under
+[what each role may do](members-and-proxy-users.md#what-each-role-may-do).
+
+The traffic and test tools return [masked](recording.md#masking) values
+masked unless the key acts as `tenant_admin`.
 
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_rules` and `set_active_rule_version` with a version

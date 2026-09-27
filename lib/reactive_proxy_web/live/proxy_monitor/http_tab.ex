@@ -29,7 +29,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -277,53 +279,64 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket =
       socket
       |> assign(:expanded_rows, expanded_rows)
+      # What was peeked at in the row goes with its panel.
+      |> MaskingReveal.forget_row(row_id)
       |> force_restream_exchange(row_id)
 
     {:ok, socket}
   end
 
   def update(%{download_body: params}, socket) do
-    # Handle download_body event forwarded from parent
-    %{"record-id" => record_id, "type" => type} = params
-    record = find_record_by_id_and_type_from_db(record_id, type, socket.assigns[:current_user])
-
-    socket =
-      case record do
-        nil ->
-          socket
-
-        %{storage_type: :file, body_file_path: file_path, content_type: content_type}
-        when is_binary(file_path) ->
-          case File.read(file_path) do
-            {:ok, content} ->
-              filename = Path.basename(file_path)
-
-              push_event(socket, "download", %{
-                "content" => Base.encode64(content),
-                "filename" => filename,
-                "content_type" => content_type || "application/octet-stream"
-              })
-
-            {:error, reason} ->
-              Logger.error("Failed to read body file #{file_path}: #{inspect(reason)}")
-              notify_error(socket, "Failed to download body: file not available")
-          end
-
-        _ ->
-          socket
-      end
-
-    {:ok, socket}
+    # The Download buttons carry no phx-target, so the event lands on the
+    # parent LiveView, which forwards it here.
+    {:ok, download_body(socket, params)}
   end
 
   def update(assigns, socket) do
+    {socket, reload?} = MaskingReveal.sync_component(socket, assigns)
+
     socket =
       socket
       |> sync_parent_assigns(assigns)
       |> sync_optional_assigns(assigns)
       |> maybe_initialize(assigns)
+      |> reload_for_masking(reload?)
 
     {:ok, socket}
+  end
+
+  # The viewer lost the permission to look at masked values while rows on
+  # screen were showing some. Stream rows do not re-render, so the page is
+  # read again; `finish_load/5` reloads the expanded rows' details with it.
+  # A page with a filter error has nothing loaded to redo.
+  defp reload_for_masking(socket, false), do: socket
+
+  defp reload_for_masking(socket, true) do
+    if map_size(socket.assigns.filter_errors) == 0 do
+      load_http_data(socket)
+    else
+      socket
+    end
+  end
+
+  # A file-stored body, masked unless the viewer may see the recorded
+  # values (BodyDownload).
+  defp download_body(socket, %{"record-id" => record_id, "type" => type}) do
+    case BodyDownload.prepare(
+           record_id,
+           type,
+           socket.assigns[:current_user],
+           socket.assigns[:tenant_id]
+         ) do
+      {:ok, payload} -> push_event(socket, "download", payload)
+      {:error, message} -> notify_error(socket, message)
+      :ignore -> socket
+    end
+  end
+
+  defp download_body(socket, params) do
+    Logger.warning("[HttpTab] Ignoring download_body without a record: #{inspect(params)}")
+    socket
   end
 
   defp sync_parent_assigns(socket, assigns) do
@@ -658,9 +671,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:expanded_rows, updated_rows)
       |> assign(:last_expanded_exchange_id, last_expanded)
       |> then(fn s ->
-        if is_expanding,
-          do: render_expanded_row(s, row_id),
-          else: force_restream_exchange(s, row_id)
+        if is_expanding do
+          render_expanded_row(s, row_id)
+        else
+          # What was peeked at in the row goes with its panel.
+          s |> MaskingReveal.forget_row(row_id) |> force_restream_exchange(row_id)
+        end
       end)
 
     track_expanded_exchange(is_expanding, row_id, updated_rows, last_expanded)
@@ -1042,49 +1058,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
-    # Find the record directly from database since streams don't maintain full data
-    record = find_record_by_id_and_type_from_db(record_id, type, socket.assigns[:current_user])
-
-    case record do
-      nil ->
-        # Record not found, just return noreply
-        {:noreply, socket}
-
-      %{storage_type: :file, body_file_path: file_path, content_type: content_type}
-      when is_binary(file_path) ->
-        # File-stored body - read from disk
-        case File.read(file_path) do
-          {:ok, content} ->
-            # Use the actual filename from disk
-            filename = Path.basename(file_path)
-
-            socket =
-              socket
-              |> push_event("download", %{
-                "content" => Base.encode64(content),
-                "filename" => filename,
-                "content_type" => content_type || "application/octet-stream"
-              })
-
-            {:noreply, socket}
-
-          {:error, reason} ->
-            Logger.error("Failed to read body file from disk #{file_path}: #{inspect(reason)}")
-            socket = notify_error(socket, "Failed to read body file from disk")
-            {:noreply, socket}
-        end
-
-      %{storage_type: storage_type}
-      when storage_type in [:inline_text, :inline_binary] ->
-        # Inline content doesn't have download support in the UI
-        socket = notify_error(socket, "Download not available for inline content")
-        {:noreply, socket}
-
-      _ ->
-        socket = notify_error(socket, "Cannot download body content")
-        {:noreply, socket}
-    end
+  def handle_event("download_body", params, socket) do
+    {:noreply, download_body(socket, params)}
   end
 
   # Handle create_mock - opens the editor for a test with type :mock
@@ -1098,6 +1073,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       # Pass masking config explicitly so the modal never falls back to
       # "unmasked" defaults if the component hasn't retained these assigns.
       masking_enabled: socket.assigns[:masking_enabled],
+      masking_permitted: socket.assigns[:masking_permitted],
       mask_headers: socket.assigns[:mask_headers],
       mask_query_params: socket.assigns[:mask_query_params]
     )
@@ -1150,16 +1126,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       extract_body_display_params(params)
 
     body_type = extract_body_type_from_id(body_id)
-    tenant_id = socket.assigns.current_user.current_tenant_id
+    tenant_id = body_scope(socket, record_id, record_type, body_type)
 
     # DataMasker reads the prefixed columns (response_text_body and friends),
     # so it needs the whole exchange: the "probe"/"response" lookup clauses
     # hand back a flattened map whose keys it cannot find, and every body would
     # come back empty.
-    lookup_type = if record_type == "websocket_message", do: record_type, else: "unknown"
-
     record =
-      find_record_by_id_and_type_from_db(record_id, lookup_type, socket.assigns[:current_user])
+      find_record_by_id_and_type_from_db(
+        record_id,
+        record_lookup_type(record_type),
+        socket.assigns[:current_user]
+      )
 
     payload =
       case get_record_displayable_content(record, tenant_id, body_type, record_type) do
@@ -1192,10 +1170,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       extract_body_display_params(params)
 
     body_type = extract_body_type_from_id(body_id)
-    tenant_id = socket.assigns.current_user.current_tenant_id
+    tenant_id = body_scope(socket, record_id, record_type, body_type)
 
     record =
-      find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user])
+      find_record_by_id_and_type_from_db(
+        record_id,
+        record_lookup_type(record_type),
+        socket.assigns[:current_user]
+      )
 
     content = get_record_displayable_content(record, tenant_id, body_type, record_type)
 
@@ -1207,7 +1189,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       extract_body_display_params(params)
 
     body_type = extract_body_type_from_id(body_id)
-    tenant_id = socket.assigns.current_user.current_tenant_id
+    tenant_id = body_scope(socket, record_id, record_type, body_type)
 
     has_nested =
       detect_nested_json_for_prettify(record_id, record_type, body_type, tenant_id, socket)
@@ -1215,6 +1197,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     event_payload = build_prettify_event_payload(body_id, has_nested)
 
     {:noreply, push_event(socket, "update_body_display", event_payload)}
+  end
+
+  # The peek button beside a masked value: the stored value of that one
+  # ref, for a viewer who may look at it (MaskingReveal.peek/3 reads the
+  # permission again). Only that value and its button change, in place: the
+  # row is not inserted again, which would morph it back to what the server
+  # renders and move the page under the viewer.
+  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+    had_peeked? = MaskingReveal.had_peeked?(socket)
+
+    case MaskingReveal.peek(socket, ref, "HttpTab") do
+      {:ok, socket, _ref} ->
+        {:noreply, socket}
+
+      {:error, socket, message} ->
+        {:noreply, socket |> reload_for_masking(had_peeked?) |> notify_error(message)}
+    end
+  end
+
+  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+    case MaskingReveal.hide(socket, ref, "HttpTab") do
+      {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_expanded_row(socket, row_id)}
+      {socket, _ref} -> {:noreply, socket}
+    end
   end
 
   def handle_event("show_response_modal", params, socket) do
@@ -1642,7 +1648,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     exchange =
       if content_filtered?(filters_lc) do
-        MaskedSearch.mask_for_matching(exchange, MaskedSearch.config(socket.assigns.tenant_id))
+        MaskedSearch.mask_for_matching(exchange, MaskedSearch.config(socket.assigns.search_scope))
       else
         exchange
       end
@@ -2162,6 +2168,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # Data loading functions
 
   defp load_http_data(socket) do
+    # The viewer asked for a page of rows: their permission is read again
+    # before the query is built, and the rows are drawn masked, whatever was
+    # peeked at in the rows they replace.
+    socket =
+      socket
+      |> MaskingReveal.refresh_component("HttpTab")
+      |> MaskingReveal.forget_all()
+
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
@@ -2202,7 +2216,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       load_http_exchanges(from_date, to_date, filters, current_user,
         page: page,
         per_page: per_page,
-        paused_at: socket.assigns[:paused_at]
+        paused_at: socket.assigns[:paused_at],
+        search_scope: socket.assigns.search_scope
       )
 
     {all_results, error_message, socket} =
@@ -2239,7 +2254,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       if exchanges == [] and page > 1 and is_nil(error_message) do
         last_page(from_date, to_date, filters, current_user,
           per_page: per_page,
-          paused_at: socket.assigns[:paused_at]
+          paused_at: socket.assigns[:paused_at],
+          search_scope: socket.assigns.search_scope
         )
       end
 
@@ -2481,7 +2497,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # NOTE: Always select only base fields for display - body fields are fetched on-demand
     # when rows are expanded. Filters can still query body fields without selecting them.
     from_date
-    |> exchange_list_query(to_date, filters, current_user, Keyword.get(opts, :paused_at))
+    |> exchange_list_query(to_date, filters, current_user, opts)
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page + 1)
@@ -2496,7 +2512,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     per_page = Keyword.fetch!(opts, :per_page)
 
     query =
-      exchange_list_query(from_date, to_date, filters, current_user, opts[:paused_at])
+      exchange_list_query(from_date, to_date, filters, current_user, opts)
 
     actor = current_user || :system
 
@@ -2512,7 +2528,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # No usable window (a custom range that failed to parse) - fall back to the
   # last hour, anchored at the pause when frozen.
-  defp exchange_list_query(nil, nil, filters, current_user, paused_at) do
+  defp exchange_list_query(nil, nil, filters, current_user, opts) do
+    paused_at = opts[:paused_at]
     from_date = DateTime.add(FrozenWindow.now(paused_at), -60, :minute)
 
     exchange_list_query(
@@ -2520,13 +2537,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       FrozenWindow.cap(nil, paused_at),
       filters,
       current_user,
-      paused_at
+      opts
     )
   end
 
-  defp exchange_list_query(from_date, to_date, filters, current_user, _paused_at) do
+  # `opts[:search_scope]` is what the text filters match under: the tenant
+  # (its masked forms, unless it allows filtering on masked data) or
+  # `:unmasked` for a viewer who may see the recorded values. Without one the
+  # tenant's masking applies.
+  defp exchange_list_query(from_date, to_date, filters, current_user, opts) do
+    scope =
+      Keyword.get_lazy(opts, :search_scope, fn ->
+        current_user && current_user.current_tenant_id
+      end)
+
     HttpExchange
-    |> QueryBuilder.gate_masked_search(current_user && current_user.current_tenant_id)
+    |> QueryBuilder.gate_masked_search(scope)
     |> apply_date_range_filter(from_date, to_date)
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)
@@ -2660,63 +2686,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # Helper functions for download functionality
 
-  defp find_record_by_id_and_type_from_db(record_id, "probe", current_user) do
-    # Try to get from HttpExchange table
-    tenant_id = current_user && current_user.current_tenant_id
-    actor = current_user || :system
-
-    opts = [
-      actor: actor,
-      authorize?: current_user != nil
-    ]
-
-    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
-
-    case Ash.get(HttpExchange, record_id, opts) do
-      {:ok, exchange} ->
-        # Return request portion
-        %{
-          id: exchange.id,
-          text_body: exchange.request_text_body,
-          binary_body: exchange.request_binary_body,
-          storage_type: exchange.request_storage_type,
-          body_file_path: exchange.request_body_file_path,
-          content_type: exchange.request_content_type
-        }
-
-      _ ->
-        nil
-    end
-  end
-
-  defp find_record_by_id_and_type_from_db(record_id, "response", current_user) do
-    # Try to get from HttpExchange table
-    tenant_id = current_user && current_user.current_tenant_id
-    actor = current_user || :system
-
-    opts = [
-      actor: actor,
-      authorize?: current_user != nil
-    ]
-
-    opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
-
-    case Ash.get(HttpExchange, record_id, opts) do
-      {:ok, exchange} ->
-        # Return response portion
-        %{
-          id: exchange.id,
-          text_body: exchange.response_text_body,
-          binary_body: exchange.response_binary_body,
-          storage_type: exchange.response_storage_type,
-          body_file_path: exchange.response_body_file_path,
-          content_type: exchange.response_content_type
-        }
-
-      _ ->
-        nil
-    end
-  end
+  # The body controls name the body they act on ("probe", "response"), and
+  # DataMasker reads the exchange's prefixed columns (response_text_body and
+  # friends) for it, so every HTTP body is looked up as the whole exchange.
+  # A flattened single-body map made each lookup miss its keys and come back
+  # empty: Expand nested JSON pushed nothing, and Prettify never learned
+  # that a body had nested JSON.
+  defp record_lookup_type("websocket_message"), do: "websocket_message"
+  defp record_lookup_type(_record_type), do: "unknown"
 
   defp find_record_by_id_and_type_from_db(record_id, "unknown", current_user) do
     # When type is unknown, get the full exchange record
@@ -2793,20 +2770,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # Get displayable content from a record (handles both HTTP exchanges and WebSocket messages)
   defp get_record_displayable_content(nil, _tenant_id, _body_type, _record_type), do: nil
 
-  defp get_record_displayable_content(record, _tenant_id, _body_type, "websocket_message") do
-    payload = get_websocket_payload(record)
-    {:ok, :text, payload}
+  defp get_record_displayable_content(record, scope, _body_type, "websocket_message") do
+    {:ok, :text, get_websocket_payload(record, scope)}
   end
 
   defp get_record_displayable_content(record, tenant_id, body_type, _record_type) do
     DataMasker.get_displayable_body_content(record, tenant_id, body_type)
   end
 
-  defp get_websocket_payload(record) do
+  # The text forms are masked as the WebSocket tabs mask them; a binary
+  # payload cannot be.
+  defp get_websocket_payload(record, scope) do
     cond do
-      record.payload_text -> record.payload_text
+      record.payload_text -> DataMasker.mask_body(record.payload_text, scope)
       record.payload_binary -> record.payload_binary
-      true -> record.payload_preview || ""
+      true -> DataMasker.mask_body(record.payload_preview || "", scope)
     end
   end
 
@@ -2822,7 +2800,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # Detect nested JSON for prettify body event
   defp detect_nested_json_for_prettify(record_id, record_type, body_type, tenant_id, socket) do
-    case find_record_by_id_and_type_from_db(record_id, record_type, socket.assigns[:current_user]) do
+    case find_record_by_id_and_type_from_db(
+           record_id,
+           record_lookup_type(record_type),
+           socket.assigns[:current_user]
+         ) do
       nil ->
         nil
 
@@ -2951,6 +2933,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # Re-insert exchange into stream from cache to trigger DOM update (used for
   # collapse). Panel visibility is server-rendered inline style, so a collapse
   # MUST re-render the row — a cache miss cannot be treated as a no-op.
+  # Draws an expanded row again when a value could not be masked again in
+  # place: from the collapse cache when the row is there, from the database
+  # otherwise. What is peeked at is drawn from the `:peeked` assign.
+  defp redraw_expanded_row(socket, exchange_id) do
+    case Map.fetch(socket.assigns.expanded_exchange_cache, exchange_id) do
+      {:ok, exchange} ->
+        stream_insert(socket, :http_exchanges, Map.put(exchange, :expanded, true))
+
+      :error ->
+        render_expanded_row(socket, exchange_id)
+    end
+  end
+
+  # What a body is read under by Raw, Prettify and Expand nested: as stored
+  # while the viewer is peeking at it, masked otherwise.
+  defp body_scope(socket, _record_id, "websocket_message", _body_type),
+    do: socket.assigns.tenant_id
+
+  defp body_scope(socket, record_id, _record_type, body_type) do
+    field = if body_type == "response", do: "response_body", else: "request_body"
+    MaskingReveal.body_scope(socket.assigns, "http", record_id, field)
+  end
+
   defp force_restream_exchange(socket, exchange_id) do
     case Map.pop(socket.assigns.expanded_exchange_cache, exchange_id) do
       {nil, _cache} ->

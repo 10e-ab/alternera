@@ -247,6 +247,8 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
     # Tenant admins and test admins can manage compilation
     policy action_type([:create, :update]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,
@@ -257,6 +259,8 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
     # Tenant admins and test admins can trigger compilation
     policy action(:compile) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,

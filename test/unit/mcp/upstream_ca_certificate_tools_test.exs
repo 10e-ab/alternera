@@ -12,11 +12,11 @@ defmodule ReactiveProxy.Mcp.UpstreamCaCertificateToolsTest do
   alias ReactiveProxy.SSL.UpstreamCaCertificate
   alias ReactiveProxy.TestHelpers
 
-  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+  defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
   defp run(action, args, tenant, role \\ :tenant_admin) do
     CertificateTools
-    |> Ash.ActionInput.for_action(action, args, actor: actor(role), tenant: tenant.id)
+    |> Ash.ActionInput.for_action(action, args, actor: actor(tenant, role), tenant: tenant.id)
     |> Ash.run_action()
   end
 

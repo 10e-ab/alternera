@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -48,6 +49,13 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   attr :target, :any,
     default: nil,
     doc: "Target for action events (e.g., @myself for LiveComponent)"
+
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values; nil renders no peek button.
+    """
 
   attr :expanded_rows, :any,
     default: nil,
@@ -104,7 +112,12 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         </div>
       </:col>
       <:expanded :let={message}>
-        <.websocket_message_details message={message} timezone={@timezone} target={@target} />
+        <.websocket_message_details
+          message={message}
+          timezone={@timezone}
+          target={@target}
+          peek={@peek}
+        />
       </:expanded>
     </.reactive_expandable_table>
     """
@@ -123,11 +136,32 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   attr :message, :map, required: true
   attr :timezone, :string, default: "UTC"
 
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values; nil renders no peek button.
+    """
+
   attr :target, :any,
     default: nil,
     doc: "Target for the payload control events (e.g., @myself for LiveComponent)"
 
   def websocket_message_details(assigns) do
+    ref = MaskedValue.peek_ref("wsm", assigns.message.id, assigns.message.id, "payload")
+
+    {payload_peek, shown} =
+      case peek_payload(assigns.message, assigns.peek, ref) do
+        {:shown, stored} -> {:shown, Map.put(assigns.message, :payload_text, stored)}
+        state -> {state, assigns.message}
+      end
+
+    assigns =
+      assigns
+      |> assign(:payload_ref, ref)
+      |> assign(:payload_peek, payload_peek)
+      |> assign(:shown, shown)
+
     ~H"""
     <%= if Map.get(@message, :expanded, false) do %>
       <.details_grid>
@@ -201,6 +235,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
             }
             items={@message.session.query_params}
             value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+            peek={@peek}
+            peek_ref={@peek && session_peek_ref(@message, "query_param")}
             id={"ws-query-params-#{@message.id}"}
             label="Query Parameters"
             copy_pair_sep="="
@@ -214,6 +250,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
             }
             items={@message.session.headers}
             value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+            peek={@peek}
+            peek_ref={@peek && session_peek_ref(@message, "header")}
             id={"ws-headers-#{@message.id}"}
             label="Headers"
           />
@@ -234,24 +272,34 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
             }
           >
             <:controls>
-              <.details_body_controls
-                body_id={"ws-payload-#{@message.id}"}
-                record_id={@message.id}
-                record_type="websocket_message"
-                is_json={get_payload_info(@message, :is_json)}
-                is_prettified={get_payload_info(@message, :is_prettified)}
-                has_nested={get_payload_info(@message, :has_nested)}
-                target={@target}
-              />
+              <div class="flex items-start gap-2">
+                <MaskedValue.peek_button
+                  :if={@payload_peek != :none}
+                  id={"peek-ws-payload-#{@message.id}"}
+                  ref={@payload_ref}
+                  shown={@payload_peek == :shown}
+                  target={@peek.target}
+                  class="mb-2"
+                />
+                <.details_body_controls
+                  body_id={"ws-payload-#{@message.id}"}
+                  record_id={@message.id}
+                  record_type="websocket_message"
+                  is_json={get_payload_info(@shown, :is_json)}
+                  is_prettified={get_payload_info(@shown, :is_prettified)}
+                  has_nested={get_payload_info(@shown, :has_nested)}
+                  target={@target}
+                />
+              </div>
             </:controls>
             <.details_body_display
               id={"ws-payload-#{@message.id}"}
-              content={format_full_payload(@message)}
+              content={format_full_payload(@shown)}
               record_id={@message.id}
               record_type="websocket_message"
-              is_json={get_payload_info(@message, :is_json)}
-              is_prettified={get_payload_info(@message, :is_prettified)}
-              has_nested={get_payload_info(@message, :has_nested)}
+              is_json={get_payload_info(@shown, :is_json)}
+              is_prettified={get_payload_info(@shown, :is_prettified)}
+              has_nested={get_payload_info(@shown, :has_nested)}
               target={@target}
             />
           </.details_block>
@@ -423,6 +471,29 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       preview
     else
       "[Binary data]"
+    end
+  end
+
+  # The refs of the masked values a message's panel shows: the row is the
+  # message, the record the message itself or its session.
+  defp session_peek_ref(message, field),
+    do: MaskedValue.peek_ref("wss", message.id, message.session_id, field)
+
+  # `{payload_peek, shown}`: whether the payload gets a peek button (`:none`,
+  # `:masked`, `:shown`) and the message as the payload pane draws it, which
+  # carries the stored payload only while the page holds it for this ref.
+  # The row in the stream is masked either way.
+  defp peek_payload(_message, nil, _ref), do: :none
+
+  defp peek_payload(message, peek, ref) do
+    case MaskedValue.peeked(peek, ref) do
+      {:ok, stored} when is_binary(stored) ->
+        {:shown, stored}
+
+      _not_peeked ->
+        if MaskedValue.contains_token?(get_message_payload(message)),
+          do: :masked,
+          else: :none
     end
   end
 

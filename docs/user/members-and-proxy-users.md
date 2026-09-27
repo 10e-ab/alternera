@@ -14,11 +14,126 @@ live on the [tenant page](app:/tenants/{tenant}) (`/tenants/<id>`), which
 opens for the tenant's admin; see
 [the tenant page](tenant-settings.md#the-tenant-page).
 
+## Roles
+
+A role says what an account or an API key may do in one tenant. There
+are three, each including the one before it:
+
+| Role           | Label             | In short                                                        |
+|----------------|-------------------|-----------------------------------------------------------------|
+| `log_viewer`   | **Log Viewer**    | Reads recorded traffic, rules, tests and the lists              |
+| `test_admin`   | **Test Admin**    | Also edits tests and variables                                  |
+| `tenant_admin` | **Administrator** | Also routing rules and the tenant page: settings, members, proxy users, certificates |
+
+A role is held in two places. A **membership** gives a user account its
+role in a tenant, and an **API key** carries a role of its own, which can
+never exceed the role its creator holds in the key's tenant at the time
+the key is made. On an installation without the `multi_user` gate the
+one account is an Administrator, so roles matter there for API keys
+only: a key made for a script or an assistant can be given less than
+its owner has.
+
+A fourth key role, **Super Admin**, is not a tenant role: it belongs to
+a tenant-less key of a super admin and is described under
+[API keys](api.md#creating-an-api-key).
+
+### What each role may do
+
+The three ways in do not ask the same question, so the table gives the
+lowest role that is let through on each. "Any" is any of the three
+roles; a dash means the surface does not offer it.
+
+| Capability                                   | Web application | JSON:API       | MCP tools      |
+|----------------------------------------------|-----------------|----------------|----------------|
+| Read recorded traffic, search it             | Any             | Any            | Any            |
+| See [masked](recording.md#masking) values as recorded | `tenant_admin`, or **May see masked values** | the same | the same |
+| Replay an exchange                           | Any             | —              | —              |
+| Read routing rules                           | Any             | Any            | Any            |
+| Create, edit and delete routing rules        | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Compile rules, choose the active version     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Read tests and their executions              | Any             | Any            | Any            |
+| Create a test                                | Any             | Any            | `test_admin`   |
+| Edit and delete tests                        | `test_admin`    | `test_admin`   | `test_admin`   |
+| Read variables                               | `tenant_admin`  | Any            | Any            |
+| Create, edit and delete variables            | `tenant_admin`  | `test_admin`   | `test_admin`   |
+| Read auth profiles                           | `tenant_admin`  | —              | Any            |
+| Create, edit and delete auth profiles        | `tenant_admin`  | —              | `tenant_admin` |
+| List proxy users                             | `tenant_admin`  | `test_admin`   | Any            |
+| Edit a proxy user, regenerate its password   | `tenant_admin`  | `test_admin`   | `tenant_admin` |
+| Create and delete proxy users                | `tenant_admin`  | —              | `tenant_admin` |
+| Read tenant settings                         | `tenant_admin`  | Any            | Any            |
+| Change tenant settings                       | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| List members                                 | `tenant_admin`  | `tenant_admin`; anyone reads their own membership | Any |
+| Add members, change a role, remove           | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Create, activate and delete certificates     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Export rules, tests and settings             | Any             | Any            | Any            |
+| Apply an import                              | What each imported resource demands | What each imported resource demands | `tenant_admin` |
+| Acknowledge a notification                   | Any             | Any            | `tenant_admin` |
+| Trigger a data cleanup                       | `tenant_admin`  | —              | `tenant_admin` |
+
+Everything on the [tenant page](app:/tenants/{tenant}) needs
+`tenant_admin` in the web application because the page itself opens for
+nobody else; that is why variables, auth profiles and proxy users are
+stricter there than over the API. Gated capabilities need their
+licensing feature on top of the role.
+
+### Which role is asked
+
+A signed-in user acts with the role of their membership. A disabled
+membership counts as none.
+
+An API key acts with the **lower of two roles**: the one the key
+carries and the one its owner holds in the tenant at the moment of the
+request. So a key can be given less than its owner has, and it never
+keeps more than its owner still has:
+
+- Lower a member's role and their keys are lowered with it, at once.
+- Disable or remove a membership and the member's keys for that tenant
+  stop working, on the JSON:API, the MCP tools, the export and import
+  endpoints and the operational endpoints under `/api/system`.
+- Restore the role or the membership and the keys work again as they
+  were made; nothing has to be regenerated.
+
+A **Super Admin** key counts as one only while its owner is a super
+admin and the `super_admin_bypass` gate is on. Without the gate it acts
+with its owner's membership in the tenant, like any other key.
+
+Where the table says "Any" for the JSON:API, a key of any role is let
+through; where it names a role, the key's effective role has to reach
+it.
+
+### May see masked values [pro]
+
+With the `masking_access` gate an Administrator can let a member or an
+API key below that role see what the tenant
+[masks](recording.md#masking). The checkbox **May see masked values**
+is in the **Add Member** dialog and under the role select when a row's
+role is edited ("Recorded values are shown unmasked to this member.
+Administrators always may."), and in the **Generate API Key** and
+**Edit API Key** dialogs ("Recorded values are shown unmasked to this
+key. Administrator and Super Admin keys always may."). For the
+Administrator role it is shown ticked and disabled, since the role
+carries it. In the lists an eye after the role badge marks a member or
+key that was given it; an Administrator has no mark.
+
+Nobody grants what they do not have: the checkbox is offered on a key
+only to a user who may see masked values in the key's tenant, and the
+server refuses anyone else with "you may not grant unmasked viewing
+beyond your own access". The member and the key have to qualify each on
+their own, so a key needs the checkbox, or the Administrator role, even
+when its owner has it. Regenerating a key keeps the checkbox if its
+owner may still grant it and drops it otherwise, saying so.
+
+Without the gate the checkbox and the marks are not shown, what was
+stored is kept and ignored, and only Administrators see recorded
+values. Over MCP, `add_tenant_member` and `update_member_role` take
+`view_unmasked`, and unticking is never refused.
+
 ## Members and roles [pro]
 
 With the `multi_user` and `multi_tenant` gates a tenant also has
 **members**: user accounts that sign in to the web application and hold
-a role in the tenant. The roles below apply on every installation, but
+a role in the tenant. Roles apply on every installation, but
 managing members is gated: the tab is shown only with the `multi_tenant` feature, and adding
 a member, changing a role and enabling or disabling one are refused
 without it. Removing a member is never gated at the API (the
@@ -38,16 +153,9 @@ invitation or confirmation email (only when email is enabled; with
 email off nothing is confirmed and the marker is not shown). Rows are in the order the members
 joined.
 
-| Role           | Label in the list | May                                                                     |
-|----------------|-------------------|-------------------------------------------------------------------------|
-| `tenant_admin` | **Administrator** | Everything: the tenant page, settings, members, proxy users, certificates |
-| `test_admin`   | **Test Admin**    | Manage tests, variables and proxy users; cannot open the tenant page |
-| `log_viewer`   | **Log Viewer**    | Read recorded traffic and the lists; cannot manage tests or proxy users |
-
-Routing rules are open to every member regardless of role. A
-`test_admin` can create and edit proxy users through the JSON:API,
-whose policy authorises both roles; the MCP proxy-user tools need a
-tenant-admin key.
+The roles and what each may do are described under [Roles](#roles).
+The list labels them **Administrator**, **Test Admin** and **Log
+Viewer**.
 
 ### Adding or inviting a member
 

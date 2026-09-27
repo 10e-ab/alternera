@@ -91,6 +91,7 @@
         selected_version={@selected_versions.mock}
         version_names={@version_names_by_type.mock}
         licensed={@compiled_tests_licensed}
+        source_download={@masking_permitted}
       />
       <.compile_type_row
         :if={@compiled_tests_licensed or @active_versions.spy}
@@ -101,6 +102,7 @@
         selected_version={@selected_versions.spy}
         version_names={@version_names_by_type.spy}
         licensed={@compiled_tests_licensed}
+        source_download={@masking_permitted}
       />
 
       <%!-- Shared status line --%>

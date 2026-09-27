@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   use ReactiveProxyWeb, :live_component
 
   import ReactiveProxyWeb.Components.HttpExchangeComponents
+  import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
   import ReactiveProxyWeb.Components.ReactiveDetailsView
 
   require Logger
@@ -45,6 +46,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.ReplayExecutor
@@ -52,6 +54,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.JsonFormatter
 
   # Headers not surfaced for editing: framing headers are recomputed by the
@@ -74,6 +77,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   @impl true
   def update(assigns, socket) do
+    was_permitted? = socket.assigns[:masking_permitted] == true
+
     socket =
       socket
       |> assign(Map.drop(assigns, [:open_exchange]))
@@ -81,7 +86,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
     case Map.get(assigns, :open_exchange) do
       nil ->
-        {:ok, socket}
+        {:ok, remask_if_permission_lost(socket, was_permitted?)}
 
       exchange_id ->
         {:ok,
@@ -90,6 +95,67 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
          |> load_exchange(exchange_id)}
     end
   end
+
+  # The page found that the viewer lost the permission to look at masked
+  # values while the modal was open. What they had peeked at sits in
+  # editable fields, so the exchange is loaded again, masked; edits made so
+  # far are lost with it.
+  defp remask_if_permission_lost(socket, was_permitted?) do
+    lost? = was_permitted? and socket.assigns.masking_permitted != true
+
+    if lost? and socket.assigns.open and is_binary(socket.assigns.exchange_id) and
+         anything_peeked?(socket.assigns) do
+      load_exchange(socket, socket.assigns.exchange_id)
+    else
+      socket
+    end
+  end
+
+  defp anything_peeked?(assigns) do
+    assigns.body_peeked or map_size(assigns.response_peeked) > 0 or
+      Enum.any?(assigns.params ++ assigns.headers, &peeked?/1)
+  end
+
+  defp peeked?(row), do: Map.get(row, :peeked, false)
+
+  # The pane of the response body keeps the view it is in (Raw or formatted)
+  # when the body under it changes: its own hook takes the new body.
+  defp swap_response_body(socket, body) do
+    push_event(socket, "update_body_display", %{
+      "body_id" => "body-response-#{socket.assigns.response_record.id}",
+      "swap_content" => true,
+      "content" => body,
+      "prettified" => prettified(body)
+    })
+  end
+
+  defp prettified(body) do
+    with :error <- JsonFormatter.prettify_json(body),
+         :error <- ReactiveProxyWeb.XmlFormatter.prettify_xml(body),
+         :error <- ReactiveProxyWeb.HtmlFormatter.prettify_html(body) do
+      nil
+    else
+      {:ok, formatted} -> formatted
+    end
+  end
+
+  defp response_body_scope(assigns) do
+    if Map.has_key?(assigns.response_peeked, "resp_body"),
+      do: :unmasked,
+      else: assigns[:tenant_id]
+  end
+
+  # What the response's header list and body pane need to offer peeking: nil
+  # for a viewer who may not look at masked values.
+  defp response_peek(%{masking_permitted: true} = assigns, target),
+    do: %{target: target, values: assigns.response_peeked}
+
+  defp response_peek(_assigns, _target), do: nil
+
+  # What the body of a response or a locked request is masked under: the
+  # tenant's masking, or none while the viewer is peeking at the request body.
+  defp body_scope(%{body_peeked: true}), do: :unmasked
+  defp body_scope(assigns), do: assigns[:tenant_id]
 
   defp init_defaults(socket) do
     socket
@@ -119,6 +185,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:response_headers, fn -> %{} end)
     |> assign_new(:response_error, fn -> nil end)
     |> assign_new(:masking_enabled, fn -> false end)
+    |> assign_new(:masking_permitted, fn -> false end)
+    |> assign_new(:body_peeked, fn -> false end)
+    |> assign_new(:response_headers_stored, fn -> %{} end)
+    |> assign_new(:response_peeked, fn -> %{} end)
     |> assign_new(:mask_headers, fn -> [] end)
     |> assign_new(:mask_query_params, fn -> [] end)
     |> assign_new(:auth_profile_match, fn -> nil end)
@@ -160,6 +230,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           body: if(body_lock == nil, do: body || "", else: ""),
           body_original: body,
           body_lock: body_lock,
+          body_peeked: false,
           body_size: body_size,
           body_decompressed: body_decompressed,
           body_truncated: exchange.request_is_truncated || false,
@@ -171,6 +242,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           response: nil,
           response_record: nil,
           response_headers: %{},
+          response_headers_stored: %{},
+          response_peeked: %{},
           response_error: nil,
           # Reset so compute_auth_match sees a fresh no-match state and applies
           # the default-on rule below on every open, not just the first.
@@ -435,6 +508,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
        response: nil,
        response_record: nil,
        response_headers: %{},
+       response_headers_stored: %{},
+       response_peeked: %{},
        response_error: nil,
        sending: false
      )}
@@ -531,6 +606,35 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     {:noreply, assign(socket, headers: headers)}
   end
 
+  # The peek button beside a masked header or query param, and beside the
+  # lock of a body with masked content. The modal holds the recorded values
+  # server-side, so a peek reads nothing: it checks the viewer's permission
+  # again and turns the row (or the body) into an ordinary editable one.
+  # Hiding masks it again, with what it holds then.
+  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+    user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    if MaskingAccess.unmasked?(user, tenant_id) do
+      {:noreply, set_peeked(socket, ref, true)}
+    else
+      Logger.warning(
+        "[ReplayModal] Refused a peek: user #{inspect(user && Map.get(user, :id))} may not " <>
+          "see unmasked data in tenant #{inspect(tenant_id)}"
+      )
+
+      {:noreply,
+       socket
+       |> assign(:masking_permitted, false)
+       |> remask_if_permission_lost(true)
+       |> notify_error("You are not allowed to see masked values")}
+    end
+  end
+
+  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+    {:noreply, set_peeked(socket, ref, false)}
+  end
+
   def handle_event("send_replay", _params, socket) do
     mode = mode_atom(socket.assigns.mode)
     tenant_id = socket.assigns[:tenant_id]
@@ -556,6 +660,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         response: nil,
         response_record: nil,
         response_headers: %{},
+        response_headers_stored: %{},
+        response_peeked: %{},
         response_error: nil,
         # Snapshot the routing/record choice now, so the response note can't
         # drift if the user changes the selector while the result is shown.
@@ -661,6 +767,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
        response: response,
        response_record: build_response_record(response),
        response_headers: response_headers_for_display(response.headers, socket.assigns),
+       response_headers_stored: fold_response_headers(response.headers),
+       response_peeked: %{},
        response_error: nil
      )}
   end
@@ -684,14 +792,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       String.contains?(body_id, "probe") and socket.assigns.exchange_record != nil ->
         DataMasker.get_displayable_body_content(
           socket.assigns.exchange_record,
-          socket.assigns[:tenant_id],
+          body_scope(socket.assigns),
           "probe"
         )
 
       String.contains?(body_id, "response") and socket.assigns.response_record != nil ->
         DataMasker.get_displayable_body_content(
           socket.assigns.response_record,
-          socket.assigns[:tenant_id],
+          response_body_scope(socket.assigns),
           "response"
         )
 
@@ -707,6 +815,113 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       {:ok, json} -> JsonFormatter.has_nested_json?(json)
       _ -> false
     end
+  end
+
+  defp set_peeked(socket, "body", true) do
+    if socket.assigns.body_lock == :masked do
+      assign(socket,
+        body_peeked: true,
+        body_lock: nil,
+        body: socket.assigns.body_original || ""
+      )
+    else
+      socket
+    end
+  end
+
+  # Masked again: the editor goes, and the replay sends the recorded body.
+  defp set_peeked(socket, "body", false) do
+    if socket.assigns.body_peeked do
+      assign(socket, body_peeked: false, body_lock: :masked, body: "")
+    else
+      socket
+    end
+  end
+
+  # The response of the replay that was sent: a masked header by its name,
+  # and the body. The modal holds the response, so nothing is read; what is
+  # peeked at is kept by ref in `:response_peeked`, from where the header
+  # list and the body pane draw it.
+  defp set_peeked(socket, "resp_header:" <> name = ref, true) do
+    case Map.fetch(socket.assigns.response_headers_stored, name) do
+      {:ok, value} ->
+        update(socket, :response_peeked, &Map.put(&1, ref, value))
+
+      :error ->
+        Logger.warning("[ReplayModal] Ignoring a peek at response header #{inspect(name)}")
+        socket
+    end
+  end
+
+  defp set_peeked(socket, "resp_body" = ref, true) do
+    record = socket.assigns.response_record
+
+    case record && DataMasker.get_displayable_body_content(record, :unmasked, "response") do
+      {:ok, :text, stored} ->
+        socket
+        |> update(:response_peeked, &Map.put(&1, ref, stored))
+        |> swap_response_body(stored)
+
+      other ->
+        Logger.warning(
+          "[ReplayModal] Ignoring a peek at the response body: no text body (#{inspect(other)})"
+        )
+
+        socket
+    end
+  end
+
+  defp set_peeked(socket, "resp_" <> _rest = ref, false) do
+    socket = update(socket, :response_peeked, &Map.delete(&1, ref))
+    record = socket.assigns.response_record
+    tenant_id = socket.assigns[:tenant_id]
+
+    with "resp_body" <- ref,
+         %{} <- record,
+         {:ok, :text, masked} <-
+           DataMasker.get_displayable_body_content(record, tenant_id, "response") do
+      swap_response_body(socket, masked)
+    else
+      _header_or_no_body -> socket
+    end
+  end
+
+  defp set_peeked(socket, ref, peeked?) do
+    with [field, index] when field in ["params", "headers"] <- String.split(ref, ":", parts: 2),
+         {index, ""} <- Integer.parse(index) do
+      key = if field == "params", do: :params, else: :headers
+      rows = List.update_at(Map.fetch!(socket.assigns, key), index, &peek_row(&1, peeked?))
+
+      socket
+      |> assign(key, rows)
+      |> then(fn socket ->
+        # The URL field shows a param as its row does.
+        if key == :params,
+          do: assign(socket, url: rebuild_url(socket.assigns.url, rows)),
+          else: socket
+      end)
+    else
+      _other ->
+        Logger.warning("[ReplayModal] Ignoring a peek at #{inspect(ref)}: not a row of the modal")
+        socket
+    end
+  end
+
+  # A peeked row is an ordinary row that remembers it stands for a masked
+  # value; hiding it makes it a masked row again, holding what it held.
+  defp peek_row(row, true) do
+    if Map.get(row, :masked, false) do
+      row
+      |> Map.merge(%{masked: false, peeked: true})
+      |> Map.replace(:override, false)
+      |> Map.replace(:override_value, "")
+    else
+      row
+    end
+  end
+
+  defp peek_row(row, false) do
+    if peeked?(row), do: Map.merge(row, %{masked: true, peeked: false}), else: row
   end
 
   defp empty_row,
@@ -884,12 +1099,18 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     {raw_key, raw_value} = split_raw_pair(raw_pair)
     key = URI.decode_www_form(raw_key)
     value = URI.decode_www_form(raw_value || "")
-    masked = masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
     prev = prev_param(prev_params, key, occurrence)
+    # A param the viewer is peeking at stays an ordinary row while the URL
+    # around it is edited.
+    peeked? = prev != nil and peeked?(prev)
+
+    masked =
+      not peeked? and masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
 
     {real_value, raw} = resolve_param_value(masked, value, prev, raw_pair)
 
-    %{key: key, value: real_value, enabled: true, masked: masked, raw: raw}
+    row = %{key: key, value: real_value, enabled: true, masked: masked, raw: raw}
+    if peeked?, do: Map.put(row, :peeked, true), else: row
   end
 
   defp split_raw_pair(raw_pair) do
@@ -1058,12 +1279,24 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   # Folds the response header tuples into a display map (original casing,
   # Set-Cookie kept as a list, other duplicates comma-joined) and masks values
-  # the same way the exchange views do.
+  # the same way the exchange views do: one mask token for a header, however
+  # many values it has.
   defp response_headers_for_display(headers, assigns) when is_list(headers) do
     mask = mask_token()
 
     headers
-    |> Enum.reduce(%{}, fn {k, v}, acc ->
+    |> fold_response_headers()
+    |> Map.new(fn {key, value} ->
+      if masked_key?(key, assigns.masking_enabled, assigns.mask_headers),
+        do: {key, mask},
+        else: {key, value}
+    end)
+  end
+
+  defp response_headers_for_display(_, _), do: %{}
+
+  defp fold_response_headers(headers) when is_list(headers) do
+    Enum.reduce(headers, %{}, fn {k, v}, acc ->
       lower = String.downcase(k)
       existing = Enum.find(Map.keys(acc), fn ek -> String.downcase(ek) == lower end)
 
@@ -1083,16 +1316,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           Map.put(acc, k, v)
       end
     end)
-    |> Map.new(fn {key, value} ->
-      if masked_key?(key, assigns.masking_enabled, assigns.mask_headers) do
-        {key, if(is_list(value), do: Enum.map(value, fn _ -> mask end), else: mask)}
-      else
-        {key, value}
-      end
-    end)
   end
 
-  defp response_headers_for_display(_, _), do: %{}
+  defp fold_response_headers(_headers), do: %{}
 
   defp enabled_count(rows), do: Enum.count(rows, & &1.enabled)
 
@@ -1351,6 +1577,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     key_placeholder="key"
                     value_placeholder="value"
                     myself={@myself}
+                    peek_permitted={@masking_permitted}
                   />
                   <button
                     type="button"
@@ -1371,6 +1598,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     value_placeholder="value"
                     myself={@myself}
                     allow_override={true}
+                    peek_permitted={@masking_permitted}
                   />
                   <button
                     type="button"
@@ -1412,6 +1640,20 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     content-encoding header when sent.
                   </div>
 
+                  <div
+                    :if={@body_peeked}
+                    id="replay-body-peeked-note"
+                    class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1"
+                  >
+                    The recorded body is shown, masked parts included.
+                    <MaskedValue.peek_button
+                      id="replay-peek-body"
+                      ref="body"
+                      shown={true}
+                      target={@myself}
+                    />
+                  </div>
+
                   <textarea
                     :if={@body_lock == nil}
                     name="body"
@@ -1430,6 +1672,13 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                 <div class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1">
                   <.icon name="hero-lock-closed" class="w-3.5 h-3.5" />
                   {body_lock_message(@body_lock)}
+                  <MaskedValue.peek_button
+                    :if={@masking_permitted && @body_lock == :masked}
+                    id="replay-peek-body"
+                    ref="body"
+                    shown={false}
+                    target={@myself}
+                  />
                 </div>
                 <.body_display
                   :if={@exchange_record}
@@ -1487,12 +1736,16 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   label="Headers"
                   show_filter_buttons={false}
                   value_class_fn={&masked_value_class/1}
+                  peek={response_peek(assigns, @myself)}
+                  peek_ref="resp_header"
                 />
 
                 <div :if={@response_record} class="flex-1 min-h-0 flex flex-col">
                   <.body_display
                     record={@response_record}
                     tenant_id={@tenant_id}
+                    peek={response_peek(assigns, @myself)}
+                    peek_ref="resp_body"
                     body_type="response"
                     id={"replay-response-body-#{@response_record.id}"}
                     target={@myself}
@@ -1543,6 +1796,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   attr :value_placeholder, :string, required: true
   attr :myself, :any, required: true
   attr :allow_override, :boolean, default: false
+  attr :peek_permitted, :boolean, default: false
 
   defp kv_rows(assigns) do
     ~H"""
@@ -1643,6 +1897,16 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
             class="w-4 h-4"
           />
         </button>
+        <%!-- Peek, for a viewer who may look at masked values: the row
+             becomes an ordinary editable one, and masked again. --%>
+        <MaskedValue.peek_button
+          :if={@peek_permitted && (row.masked || peeked?(row))}
+          id={"replay-peek-#{@field}-#{index}"}
+          ref={"#{@field}:#{index}"}
+          shown={peeked?(row)}
+          target={@myself}
+          class="!p-1.5"
+        />
         <button
           type="button"
           phx-click={@remove_event}

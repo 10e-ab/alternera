@@ -8,14 +8,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.ErrorMessage
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.TestFromExchange
+  alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Testing.VariableSubstitutor
+  alias ReactiveProxyWeb.Components.MaskedValue
+  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
   # Helper functions for JSONPath and XPath extraction
 
@@ -223,7 +228,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           nil
       end
 
-    if auto_value, do: Map.put(condition, "value", auto_value), else: condition
+    if auto_value, do: Map.put(condition, "value", populated(auto_value)), else: condition
   end
 
   defp auto_populate_field_value(condition, _field, _value, _exchange_data), do: condition
@@ -234,11 +239,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     case extract_json_path_value(request_body, value) do
       {:ok, extracted_value} when extracted_value != nil ->
-        Logger.info(
-          "[TestEditor] Auto-populated expected_value from JSONPath: #{inspect(extracted_value)}"
-        )
+        Logger.info("[TestEditor] Auto-populated expected_value from JSONPath")
 
-        {Map.put(condition, "expected_value", extracted_value), nil}
+        {Map.put(condition, "expected_value", populated(extracted_value)), nil}
 
       {:ok, nil} ->
         {condition, nil}
@@ -258,7 +261,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "[TestEditor] Auto-populated expected_value from XPath (#{byte_size(extracted_value)} bytes)"
         )
 
-        {Map.put(condition, "expected_value", extracted_value), nil}
+        {Map.put(condition, "expected_value", populated(extracted_value)), nil}
 
       {:ok, nil} ->
         {condition, nil}
@@ -292,8 +295,27 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign(:condition_validation_errors, updated_validation_errors)
   end
 
-  # Get request and response data from the linked exchange
+  # Get request and response data from the linked exchange, as the viewer may
+  # see it: the editor renders it (a mismatch's "Linked exchange has", the
+  # live assertion verdicts) and copies values out of it into new conditions
+  # and assertions.
   defp get_exchange_data(test, tenant_id, current_user) do
+    test
+    |> stored_exchange_data(tenant_id, current_user)
+    |> TestDisplayMasking.exchange_data(TestDisplayMasking.scope(current_user, tenant_id))
+  end
+
+  # A value copied out of the linked exchange into a condition or assertion.
+  # One that holds the mask token is not copied: the token stands for what
+  # the viewer may not see, and the row it would land in has no stored value
+  # it could be restored to, so the row starts empty instead.
+  defp populated(value) when is_binary(value) do
+    if String.contains?(value, DataMasker.mask_value()), do: "", else: value
+  end
+
+  defp populated(value), do: value
+
+  defp stored_exchange_data(test, tenant_id, current_user) do
     # First, check if we have a valid snapshot
     case Map.get(test, :source_exchange_snapshot) do
       snapshot when is_map(snapshot) and map_size(snapshot) > 0 ->
@@ -639,21 +661,83 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if to_string(Map.get(test, :type)) == "mock", do: :mock, else: :spy
   end
 
-  # One sensitivity check per row rather than one per attribute that needs it —
-  # the row templates read the answer in three places (input type, class, reveal
-  # toggle) and `DataMasker.sensitive_key?/2` reads the settings cache per call.
-  defp named_rows_with_sensitivity(params, tenant_id) do
+  # One row map per header or param, computed once rather than per attribute
+  # that needs it — the row templates read the answers in several places and
+  # `DataMasker.sensitive_key?/2` reads the settings cache per call.
+  #
+  # Two rules meet in a row and they are not the same one:
+  #
+  #   * `:state` says whether the value is on the page at all. It follows the
+  #     tenant's mask lists (`MaskedValue.state/5`), the rule every surface
+  #     masks by: a masked value is the token and a control, not an input.
+  #   * `:sensitive?` only picks the STYLE of an input that is rendered — a
+  #     password input with a visibility toggle — and also answers to the
+  #     built-in sensitive-name patterns. It withholds nothing: the value of
+  #     a password input is in the page.
+  defp named_rows(params, kind, ref_prefix, masking, tenant_id) do
     params
     |> Enum.sort()
-    |> Enum.map(fn {name, value} -> {name, value, DataMasker.sensitive_key?(name, tenant_id)} end)
+    |> Enum.map(fn {name, value} ->
+      value_row(name, value, kind, "#{ref_prefix}:#{name}", masking, tenant_id)
+      |> Map.put(:name, name)
+    end)
   end
 
-  defp header_rows_with_sensitivity(headers, tenant_id) do
+  defp header_rows(headers, masking, tenant_id) do
     headers
     |> Enum.sort()
     |> Enum.map(fn {key, header} ->
-      {key, header, DataMasker.sensitive_key?(Map.get(header, "name", ""), tenant_id)}
+      Map.get(header, "name", "")
+      |> value_row(
+        Map.get(header, "value", ""),
+        :header,
+        "response_header:#{key}",
+        masking,
+        tenant_id
+      )
+      |> Map.merge(%{key: key, header: header})
     end)
+  end
+
+  defp value_row(name, value, kind, ref, masking, tenant_id) do
+    state = MaskedValue.state(masking, kind, name, value, ref)
+
+    %{
+      ref: ref,
+      state: state,
+      # The mask token is never an input's value: a row that is shown masked
+      # renders no input, and this is what an open one starts from.
+      value: value,
+      sensitive?: state == :plain and DataMasker.sensitive_key?(name, tenant_id)
+    }
+  end
+
+  # The state of a condition's value: a header or query condition is about
+  # the header or param its "field" names.
+  defp condition_state(masking, key, condition) do
+    MaskedValue.state(
+      masking,
+      TestMasking.keyed_kind(Map.get(condition, "type")),
+      TestMasking.entry_key(condition),
+      Map.get(condition, "value"),
+      "condition:#{key}"
+    )
+  end
+
+  # What a mismatch says the linked exchange has. For a condition on a masked
+  # header or param that is the recorded value, so it is the token unless
+  # the viewer has the condition's own value revealed.
+  defp mismatch_actual(masking, key, condition, details) do
+    actual = to_string(details[:actual] || "nil")
+    kind = TestMasking.keyed_kind(Map.get(condition, "type"))
+    name = TestMasking.entry_key(condition)
+
+    if MaskedValue.masked_key?(masking, kind, name) and
+         not MapSet.member?(masking.open, "condition:#{key}") and details[:actual] do
+      DataMasker.mask_value()
+    else
+      actual
+    end
   end
 
   # Check if a header name is valid.
@@ -745,10 +829,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     local_test = socket.assigns[:local_test]
     log_local_test(local_test)
 
-    current_test = local_test || Map.get(socket.assigns, :test)
-    {should_update_test, current_test} = determine_should_update(current_test, test)
+    {should_update_test, current_test} =
+      socket |> working_copy(assigns, local_test) |> determine_should_update(test)
 
-    test = prepare_test_for_display(test, current_test, should_update_test)
+    socket = maybe_assign_masking(socket, assigns, test, should_update_test)
+
+    test =
+      prepare_test_for_display(test, current_test, should_update_test, socket.assigns.masking)
+
     socket = update_socket_for_test(socket, assigns, test, local_test, should_update_test)
 
     # Only fetch DB data when the test actually changed (e.g., different test selected).
@@ -790,7 +878,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # changed — `update/2` also fires on every keystroke in the form.
     socket =
       if should_update_test do
-        assign(socket, :response_body_file, response_body_file_info(socket.assigns.test))
+        assign_response_body_file(socket)
       else
         assign_new(socket, :response_body_file, fn -> nil end)
       end
@@ -815,6 +903,34 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
          is_binary(path) and path != "" do
       build_body_file_info(test, path)
     end
+  end
+
+  # The preview is a part of the stored body, so it is shown masked by the
+  # tenant's body patterns until a permitted viewer reveals it (the same
+  # control as the inline body's). The head of the file is masked as it
+  # was read: a span the preview cuts through is not matched.
+  defp assign_response_body_file(socket) do
+    info = response_body_file_info(socket.assigns.test)
+    masking = socket.assigns.masking
+
+    info =
+      case info do
+        %{preview: preview} when is_binary(preview) ->
+          masked = DataMasker.mask_body(preview, masking.tenant_id)
+
+          info
+          |> Map.put(:masked?, masked != preview)
+          |> Map.put(:stored_preview, if(masking.permitted, do: preview))
+          |> Map.put(:preview, masked)
+
+        %{} ->
+          info |> Map.put(:masked?, false) |> Map.put(:stored_preview, nil)
+
+        nil ->
+          nil
+      end
+
+    assign(socket, :response_body_file, info)
   end
 
   # The "Replace body" textarea on a file-backed mock starts EMPTY — it is a
@@ -1040,7 +1156,107 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  defp prepare_test_for_display(test, _current_test, true) do
+  # The test the form is working on, which an update for the same test
+  # leaves alone. There is none after a switch to another tenant under an
+  # open editor: what is on the form was loaded under the other tenant's
+  # masking and the viewer's role there, so it is loaded again as if the
+  # editor had just opened.
+  defp working_copy(socket, assigns, local_test) do
+    tenant_changed? =
+      Map.has_key?(socket.assigns, :tenant_id) and
+        socket.assigns.tenant_id != assigns.tenant_id
+
+    if tenant_changed?, do: nil, else: local_test || Map.get(socket.assigns, :test)
+  end
+
+  defp maybe_assign_masking(socket, assigns, test, true),
+    do: assign_masking(socket, assigns, test)
+
+  defp maybe_assign_masking(socket, _assigns, _test, false), do: socket
+
+  # The viewer's permission, and what follows from it: the scope the test is
+  # put on the form under, and the state of the rows that hold a masked
+  # value. Read when the editor opens on a test and when the tenant changes.
+  defp assign_masking(socket, assigns, test) do
+    permitted? = MaskingAccess.unmasked?(assigns.current_user, assigns.tenant_id)
+    masking = MaskedValue.new(permitted?, assigns.tenant_id)
+
+    socket
+    |> assign(:masking, masking)
+    |> assign(:stored_values, stored_values(test, masking))
+    |> assign(:masked_write_source, new_test_write_source(test, masking))
+    |> assign(:body_masking, body_masking(test, masking.tenant_id))
+    |> assign(:field_errors, %{})
+  end
+
+  @masked_fields [
+    :response_headers,
+    :request_headers,
+    :query_params,
+    :response_text_body,
+    :request_text_body,
+    :target_url,
+    :conditions,
+    :assertions,
+    :source_exchange_snapshot
+  ]
+
+  # What the test holds in the fields the form shows masked, for a viewer
+  # who is shown the token in their place. It stays in the editor's assigns
+  # and is rendered nowhere; a write names it as the source the token is
+  # restored from (`Testing.Changes.RestoreMaskedWrites`) when the record
+  # itself does not hold the values.
+  defp stored_values(_test, %{permitted: true}), do: nil
+  defp stored_values(test, _masking), do: Map.take(test, @masked_fields)
+
+  # A test that is not saved yet has no record to restore the token from:
+  # one built from a recorded exchange holds the recorded values only here.
+  defp new_test_write_source(test, masking) do
+    if is_nil(Map.get(test, :id)), do: stored_values(test, masking)
+  end
+
+  @body_fields [:response_text_body, :request_text_body]
+
+  # Per body field: whether the tenant's patterns hide any of it, and the
+  # masked text the form shows.
+  defp body_masking(test, tenant_id) do
+    Map.new(@body_fields, fn field ->
+      stored = Map.get(test, field)
+      shown = TestDisplayMasking.body(stored, tenant_id)
+      {field, %{masked?: is_binary(stored) and shown != stored, shown: shown}}
+    end)
+  end
+
+  # How a body field is on the form:
+  #
+  #   * `:plain` - nothing of it is masked
+  #   * `:masked` - shown masked to a viewer who may not see it; it may be
+  #     saved as it is shown or replaced whole
+  #   * `:locked` - shown masked and read-only to a viewer who may reveal it
+  #   * `:revealed` - the stored text, editable
+  defp body_state(masking, body_masking, field) do
+    cond do
+      not get_in(body_masking, [field, :masked?]) -> :plain
+      not masking.permitted -> :masked
+      MapSet.member?(masking.open, body_ref(field)) -> :revealed
+      true -> :locked
+    end
+  end
+
+  defp body_ref(field), do: "body:#{field}"
+
+  # The text of a body field's textarea.
+  defp body_text(test, masking, body_masking, field) do
+    case body_state(masking, body_masking, field) do
+      :locked -> get_in(body_masking, [field, :shown]) || ""
+      _ -> Map.get(test, field) || ""
+    end
+  end
+
+  defp masked_hint?(text), do: is_binary(text) and String.contains?(text, DataMasker.mask_value())
+
+  defp prepare_test_for_display(test, _current_test, true, masking) do
+    test = TestDisplayMasking.test(test, masking.scope)
     conditions = list_to_map_for_ui(test.conditions)
     conditions = maybe_add_default_mock_condition(conditions, test)
 
@@ -1055,7 +1271,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     }
   end
 
-  defp prepare_test_for_display(_test, current_test, false), do: current_test
+  defp prepare_test_for_display(_test, current_test, false, _masking), do: current_test
 
   # Only a mock serves its stored response headers, and only a mock renders them
   # (`mock_response_section/1` is gated on the type), so only a mock's are
@@ -1138,8 +1354,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       test
       |> maybe_update_field(:name, test_params["name"])
       |> maybe_update_field(:description, test_params["description"])
-      |> maybe_update_field(:response_text_body, test_params["response_text_body"])
-      |> maybe_update_field(:request_text_body, test_params["request_text_body"])
+      |> maybe_update_body(:response_text_body, test_params, socket)
+      |> maybe_update_body(:request_text_body, test_params, socket)
       |> maybe_update_field(:target_url, test_params["target_url"])
       |> maybe_update_field(:target_method, test_params["target_method"])
       |> maybe_update_uuid_field(:environment_id, test_params["environment_id"])
@@ -1237,7 +1453,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     updated_test = %{test | response_headers: updated_headers}
 
-    {:noreply, assign(socket, :test, updated_test)}
+    # The rows' refs carry their key, so they shift with the rows.
+    shift_ref = fn
+      "response_header:" <> key -> "response_header:#{String.to_integer(key) + 1}"
+      ref -> ref
+    end
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> update_masking(&MaskedValue.rename(&1, shift_ref))}
   end
 
   def handle_event("remove_response_header", %{"key" => key}, socket) do
@@ -1247,7 +1472,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_test = %{test | response_headers: updated_headers}
 
     # Clear form error when removing headers (might fix validation issues)
-    {:noreply, socket |> assign(:test, updated_test) |> assign(:form_error, nil)}
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> assign(:form_error, nil)
+     |> update_masking(&MaskedValue.forget(&1, "response_header:#{key}"))}
   end
 
   def handle_event("toggle_response_header", %{"key" => key}, socket) do
@@ -1282,7 +1511,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_test = %{test | response_headers: updated_headers}
 
     # Clear form error when user updates headers (they might be fixing validation issues)
-    {:noreply, socket |> assign(:test, updated_test) |> assign(:form_error, nil)}
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> assign(:form_error, nil)
+     |> keep_typed_value_open(field == "value", "response_header:#{key}")}
   end
 
   # Request header event handlers (for request tests)
@@ -1302,7 +1535,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_headers = Map.delete(headers, name)
     updated_test = Map.put(test, :request_headers, updated_headers)
     socket = assign(socket, :local_test, updated_test)
-    {:noreply, assign(socket, :test, updated_test)}
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> update_masking(&MaskedValue.forget(&1, "request_header:#{name}"))}
   end
 
   def handle_event(
@@ -1316,7 +1553,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_headers = headers |> Map.delete(old_name) |> Map.put(new_name, value)
     updated_test = Map.put(test, :request_headers, updated_headers)
     socket = assign(socket, :local_test, updated_test)
-    {:noreply, assign(socket, :test, updated_test)}
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> rename_masking_ref("request_header:#{old_name}", "request_header:#{new_name}")}
   end
 
   def handle_event("update_request_header_value", %{"name" => name, "value" => value}, socket) do
@@ -1325,7 +1566,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_headers = Map.put(headers, name, value)
     updated_test = Map.put(test, :request_headers, updated_headers)
     socket = assign(socket, :local_test, updated_test)
-    {:noreply, assign(socket, :test, updated_test)}
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> keep_typed_value_open(true, "request_header:#{name}")}
   end
 
   # Request query param event handlers (for request tests)
@@ -1344,7 +1589,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_params = Map.delete(params, name)
     updated_test = Map.put(test, :query_params, updated_params)
     socket = assign(socket, :local_test, updated_test)
-    {:noreply, assign(socket, :test, updated_test)}
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> update_masking(&MaskedValue.forget(&1, "query_param:#{name}"))}
   end
 
   def handle_event(
@@ -1358,7 +1607,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_params = params |> Map.delete(old_name) |> Map.put(new_name, value)
     updated_test = Map.put(test, :query_params, updated_params)
     socket = assign(socket, :local_test, updated_test)
-    {:noreply, assign(socket, :test, updated_test)}
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> rename_masking_ref("query_param:#{old_name}", "query_param:#{new_name}")}
   end
 
   def handle_event(
@@ -1371,13 +1624,147 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_params = Map.put(params, name, value)
     updated_test = Map.put(test, :query_params, updated_params)
     socket = assign(socket, :local_test, updated_test)
-    {:noreply, assign(socket, :test, updated_test)}
+
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> keep_typed_value_open(true, "query_param:#{name}")}
+  end
+
+  # ---- masked values: reveal, hide, override, discard ----------------------
+
+  # The permission is read again rather than taken from the assigns: the eye
+  # is only sent to a viewer who had it when the editor opened, and an event
+  # pushed by a client that was never sent one is refused here.
+  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+    user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    cond do
+      parse_ref(ref) == :unknown ->
+        Logger.warning("[TestEditor] Refused reveal_masked_value: unknown row #{inspect(ref)}")
+        {:noreply, socket}
+
+      not MaskingAccess.unmasked?(user, tenant_id) ->
+        Logger.warning(
+          "[TestEditor] Refused reveal_masked_value for #{inspect(ref)}: user " <>
+            "#{inspect(user && Map.get(user, :id))} may not see unmasked data in tenant " <>
+            inspect(tenant_id)
+        )
+
+        {:noreply, refuse_reveal(socket)}
+
+      not socket.assigns.masking.permitted ->
+        # Permitted now, but the form was loaded for a viewer who was not:
+        # it holds the token, and there is no stored value on it to show.
+        Logger.warning(
+          "[TestEditor] Refused reveal_masked_value for #{inspect(ref)}: the editor was " <>
+            "opened masked for user #{inspect(Map.get(user, :id))}; reopen it to reveal"
+        )
+
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "info",
+           message: "Close and reopen the editor to see masked values"
+         })}
+
+      true ->
+        {:noreply, update_masking(socket, &MaskedValue.open(&1, ref))}
+    end
+  end
+
+  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+    socket = update_masking(socket, &MaskedValue.close(&1, ref))
+
+    # A revealed body may have been edited: what is shown in its place once
+    # it is masked again is the masked form of what the form holds now.
+    socket =
+      case parse_ref(ref) do
+        {:body, field} when field in @body_fields ->
+          assign(
+            socket,
+            :body_masking,
+            Map.merge(
+              socket.assigns.body_masking,
+              socket.assigns.test
+              |> body_masking(socket.assigns.masking.tenant_id)
+              |> Map.take([field])
+            )
+          )
+
+        _ ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("override_masked_value", %{"row" => ref}, socket) do
+    masking = socket.assigns.masking
+    parsed = parse_ref(ref)
+
+    cond do
+      parsed == :unknown or match?({:body, _}, parsed) ->
+        Logger.warning("[TestEditor] Refused override_masked_value: no such row #{inspect(ref)}")
+        {:noreply, socket}
+
+      masking.permitted ->
+        # A viewer who may see the value edits it after revealing it; an
+        # override would throw the stored value away unseen.
+        Logger.warning(
+          "[TestEditor] Ignored override_masked_value for #{inspect(ref)}: the viewer may reveal"
+        )
+
+        {:noreply, socket}
+
+      true ->
+        test = socket.assigns.test
+
+        # Only a row that holds the token stands for a stored value, which
+        # is what discarding the override goes back to.
+        masking =
+          if row_value(test, parsed) == DataMasker.mask_value(),
+            do: MaskedValue.put_stored(masking, ref),
+            else: masking
+
+        updated_test = put_row_value(test, parsed, "")
+
+        {:noreply,
+         socket
+         |> assign(:test, updated_test)
+         |> sync_local_test(updated_test)
+         |> assign(:masking, MaskedValue.open(masking, ref))}
+    end
+  end
+
+  def handle_event("discard_masked_override", %{"row" => ref}, socket) do
+    masking = socket.assigns.masking
+    parsed = parse_ref(ref)
+
+    if parsed != :unknown and not masking.permitted and MaskedValue.stored?(masking, ref) do
+      updated_test = put_row_value(socket.assigns.test, parsed, DataMasker.mask_value())
+
+      {:noreply,
+       socket
+       |> assign(:test, updated_test)
+       |> sync_local_test(updated_test)
+       |> assign(:masking, MaskedValue.close(masking, ref))}
+    else
+      Logger.warning(
+        "[TestEditor] Ignored discard_masked_override for #{inspect(ref)}: no stored value " <>
+          "behind that row"
+      )
+
+      {:noreply, socket}
+    end
   end
 
   def handle_event("save", %{"test" => test_params}, socket) do
     Logger.info("[TestEditor.save] ========== SAVE EVENT RECEIVED ==========")
     Logger.info("[TestEditor.save] test_params: #{inspect(test_params)}")
 
+    socket = assign(socket, :field_errors, %{})
+    test_params = settle_body_params(test_params, socket)
     test = socket.assigns.test
     Logger.info("[TestEditor.save] socket.assigns.test.assertions: #{inspect(test.assertions)}")
     tenant_id = socket.assigns.tenant_id
@@ -1484,6 +1871,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign(:test, updated_test)
       |> assign(:condition_validation_errors, updated_validation_errors)
       |> assign(:condition_match_status, updated_match_status)
+      |> update_masking(&MaskedValue.forget(&1, "condition:#{key}"))
 
     {:noreply, socket}
   end
@@ -1693,7 +2081,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {:noreply,
        socket
        |> assign(:test, updated_test)
-       |> update_condition_status(key, updated_condition, validation_error)}
+       |> update_condition_status(key, updated_condition, validation_error)
+       |> keep_typed_value_open(field == "value", "condition:#{key}")}
     else
       Logger.warning(
         "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
@@ -1735,6 +2124,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           _ ->
             nil
         end
+
+      auto_value = populated(auto_value)
 
       updated_condition =
         if auto_value && auto_value != "" do
@@ -1859,13 +2250,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           # mislabels a body the recorder decompressed. A non-mock type asks
           # for `:spy`, which keeps every header, because a spy's stored
           # headers are `ResponseDiffer`'s reference.
-          normalized_headers =
-            exchange
-            |> TestFromExchange.response_headers(
+          recorded_headers =
+            TestFromExchange.response_headers(
+              exchange,
               header_filter_type(test),
               socket.assigns.tenant_id
             )
-            |> normalize_headers_for_ui()
+
+          normalized_headers = normalize_headers_for_ui(recorded_headers)
 
           # Mirrors `TestFromExchange.params/4`: a decompressed body loses its
           # recorded content-encoding header and remembers the coding here so
@@ -1889,7 +2281,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           Logger.info("[TestEditor] Repopulated response data from exchange #{exchange_id}")
 
-          {:noreply, assign(socket, :test, updated_test)}
+          {:noreply, put_repopulated_response(socket, updated_test, recorded_headers)}
 
         {:error, error} ->
           Logger.error(
@@ -1951,7 +2343,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               "id" => Ecto.UUID.generate(),
               "type" => "request_body",
               "operator" => "equals",
-              "value" => exchange_data.request_body,
+              "value" => populated(exchange_data.request_body),
               "enabled" => true,
               "description" => ""
             }
@@ -1983,7 +2375,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "id" => Ecto.UUID.generate(),
           "type" => "response_body",
           "operator" => "equals",
-          "value" => exchange_data.response_body,
+          "value" => populated(exchange_data.response_body),
           "enabled" => true,
           "description" => ""
         }
@@ -2050,7 +2442,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     socket = assign(socket, :local_test, updated_test)
 
-    {:noreply, assign(socket, :test, updated_test)}
+    # The rows after the removed one move up, and their refs carry the
+    # index: every row of the group is masked again rather than letting one
+    # inherit what its neighbour had open.
+    {:noreply,
+     socket
+     |> assign(:test, updated_test)
+     |> forget_assertion_refs(path)}
   end
 
   def handle_event("add_assertion_group", %{"path" => path}, socket) do
@@ -2262,7 +2660,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       socket = assign(socket, :local_test, updated_test)
 
-      {:noreply, assign(socket, :test, updated_test)}
+      {:noreply,
+       socket
+       |> assign(:test, updated_test)
+       |> update_masking(&MaskedValue.forget(&1, assertion_ref(path, index)))}
     else
       Logger.error("[TestEditor] No assertion_type field found in params")
       {:noreply, socket}
@@ -2353,7 +2754,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if index_str do
       updated_test = update_assertion_value(socket.assigns.test, path, index_str, value, params)
       socket = assign(socket, :local_test, updated_test)
-      {:noreply, assign(socket, :test, updated_test)}
+
+      {:noreply,
+       socket
+       |> assign(:test, updated_test)
+       |> keep_typed_value_open(true, assertion_ref(path, index_str))}
     else
       {:noreply, socket}
     end
@@ -2562,10 +2967,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          # Update local test state
-          socket = assign(socket, :local_test, updated_test)
-          socket = assign(socket, :test, updated_test)
-          {:noreply, socket}
+          # Only the rules changed. The rest of the form stays the working
+          # copy it is: the saved record holds the stored values, in the
+          # stored shape, and is not what the form shows.
+          working_copy =
+            Map.put(test, :ignored_diff_patterns, updated_test.ignored_diff_patterns)
+
+          {:noreply,
+           socket
+           |> assign(:test, working_copy)
+           |> sync_local_test(working_copy)}
 
         {:error, error} ->
           Logger.error("[TestEditor] Failed to remove ignore rule: #{inspect(error)}")
@@ -2580,11 +2991,272 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  # ---- masked values: helpers ---------------------------------------------
+
+  # `repopulated` is the working copy with the linked exchange's RECORDED
+  # response on it, and `recorded_headers` that response's headers as a flat
+  # map. They go on the form as any stored value does: masked, with every
+  # response row closed again. A viewer who is shown the token saves it, so
+  # the recorded values become the source the write restores it from.
+  defp put_repopulated_response(socket, repopulated, recorded_headers) do
+    masking =
+      MaskedValue.rename(socket.assigns.masking, fn
+        "response_header:" <> _ -> nil
+        "body:response" <> _ -> nil
+        ref -> ref
+      end)
+
+    recorded = %{
+      response_headers: recorded_headers,
+      response_text_body: Map.get(repopulated, :response_text_body)
+    }
+
+    shown = TestDisplayMasking.test(recorded, masking.scope)
+
+    working_copy =
+      repopulated
+      |> Map.put(:response_headers, normalize_headers_for_ui(shown.response_headers))
+      |> Map.put(:response_text_body, shown.response_text_body)
+
+    write_source =
+      if socket.assigns.stored_values do
+        Map.merge(socket.assigns.masked_write_source || socket.assigns.stored_values, recorded)
+      end
+
+    socket
+    |> assign(:test, working_copy)
+    |> sync_local_test(working_copy)
+    |> assign(:masking, masking)
+    |> assign(:masked_write_source, write_source)
+    |> assign(
+      :body_masking,
+      Map.merge(
+        socket.assigns.body_masking,
+        recorded |> body_masking(masking.tenant_id) |> Map.take([:response_text_body])
+      )
+    )
+    |> assign_response_body_file()
+  end
+
+  defp update_masking(socket, fun), do: assign(socket, :masking, fun.(socket.assigns.masking))
+
+  # The viewer typed this value, so it stays on the form as they typed it
+  # even though the row's key is a masked one.
+  defp keep_typed_value_open(socket, true, ref),
+    do: update_masking(socket, &MaskedValue.open(&1, ref))
+
+  defp keep_typed_value_open(socket, false, _ref), do: socket
+
+  defp rename_masking_ref(socket, old_ref, new_ref) do
+    update_masking(
+      socket,
+      &MaskedValue.rename(&1, fn
+        ^old_ref -> new_ref
+        ref -> ref
+      end)
+    )
+  end
+
+  defp assertion_ref(path, index), do: "assertion:#{path}:#{index}"
+
+  defp forget_assertion_refs(socket, path) do
+    prefix = "assertion:#{path}:"
+
+    update_masking(
+      socket,
+      &MaskedValue.rename(&1, fn ref ->
+        if String.starts_with?(ref, prefix), do: nil, else: ref
+      end)
+    )
+  end
+
+  # Keeps the working copy that survives a parent-triggered update/2 in step
+  # with the form, when there is one.
+  defp sync_local_test(socket, test) do
+    if socket.assigns[:local_test], do: assign(socket, :local_test, test), else: socket
+  end
+
+  # A viewer who lost the permission while the editor was open: the form
+  # holds the stored values (it was loaded for a viewer who might see them),
+  # so it is closed rather than left to render them under another rule.
+  defp refuse_reveal(%{assigns: %{masking: %{permitted: true}}} = socket) do
+    send(self(), {:test_canceled})
+
+    push_event(socket, "notification", %{
+      type: "error",
+      message: "You may no longer see masked values in this tenant, so the editor was closed"
+    })
+  end
+
+  defp refuse_reveal(socket) do
+    push_event(socket, "notification", %{
+      type: "error",
+      message: "You are not allowed to see masked values in this tenant"
+    })
+  end
+
+  @body_field_names Enum.map(@body_fields, &Atom.to_string/1)
+
+  defp parse_ref("response_header:" <> key), do: {:response_header, key}
+  defp parse_ref("condition:" <> key), do: {:condition, key}
+  defp parse_ref("request_header:" <> name), do: {:request_header, name}
+  defp parse_ref("query_param:" <> name), do: {:query_param, name}
+
+  defp parse_ref("body:" <> field) when field in @body_field_names,
+    do: {:body, String.to_existing_atom(field)}
+
+  defp parse_ref("body:response_body_file"), do: {:body, :response_body_file}
+
+  defp parse_ref("assertion:" <> rest) do
+    case Regex.run(~r/^(.*):(\d+)$/s, rest) do
+      [_, path, index] -> {:assertion, path, String.to_integer(index)}
+      _ -> :unknown
+    end
+  end
+
+  defp parse_ref(_ref), do: :unknown
+
+  defp row_value(test, {:response_header, key}),
+    do: get_in(Map.get(test, :response_headers) || %{}, [key, "value"])
+
+  defp row_value(test, {:condition, key}),
+    do: get_in(Map.get(test, :conditions) || %{}, [key, "value"])
+
+  defp row_value(test, {:request_header, name}),
+    do: Map.get(Map.get(test, :request_headers) || %{}, name)
+
+  defp row_value(test, {:query_param, name}),
+    do: Map.get(Map.get(test, :query_params) || %{}, name)
+
+  defp row_value(test, {:assertion, path, index}) do
+    case assertion_at(test, path, index) do
+      %{} = assertion -> Map.get(assertion, "value")
+      _ -> nil
+    end
+  end
+
+  # A row that is not there (removed since the page was rendered) is left
+  # alone rather than created.
+  defp put_row_value(test, {:response_header, key}, value),
+    do: put_nested_value(test, :response_headers, key, value)
+
+  defp put_row_value(test, {:condition, key}, value),
+    do: put_nested_value(test, :conditions, key, value)
+
+  defp put_row_value(test, {:request_header, name}, value),
+    do: put_map_value(test, :request_headers, name, value)
+
+  defp put_row_value(test, {:query_param, name}, value),
+    do: put_map_value(test, :query_params, name, value)
+
+  defp put_row_value(test, {:assertion, path, index}, value) do
+    case assertion_at(test, path, index) do
+      %{} = assertion ->
+        assertions = get_assertions_for_path(test, path)
+        local_path = strip_request_prefix(path)
+        group = get_in_path(assertions, local_path)
+
+        updated_list =
+          group
+          |> Map.get("assertions", [])
+          |> List.replace_at(index, Map.put(assertion, "value", value))
+
+        updated = put_in_path(assertions, local_path, Map.put(group, "assertions", updated_list))
+        put_assertions_for_path(test, path, updated)
+
+      _ ->
+        test
+    end
+  end
+
+  defp put_row_value(test, _row, _value), do: test
+
+  defp put_nested_value(test, field, key, value) do
+    case Map.get(test, field) do
+      %{^key => %{} = row} = rows ->
+        Map.put(test, field, Map.put(rows, key, Map.put(row, "value", value)))
+
+      _ ->
+        test
+    end
+  end
+
+  defp put_map_value(test, field, name, value) do
+    case Map.get(test, field) do
+      %{^name => _} = rows -> Map.put(test, field, Map.put(rows, name, value))
+      _ -> test
+    end
+  end
+
+  defp assertion_at(test, path, index) do
+    test
+    |> get_assertions_for_path(path)
+    |> get_in_path(strip_request_prefix(path))
+    |> case do
+      %{} = group -> group |> Map.get("assertions", []) |> Enum.at(index)
+      _ -> nil
+    end
+  end
+
+  # What the form posted for the body fields, settled against what it was
+  # showing:
+  #
+  #   * a locked body was never the viewer's to edit; its textarea holds the
+  #     masked text, so what was posted for it is replaced by the body the
+  #     form holds;
+  #   * a masked body posted as it was shown is unchanged. The field is then
+  #     not written, which keeps the stored body, unless the write names its
+  #     own source for the stored values (a new test, a repopulated one):
+  #     that one posts the masked text exactly as it was built, for the
+  #     write to restore. Line endings are compared normalised: a browser
+  #     posts a textarea's line breaks as CRLF.
+  defp settle_body_params(test_params, socket) do
+    masking = socket.assigns.masking
+    body_masking = socket.assigns.body_masking
+    own_source? = not is_nil(socket.assigns.masked_write_source)
+
+    Enum.reduce(@body_fields, test_params, fn field, params ->
+      name = Atom.to_string(field)
+      shown = get_in(body_masking, [field, :shown])
+
+      case {body_state(masking, body_masking, field), Map.fetch(params, name)} do
+        {:locked, {:ok, _posted}} ->
+          Map.put(params, name, Map.get(socket.assigns.test, field))
+
+        {:masked, {:ok, posted}} ->
+          cond do
+            not same_text?(posted, shown) -> params
+            own_source? -> Map.put(params, name, shown)
+            true -> Map.delete(params, name)
+          end
+
+        _ ->
+          params
+      end
+    end)
+  end
+
+  defp same_text?(a, b) when is_binary(a) and is_binary(b),
+    do: normalize_newlines(a) == normalize_newlines(b)
+
+  defp same_text?(_a, _b), do: false
+
+  defp normalize_newlines(text), do: String.replace(text, "\r\n", "\n")
+
   # Helper functions for form field updates
 
   # Helper to update a field only if value is provided
   defp maybe_update_field(test, _key, nil), do: test
   defp maybe_update_field(test, key, value), do: Map.put(test, key, value)
+
+  # A locked body's textarea holds the masked text while the working copy
+  # holds the stored one, so what the form posts for it is not an edit.
+  defp maybe_update_body(test, field, test_params, socket) do
+    case body_state(socket.assigns.masking, socket.assigns.body_masking, field) do
+      :locked -> test
+      _ -> maybe_update_field(test, field, test_params[Atom.to_string(field)])
+    end
+  end
 
   defp maybe_update_int_field(test, _key, nil), do: test
   defp maybe_update_int_field(test, _key, ""), do: test
@@ -2708,7 +3380,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     case extract_json_path_value(request_body, "$") do
       {:ok, extracted_value} when extracted_value != nil ->
-        Map.put(base, "expected_value", extracted_value)
+        Map.put(base, "expected_value", populated(extracted_value))
 
       _ ->
         base
@@ -2720,7 +3392,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     case extract_xpath_value(request_body, "/*") do
       {:ok, extracted_value} when extracted_value != nil ->
-        Map.put(base, "expected_value", extracted_value)
+        Map.put(base, "expected_value", populated(extracted_value))
 
       _ ->
         base
@@ -2838,15 +3510,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp lookup_header_value(%{"type" => "request_header"}, header_name, exchange_data) do
-    lookup_header_case_insensitive(exchange_data.request_headers, header_name)
+    populated(lookup_header_case_insensitive(exchange_data.request_headers, header_name))
   end
 
   defp lookup_header_value(%{"type" => "response_header"}, header_name, exchange_data) do
-    lookup_header_case_insensitive(exchange_data.response_headers, header_name)
+    populated(lookup_header_case_insensitive(exchange_data.response_headers, header_name))
   end
 
   defp lookup_header_value(%{"type" => "request_query"}, header_name, exchange_data) do
-    Map.get(exchange_data.query_params, header_name, "")
+    populated(Map.get(exchange_data.query_params, header_name, ""))
   end
 
   defp lookup_header_value(_assertion, _header_name, _exchange_data), do: ""
@@ -2970,12 +3642,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp get_defaults_for_type("response_header", _exchange_data), do: {"equals", ""}
 
   defp get_defaults_for_type("response_body", exchange_data),
-    do: {"equals", exchange_data.response_body || ""}
+    do: {"equals", populated(exchange_data.response_body || "")}
 
   defp get_defaults_for_type("request_header", _exchange_data), do: {"equals", ""}
 
   defp get_defaults_for_type("request_body", exchange_data),
-    do: {"equals", exchange_data.request_body || ""}
+    do: {"equals", populated(exchange_data.request_body || "")}
 
   defp get_defaults_for_type("request_method", exchange_data),
     do: {"equals", exchange_data.method || "GET"}
@@ -3079,6 +3751,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> Map.take(accepted_fields)
       |> drop_blank_body_replacement(test)
 
+    # Conditions and assertions are posted from the working copy, and for a
+    # viewer who is shown them masked that copy holds the token. It is sent
+    # as it is: the write restores it (`RestoreMaskedWrites`).
     case check_body_upload(socket) do
       {:ok, socket, :no_upload} ->
         persist_test(test, filtered_params, tenant_id, current_user, socket)
@@ -3155,7 +3830,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           {:ok, stored} ->
             params = Map.merge(params, uploaded_body_params(stored, entry, test))
 
-            case write_test(test, params, tenant_id, current_user) do
+            case write_test(test, params, tenant_id, current_user, write_context(socket)) do
               {:ok, saved} ->
                 {:ok, {:ok, saved}}
 
@@ -3230,11 +3905,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp persist_test(test, filtered_params, tenant_id, current_user, socket) do
     test
-    |> write_test(filtered_params, tenant_id, current_user)
+    |> write_test(filtered_params, tenant_id, current_user, write_context(socket))
     |> finish_save(test, socket)
   end
 
-  defp write_test(test, filtered_params, tenant_id, current_user) do
+  # Where the write finds the stored values when the record does not hold
+  # them: see `stored_values/2`.
+  defp write_context(socket) do
+    case socket.assigns.masked_write_source do
+      nil -> %{}
+      source -> %{masked_write_source: source}
+    end
+  end
+
+  defp write_test(test, filtered_params, tenant_id, current_user, context) do
     # Add tenant_id only for create, not for update
     final_params_with_tenant =
       if Map.get(test, :id) do
@@ -3245,6 +3929,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # form has no input for.
         test
         |> carried_create_attrs()
+        |> put_stored_carried(context)
         |> Map.merge(filtered_params)
         |> Map.put("tenant_id", tenant_id)
         |> Map.put_new("status_code", 200)
@@ -3287,7 +3972,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           Ash.update(fresh_test, filtered_params,
             actor: current_user,
             tenant: tenant_id,
-            authorize?: true
+            authorize?: true,
+            context: context
           )
 
         {:error, error} ->
@@ -3298,7 +3984,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       Ash.create(Testing.Test, final_params_with_tenant,
         actor: current_user,
         tenant: tenant_id,
-        authorize?: true
+        authorize?: true,
+        context: context
       )
     end
   end
@@ -3348,6 +4035,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     :response_text_body
   ]
 
+  # What is carried is what the form has no input for, so nothing of it was
+  # shown or edited: for a viewer whose working copy holds the masked form
+  # of a field, the stored one is carried in its place.
+  @carried_stored [:request_text_body, :response_text_body, :source_exchange_snapshot]
+
+  defp put_stored_carried(carried, %{masked_write_source: %{} = source}) do
+    Enum.reduce(@carried_stored, carried, fn field, acc ->
+      case Map.get(source, field) do
+        nil -> acc
+        stored -> Map.put(acc, Atom.to_string(field), stored)
+      end
+    end)
+  end
+
+  defp put_stored_carried(carried, _context), do: carried
+
   defp carried_create_attrs(test) do
     @carried_on_create
     |> Enum.reduce(%{}, fn key, acc ->
@@ -3380,12 +4083,78 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
         {:noreply, socket}
 
-      {:error, changeset} ->
-        Logger.error("[TestEditor] Failed to save test: #{inspect(changeset)}")
-        socket = assign(socket, :form_error, "Failed to save test")
-        {:noreply, socket}
+      {:error, error} ->
+        Logger.error("[TestEditor] Failed to save test: #{inspect(error)}")
+        field_errors = save_field_errors(error)
+
+        {:noreply,
+         socket
+         |> assign(:field_errors, field_errors)
+         |> assign(:form_error, save_error_summary(error, field_errors))}
     end
   end
+
+  # The errors of a refused save that belong to one field, as the messages
+  # to show beside it: `%{field => [message]}`.
+  defp save_field_errors(%Ash.Error.Invalid{errors: errors}) do
+    errors
+    |> Enum.filter(&(is_map(&1) and is_atom(Map.get(&1, :field)) and Map.get(&1, :field)))
+    |> Enum.group_by(& &1.field, &field_error_message/1)
+  end
+
+  defp save_field_errors(_error), do: %{}
+
+  defp save_error_summary(_error, field_errors) when map_size(field_errors) > 0 do
+    "The test was not saved. " <>
+      Enum.map_join(field_errors, " ", fn {field, messages} ->
+        "#{field_label(field)}: #{Enum.join(messages, " ")}"
+      end)
+  end
+
+  defp save_error_summary(%Ash.Error.Invalid{} = error, _field_errors),
+    do: "The test was not saved: #{ErrorMessage.human(error)}"
+
+  defp save_error_summary(_error, _field_errors), do: "Failed to save test"
+
+  # A write refused over a masked value is worded for the viewer who cannot
+  # see what the token stands for.
+  defp field_error_message(%{field: field} = error) do
+    vars = Map.get(error, :vars) || []
+
+    case is_list(vars) && Keyword.get(vars, :masked_write) do
+      :text_edited ->
+        "#{masked_text_subject(field)} masked parts (shown as #{DataMasker.mask_value()}) " <>
+          "that you cannot see, and the text around them was changed. Save it exactly as " <>
+          "it was shown to keep what is stored, or replace all of it with new text that " <>
+          "has no masked parts."
+
+      :no_stored_value ->
+        "#{Keyword.get(vars, :key)} is set to #{DataMasker.mask_value()}, which stands for " <>
+          "a stored value, but nothing is stored for it. Enter the value it should have, " <>
+          "or remove it."
+
+      _ ->
+        ErrorMessage.field_message(error)
+    end
+  end
+
+  defp masked_text_subject(field) when field in [:conditions, :assertions],
+    do: "A text in the #{field |> field_label() |> String.downcase()} has"
+
+  defp masked_text_subject(:target_url), do: "The target URL has"
+  defp masked_text_subject(_field), do: "This body has"
+
+  defp field_label(:response_headers), do: "Response headers"
+  defp field_label(:response_text_body), do: "Response body"
+  defp field_label(:request_headers), do: "Request headers"
+  defp field_label(:query_params), do: "Query parameters"
+  defp field_label(:request_text_body), do: "Request body"
+  defp field_label(:target_url), do: "Target URL"
+  defp field_label(:conditions), do: "Match conditions"
+  defp field_label(:assertions), do: "Assertions"
+
+  defp field_label(field),
+    do: field |> Atom.to_string() |> String.replace("_", " ") |> String.capitalize()
 
   # Helper functions
 
@@ -3654,8 +4423,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :exchange_data, :map, required: true
+  attr :tenant_id, :any, default: nil
+  attr :masking, :map, default: nil
+  attr :errors, :list, default: []
 
   def request_assertions_column(assigns) do
+    assigns = assign_masking_default(assigns)
+
     ~H"""
     <div
       :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
@@ -3679,12 +4453,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           target={@myself}
           path="probe"
           exchange_data={@exchange_data}
+          masking={@masking}
           assertion_types={[
             {"Request Header", "request_header"},
             {"Request Body", "request_body"},
             {"Request Method", "request_method"},
             {"Request Query Param", "request_query"}
           ]}
+        />
+        <.field_errors
+          :if={to_string(Map.get(@test, :type)) == "mock"}
+          id="request-assertions-errors"
+          errors={@errors}
         />
       </div>
 
@@ -3703,8 +4483,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :exchange_data, :map, required: true
+  attr :tenant_id, :any, default: nil
+  attr :masking, :map, default: nil
+  attr :errors, :list, default: []
 
   def response_assertions_section(assigns) do
+    assigns = assign_masking_default(assigns)
+
     ~H"""
     <div
       :if={to_string(Map.get(@test, :type)) in ["assert", "spy", "probe"]}
@@ -3714,7 +4499,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         assertions={ensure_assertions_structure(@test)}
         target={@myself}
         exchange_data={@exchange_data}
+        masking={@masking}
       />
+      <.field_errors id="assertions-errors" errors={@errors} />
     </div>
     """
   end
@@ -3735,9 +4522,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :body_file, :map, default: nil
   attr :uploads, :map, required: true
   attr :tenant_id, :any, required: true
+  attr :masking, :map, default: nil
+  attr :body_masking, :map, default: nil
+  attr :field_errors, :map, default: %{}
 
   def mock_response_section(assigns) do
-    assigns = assign(assigns, :content_encoding_options, @serve_compressed_options)
+    assigns =
+      assigns
+      |> assign(:content_encoding_options, @serve_compressed_options)
+      |> assign_masking_default()
+      |> assign_body(:response_text_body)
 
     ~H"""
     <div
@@ -3809,7 +4603,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
       </div>
 
-      <.response_headers_section test={@test} myself={@myself} tenant_id={@tenant_id} />
+      <.response_headers_section
+        test={@test}
+        myself={@myself}
+        tenant_id={@tenant_id}
+        masking={@masking}
+        errors={Map.get(@field_errors, :response_headers, [])}
+      />
 
       <div :if={@body_file}>
         <div class="flex items-center justify-between mb-1">
@@ -3859,8 +4659,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           <pre
             :if={is_nil(@body_file.error) and @body_file.preview}
+            id="test_response_body_preview"
             class="px-3 py-2 m-0 font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
-          >{@body_file.preview}</pre>
+          >{body_file_preview(@body_file, @masking)}</pre>
 
           <div
             :if={@body_file.truncated?}
@@ -3872,6 +4673,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             the whole file.
           </div>
         </div>
+
+        <.masked_body_note
+          :if={Map.get(@body_file, :masked?, false)}
+          id="test_response_body_preview_masking"
+          ref="body:response_body_file"
+          state={body_file_state(@body_file, @masking)}
+          myself={@myself}
+        />
 
         <details class="mt-2">
           <summary class="text-xs text-blue-600 dark:text-blue-400 cursor-pointer hover:text-blue-800 dark:hover:text-blue-300">
@@ -3903,7 +4712,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           >
             Response Body
           </label>
+          <%!-- Reformatting rewrites the text around a masked part, which a
+               viewer who is shown the body masked cannot save. --%>
           <button
+            :if={@body_state in [:plain, :revealed]}
             type="button"
             phx-click={JS.dispatch("prettify-json", to: "#test_response_body")}
             class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
@@ -3915,10 +4727,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <textarea
           id="test_response_body"
           name="test[response_text_body]"
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
+          readonly={@body_state == :locked}
+          class={[
+            "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y",
+            @body_state == :locked && "bg-gray-50 dark:bg-gray-800 cursor-not-allowed"
+          ]}
           placeholder="Response body content, served exactly as stored."
           phx-hook="PrettifyJson"
-        ><%= Map.get(@test, :response_text_body, "") %></textarea>
+        ><%= @body_text %></textarea>
+        <.masked_body_note
+          id="test_response_body_masking"
+          ref="body:response_text_body"
+          state={@body_state}
+          show_hint={masked_hint?(@body_text)}
+          myself={@myself}
+        />
+        <.field_errors
+          id="test_response_body_errors"
+          errors={Map.get(@field_errors, :response_text_body, [])}
+        />
 
         <.response_body_upload
           upload={@uploads.response_body_file}
@@ -3927,6 +4754,42 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
     </div>
     """
+  end
+
+  # The state and text of one body field, for the section that renders it.
+  defp assign_body(assigns, field) do
+    body_masking =
+      case assigns[:body_masking] do
+        %{} = body_masking -> body_masking
+        _ -> body_masking(assigns.test, assigns.masking.tenant_id)
+      end
+
+    test = masked_without_state(assigns, field, body_masking)
+
+    assigns
+    |> assign(:body_state, body_state(assigns.masking, body_masking, field))
+    |> assign(:body_text, body_text(test, assigns.masking, body_masking, field))
+  end
+
+  # Rendered on its own, a section has no state saying how its test was
+  # loaded, so its body is shown as a viewer who may not reveal is shown it.
+  defp masked_without_state(%{body_masking: %{}} = assigns, _field, _body_masking),
+    do: assigns.test
+
+  defp masked_without_state(assigns, field, body_masking),
+    do: Map.put(assigns.test, field, get_in(body_masking, [field, :shown]))
+
+  defp body_file_state(_body_file, %{permitted: false}), do: :masked
+
+  defp body_file_state(_body_file, masking) do
+    if MapSet.member?(masking.open, "body:response_body_file"), do: :revealed, else: :locked
+  end
+
+  defp body_file_preview(body_file, masking) do
+    case {body_file_state(body_file, masking), Map.get(body_file, :stored_preview)} do
+      {:revealed, stored} when is_binary(stored) -> stored
+      _ -> body_file.preview
+    end
   end
 
   @doc """
@@ -4001,8 +4864,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :tenant_id, :any, required: true
+  attr :masking, :map, default: nil
+  attr :errors, :list, default: []
 
   def response_headers_section(assigns) do
+    assigns = assign_masking_default(assigns)
+
     ~H"""
     <div>
       <div class="flex items-center justify-between mb-2">
@@ -4028,8 +4895,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       >
         <div
           :for={
-            {key, header, sensitive?} <-
-              header_rows_with_sensitivity(Map.get(@test, :response_headers, %{}), @tenant_id)
+            %{key: key, header: header, sensitive?: sensitive?} = row <-
+              header_rows(Map.get(@test, :response_headers, %{}), @masking, @tenant_id)
           }
           id={"response-header-#{key}"}
           class={[
@@ -4099,19 +4966,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             <span class="text-gray-400">:</span>
 
-            <div class="flex-[2] relative">
+            <MaskedValue.masked_value
+              :if={row.state == :masked}
+              id={"response-header-value-#{key}"}
+              ref={row.ref}
+              masking={@masking}
+              target={@myself}
+              class="flex-[2]"
+            />
+            <div :if={row.state != :masked} class="flex-[2] relative">
               <input
                 type={if sensitive?, do: "password", else: "text"}
-                value={Map.get(header, "value", "")}
+                value={row.value}
                 phx-blur="update_response_header"
                 phx-value-key={key}
                 phx-value-field="value"
                 phx-target={@myself}
-                placeholder="header value"
+                placeholder={
+                  if(row.state == :open and not @masking.permitted,
+                    do: "Enter a new value (stored value hidden)",
+                    else: "header value"
+                  )
+                }
                 id={"response-header-value-#{key}"}
                 class={[
                   "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                  sensitive? && "pr-8 border-amber-400 dark:border-amber-500"
+                  (sensitive? or row.state == :open) &&
+                    "pr-8 border-amber-400 dark:border-amber-500"
                 ]}
               />
               <button
@@ -4126,6 +5007,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
                 <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
               </button>
+              <div :if={row.state == :open} class="absolute inset-y-0 right-0 flex items-center pr-1">
+                <MaskedValue.open_control
+                  id={"response-header-value-#{key}"}
+                  ref={row.ref}
+                  masking={@masking}
+                  target={@myself}
+                />
+              </div>
             </div>
 
             <button
@@ -4147,6 +5036,100 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
         <% end %>
       </div>
+      <.field_errors id="response-headers-errors" errors={@errors} />
+    </div>
+    """
+  end
+
+  # A function component of the editor rendered on its own (a test, a
+  # preview) has no masking state; it gets the one of a viewer who may not
+  # reveal, under which a masked value is not rendered.
+  defp assign_masking_default(assigns) do
+    case assigns[:masking] do
+      %{} -> assigns
+      _ -> assign(assigns, :masking, MaskedValue.default(assigns[:tenant_id]))
+    end
+  end
+
+  @doc """
+  The messages a refused save left for one field, beside that field.
+  """
+  attr :id, :string, required: true
+  attr :errors, :list, default: []
+
+  def field_errors(assigns) do
+    ~H"""
+    <div :if={@errors != []} id={@id} role="alert" class="mt-1 space-y-1">
+      <p :for={message <- @errors} class="text-xs text-red-600 dark:text-red-400">
+        <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
+        {message}
+      </p>
+    </div>
+    """
+  end
+
+  @doc """
+  The note under a body that holds masked parts, and the control that
+  reveals them for a viewer who may.
+
+  `state` is the body's (`:masked`, `:locked` or `:revealed`); nothing is
+  rendered for a body that holds no masked part.
+  """
+  attr :id, :string, required: true
+  attr :ref, :string, required: true
+  attr :state, :atom, required: true
+  attr :show_hint, :boolean, default: true
+  attr :myself, :any, required: true
+
+  def masked_body_note(assigns) do
+    assigns =
+      assigns
+      |> assign(:token, DataMasker.mask_value())
+      |> assign(:reveal_event, MaskedValue.reveal_event())
+      |> assign(:hide_event, MaskedValue.hide_event())
+
+    ~H"""
+    <div
+      :if={@state in [:locked, :revealed] or (@state == :masked and @show_hint)}
+      id={@id}
+      class="mt-1 flex flex-wrap items-start gap-2 text-xs text-gray-600 dark:text-gray-300"
+    >
+      <p :if={@state == :masked} class="flex-1 min-w-0">
+        <.icon name="hero-eye-slash" class="w-3.5 h-3.5 inline" />
+        Parts of this body are masked by the tenant's masking settings and shown as {@token}.
+        Save it as it is to keep what is stored, or replace all of it. Text edited around a
+        masked part cannot be saved.
+      </p>
+      <p :if={@state == :locked} class="flex-1 min-w-0">
+        <.icon name="hero-eye-slash" class="w-3.5 h-3.5 inline" />
+        Parts of this body are masked by the tenant's masking settings and shown as {@token}.
+        Show the stored body to edit it.
+      </p>
+      <p :if={@state == :revealed} class="flex-1 min-w-0">
+        The stored body is shown, including the parts the tenant's masking settings hide.
+      </p>
+      <button
+        :if={@state == :locked}
+        type="button"
+        id={"#{@id}-reveal"}
+        phx-click={@reveal_event}
+        phx-value-row={@ref}
+        phx-target={@myself}
+        class="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
+      >
+        <.icon name="hero-eye" class="w-3.5 h-3.5" /> Show masked content
+      </button>
+      <button
+        :if={@state == :revealed}
+        type="button"
+        id={"#{@id}-hide"}
+        phx-click={@hide_event}
+        phx-value-row={@ref}
+        phx-target={@myself}
+        class="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+      >
+        <.icon name="hero-eye-slash" class="w-3.5 h-3.5" /> Hide masked content
+      </button>
     </div>
     """
   end
@@ -4455,8 +5438,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :myself, :any, required: true
   attr :available_variables, :list, required: true
   attr :tenant_id, :any, required: true
+  attr :masking, :map, default: nil
+  attr :body_masking, :map, default: nil
+  attr :field_errors, :map, default: %{}
 
   def probe_request_config_section(assigns) do
+    assigns =
+      assigns
+      |> assign_masking_default()
+      |> assign_body(:request_text_body)
+
     ~H"""
     <%= if to_string(Map.get(@test, :type)) == "probe" do %>
       <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
@@ -4475,6 +5466,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               variables={@available_variables}
               class="w-full px-3 py-2"
               required
+            />
+            <.field_errors
+              id="test_target_url_errors"
+              errors={Map.get(@field_errors, :target_url, [])}
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Use
@@ -4537,10 +5532,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
 
           <%!-- Request Headers --%>
-          <.probe_request_headers test={@test} myself={@myself} tenant_id={@tenant_id} />
+          <.probe_request_headers
+            test={@test}
+            myself={@myself}
+            tenant_id={@tenant_id}
+            masking={@masking}
+            errors={Map.get(@field_errors, :request_headers, [])}
+          />
 
           <%!-- Query Parameters --%>
-          <.probe_query_params test={@test} myself={@myself} tenant_id={@tenant_id} />
+          <.probe_query_params
+            test={@test}
+            myself={@myself}
+            tenant_id={@tenant_id}
+            masking={@masking}
+            errors={Map.get(@field_errors, :query_params, [])}
+          />
 
           <%!-- Request Body --%>
           <div>
@@ -4554,13 +5561,26 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               id="test_request_body"
               name="test[request_text_body]"
               rows="4"
+              readonly={@body_state == :locked}
               class={[
                 "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm",
-                has_variable?(Map.get(@test, :request_text_body)) &&
-                  "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20"
+                has_variable?(@body_text) &&
+                  "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
+                @body_state == :locked && "cursor-not-allowed"
               ]}
               placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
-            ><%= Map.get(@test, :request_text_body, "") %></textarea>
+            ><%= @body_text %></textarea>
+            <.masked_body_note
+              id="test_request_body_masking"
+              ref="body:request_text_body"
+              state={@body_state}
+              show_hint={masked_hint?(@body_text)}
+              myself={@myself}
+            />
+            <.field_errors
+              id="test_request_body_errors"
+              errors={Map.get(@field_errors, :request_text_body, [])}
+            />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Variables like
               <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
@@ -4581,8 +5601,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :tenant_id, :any, required: true
+  attr :masking, :map, default: nil
+  attr :errors, :list, default: []
 
   def probe_request_headers(assigns) do
+    assigns = assign_masking_default(assigns)
+
     ~H"""
     <div>
       <div class="flex items-center justify-between mb-2">
@@ -4601,8 +5625,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <div class="space-y-2 max-h-48 overflow-y-auto">
         <div
           :for={
-            {name, value, sensitive?} <-
-              named_rows_with_sensitivity(Map.get(@test, :request_headers, %{}), @tenant_id)
+            %{name: name, sensitive?: sensitive?} = row <-
+              named_rows(
+                Map.get(@test, :request_headers, %{}),
+                :header,
+                "request_header",
+                @masking,
+                @tenant_id
+              )
           }
           class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
         >
@@ -4615,18 +5645,31 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             placeholder="Header-Name"
             class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
-          <div class="flex-1 relative">
+          <MaskedValue.masked_value
+            :if={row.state == :masked}
+            id={"header-value-#{name}"}
+            ref={row.ref}
+            masking={@masking}
+            target={@myself}
+            class="flex-1"
+          />
+          <div :if={row.state != :masked} class="flex-1 relative">
             <input
               type={if sensitive?, do: "password", else: "text"}
-              value={value}
+              value={row.value}
               phx-blur="update_request_header_value"
               phx-value-name={name}
               phx-target={@myself}
-              placeholder="value"
+              placeholder={
+                if(row.state == :open and not @masking.permitted,
+                  do: "Enter a new value (stored value hidden)",
+                  else: "value"
+                )
+              }
               id={"header-value-#{name}"}
               class={[
                 "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                sensitive? && "pr-8 border-amber-400 dark:border-amber-500"
+                (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
             <button
@@ -4641,6 +5684,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
               <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
             </button>
+            <div :if={row.state == :open} class="absolute inset-y-0 right-0 flex items-center pr-1">
+              <MaskedValue.open_control
+                id={"header-value-#{name}"}
+                ref={row.ref}
+                masking={@masking}
+                target={@myself}
+              />
+            </div>
           </div>
           <button
             aria-label="Remove header"
@@ -4660,6 +5711,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           No headers configured
         </div>
       </div>
+      <.field_errors id="request-headers-errors" errors={@errors} />
     </div>
     """
   end
@@ -4670,8 +5722,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :tenant_id, :any, required: true
+  attr :masking, :map, default: nil
+  attr :errors, :list, default: []
 
   def probe_query_params(assigns) do
+    assigns = assign_masking_default(assigns)
+
     ~H"""
     <div>
       <div class="flex items-center justify-between mb-2">
@@ -4690,8 +5746,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <div class="space-y-2 max-h-48 overflow-y-auto">
         <div
           :for={
-            {name, value, sensitive?} <-
-              named_rows_with_sensitivity(Map.get(@test, :query_params, %{}), @tenant_id)
+            %{name: name, sensitive?: sensitive?} = row <-
+              named_rows(
+                Map.get(@test, :query_params, %{}),
+                :query,
+                "query_param",
+                @masking,
+                @tenant_id
+              )
           }
           class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
         >
@@ -4704,18 +5766,31 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             placeholder="param_name"
             class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
-          <div class="flex-1 relative">
+          <MaskedValue.masked_value
+            :if={row.state == :masked}
+            id={"query-param-value-#{name}"}
+            ref={row.ref}
+            masking={@masking}
+            target={@myself}
+            class="flex-1"
+          />
+          <div :if={row.state != :masked} class="flex-1 relative">
             <input
               type={if sensitive?, do: "password", else: "text"}
-              value={value}
+              value={row.value}
               phx-blur="update_request_query_param_value"
               phx-value-name={name}
               phx-target={@myself}
-              placeholder="value"
+              placeholder={
+                if(row.state == :open and not @masking.permitted,
+                  do: "Enter a new value (stored value hidden)",
+                  else: "value"
+                )
+              }
               id={"query-param-value-#{name}"}
               class={[
                 "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                sensitive? && "pr-8 border-amber-400 dark:border-amber-500"
+                (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
             <button
@@ -4730,6 +5805,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
               <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
             </button>
+            <div :if={row.state == :open} class="absolute inset-y-0 right-0 flex items-center pr-1">
+              <MaskedValue.open_control
+                id={"query-param-value-#{name}"}
+                ref={row.ref}
+                masking={@masking}
+                target={@myself}
+              />
+            </div>
           </div>
           <button
             aria-label="Remove query parameter"
@@ -4749,6 +5832,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           No query parameters configured
         </div>
       </div>
+      <.field_errors id="query-params-errors" errors={@errors} />
     </div>
     """
   end

@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
   alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Mcp.QueryGuards
   alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Partition.UUIDv7
@@ -72,7 +73,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       run fn input, context ->
         with :ok <- QueryGuards.validate_bounded_query(input.arguments, [:session_id]) do
           try do
-            {_actor, tenant_id, opts} = extract_context(context)
+            {actor, tenant_id, opts} = extract_context(context)
+            scope = MaskingAccess.scope(actor, tenant_id)
 
             import Ash.Query
 
@@ -85,7 +87,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_id_filter(query, :session_id, input.arguments[:session_id])
             query = apply_string_filter(query, :status, input.arguments[:status])
             query = apply_string_filter(query, :upstream_host, input.arguments[:upstream_host])
-            query = apply_upstream_url_filter(query, input.arguments[:url], tenant_id)
+            query = apply_upstream_url_filter(query, input.arguments[:url], scope)
 
             query =
               apply_contains_filter(
@@ -139,7 +141,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
               {:ok, sessions} ->
                 {:ok,
                  %{
-                   sessions: Enum.map(sessions, &format_ws_session(&1, tenant_id)),
+                   sessions: Enum.map(sessions, &format_ws_session(&1, scope)),
                    count: length(sessions)
                  }}
 
@@ -192,7 +194,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       run fn input, context ->
         with :ok <- QueryGuards.validate_bounded_query(input.arguments, [:id, :session_id]) do
           try do
-            {_actor, tenant_id, opts} = extract_context(context)
+            {actor, tenant_id, opts} = extract_context(context)
+            scope = MaskingAccess.scope(actor, tenant_id)
 
             import Ash.Query
 
@@ -208,7 +211,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_string_filter(query, :message_type, input.arguments[:message_type])
             # A binary message carries only a preview, so the term is looked
             # for in both columns, as the Search page does.
-            query = apply_payload_filter(query, input.arguments[:payload], tenant_id)
+            query = apply_payload_filter(query, input.arguments[:payload], scope)
             query = apply_min_filter(query, :payload_size, input.arguments[:size_min])
             query = apply_max_filter(query, :payload_size, input.arguments[:size_max])
 
@@ -240,7 +243,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
             case Ash.read(query, opts) do
               {:ok, msgs} ->
-                {:ok, %{messages: Enum.map(msgs, &format_ws_message/1), count: length(msgs)}}
+                {:ok,
+                 %{messages: Enum.map(msgs, &format_ws_message(&1, scope)), count: length(msgs)}}
 
               {:error, error} ->
                 Logger.error("Failed to search WS messages: #{inspect(error)}")
@@ -956,11 +960,12 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
   # inline text and the preview. The scan honours the tenant's masking like
   # the messages tab: masked spans are stripped from both columns before
   # matching (MaskedSearch), so the tool cannot confirm a value it would
-  # return masked.
-  defp apply_payload_filter(query, nil, _tenant_id), do: query
-  defp apply_payload_filter(query, "", _tenant_id), do: query
+  # return masked. A caller who reads unmasked (`scope` is `:unmasked`)
+  # matches the stored columns.
+  defp apply_payload_filter(query, nil, _scope), do: query
+  defp apply_payload_filter(query, "", _scope), do: query
 
-  defp apply_payload_filter(query, value, tenant_id) do
+  defp apply_payload_filter(query, value, scope) do
     terms =
       value
       |> String.split("|")
@@ -973,7 +978,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
         query
 
       [first | rest] ->
-        cfg = MaskedSearch.config(tenant_id)
+        cfg = MaskedSearch.config(scope)
 
         term_ilike = fn term ->
           pattern = "%#{term}%"
@@ -996,10 +1001,10 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
   # The session URL is matched whole, query string included, so the values of
   # masked query params are blanked in it first (MaskedSearch.ash_url/2) —
   # otherwise the filter confirms a value the tool returns masked.
-  defp apply_upstream_url_filter(query, nil, _tenant_id), do: query
-  defp apply_upstream_url_filter(query, "", _tenant_id), do: query
+  defp apply_upstream_url_filter(query, nil, _scope), do: query
+  defp apply_upstream_url_filter(query, "", _scope), do: query
 
-  defp apply_upstream_url_filter(query, value, tenant_id) do
+  defp apply_upstream_url_filter(query, value, scope) do
     terms =
       value
       |> String.split("|")
@@ -1012,7 +1017,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
         query
 
       [first | rest] ->
-        url = MaskedSearch.ash_url(MaskedSearch.config(tenant_id), Ash.Expr.ref(:upstream_url))
+        url = MaskedSearch.ash_url(MaskedSearch.config(scope), Ash.Expr.ref(:upstream_url))
 
         condition =
           Enum.reduce(rest, Ash.Expr.expr(ilike(^url, ^"%#{first}%")), fn term, acc ->
@@ -1140,13 +1145,13 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
   # Formatters
 
-  defp format_ws_session(s, tenant_id) do
+  defp format_ws_session(s, scope) do
     %{
       id: s.id,
       session_id: s.session_id,
       client_ip: s.client_ip,
       # Masked query-param values replaced, as for an exchange's URL.
-      upstream_url: DataMasker.mask_url_query(s.upstream_url, tenant_id),
+      upstream_url: DataMasker.mask_url_query(s.upstream_url, scope),
       upstream_host: s.upstream_host,
       protocol: s.protocol,
       status: s.status,
@@ -1163,7 +1168,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     }
   end
 
-  defp format_ws_message(m) do
+  defp format_ws_message(m, scope) do
     %{
       id: m.id,
       session_id: m.session_id,
@@ -1172,7 +1177,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       payload_size: m.payload_size,
       # Display-time masking, as the messages tab applies it — the stored
       # preview is redacted, never masked.
-      payload_preview: DataMasker.mask_body(m.payload_preview, m.tenant_id),
+      payload_preview: DataMasker.mask_body(m.payload_preview, scope),
       is_masked: m.is_masked,
       is_compressed: m.is_compressed,
       sequence_number: m.sequence_number,

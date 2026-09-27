@@ -50,9 +50,11 @@
     <:col :let={membership} label="Role" class="w-28 sm:w-44">
       <%= if @editing_member_id == membership.id do %>
         <form
+          id={"edit-member-form-#{membership.id}"}
           phx-submit="update_member_role"
+          phx-change="edit_member_form_change"
           phx-target={@myself}
-          class="flex items-center gap-2"
+          class="flex flex-wrap items-center gap-2"
         >
           <input type="hidden" name="member-id" value={membership.id} />
           <select
@@ -84,11 +86,28 @@
           >
             Cancel
           </button>
+          <div :if={@masking_access} class="basis-full whitespace-normal">
+            <.view_unmasked_field
+              id={"edit-member-view-unmasked-#{membership.id}"}
+              name="view_unmasked"
+              subject={:member}
+              compact
+              checked={@editing_member_view_unmasked}
+              implied={UnmaskedAccess.implied_by_role?(@editing_member_role)}
+              errors={@edit_member_errors}
+            />
+          </div>
         </form>
       <% else %>
         <span class="px-2 py-1 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded">
           {format_role(membership.role)}
         </span>
+        <.view_unmasked_mark
+          :if={@masking_access}
+          id={"member-view-unmasked-#{membership.id}"}
+          role={membership.role}
+          view_unmasked={membership.view_unmasked}
+        />
       <% end %>
     </:col>
     <:col label="Joined" class="w-44 hidden md:block" type="datetime" field={:joined_at}></:col>
@@ -176,7 +195,12 @@
     size="sm"
   >
     <:body>
-      <form id="add-member-form" phx-submit="add_member" phx-target={@myself}>
+      <form
+        id="add-member-form"
+        phx-submit="add_member"
+        phx-change="add_member_form_change"
+        phx-target={@myself}
+      >
         <div class="space-y-4">
           <%= if @add_member_error do %>
             <div id="add-member-error" class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
@@ -207,6 +231,7 @@
               type="email"
               id="email"
               name="email"
+              value={@add_member_form["email"]}
               required
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               placeholder="user@example.com"
@@ -237,6 +262,16 @@
               </option>
             </select>
           </div>
+
+          <.view_unmasked_field
+            :if={@masking_access}
+            id="add-member-view-unmasked"
+            name="view_unmasked"
+            subject={:member}
+            checked={@add_member_form["view_unmasked"] == "true"}
+            implied={UnmaskedAccess.implied_by_role?(@add_member_form["role"])}
+            errors={@add_member_flag_errors}
+          />
 
           <div class="flex justify-end space-x-3 pt-4">
             <button

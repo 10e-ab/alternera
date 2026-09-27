@@ -332,6 +332,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
     # Tenant admins can manage proxy users in their tenant
     policy always() do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,

@@ -229,6 +229,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
 
     # Only tenant admins can manage compilation
     policy action_type([:create, :update]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )
@@ -236,6 +238,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
 
     # Only tenant admins can trigger compilation
     policy action(:compile) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )

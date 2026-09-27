@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Features
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamTypes
@@ -128,6 +129,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:current_user, current_user)
       |> assign(:tenant_id, tenant_id)
+      # Whether the viewer may see the stored values of the tenant's tests.
+      # Read here and when the tenant changes; what needs it to be current
+      # (the compiled source download) reads it again.
+      |> assign(:masking_permitted, MaskingAccess.unmasked?(current_user, tenant_id))
       # Filter state - used for URL param handling, passed to TestsListTab
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
@@ -1537,11 +1542,38 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
+  # The compiled source holds what the tests hold — response headers and
+  # bodies, the values conditions match on — as code, where nothing can be
+  # masked. It is for a viewer who may see those values; the button is not
+  # sent to anyone else, and the permission is read again here.
   def handle_event("download_source", %{"version" => version_str, "type" => type_str}, socket) do
-    if compiled_tests_licensed?() do
-      download_compiled_source(socket, parse_test_type(type_str), String.to_integer(version_str))
-    else
-      {:noreply, refuse_unlicensed(socket, "download_source")}
+    user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    cond do
+      not compiled_tests_licensed?() ->
+        {:noreply, refuse_unlicensed(socket, "download_source")}
+
+      not MaskingAccess.unmasked?(user, tenant_id) ->
+        Logger.warning(
+          "[TestsLive] Refused download_source: user #{inspect(user && Map.get(user, :id))} " <>
+            "may not see unmasked data in tenant #{inspect(tenant_id)}"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:masking_permitted, false)
+         |> notify_error(
+           "The compiled source holds the tests' stored values, which you are not " <>
+             "allowed to see in this tenant"
+         )}
+
+      true ->
+        download_compiled_source(
+          socket,
+          parse_test_type(type_str),
+          String.to_integer(version_str)
+        )
     end
   end
 
@@ -2949,6 +2981,13 @@ defmodule ReactiveProxyWeb.TestsLive do
     only None (Interpreted) can be applied.
     """
 
+  attr :source_download, :boolean,
+    default: false,
+    doc: """
+    whether the viewer may download a version's source, which holds the
+    stored values of the tests compiled into it
+    """
+
   defp compile_type_row(assigns) do
     {label, compile_event, button_id} =
       case assigns.type do
@@ -3033,7 +3072,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         <% end %>
 
         <%!-- Download Source Button --%>
-        <%= if @licensed && @selected_version do %>
+        <%= if @licensed && @selected_version && @source_download do %>
           <button
             type="button"
             id={"download-source-#{@type_str}"}
@@ -3351,6 +3390,7 @@ defmodule ReactiveProxyWeb.TestsLive do
               :current_user,
               %{user | current_tenant: tenant, current_tenant_id: tenant.id}
             )
+            |> assign(:masking_permitted, MaskingAccess.unmasked?(user, tenant.id))
             |> load_compilation_status()
 
           {:error, _reason} ->

@@ -521,6 +521,53 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
       assert results.rules.skipped == 1
     end
+
+    test "refuses a new rule per-record when the importing actor lacks tenant_admin, without crashing",
+         %{tenant: tenant} do
+      log_viewer = create_user()
+      create_membership(log_viewer, tenant, "log_viewer")
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "routing_rule",
+          "name" => "Refused Rule",
+          "host_pattern" => "api\\.example\\.com"
+        })
+
+      assert {:ok, results} =
+               Importer.apply_import(yaml, tenant.id, :create_only, actor: log_viewer)
+
+      assert results.rules.created == 0
+      assert results.rules.failed == 1
+
+      rules = RoutingRule |> Ash.read!(authorize?: false, tenant: tenant.id)
+      refute Enum.any?(rules, &(&1.name == "Refused Rule"))
+    end
+
+    test "refuses an update to an existing rule when the importing actor lacks tenant_admin, without crashing",
+         %{tenant: tenant, user: user} do
+      {:ok, rule} = create_rule_resource(tenant, user, %{name: "Update Target"})
+      log_viewer = create_user()
+      create_membership(log_viewer, tenant, "log_viewer")
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "routing_rule",
+          "name" => "Update Target",
+          "host_pattern" => "changed\\.example\\.com"
+        })
+
+      assert {:ok, results} =
+               Importer.apply_import(yaml, tenant.id, :update_existing, actor: log_viewer)
+
+      assert results.rules.updated == 0
+      assert results.rules.failed == 1
+
+      unchanged = Ash.get!(RoutingRule, rule.id, authorize?: false, tenant: tenant.id)
+      assert unchanged.host_pattern == rule.host_pattern
+    end
   end
 
   # Helpers

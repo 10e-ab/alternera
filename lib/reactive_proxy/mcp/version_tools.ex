@@ -6,8 +6,10 @@ defmodule ReactiveProxy.Mcp.VersionTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestMasking
   require Ash.Query
   require Logger
 
@@ -147,7 +149,12 @@ defmodule ReactiveProxy.Mcp.VersionTools do
                tenant: tenant_id
              ) do
           {:ok, test} ->
-            yaml = test |> Exporter.export_test() |> Exporter.to_yaml()
+            # Masked for an actor who may not see this tenant's recorded data
+            # unmasked (ReactiveProxy.MaskingAccess); a permitted actor's
+            # export is unchanged.
+            scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+            masked_test = mask_test(test, scope)
+            yaml = masked_test |> Exporter.export_test(scope: scope) |> Exporter.to_yaml()
             {:ok, %{yaml: yaml, name: test.name}}
 
           {:error, error} ->
@@ -209,7 +216,9 @@ defmodule ReactiveProxy.Mcp.VersionTools do
         with {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false),
              {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
              {:ok, rules} <- Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
-          case Archive.create_archive(tests, rules, tenant) do
+          scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+
+          case Archive.create_archive(tests, rules, tenant, scope: scope) do
             {:ok, zip_binary} ->
               {:ok,
                %{data: Base.encode64(zip_binary), tests: length(tests), rules: length(rules)}}
@@ -340,6 +349,9 @@ defmodule ReactiveProxy.Mcp.VersionTools do
   end
 
   # Helpers
+
+  defp mask_test(test, :unmasked), do: test
+  defp mask_test(test, scope), do: TestMasking.mask(test, scope)
 
   defp version_history_licensed? do
     ReactiveProxy.Licensing.feature_enabled?(:version_history)
