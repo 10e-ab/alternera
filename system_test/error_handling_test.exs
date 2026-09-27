@@ -354,7 +354,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
   end
 
   describe "error response content" do
-    test "error response includes helpful diagnostic information", %{tenant: tenant} do
+    test "error response includes helpful diagnostic information" do
       test_id = "error-content-#{System.unique_integer([:positive])}"
 
       {response, _} =

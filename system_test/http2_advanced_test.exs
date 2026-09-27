@@ -1,5 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/http2_test_client.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -30,6 +31,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   @moduletag :requires_ip_auth
 
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.Http2TestClient
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
@@ -763,8 +765,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
 
   describe "HTTP/2 upgrade from HTTP/1.1 (h2c via Upgrade header)" do
     test "performs h2c upgrade via Upgrade header and processes request", %{tenant: _tenant} do
-      Code.require_file("system_test/support/http2_test_client.ex")
-      alias ReactiveProxy.SystemTest.Http2TestClient
 
       TestServer.add("/h2c-upgrade-test",
         via: :get,
@@ -851,8 +851,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
     end
 
     test "h2c upgrade forwards initial request to upstream", %{tenant: _tenant} do
-      Code.require_file("system_test/support/http2_test_client.ex")
-      alias ReactiveProxy.SystemTest.Http2TestClient
 
       TestServer.add("/h2c-headers-test",
         via: :get,
@@ -904,7 +902,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   # ===========================================================================
 
   describe "HTTP/2 RST_STREAM handling" do
-    test "handles client-initiated RST_STREAM gracefully", %{tenant: tenant} do
+    test "handles client-initiated RST_STREAM gracefully" do
       # The slow handler below sleeps for 5s inside TestServer's
       # GenServer.handle_call. TestServer's own on_exit then issues a
       # GenServer.call(:routes) that queues behind the still-running
@@ -999,7 +997,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   end
 
   describe "HTTP/2 CONTINUATION frames" do
-    test "handles large headers that span multiple frames", %{tenant: tenant} do
+    test "handles large headers that span multiple frames" do
       # Mint automatically splits large header blocks into HEADERS + CONTINUATION.
       # The proxy must reassemble them correctly.
       TestServer.add("/continuation-test",
@@ -1056,7 +1054,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   end
 
   describe "HTTP/2 stream priority" do
-    test "proxy handles priority without crashing", %{tenant: tenant} do
+    test "proxy handles priority without crashing" do
       # HTTP/2 priority is parsed but not honored by proxy (by design).
       # This test verifies the proxy doesn't crash when receiving priority info.
       TestServer.add("/priority-test",
@@ -1279,23 +1277,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
     else
       pending
     end
-  end
-
-  # ===========================================================================
-  # HTTP/2 Frame Building Helpers (for h2c upgrade tests)
-  # ===========================================================================
-
-  # Build an HTTP/2 frame with the given type, flags, stream_id, and payload
-  defp build_frame(type, flags, stream_id, payload) do
-    length = byte_size(payload)
-    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
-  end
-
-  # Build a SETTINGS frame with default client settings
-  defp build_settings_frame do
-    # Empty SETTINGS frame (use server defaults)
-    # Type 0x04, no flags, stream 0
-    build_frame(0x04, 0x00, 0, <<>>)
   end
 
   # Read a full HTTP/1.1 response including body

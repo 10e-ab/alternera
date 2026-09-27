@@ -190,7 +190,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       %{tenant: tenant}
     end
 
-    test "concurrent connections negotiate correctly", %{tenant: tenant} do
+    test "concurrent connections negotiate correctly" do
       # Start server supporting both protocols
       {:ok, server_pid} = AlpnSimulator.start_scenario(:both, port: 9453)
 
@@ -222,7 +222,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       """)
     end
 
-    test "mixed protocol preferences handled concurrently", %{tenant: tenant} do
+    test "mixed protocol preferences handled concurrently" do
       # HTTP/2-only server
       {:ok, h2_server} = AlpnSimulator.start_scenario(:h2_only, port: 9454)
 

@@ -210,7 +210,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       # Make a request through the proxy - should fail SSL verification
       # Use the standard helper which will trigger proxy SSL verification
       # This will fail because SSL verification fails before reaching TestServer
-      proxy_result =
         try do
           SystemTestHelper.make_proxy_request(to: url)
         rescue
@@ -250,7 +249,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       uri = URI.parse(url)
 
       # Trigger SSL verification failure
-      proxy_result_hostname =
         try do
           SystemTestHelper.make_proxy_request(to: url)
         rescue
@@ -280,7 +278,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
     } do
       url = TestServer.url("/error-message-test")
 
-      proxy_result_errmsg =
         try do
           SystemTestHelper.make_proxy_request(to: url)
         rescue
@@ -334,7 +331,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       url = TestServer.url("/isolation-test")
 
       # Make request from tenant 1 (127.0.0.3)
-      proxy_result_isolation =
         try do
           SystemTestHelper.make_proxy_request(to: url)
         rescue

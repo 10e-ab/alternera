@@ -28,11 +28,10 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant}
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

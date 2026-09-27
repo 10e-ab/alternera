@@ -335,7 +335,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       """)
     end
 
-    test "SETTINGS ACK doesn't affect subsequent requests", %{tenant: tenant} do
+    test "SETTINGS ACK doesn't affect subsequent requests" do
       # Add unique routes for each of the 5 sequential requests
       for i <- 1..5 do
         TestServer.add("/settings-ack-#{i}",
@@ -424,7 +424,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
     end
 
     @tag timeout: 120_000
-    test "rapid sequential requests use same SETTINGS", %{tenant: tenant} do
+    test "rapid sequential requests use same SETTINGS" do
       # Add unique routes for each of the 50 sequential requests
       for i <- 1..50 do
         TestServer.add("/rapid-settings-#{i}",
@@ -588,7 +588,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       %{tenant: tenant}
     end
 
-    test "concurrent connections each negotiate SETTINGS", %{tenant: tenant} do
+    test "concurrent connections each negotiate SETTINGS" do
       # Add unique routes for each of the 30 concurrent requests
       for i <- 1..30 do
         TestServer.add("/concurrent-settings-#{i}",
@@ -628,7 +628,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       """)
     end
 
-    test "SETTINGS errors don't affect other connections", %{tenant: tenant} do
+    test "SETTINGS errors don't affect other connections" do
       # Add unique routes for each of the 20 concurrent requests
       for i <- 1..20 do
         TestServer.add("/isolated-settings-#{i}",

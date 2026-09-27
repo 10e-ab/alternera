@@ -40,7 +40,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolErrorRecoveryTest do
   @moduletag :system_test
 
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -403,7 +403,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolErrorRecoveryTest do
       %{tenant: tenant}
     end
 
-    test "concurrent errors don't crash proxy", %{tenant: tenant} do
+    test "concurrent errors don't crash proxy" do
       # Make concurrent requests to non-existent servers
       tasks =
         for i <- 1..10 do
@@ -414,7 +414,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolErrorRecoveryTest do
               )
             rescue
               # Some connection errors may raise instead of returning error response
-              e in RuntimeError ->
+              RuntimeError ->
                 # Return a synthetic error response for assertion purposes
                 {%{status: 502, body: "", headers: []}, nil}
             end
@@ -436,7 +436,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolErrorRecoveryTest do
       """)
     end
 
-    test "errors don't affect successful concurrent requests", %{tenant: tenant} do
+    test "errors don't affect successful concurrent requests" do
       # Start working server
       TestServer.start(scheme: :http, http_server: {TestServer.HTTPServer.Bandit, []})
 

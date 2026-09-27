@@ -26,7 +26,6 @@ defmodule ReactiveProxy.SystemTest.StalenessDiffIgnoreTest do
 
   use ExUnit.Case, async: false
   require Logger
-  require Ash.Query
 
   @moduletag :system_test
 
@@ -265,22 +264,6 @@ defmodule ReactiveProxy.SystemTest.StalenessDiffIgnoreTest do
   end
 
   defp opt(opts, key, default), do: opts[key] || default
-
-  # Count pending update candidates for a test
-  defp count_pending_candidates(test_id, tenant_id) do
-    import Ecto.Query
-
-    ReactiveProxy.Repo.aggregate(
-      from(c in ReactiveProxy.Testing.TestUpdateCandidate,
-        where:
-          c.test_id == ^test_id and
-            c.tenant_id == ^tenant_id and
-            is_nil(c.applied_at) and
-            is_nil(c.dismissed_at)
-      ),
-      :count
-    )
-  end
 
   # Clean up update candidates for a test
   defp cleanup_candidates(test_id, tenant_id) do

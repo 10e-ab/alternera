@@ -294,7 +294,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
 
   defp encode_chunked_loop(body, chunk_size, acc) do
     take = min(byte_size(body), chunk_size)
-    <<chunk::binary-size(take), rest::binary>> = body
+    <<chunk::binary-size(^take), rest::binary>> = body
     line = Integer.to_string(take, 16) <> "\r\n"
     encode_chunked_loop(rest, chunk_size, [acc, line, chunk, "\r\n"])
   end
@@ -312,7 +312,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
         case Integer.parse(size_line, 16) do
           {0, _} -> IO.iodata_to_binary(:lists.reverse(acc))
           {n, _} ->
-            <<chunk::binary-size(n), "\r\n", more::binary>> = rest
+            <<chunk::binary-size(^n), "\r\n", more::binary>> = rest
             decode_chunked_loop(more, [chunk | acc])
           :error ->
             IO.iodata_to_binary(:lists.reverse(acc))

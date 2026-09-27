@@ -1,10 +1,14 @@
+# Test files `Code.require_file` this helper directly, often before the
+# bootstrap has loaded the identity modules it calls into. Requiring them
+# here keeps the compile order independent of the caller (require_file is
+# idempotent, so the bootstrap's own require of the same path is a no-op).
+Code.require_file(Path.join(__DIR__, "test_identity.ex"))
+
 defmodule ReactiveProxy.SystemTest.WebSocketClient do
   @moduledoc """
   Simple WebSocket client helper for system tests.
   Handles WebSocket connections through the HTTP proxy using raw socket and manual frame encoding.
   """
-
-  require Logger
 
   alias ReactiveProxy.SystemTest.TestIdentity
 
@@ -311,7 +315,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   end
 
   # Upgrade the tunneled connection to WebSocket
-  defp upgrade_to_websocket(socket, host, port, path, timeout, extra_headers \\ []) do
+  defp upgrade_to_websocket(socket, host, port, path, timeout, extra_headers) do
     # Generate WebSocket key
     key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
@@ -415,7 +419,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
 
     if data_size >= 0 do
       case deflated do
-        <<trimmed::binary-size(data_size), 0x00, 0x00, 0xFF, 0xFF>> -> trimmed
+        <<trimmed::binary-size(^data_size), 0x00, 0x00, 0xFF, 0xFF>> -> trimmed
         other -> other
       end
     else
@@ -499,7 +503,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
          inflate
        )
        when len < 126 and byte_size(rest) >= len do
-    <<payload::binary-size(len), remaining::binary>> = rest
+    <<payload::binary-size(^len), remaining::binary>> = rest
     {payload, inflate} = maybe_inflate(payload, rsv1, inflate)
     {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
     decode_frames_with_fragmentation(remaining, new_fragment, new_acc, inflate)
@@ -513,7 +517,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
          inflate
        )
        when byte_size(rest) >= len do
-    <<payload::binary-size(len), remaining::binary>> = rest
+    <<payload::binary-size(^len), remaining::binary>> = rest
     {payload, inflate} = maybe_inflate(payload, rsv1, inflate)
     {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
     decode_frames_with_fragmentation(remaining, new_fragment, new_acc, inflate)
@@ -527,7 +531,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
          inflate
        )
        when byte_size(rest) >= len do
-    <<payload::binary-size(len), remaining::binary>> = rest
+    <<payload::binary-size(^len), remaining::binary>> = rest
     {payload, inflate} = maybe_inflate(payload, rsv1, inflate)
     {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
     decode_frames_with_fragmentation(remaining, new_fragment, new_acc, inflate)

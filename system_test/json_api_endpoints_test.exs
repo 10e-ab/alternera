@@ -22,7 +22,6 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 
@@ -30,6 +29,12 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
+
+  # Scenarios are off by default (`SCENARIOS_ENABLED`, see
+  # `ReactiveProxy.Features`): while the flag is off the JSON:API scenario
+  # routes are unreachable and answer 404. Export SCENARIOS_ENABLED=true for
+  # the test run when the server under test has it on.
+  @scenarios_enabled System.get_env("SCENARIOS_ENABLED") == "true"
 
   setup_all do
     {_proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
@@ -286,8 +291,13 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   describe "Scenarios JSON:API" do
     test "list scenarios", %{tenant: tenant, api_key: api_key} do
       resp = json_api_get("/tenants/#{tenant.id}/scenarios", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+
+      if @scenarios_enabled do
+        assert resp.status == 200
+        assert is_list(resp.body["data"])
+      else
+        assert resp.status == 404
+      end
     end
   end
 
@@ -298,8 +308,13 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   describe "Scenario Executions JSON:API" do
     test "list scenario executions", %{tenant: tenant, api_key: api_key} do
       resp = json_api_get("/tenants/#{tenant.id}/scenario-executions", api_key)
-      assert resp.status == 200
-      assert is_list(resp.body["data"])
+
+      if @scenarios_enabled do
+        assert resp.status == 200
+        assert is_list(resp.body["data"])
+      else
+        assert resp.status == 404
+      end
     end
   end
 

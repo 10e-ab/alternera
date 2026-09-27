@@ -255,7 +255,7 @@ defmodule ReactiveProxy.SystemTest.ControllableMockServer do
     end
 
     defp split_binary(binary, size) do
-      <<chunk::binary-size(size), rest::binary>> = binary
+      <<chunk::binary-size(^size), rest::binary>> = binary
       {chunk, rest}
     end
 

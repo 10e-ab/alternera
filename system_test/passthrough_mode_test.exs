@@ -480,7 +480,6 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
   end
 
   describe "passthrough with routing rules" do
-    @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
     setup %{tenant: tenant} do
       api_key = SystemTestHelper.get_system_test_api_key()

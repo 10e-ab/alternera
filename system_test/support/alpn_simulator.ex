@@ -292,7 +292,7 @@ defmodule ReactiveProxy.SystemTest.AlpnSimulator do
       # Try to extract ALPN info from adapter/transport
       # This is Bandit-specific
       case conn.adapter do
-        {Bandit.Adapter, %{transport: transport}} ->
+        {Bandit.Adapter, %{transport: _transport}} ->
           # Try to get negotiated protocol from TLS connection
           # This would require digging into the transport state
           # For now, just return nil

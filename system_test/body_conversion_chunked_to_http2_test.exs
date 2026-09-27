@@ -654,7 +654,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
         buffer
       end
 
-    <<data::binary-size(size), "\r\n", remaining::binary>> = buffer
+    <<data::binary-size(^size), "\r\n", remaining::binary>> = buffer
     {data, remaining}
   end
 

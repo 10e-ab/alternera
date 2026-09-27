@@ -1261,7 +1261,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   end
 
   defp split_binary(binary, size) do
-    <<chunk::binary-size(size), rest::binary>> = binary
+    <<chunk::binary-size(^size), rest::binary>> = binary
     {chunk, rest}
   end
 

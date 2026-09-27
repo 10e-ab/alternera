@@ -17,7 +17,6 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 

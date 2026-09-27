@@ -495,7 +495,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
 
   describe "Performance" do
     @tag :performance
-    test "HTTP/2 passthrough performs well", %{tenant: tenant} do
+    test "HTTP/2 passthrough performs well" do
       # Add unique routes for each of the 10 requests
       for i <- 1..10 do
         TestServer.add("/perf-#{i}",

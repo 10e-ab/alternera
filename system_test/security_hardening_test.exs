@@ -121,7 +121,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
   end
 
   # Helper to open multiple connections without sending requests
-  defp open_connections(count, opts \\ []) do
+  defp open_connections(count, opts) do
     from_ip = Keyword.get(opts, :from_ip, @test_ip)
     local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
 
@@ -265,14 +265,14 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
         )
 
       case result do
-        {status, _body} ->
-          assert status == 431,
-                 "Expected 431 Request Header Fields Too Large, got #{status}"
-
         {:error, reason} ->
           # Connection might be closed without response
           assert reason in [:connection_closed, :closed],
                  "Expected 431 or connection closed, got error: #{inspect(reason)}"
+
+        {status, _body} ->
+          assert status == 431,
+                 "Expected 431 Request Header Fields Too Large, got #{status}"
       end
     end
 
@@ -289,13 +289,13 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
         )
 
       case result do
+        {:error, reason} ->
+          flunk("Request failed with error: #{inspect(reason)}")
+
         {status, _body} ->
           # Should get past header parsing - 407 means auth required (expected from this IP)
           assert status in [200, 407, 502, 503],
                  "Expected request to pass header parsing, got #{status}"
-
-        {:error, reason} ->
-          flunk("Request failed with error: #{inspect(reason)}")
       end
     end
   end
@@ -334,8 +334,8 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
 
       later_statuses =
         Enum.map(later_results, fn
-          {status, _} -> status
           {:error, _} -> :error
+          {status, _} -> status
         end)
 
       assert Enum.any?(later_statuses, &(&1 == 429)),
@@ -386,8 +386,6 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
       large_body = String.duplicate("x", 1_000_000)
 
       # Build request manually with body
-      uri = URI.parse("http://example.com/test")
-
       request =
         "POST http://example.com/test HTTP/1.1\r\n" <>
           "Host: example.com:80\r\n" <>
@@ -407,12 +405,12 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
           :gen_tcp.close(socket)
 
           case parse_http_response(response) do
+            {:error, reason} ->
+              flunk("Failed to get response: #{inspect(reason)}")
+
             {status, _body} ->
               assert status == 407,
                      "Should reject unauthenticated request before reading body, got #{status}"
-
-            {:error, reason} ->
-              flunk("Failed to get response: #{inspect(reason)}")
           end
 
         {:error, reason} ->

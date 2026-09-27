@@ -23,7 +23,6 @@ defmodule ReactiveProxy.SystemTest.McpAuthenticationTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 

@@ -33,9 +33,6 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
 
   use ExUnit.Case, async: false
 
-  require Ash.Query
-  require Logger
-
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

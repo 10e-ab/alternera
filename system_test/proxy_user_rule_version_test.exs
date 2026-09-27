@@ -459,10 +459,6 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
     :ok
   end
 
-  defp invalidate_all_rule_caches(tenant_id) do
-    SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
-  end
-
   defp update_proxy_user_rule_version(proxy_user_id, _tenant_id, version) do
     # Update via direct SQL (works from test process since both share the same DB)
     {:ok, uuid_binary} = Ecto.UUID.dump(proxy_user_id)

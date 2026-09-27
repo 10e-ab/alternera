@@ -450,8 +450,6 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
     do_mask(payload, {m1, m2, m3, m4}, 0, [])
   end
 
-  defp do_mask(<<>>, _mask, _i, acc), do: IO.iodata_to_binary(Enum.reverse(acc))
-
   defp wait_for_ws_session(upstream_port, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_wait_ws_session(upstream_port, deadline)
@@ -518,6 +516,8 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
       _ -> []
     end
   end
+
+  defp do_mask(<<>>, _mask, _i, acc), do: IO.iodata_to_binary(Enum.reverse(acc))
 
   defp do_mask(<<b, rest::binary>>, {m1, m2, m3, m4} = mask, i, acc) do
     m =

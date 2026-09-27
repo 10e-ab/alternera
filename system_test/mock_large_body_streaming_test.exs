@@ -166,16 +166,12 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
 
   # Cleanup all tests for tenant
   defp cleanup_all_tests(tenant_id, api_key) do
-    case list_tests(tenant_id, api_key) do
-      {:ok, tests} ->
-        Enum.each(tests, fn test ->
-          test_id = test["id"]
-          delete_test(tenant_id, test_id, api_key)
-        end)
+    {:ok, tests} = list_tests(tenant_id, api_key)
 
-      _ ->
-        :ok
-    end
+    Enum.each(tests, fn test ->
+      test_id = test["id"]
+      delete_test(tenant_id, test_id, api_key)
+    end)
   end
 
   # More aggressive cleanup at start

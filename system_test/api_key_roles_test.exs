@@ -25,7 +25,6 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 
@@ -156,7 +155,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     Req.get(url, headers: api_auth_headers(api_key))
   end
 
-  defp api_create_rule(tenant_id, api_key, name_suffix \\ "") do
+  defp api_create_rule(tenant_id, api_key, name_suffix) do
     url = "#{@base_url}/api/tenants/#{tenant_id}/routing-rules"
     unique = :rand.uniform(100_000)
 

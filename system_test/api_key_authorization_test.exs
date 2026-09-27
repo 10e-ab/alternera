@@ -25,7 +25,6 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 

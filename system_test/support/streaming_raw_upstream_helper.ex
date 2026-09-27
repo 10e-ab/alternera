@@ -1,3 +1,9 @@
+# Test files `Code.require_file` this helper directly, often before the
+# bootstrap has loaded the identity modules it calls into. Requiring them
+# here keeps the compile order independent of the caller (require_file is
+# idempotent, so the bootstrap's own require of the same path is a no-op).
+Code.require_file(Path.join(__DIR__, "test_identity.ex"))
+
 defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
   @moduledoc """
   Helpers for byte-fidelity streaming system tests (originally spec
@@ -145,7 +151,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
             {:ok, head <> "\r\n\r\n", tail}
 
           byte_size(tail) >= cl ->
-            <<body::binary-size(cl), rest::binary>> = tail
+            <<body::binary-size(^cl), rest::binary>> = tail
             {:ok, head <> "\r\n\r\n" <> body, rest}
 
           true ->
@@ -426,7 +432,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
             {:ok, head <> "\r\n\r\n", tail}
 
           byte_size(tail) >= cl ->
-            <<body::binary-size(cl), rest::binary>> = tail
+            <<body::binary-size(^cl), rest::binary>> = tail
             {:ok, head <> "\r\n\r\n" <> body, rest}
 
           true ->
@@ -660,7 +666,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
     case :binary.match(acc, "\r\n\r\n") do
       {hdr_end, _} ->
         head_size = hdr_end + 4
-        <<head::binary-size(head_size), leftover::binary>> = acc
+        <<head::binary-size(^head_size), leftover::binary>> = acc
 
         case extract_header(head, "sec-websocket-key") do
           nil -> {:error, :missing_ws_key}
@@ -702,7 +708,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
     :ssl.send(sock, response)
   end
 
-  defp ws_echo_loop(sock, buffer, timeout, opts \\ []) do
+  defp ws_echo_loop(sock, buffer, timeout, opts) do
     close_after = Keyword.get(opts, :close_after_messages, :infinity)
     abrupt_close_after = Keyword.get(opts, :abrupt_close_after_messages, :infinity)
     seen = Keyword.get(opts, :_seen, 0)
@@ -755,9 +761,6 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
           {:error, :closed} -> :ok
           {:error, reason} -> {:error, reason}
         end
-
-      {:error, reason} ->
-        {:error, reason}
     end
   end
 
@@ -816,11 +819,11 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
 
   defp parse_one_frame(_), do: :need_more
 
-  defp parse_frame_payload(opcode, mask_bit, len, after_len, all) do
+  defp parse_frame_payload(opcode, mask_bit, len, after_len, _all) do
     if mask_bit == 1 do
       case after_len do
         <<mask::binary-size(4), payload_and_rest::binary>> when byte_size(payload_and_rest) >= len ->
-          <<masked::binary-size(len), rest::binary>> = payload_and_rest
+          <<masked::binary-size(^len), rest::binary>> = payload_and_rest
           {:ok, opcode, ws_unmask(masked, mask), rest}
 
         _ ->
@@ -828,7 +831,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
       end
     else
       case after_len do
-        <<payload::binary-size(len), rest::binary>> when byte_size(after_len) >= len ->
+        <<payload::binary-size(^len), rest::binary>> when byte_size(after_len) >= len ->
           {:ok, opcode, payload, rest}
 
         _ ->
@@ -912,7 +915,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
     case :binary.match(acc, "\r\n\r\n") do
       {hdr_end, _} ->
         head_size = hdr_end + 4
-        <<head::binary-size(head_size), leftover::binary>> = acc
+        <<head::binary-size(^head_size), leftover::binary>> = acc
         {:ok, head, leftover}
 
       :nomatch ->
@@ -960,9 +963,6 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
           {:ok, data} -> ws_recv_frame(%{session | buffer: buf <> data}, timeout)
           {:error, reason} -> {:error, reason}
         end
-
-      {:error, reason} ->
-        {:error, reason}
     end
   end
 

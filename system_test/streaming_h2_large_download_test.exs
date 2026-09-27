@@ -69,8 +69,6 @@ defmodule ReactiveProxy.SystemTest.StreamingH2LargeDownloadTest do
       }
     ]
 
-  require Logger
-
   @moduletag :system_test
   @moduletag :streaming
 

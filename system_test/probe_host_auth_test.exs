@@ -25,7 +25,6 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
 
   use ExUnit.Case, async: false
   require Ash.Query
-  require Logger
 
   @moduletag :system_test
 

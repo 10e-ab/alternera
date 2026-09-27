@@ -92,7 +92,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH2ToH1Test do
   #     ALPN negotiation and the bridge fallback engages
   #   * routes paths to behaviours we want to assert on (cookie echo,
   #     large body, chunked response)
-  defp start_h1_upstream(port \\ 9450) do
+  defp start_h1_upstream(port) do
     cert_path = Path.join([File.cwd!(), "priv", "cert", "selfsigned.pem"])
     key_path = Path.join([File.cwd!(), "priv", "cert", "selfsigned_key.pem"])
 

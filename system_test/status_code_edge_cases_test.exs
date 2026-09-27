@@ -484,7 +484,7 @@ defmodule ReactiveProxy.SystemTest.StatusCodeEdgeCasesTest do
       # Note: Using GET method to test 501 status code (TRACE not commonly supported)
       # This tests the status code handling regardless
 
-      {response, test_id} =
+      {_response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/not-implemented"),
           method: :get

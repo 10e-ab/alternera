@@ -22,7 +22,6 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 

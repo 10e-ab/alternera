@@ -34,9 +34,6 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
   use ExUnit.Case, async: false
 
-  require Ash.Query
-  require Logger
-
   alias ReactiveProxy.SystemTest.Bootstrap
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.RemoteTelemetry

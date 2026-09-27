@@ -315,7 +315,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       %{tenant: tenant}
     end
 
-    test "concurrent large uploads don't interfere", %{tenant: tenant} do
+    test "concurrent large uploads don't interfere" do
       # Create unique routes for each concurrent upload
       for i <- 1..10 do
         TestServer.add("/concurrent-upload-#{i}",
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       """)
     end
 
-    test "concurrent large downloads don't interfere", %{tenant: tenant} do
+    test "concurrent large downloads don't interfere" do
       response_data = String.duplicate("download data\n", 10_000)
 
       # Create unique routes for each concurrent download
@@ -431,7 +431,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       %{tenant: tenant}
     end
 
-    test "slow client doesn't block other requests", %{tenant: tenant} do
+    test "slow client doesn't block other requests" do
       # Create a slow-consuming endpoint
       TestServer.add("/slow-response",
         via: :get,

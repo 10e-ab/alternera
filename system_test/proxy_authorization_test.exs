@@ -25,7 +25,6 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
   @moduletag :requires_loopback_aliases

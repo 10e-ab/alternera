@@ -61,7 +61,6 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
   alias ReactiveProxy.SystemTest.TrafficBound
 
   @moduletag :system_test

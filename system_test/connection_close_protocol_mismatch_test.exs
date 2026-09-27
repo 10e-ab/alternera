@@ -490,9 +490,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       """)
     end
 
-    test "multiple requests to different hosts manage connections correctly", %{
-      tenant: tenant
-    } do
+    test "multiple requests to different hosts manage connections correctly" do
       # Note: All requests go to TestServer, but with different paths
       # In real scenario, this would be different hosts
 

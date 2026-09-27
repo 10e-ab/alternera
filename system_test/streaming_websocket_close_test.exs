@@ -119,14 +119,14 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketCloseTest do
       {:error, :closed} ->
         :ok
 
-      {:error, _other} ->
-        :ok
-
       {:error, :timeout} ->
         flunk(
           "Upstream abrupt close did not propagate to the client within 3s — " <>
             "proxy left the client socket dangling on RST/abend (FR-019j case c)."
         )
+
+      {:error, _other} ->
+        :ok
 
       {:ok, data} ->
         flunk("Received bytes after upstream abrupt close: #{inspect(data)}")

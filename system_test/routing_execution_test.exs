@@ -1130,7 +1130,7 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
     end
   end
 
-  defp list_rule_executions(tenant_id, _api_key, filters \\ %{}) do
+  defp list_rule_executions(tenant_id, _api_key, filters) do
     opts = []
 
     opts =

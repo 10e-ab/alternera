@@ -16,8 +16,6 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
       # response is a map with :status, :headers, :body
   """
 
-  require Logger
-
   alias ReactiveProxy.SystemTest.TestIdentity
 
   # Environment variable support for remote testing
@@ -243,7 +241,7 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     else
       # Send in small chunks to avoid flow control issues
       chunk_size = min(@max_chunk_size, byte_size(body))
-      <<chunk::binary-size(chunk_size), rest::binary>> = body
+      <<chunk::binary-size(^chunk_size), rest::binary>> = body
 
       case send_chunk_with_flow_control(conn, ref, chunk, deadline) do
         {:ok, conn} ->

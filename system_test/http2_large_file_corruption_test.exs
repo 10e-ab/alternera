@@ -44,13 +44,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   alias ReactiveProxy.SystemTest.IntegrityHelpers
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
-  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  # Identity-aware (027): binds 127.0.0.3 in ip mode; :any (no source bind)
-  # in basic mode. Only used by the h2c helper below — the tests themselves
-  # ride Http2Client's identity-aware CONNECT defaults.
-  @client_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
-
   # Test payload sizes
   @size_1mb 1024 * 1024
   @size_5mb 5 * 1024 * 1024
@@ -693,15 +686,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
           flunk("Sequential requests failed: #{inspect(reason)}")
       end
     end
-  end
-
-  # ===========================================================================
-  # Helpers
-  # ===========================================================================
-
-  # Direct HTTP/2 connection to proxy (for h2c testing)
-  defp connect_h2c_to_proxy do
-    Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
   end
 end
 

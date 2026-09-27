@@ -31,7 +31,6 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 
@@ -392,7 +391,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
         recv_http_response(ssl, acc <> recv_chunk!(ssl))
 
       header_len ->
-        <<head::binary-size(header_len), body::binary>> = acc
+        <<head::binary-size(^header_len), body::binary>> = acc
         want = content_length(head)
 
         if byte_size(body) >= want do

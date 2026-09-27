@@ -475,7 +475,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       %{tenant: tenant}
     end
 
-    test "HTTP/2 multiplexing over single connection", %{tenant: tenant} do
+    test "HTTP/2 multiplexing over single connection" do
       # HTTP/2 can handle multiple concurrent requests on one connection
       # Add unique routes for each of the 20 concurrent requests
       for i <- 1..20 do
@@ -518,7 +518,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       """)
     end
 
-    test "HTTP/2 stream limits respected by connection pool", %{tenant: tenant} do
+    test "HTTP/2 stream limits respected by connection pool" do
       # HTTP/2 has stream limits (typically 100 concurrent streams)
       # The pool should handle this gracefully
       # 150 concurrent requests to stress connection pool

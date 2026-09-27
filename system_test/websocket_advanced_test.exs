@@ -116,7 +116,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
     end
   end
 
-  defp wait_for_new_session(tenant_id, initial_count, timeout \\ 5000) do
+  defp wait_for_new_session(tenant_id, initial_count, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
     wait_for_new_session_loop(tenant_id, initial_count, deadline)
   end
@@ -136,7 +136,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
     end
   end
 
-  defp wait_for_session_messages(session_id, tenant_id, min_count, timeout \\ 5000) do
+  defp wait_for_session_messages(session_id, tenant_id, min_count, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
     wait_for_session_messages_loop(session_id, tenant_id, min_count, deadline)
   end
@@ -212,18 +212,6 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
 
               # Should have recorded the message
               assert messages != []
-
-              # Check message type if field exists
-              if :message_type in WebSocketMessage.__schema__(:fields) do
-                # At least one message should be binary type
-                binary_messages =
-                  Enum.filter(messages, fn msg ->
-                    msg.message_type == "binary" or msg.direction == "outbound"
-                  end)
-
-                # We sent a binary, so there should be some indication
-                assert true or messages != []
-              end
 
               WebSocketClient.close(conn)
 

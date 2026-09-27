@@ -35,7 +35,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   # Subject is IP-based tenant attribution (multi-loopback binds) — ip-auth-only (FR-053)
   @moduletag :requires_ip_auth
 
-  alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
@@ -214,38 +214,30 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
   # Cleanup helper for test rules
   defp cleanup_test_rules(tenant_id, api_key) do
-    case list_rules(tenant_id, api_key) do
-      {:ok, rules} ->
-        rules
-        |> Enum.filter(fn rule ->
-          name = get_in(rule, ["attributes", "name"]) || ""
-          String.starts_with?(name, "Test:")
-        end)
-        |> Enum.each(fn rule ->
-          delete_rule(tenant_id, rule["id"], api_key)
-        end)
+    {:ok, rules} = list_rules(tenant_id, api_key)
 
-      _ ->
-        :ok
-    end
+    rules
+    |> Enum.filter(fn rule ->
+      name = get_in(rule, ["attributes", "name"]) || ""
+      String.starts_with?(name, "Test:")
+    end)
+    |> Enum.each(fn rule ->
+      delete_rule(tenant_id, rule["id"], api_key)
+    end)
   end
 
   # Cleanup helper for test mocks
   defp cleanup_test_mocks(tenant_id, api_key) do
-    case list_mocks(tenant_id, api_key) do
-      {:ok, mocks} ->
-        mocks
-        |> Enum.filter(fn mock ->
-          name = get_in(mock, ["attributes", "name"]) || ""
-          String.starts_with?(name, "Test:")
-        end)
-        |> Enum.each(fn mock ->
-          delete_mock(tenant_id, mock["id"], api_key)
-        end)
+    {:ok, mocks} = list_mocks(tenant_id, api_key)
 
-      _ ->
-        :ok
-    end
+    mocks
+    |> Enum.filter(fn mock ->
+      name = get_in(mock, ["attributes", "name"]) || ""
+      String.starts_with?(name, "Test:")
+    end)
+    |> Enum.each(fn mock ->
+      delete_mock(tenant_id, mock["id"], api_key)
+    end)
   end
 
   defp wait_for_propagation do

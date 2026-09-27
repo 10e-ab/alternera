@@ -478,7 +478,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
       Logger.info("✓ Request headers preserved during downgrade")
     end
 
-    test "preserves query parameters during downgrade", %{tenant: tenant} do
+    test "preserves query parameters during downgrade" do
       TestServer.add("/query-downgrade",
         via: :get,
         to: fn conn ->

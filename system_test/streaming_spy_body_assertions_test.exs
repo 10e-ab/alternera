@@ -31,7 +31,6 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
 
   use ExUnit.Case, async: false
 
-  require Logger
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper

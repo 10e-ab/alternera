@@ -30,7 +30,6 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
   Without the fallback, the request would loop forever and time out.
   """
   use ExUnit.Case, async: false
-  require Logger
   import Bitwise
 
   @moduletag :system_test
@@ -42,7 +41,6 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @tenant_id BF.system_test_tenant_id()
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
@@ -212,7 +210,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
     needed = 9 + len
 
     if byte_size(buf) >= needed do
-      <<frame_bytes::binary-size(needed), tail::binary>> = buf
+      <<frame_bytes::binary-size(^needed), tail::binary>> = buf
       <<_::binary-size(9), payload::binary>> = frame_bytes
       {:ok, len, type, flags, sid, payload, tail}
     else
@@ -366,7 +364,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
     needed = 9 + len
 
     if byte_size(buf) >= needed do
-      <<frame_bytes::binary-size(needed), tail::binary>> = buf
+      <<frame_bytes::binary-size(^needed), tail::binary>> = buf
       {:ok, frame_bytes, tail}
     else
       case :gen_tcp.recv(sock, needed - byte_size(buf), 5_000) do

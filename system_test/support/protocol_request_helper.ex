@@ -1,3 +1,10 @@
+# Test files `Code.require_file` this helper directly, often before the
+# bootstrap has loaded the identity modules it calls into. Requiring them
+# here keeps the compile order independent of the caller (require_file is
+# idempotent, so the bootstrap's own require of the same path is a no-op).
+Code.require_file(Path.join(__DIR__, "test_request_headers.ex"))
+Code.require_file(Path.join(__DIR__, "test_identity.ex"))
+
 defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   @moduledoc """
   Protocol-agnostic request helper for system tests.
@@ -29,7 +36,6 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     - `:h2c` - HTTP/2 over cleartext (prior knowledge mode)
   """
 
-  require Logger
   alias ReactiveProxy.SystemTest.RequestHeaders
   alias ReactiveProxy.SystemTest.TestIdentity
 

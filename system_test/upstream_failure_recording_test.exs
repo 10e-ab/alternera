@@ -74,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
 
   # CONNECT requests use raw TCP so we can't use SystemTestHelper.wait_for_exchange_by_test_id
   # (which looks up by x-test-request-id). Instead, query by the x-test-id header we set manually.
-  defp wait_for_exchange_by_header(tenant_id, header_name, header_value, opts \\ []) do
+  defp wait_for_exchange_by_header(tenant_id, header_name, header_value, opts) do
     timeout = Keyword.get(opts, :timeout, 5000)
     interval = Keyword.get(opts, :interval, 200)
     deadline = System.monotonic_time(:millisecond) + timeout

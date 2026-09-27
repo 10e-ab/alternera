@@ -29,7 +29,6 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
   # h2c prior-knowledge inbound has no credential path (see identity-inventory.md);

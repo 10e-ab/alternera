@@ -26,7 +26,6 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 

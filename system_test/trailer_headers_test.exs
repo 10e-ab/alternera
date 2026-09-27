@@ -459,7 +459,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       """)
     end
 
-    test "concurrent requests with and without trailers", %{tenant: tenant} do
+    test "concurrent requests with and without trailers" do
       # Create handlers
       no_trailer_handler = fn conn ->
         Plug.Conn.send_resp(conn, 200, "No trailers")

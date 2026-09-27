@@ -48,7 +48,6 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
 
   @moduletag :system_test
   @moduletag :parameterized

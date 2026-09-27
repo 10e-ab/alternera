@@ -30,7 +30,6 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   require Logger
-  require Ash.Query
 
   # 64KB threshold (same as StreamingBodyCollector)
   @inline_threshold 64 * 1024

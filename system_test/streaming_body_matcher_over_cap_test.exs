@@ -36,7 +36,6 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   alias ReactiveProxy.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
-  @cap_bytes 1_048_576
   # 5 MB JSON: a single key whose value is a large filler string. JSON-valid,
   # decompressed size > cap, ensures matcher would be evaluated against decoded
   # view but aborts when buffer hits the cap.

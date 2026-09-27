@@ -36,8 +36,6 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2AcceptEncodingTest do
 
   use ExUnit.Case, async: false
 
-  require Logger
-
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

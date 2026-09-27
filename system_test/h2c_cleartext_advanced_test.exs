@@ -292,7 +292,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       %{tenant: tenant}
     end
 
-    test "concurrent h2c streams over single connection", %{tenant: tenant} do
+    test "concurrent h2c streams over single connection" do
       # Add unique routes for each of the 20 concurrent requests
       for i <- 1..20 do
         TestServer.add("/h2c-multiplex-#{i}",
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       """)
     end
 
-    test "high concurrency with h2c doesn't create excessive connections", %{tenant: tenant} do
+    test "high concurrency with h2c doesn't create excessive connections" do
       # Add unique routes for each of the 50 concurrent requests
       for i <- 1..50 do
         TestServer.add("/h2c-high-concurrency-#{i}",
@@ -573,7 +573,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       """)
     end
 
-    test "concurrent h2c streams with independent flow control", %{tenant: tenant} do
+    test "concurrent h2c streams with independent flow control" do
             for i <- 1..5 do
         TestServer.add("/h2c-concurrent-flow-#{i}",
           via: :post,

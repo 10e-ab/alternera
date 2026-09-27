@@ -140,32 +140,24 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
   end
 
   defp cleanup_all_rules(tenant_id, api_key) do
-    case list_rules(tenant_id, api_key) do
-      {:ok, rules} ->
-        Enum.each(rules, fn rule ->
-          delete_rule(tenant_id, rule["id"], api_key)
-        end)
+    {:ok, rules} = list_rules(tenant_id, api_key)
 
-      _ ->
-        :ok
-    end
+    Enum.each(rules, fn rule ->
+      delete_rule(tenant_id, rule["id"], api_key)
+    end)
   end
 
   defp cleanup_all_test_rules(tenant_id, api_key) do
-    case list_rules(tenant_id, api_key) do
-      {:ok, rules} ->
-        rules
-        |> Enum.filter(fn rule ->
-          name = get_in(rule, ["attributes", "name"]) || ""
-          String.starts_with?(name, "Test:")
-        end)
-        |> Enum.each(fn rule ->
-          delete_rule(tenant_id, rule["id"], api_key)
-        end)
+    {:ok, rules} = list_rules(tenant_id, api_key)
 
-      _ ->
-        :ok
-    end
+    rules
+    |> Enum.filter(fn rule ->
+      name = get_in(rule, ["attributes", "name"]) || ""
+      String.starts_with?(name, "Test:")
+    end)
+    |> Enum.each(fn rule ->
+      delete_rule(tenant_id, rule["id"], api_key)
+    end)
   end
 
   defp wait_for_rule_propagation, do: Process.sleep(200)

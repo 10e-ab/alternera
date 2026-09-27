@@ -283,10 +283,6 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
     drain_response(sock, 5_000)
   end
 
-  defp send_data_frames(sock, sid, body, max_frame_size) when byte_size(body) <= max_frame_size do
-    :gen_tcp.send(sock, frame(0x0, 0x1, sid, body))
-  end
-
   defp recv_all(sock, timeout_ms, acc) do
     case :gen_tcp.recv(sock, 0, timeout_ms) do
       {:ok, data} -> recv_all(sock, timeout_ms, acc <> data)
@@ -307,8 +303,12 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
 
   defp drop_settings_frames(rest), do: rest
 
+  defp send_data_frames(sock, sid, body, max_frame_size) when byte_size(body) <= max_frame_size do
+    :gen_tcp.send(sock, frame(0x0, 0x1, sid, body))
+  end
+
   defp send_data_frames(sock, sid, body, max_frame_size) do
-    <<chunk::binary-size(max_frame_size), rest::binary>> = body
+    <<chunk::binary-size(^max_frame_size), rest::binary>> = body
     :gen_tcp.send(sock, frame(0x0, 0x0, sid, chunk))
     send_data_frames(sock, sid, rest, max_frame_size)
   end
@@ -388,7 +388,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
     needed = 9 + len
 
     if byte_size(buf) >= needed do
-      <<frame_bytes::binary-size(needed), tail::binary>> = buf
+      <<frame_bytes::binary-size(^needed), tail::binary>> = buf
       <<_::binary-size(9), payload::binary>> = frame_bytes
       {:ok, len, type, flags, sid, payload, tail}
     else
@@ -542,7 +542,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
     needed = 9 + len
 
     if byte_size(buf) >= needed do
-      <<frame_bytes::binary-size(needed), tail::binary>> = buf
+      <<frame_bytes::binary-size(^needed), tail::binary>> = buf
       {:ok, frame_bytes, tail}
     else
       case :gen_tcp.recv(sock, needed - byte_size(buf), 5_000) do

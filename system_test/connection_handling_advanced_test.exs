@@ -20,7 +20,6 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
   """
 
   use ExUnit.Case, async: false
-  require Logger
 
   @moduletag :system_test
 
@@ -948,7 +947,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
             acc
 
           {size, _} ->
-            <<chunk::binary-size(size), "\r\n", remaining::binary>> = rest
+            <<chunk::binary-size(^size), "\r\n", remaining::binary>> = rest
             decode_chunks(remaining, acc <> chunk)
 
           :error ->

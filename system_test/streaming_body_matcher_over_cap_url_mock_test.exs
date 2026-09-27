@@ -339,7 +339,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
 
   defp encode_chunked_loop(body, chunk_size, acc) do
     take = min(byte_size(body), chunk_size)
-    <<chunk::binary-size(take), rest::binary>> = body
+    <<chunk::binary-size(^take), rest::binary>> = body
     line = Integer.to_string(take, 16) <> "\r\n"
     encode_chunked_loop(rest, chunk_size, [acc, line, chunk, "\r\n"])
   end

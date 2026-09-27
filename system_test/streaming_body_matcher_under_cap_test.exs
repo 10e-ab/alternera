@@ -39,13 +39,11 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
   Until then it relies on the default (1 MiB per the migration default).
   """
   use ExUnit.Case, async: false
-  require Ash.Query
   require Logger
 
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper

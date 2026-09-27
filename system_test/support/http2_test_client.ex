@@ -29,7 +29,6 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
   @priority 0x2
   @rst_stream 0x3
   @settings 0x4
-  @goaway 0x7
   @window_update 0x8
   @continuation 0x9
 
@@ -37,8 +36,6 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
   @flag_end_stream 0x1
   @flag_end_headers 0x4
   @flag_ack 0x1
-  @flag_padded 0x8
-  @flag_priority 0x20
 
   # HTTP/2 connection preface
   @connection_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -163,7 +160,7 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
 
     # Split encoded headers: first part in HEADERS, rest in CONTINUATION
     split_at = div(byte_size(encoded_bin), 2)
-    <<first_part::binary-size(split_at), second_part::binary>> = encoded_bin
+    <<first_part::binary-size(^split_at), second_part::binary>> = encoded_bin
 
     # HEADERS without END_HEADERS (will be continued)
     :ok = send_frame(client.socket, @headers, @flag_end_stream, stream_id, first_part)
@@ -259,34 +256,6 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
     end
   end
 
-  defp handshake_loop(_socket, 0), do: :ok
-
-  defp handshake_loop(socket, remaining) do
-    case read_frame(socket, 2000) do
-      {:ok, %{type: @settings, flags: flags}} ->
-        if band(flags, @flag_ack) == 0 do
-          # Server SETTINGS — ACK it
-          send_frame(socket, @settings, @flag_ack, 0, <<>>)
-          handshake_loop(socket, remaining - 1)
-        else
-          # Server ACK'd our SETTINGS — done
-          :ok
-        end
-
-      {:ok, %{type: @window_update}} ->
-        handshake_loop(socket, remaining - 1)
-
-      {:ok, _frame} ->
-        handshake_loop(socket, remaining - 1)
-
-      {:error, :timeout} ->
-        {:error, :handshake_timeout}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
   defp read_response(client, stream_id) do
     read_response_loop(client, stream_id, %{status: nil, headers: [], body: <<>>, trailers: []})
   end
@@ -368,7 +337,7 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
     :gen_tcp.send(socket, frame)
   end
 
-  defp read_frame(socket, timeout \\ 5000) do
+  defp read_frame(socket, timeout) do
     # Read 9-byte frame header
     case :gen_tcp.recv(socket, 9, timeout) do
       {:ok, <<length::24, type::8, flags::8, _::1, stream_id::31>>} ->

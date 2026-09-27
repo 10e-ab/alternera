@@ -531,7 +531,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       %{tenant: tenant}
     end
 
-    test "preserves request headers during negotiation", %{tenant: tenant} do
+    test "preserves request headers during negotiation" do
       TestServer.add("/headers-upgrade",
         via: :get,
         to: fn conn ->

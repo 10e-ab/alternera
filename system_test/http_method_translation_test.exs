@@ -368,7 +368,7 @@ defmodule ReactiveProxy.SystemTest.HttpMethodTranslationTest do
       Logger.info("✓ HTTP methods are properly uppercase")
     end
 
-    test "handles concurrent requests with different methods", %{tenant: tenant} do
+    test "handles concurrent requests with different methods" do
       # Add endpoints for different methods
       TestServer.add("/concurrent-get", via: :get, to: fn conn ->
         Plug.Conn.send_resp(conn, 200, "GET")

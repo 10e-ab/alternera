@@ -351,7 +351,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     needed = 9 + len
 
     if byte_size(buf) >= needed do
-      <<frame::binary-size(needed), tail::binary>> = buf
+      <<frame::binary-size(^needed), tail::binary>> = buf
       {:ok, frame, tail}
     else
       case :gen_tcp.recv(sock, needed - byte_size(buf), 5_000) do
