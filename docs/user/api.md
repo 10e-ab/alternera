@@ -26,7 +26,7 @@ every list is the key's own id, embedded in the key material.
 | Field              | Meaning                                                                                              |
 |--------------------|------------------------------------------------------------------------------------------------------|
 | **Tenant**         | The tenant the key may act in, one of your enabled memberships. A super admin can choose **— No tenant (Super Admin key) —** instead |
-| **Role**           | **Log Viewer** (read), **Test Admin** (also tests and rules), **Administrator** (also settings, members, certificates), **Super Admin** |
+| **Role**           | **Log Viewer**, **Test Admin**, **Administrator** or **Super Admin**; see [what each role may do](members-and-proxy-users.md#what-each-role-may-do) |
 | **Default Tenant** | Super-admin keys only: where an MCP session starts                                                   |
 | **Expires In**     | 7, 30 (the default), 90 or 180 days or 1 year; an expired key is refused                             |
 
@@ -39,8 +39,13 @@ The role select offers only what your membership in the chosen tenant
 allows, and the server checks the same: "role exceeds your membership
 level in this tenant", "a tenant must be selected" for a non-super-admin
 key without one, "only super admins can create super admin keys", and a
-super-admin key cannot be scoped to a tenant. A key belongs to the user
-who created it and stops working the moment that user is disabled.
+super-admin key cannot be scoped to a tenant; a disabled membership
+counts as none here. A key belongs to the user
+who created it and stops working the moment that user is disabled. It
+acts with the lower of its own role and the role its owner holds in the
+tenant now, so lowering, disabling or removing the owner's membership
+reaches the key at once
+([which role is asked](members-and-proxy-users.md#which-role-is-asked)).
 
 ### Extending, regenerating, revoking and deleting a key
 

@@ -217,11 +217,16 @@ survive and only `handle_params/3` runs, and a snapshot kept for another
 type would otherwise come back under the new tenant. A snapshot also
 records a fingerprint of the tenant's masking (`mask_headers`,
 `mask_query_params`, `mask_body_patterns` and
-`allow_filter_on_masked_data`), because its rows were masked for display
-when they were loaded and matched under that setting. Neither cache
-restores a snapshot whose fingerprint no longer matches: a switch back
-patches to the snapshot's URL, so the type keeps its filters, and
-searches afresh.
+`allow_filter_on_masked_data` as it is in force) and whether the viewer
+may see recorded values (`MaskingReveal`, <<recording>>), because its
+rows were masked for display
+when they were loaded and matched under that setting and that
+permission. Neither cache
+restores a snapshot whose fingerprint no longer matches, and such a
+snapshot is deleted from `Search.ResultCache` rather than skipped: a
+switch back patches to the snapshot's URL, so the type keeps its
+filters, and searches afresh. A value a viewer has peeked at is never
+part of a snapshot.
 
 The same snapshots outlive the process through
 `Search.ResultCache`, a public named ETS table created at application

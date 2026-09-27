@@ -9,6 +9,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
   require Logger
   require Ash.Query
   import Ash.Expr
@@ -19,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
@@ -113,6 +116,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     socket =
       socket
       |> assign(:expanded_rows, expanded_rows)
+      |> MaskingReveal.forget_row(row_id)
       |> force_restream_message(row_id)
 
     {:ok, socket}
@@ -201,6 +205,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   def update(assigns, socket) do
+    {socket, reload?} = MaskingReveal.sync_component(socket, assigns)
+
     socket =
       socket
       |> assign(:tenant_id, assigns.tenant_id)
@@ -215,8 +221,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
       |> assign(:auto_paused, assigns[:auto_paused] || false)
       |> maybe_initialize(assigns)
+      |> reload_for_masking(reload?)
 
     {:ok, socket}
+  end
+
+  # The viewer lost the permission to look at masked values while rows on
+  # screen were showing some. Stream rows do not re-render, so the page is
+  # read again; the expanded rows are loaded again with it.
+  defp reload_for_masking(socket, false), do: socket
+
+  defp reload_for_masking(socket, true) do
+    if map_size(socket.assigns.filter_errors) == 0 do
+      load_websocket_messages(socket)
+    else
+      socket
+    end
   end
 
   defp maybe_initialize(socket, assigns) do
@@ -448,7 +468,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       if is_expanding do
         fetch_or_mark_expanded(socket, row_id)
       else
-        force_restream_message(socket, row_id)
+        # What was peeked at in the row goes with its panel.
+        socket
+        |> MaskingReveal.forget_row(row_id)
+        |> force_restream_message(row_id)
       end
 
     # Auto-pause when expanding rows if enabled
@@ -468,6 +491,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:noreply, socket}
   end
 
+  # The peek button beside a masked value: the stored value of that one
+  # ref, for a viewer who may look at it (MaskingReveal.peek/3 reads the
+  # permission again). Only that value and its button change, in place: the
+  # row is not inserted again, which would morph it back to what the server
+  # renders and move the page under the viewer.
+  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+    had_peeked? = MaskingReveal.had_peeked?(socket)
+
+    case MaskingReveal.peek(socket, ref, "WebSocketMessagesTab") do
+      {:ok, socket, _ref} ->
+        {:noreply, socket}
+
+      {:error, socket, message} ->
+        {:noreply, socket |> reload_for_masking(had_peeked?) |> notify_error(message)}
+    end
+  end
+
+  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+    case MaskingReveal.hide(socket, ref, "WebSocketMessagesTab") do
+      {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_expanded_row(socket, row_id)}
+      {socket, _ref} -> {:noreply, socket}
+    end
+  end
+
   # Fetches the raw payload instead of the page carrying a second copy of every
   # message body (see the same handler in HttpTab for the measurements).
   def handle_event("show_raw_body", params, socket) do
@@ -476,7 +523,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
     # The loader logs a failed read; the view then keeps the preview it has.
     payload =
-      case WebSocketMessageLoader.fetch_payload(record_id, socket.assigns.tenant_id) do
+      case WebSocketMessageLoader.fetch_payload(
+             record_id,
+             socket.assigns.tenant_id,
+             payload_scope(socket, record_id)
+           ) do
         {:ok, content} -> %{"body_id" => body_id, "is_prettified" => false, "content" => content}
         {:error, _reason} -> %{"body_id" => body_id, "is_prettified" => false}
       end
@@ -503,7 +554,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
     # The hook in app.js reads `content` for the expanded view (the same key
     # SearchLive sends); the loader logs a failed read.
-    with {:ok, payload} <- WebSocketMessageLoader.fetch_payload(record_id, tenant_id),
+    with {:ok, payload} <-
+           WebSocketMessageLoader.fetch_payload(
+             record_id,
+             tenant_id,
+             payload_scope(socket, record_id)
+           ),
          {:ok, expanded} <- prettify_with_nested(record_id, payload) do
       socket =
         push_event(socket, "update_body_display", %{
@@ -654,7 +710,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       if filters["payload"] in [nil, ""] do
         message
       else
-        MaskedSearch.mask_for_matching(message, MaskedSearch.config(socket.assigns.tenant_id))
+        MaskedSearch.mask_for_matching(message, MaskedSearch.config(socket.assigns.search_scope))
       end
 
     message_passes_filters?(message, filters, window)
@@ -919,6 +975,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Data loading functions
 
   defp load_websocket_messages(socket) do
+    # The viewer asked for a page of rows: their permission is read again
+    # before the query is built and the rows are masked.
+    socket =
+      socket
+      |> MaskingReveal.refresh_component("WebSocketMessagesTab")
+      |> MaskingReveal.forget_all()
+
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
@@ -1012,7 +1075,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       WebSocketMessage
       |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(cutoff))
       |> FrozenWindow.apply_ceiling(socket.assigns[:paused_at])
-      |> apply_message_filters(filters, timezone, socket.assigns[:paused_at], tenant_id)
+      |> apply_message_filters(
+        filters,
+        timezone,
+        socket.assigns[:paused_at],
+        socket.assigns.search_scope
+      )
 
     # Build paginated query with per_page + 1 (sentinel pattern - no COUNT query needed)
     query =
@@ -1172,7 +1240,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {DateTime.add(now, -1440 * 60, :second), "1440 minutes (default)"}
   end
 
-  defp apply_message_filters(query, filters, timezone, paused_at, tenant_id) do
+  # `search_scope` is what the payload filter matches under: the tenant (the
+  # masked form, unless it allows filtering on masked data) or `:unmasked`
+  # for a viewer who may see the recorded values.
+  defp apply_message_filters(query, filters, timezone, paused_at, search_scope) do
     query
     |> filter_by_session_id(filters["session_id"])
     |> filter_by_url(filters["url"])
@@ -1180,7 +1251,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     |> filter_by_message_type(filters["message_type"])
     |> filter_by_time_range(filters["time_range"], paused_at)
     |> filter_by_custom_date_range(filters["date_from"], filters["date_to"], timezone)
-    |> filter_by_payload(filters["payload"], MaskedSearch.config(tenant_id))
+    |> filter_by_payload(filters["payload"], MaskedSearch.config(search_scope))
     |> filter_by_size(filters["size_min"], filters["size_max"])
   end
 
@@ -1426,6 +1497,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
     end
   end
+
+  # Draws an expanded row again when a value could not be masked again in
+  # place: the masked row of the collapse cache, or the one the database
+  # holds. What is peeked at is drawn from the `:peeked` assign.
+  defp redraw_expanded_row(socket, message_id) do
+    case Map.fetch(socket.assigns.expanded_message_cache, message_id) do
+      {:ok, message} -> stream_insert(socket, :ws_messages_stream, message)
+      :error -> fetch_or_mark_expanded(socket, message_id)
+    end
+  end
+
+  # What Raw and Expand nested read a payload under: as stored while the
+  # viewer is peeking at it, masked otherwise.
+  defp payload_scope(socket, message_id),
+    do: MaskingReveal.body_scope(socket.assigns, "wsm", message_id, "payload")
 
   # Panel visibility is server-rendered inline style, so a collapse MUST
   # re-render the row: a cache miss cannot be treated as a no-op.

@@ -22,10 +22,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   }
 
   alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -247,7 +250,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
       |> assign(:timezone, timezone)
-      |> assign(:masking_enabled, true)
+      |> MaskingReveal.assign_masking(current_user, tenant_id)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
@@ -698,7 +701,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       if is_expanding do
         maybe_fetch_row_details(socket, row_id)
       else
-        reinsert_collapsed_row(socket, row_id)
+        # What was peeked at in the row goes with its panel.
+        socket
+        |> MaskingReveal.forget_row(row_id)
+        |> reinsert_collapsed_row(row_id)
       end
 
     {:noreply, push_view_state_to_url(socket)}
@@ -1070,6 +1076,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         # matches the table view, and an exchange expanded while still pending
         # won't be stuck showing its "Pending" snapshot forever.
         socket
+        |> MaskingReveal.forget_row(id)
         |> assign(:tree_expanded_exchanges, MapSet.delete(expanded, id))
         |> assign(
           :tree_exchange_details,
@@ -1091,6 +1098,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> assign(:expanded_rows, updated_rows)
+      |> MaskingReveal.forget_row(row_id)
       |> reinsert_collapsed_row(row_id)
 
     {:noreply, push_view_state_to_url(socket)}
@@ -1180,6 +1188,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       # Pass masking config explicitly so the modal never falls back to
       # "unmasked" defaults if the component hasn't retained these assigns.
       masking_enabled: socket.assigns[:masking_enabled],
+      masking_permitted: socket.assigns[:masking_permitted],
       mask_headers: socket.assigns[:mask_headers],
       mask_query_params: socket.assigns[:mask_query_params]
     )
@@ -1269,47 +1278,48 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # A file-stored body, masked unless the viewer may see the recorded
+  # values (BodyDownload). The permission decides, not the reveal toggle.
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
-    # Find the record directly from database
-    record = find_record_by_id_and_type(record_id, type, socket)
+    case BodyDownload.prepare(
+           record_id,
+           type,
+           socket.assigns[:current_user],
+           socket.assigns[:current_tenant_id]
+         ) do
+      {:ok, payload} -> {:noreply, push_event(socket, "download", payload)}
+      {:error, message} -> {:noreply, notify_error(socket, message)}
+      :ignore -> {:noreply, socket}
+    end
+  end
 
-    case record do
-      nil ->
+  # The peek button beside a masked value: the stored value of that one
+  # ref, for a viewer who may look at it (MaskingReveal.peek/3 reads the
+  # permission again). Nothing held changes: the rows on screen, in the
+  # accumulation and in the caches stay masked. Only that value and its
+  # button change, in place: a table row is not inserted again, which would
+  # morph it back to what the server renders and move the page under the
+  # viewer. (A tree leaf is drawn from the assigns; its diff carries the
+  # same change.)
+  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+    had_peeked? = MaskingReveal.had_peeked?(socket)
+
+    case MaskingReveal.peek(socket, ref, "SearchLive") do
+      {:ok, socket, _ref} ->
         {:noreply, socket}
 
-      %{storage_type: :file, body_file_path: file_path, content_type: content_type}
-      when is_binary(file_path) ->
-        # File-stored body - read from disk
-        case File.read(file_path) do
-          {:ok, content} ->
-            # Use the actual filename from disk
-            filename = Path.basename(file_path)
+      {:error, refused, message} ->
+        {:noreply,
+         refused
+         |> redraw_after_refusal(socket, had_peeked?)
+         |> notify_error(message)}
+    end
+  end
 
-            socket =
-              socket
-              |> push_event("download", %{
-                "content" => Base.encode64(content),
-                "filename" => filename,
-                "content_type" => content_type || "application/octet-stream"
-              })
-
-            {:noreply, socket}
-
-          {:error, reason} ->
-            Logger.error("[Search] Failed to read body file #{file_path}: #{inspect(reason)}")
-            socket = notify_error(socket, "Failed to read body file from disk")
-            {:noreply, socket}
-        end
-
-      %{storage_type: storage_type}
-      when storage_type in [:inline_text, :inline_binary] ->
-        # Inline content doesn't have download support in the UI
-        socket = notify_error(socket, "Download not available for inline content")
-        {:noreply, socket}
-
-      _ ->
-        socket = notify_error(socket, "Cannot download body content")
-        {:noreply, socket}
+  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+    case MaskingReveal.hide(socket, ref, "SearchLive") do
+      {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_peeked_row(socket, row_id)}
+      {socket, _ref} -> {:noreply, socket}
     end
   end
 
@@ -1981,9 +1991,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   # The body-display controls address a body by its DOM id
   # ("body-response-<exchange id>"), which also says WHICH body of the exchange
   # to read. DataMasker resolves that body type to the request_*/response_*
-  # columns, so it needs the whole exchange — not the flattened single-body map
-  # `find_record_by_id_and_type/3` builds for downloads. Handing it that map
-  # made every lookup miss its keys and return {:ok, :empty, ""}, so Prettify
+  # columns, so it needs the whole exchange. A flattened single-body map made
+  # every lookup miss its keys and return {:ok, :empty, ""}, so Prettify
   # pushed no event and the button sat there doing nothing.
   defp body_content_for_display(socket, body_id, record_id) do
     socket.assigns.target.body_content(socket.assigns, body_id, record_id)
@@ -2966,7 +2975,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp load_and_filter_data(socket, opts \\ []) do
-    skip_timeline = Keyword.get(opts, :skip_timeline, false)
+    # The viewer's permission is read again as a search starts. When it
+    # changed, the rows held were matched under the other permission, so a
+    # sort or page change that would re-cut them becomes a search of its
+    # own. The rows a search loads replace the ones a value was peeked at in.
+    {socket, permission_changed?} = refresh_masking_permission(socket)
+    socket = MaskingReveal.forget_all(socket)
+    skip_timeline = Keyword.get(opts, :skip_timeline, false) and not permission_changed?
     per_page = page_size(socket)
     date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
     current_page = socket.assigns.current_page
@@ -3493,7 +3508,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Every search honours the tenant's masking from here on (see
     # QueryBuilder.gate_masked_search/2); the timeline gates its copies of the
     # same filters in apply_timeline_search_mode/5.
-    base_query = QueryBuilder.gate_masked_search(target.resource(), get_tenant_id(assigns))
+    # A viewer who may look at the recorded values matches them as stored
+    # (`search_scope`, MaskingReveal).
+    base_query = QueryBuilder.gate_masked_search(target.resource(), search_scope(assigns))
 
     case assigns.search_mode do
       "advanced" ->
@@ -3538,6 +3555,13 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp get_tenant_id(%{current_tenant: tenant}) when not is_nil(tenant), do: tenant.id
   defp get_tenant_id(_), do: nil
+
+  # What the text filters match under: `:unmasked` for a viewer who may see
+  # the recorded values, the tenant's masking for everyone else.
+  defp search_scope(%{search_scope: :unmasked, current_tenant: tenant}) when not is_nil(tenant),
+    do: :unmasked
+
+  defp search_scope(assigns), do: get_tenant_id(assigns)
 
   defp load_exchanges(query, assigns, current_user, tenant_id, per_page, offset, opts \\ []) do
     # Fetch one extra row to detect whether more pages exist (sentinel row pattern)
@@ -3871,59 +3895,47 @@ defmodule ReactiveProxyWeb.SearchLive do
     end)
   end
 
-  # Helper function to find record by ID and type
-  #
-  # Always as the user, in the tab's tenant. A mount can end up with no tenant
-  # (the default tenant failed to load, or no membership is left); there is
-  # nothing to read then. This used to fall back to SystemActor, which only
-  # failed closed because HttpExchange requires a tenant.
-  defp find_record_by_id_and_type(record_id, type, socket) do
-    case socket.assigns[:current_tenant] do
-      %{id: tenant_id} ->
-        fetch_record(record_id, type, actor: socket.assigns[:current_user], tenant: tenant_id)
+  # `{socket, changed?}`. A changed permission changes what a search
+  # matches, which is what the caches' snapshots were taken under, so they
+  # are dropped; the rows themselves are masked for every viewer.
+  defp refresh_masking_permission(socket) do
+    case MaskingReveal.refresh(socket, "SearchLive") do
+      {:unchanged, socket} ->
+        {socket, false}
 
-      _none ->
-        Logger.warning("[SearchLive] Refused body lookup for #{record_id}: no tenant selected")
-        nil
+      {:changed, refreshed} ->
+        ResultCache.drop(refreshed.assigns.result_cache_key)
+        {assign(refreshed, :type_cache, %{}), true}
     end
   end
 
-  defp fetch_record(record_id, type, opts) do
-    case ReactiveProxy.Proxy.HttpExchange |> Ash.get(record_id, opts) do
-      {:ok, exchange} ->
-        # Return the appropriate part based on type
-        case type do
-          "probe" ->
-            %{
-              id: exchange.id,
-              text_body: exchange.request_text_body,
-              binary_body: exchange.request_binary_body,
-              body_file_path: exchange.request_body_file_path,
-              content_type: exchange.request_content_type,
-              body_size: exchange.request_body_size,
-              storage_type: exchange.request_storage_type,
-              is_truncated: exchange.request_is_truncated
-            }
-
-          "response" ->
-            %{
-              id: exchange.id,
-              text_body: exchange.response_text_body,
-              binary_body: exchange.response_binary_body,
-              body_file_path: exchange.response_body_file_path,
-              content_type: exchange.response_content_type,
-              body_size: exchange.response_body_size,
-              storage_type: exchange.response_storage_type,
-              is_truncated: exchange.response_is_truncated
-            }
-
-          _ ->
-            nil
-        end
-
-      _ ->
-        nil
+  # Inserts an expanded table row again, for a value that could not be
+  # masked again in place or a viewer who lost the permission. A tree leaf
+  # is drawn from the assigns and follows `:peeked` by itself.
+  defp redraw_peeked_row(socket, row_id) do
+    if MapSet.member?(socket.assigns.expanded_rows, row_id) do
+      maybe_fetch_row_details(socket, row_id)
+    else
+      socket
     end
+  end
+
+  # The viewer lost the permission between two peeks. `refused` has nothing
+  # peeked any more; the table rows that were showing a value (`before`
+  # knows which) are inserted again.
+  defp redraw_after_refusal(refused, _before, false), do: refused
+
+  defp redraw_after_refusal(refused, before, true) do
+    before.assigns.peeked
+    |> Map.keys()
+    |> Enum.flat_map(fn ref ->
+      case MaskedValue.parse_peek_ref(ref) do
+        {:ok, %{row_id: row_id}} -> [row_id]
+        :error -> []
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.reduce(refused, &redraw_peeked_row(&2, &1))
   end
 
   # Helper function to fetch full details for an expanded row
@@ -4192,7 +4204,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         url_params: assigns.url_params,
         rows: length(assigns.accumulated_results),
         cached_at: System.monotonic_time(),
-        masking: masking_fingerprint(assigns.current_tenant_id)
+        masking: masking_fingerprint(assigns)
       }
     end
   end
@@ -4203,21 +4215,37 @@ defmodule ReactiveProxyWeb.SearchLive do
   # only restored while the tenant's masking is what it was when the
   # snapshot was taken; after a change the type searches afresh. Settings
   # reads are served from SettingsCache.
-  defp masking_fingerprint(tenant_id) do
+  #
+  # The viewer is part of it: whether they may look at the recorded values
+  # decides what a search matched, so a snapshot taken by an admin is not
+  # restored after they lost the role. What they peeked at is not: the rows
+  # of a snapshot are masked, whatever was shown beside them.
+  defp masking_fingerprint(%{current_tenant_id: tenant_id} = assigns) do
     :erlang.phash2({
       Settings.get_mask_headers(tenant_id),
       Settings.get_mask_query_params(tenant_id),
       Settings.get_mask_body_patterns(tenant_id),
-      Settings.get_allow_filter_on_masked_data(tenant_id)
+      Settings.get_effective_allow_filter_on_masked_data(tenant_id),
+      MaskingReveal.fingerprint(assigns)
     })
   end
 
   # The snapshots still valid under the tenant's current masking.
   defp current_snapshots(snapshots, _socket) when map_size(snapshots) == 0, do: snapshots
 
+  # The others are dropped from `ResultCache` as well as skipped: their rows
+  # were matched under settings, or a permission, this page no longer has.
   defp current_snapshots(snapshots, socket) do
-    fingerprint = masking_fingerprint(socket.assigns.current_tenant_id)
-    Map.filter(snapshots, fn {_type, snapshot} -> snapshot[:masking] == fingerprint end)
+    fingerprint = masking_fingerprint(socket.assigns)
+
+    {current, stale} =
+      Map.split_with(snapshots, fn {_type, snapshot} -> snapshot[:masking] == fingerprint end)
+
+    Enum.each(stale, fn {type, _snapshot} ->
+      ResultCache.delete(socket.assigns.result_cache_key, type)
+    end)
+
+    current
   end
 
   # -- Cross-process results cache (`ResultCache`) --
@@ -5032,15 +5060,15 @@ defmodule ReactiveProxyWeb.SearchLive do
        ) do
     target = socket.assigns.target
     filters = socket.assigns.filters
-    tenant_id = get_tenant_id(socket.assigns)
+    scope = search_scope(socket.assigns)
 
-    case target.simple_timeline_ecto(base_query, filters, MaskedSearch.config(tenant_id)) do
+    case target.simple_timeline_ecto(base_query, filters, MaskedSearch.config(scope)) do
       {:ok, ecto_query} ->
         ecto_query
 
       :from_ash ->
         target.resource()
-        |> QueryBuilder.gate_masked_search(tenant_id)
+        |> QueryBuilder.gate_masked_search(scope)
         |> target.build_simple_query(filters, {from, to})
         |> apply_date_range_to_ash_query(from, to)
         |> convert_ash_to_ecto_with_tenant(tenant_id_binary, base_query)
@@ -5051,7 +5079,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     target = socket.assigns.target
 
     case QueryBuilder.build_query(
-           QueryBuilder.gate_masked_search(target.resource(), get_tenant_id(socket.assigns)),
+           QueryBuilder.gate_masked_search(target.resource(), search_scope(socket.assigns)),
            socket.assigns.query_structure,
            target.catalogue()
          ) do
@@ -5191,6 +5219,9 @@ defmodule ReactiveProxyWeb.SearchLive do
             )
             |> assign(:mask_headers, mask_headers)
             |> assign(:mask_query_params, mask_query_params)
+            # The permission is the viewer's in this tenant, and nothing
+            # peeked at carries over to another tenant's data.
+            |> MaskingReveal.assign_masking(user, tenant.id)
             |> assign(:recording_mode, recording_mode)
             |> assign(
               :result_cache_key,
@@ -5209,7 +5240,11 @@ defmodule ReactiveProxyWeb.SearchLive do
             |> reset_chunked_search_state()
             |> clear_timeline_data()
 
-          {:error, _reason} ->
+          {:error, reason} ->
+            Logger.warning(
+              "[SearchLive] Failed to switch tenant: #{inspect(reason)}, keeping current tenant"
+            )
+
             socket
         end
     end
@@ -6034,6 +6069,11 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   attr :timezone, :string, default: "UTC"
   attr :masking_enabled, :boolean, default: true
+
+  attr :peek, :map,
+    default: nil,
+    doc: "`t:ReactiveProxyWeb.Components.MaskedValue.peek/0`, nil for no peek buttons"
+
   attr :mask_headers, :list, default: []
   attr :mask_query_params, :list, default: []
   attr :tenant_id, :string, default: nil
@@ -6102,6 +6142,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               trail={@trail ++ ["#{group.key}: #{group.value}"]}
               timezone={@timezone}
               masking_enabled={@masking_enabled}
+              peek={@peek}
               mask_headers={@mask_headers}
               mask_query_params={@mask_query_params}
               tenant_id={@tenant_id}
@@ -6151,6 +6192,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                 timezone={@timezone}
                 search_mode={@search_mode}
                 masking_enabled={@masking_enabled}
+                peek={@peek}
                 mask_headers={@mask_headers}
                 mask_query_params={@mask_query_params}
                 tenant_id={@tenant_id}

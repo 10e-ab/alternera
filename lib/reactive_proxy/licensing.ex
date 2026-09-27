@@ -80,6 +80,7 @@ defmodule ReactiveProxy.Licensing do
     auth_profiles
     advanced_retention
     rule_overrides
+    masking_access
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -173,7 +174,9 @@ defmodule ReactiveProxy.Licensing do
     advanced_retention:
       "Per-table retention periods, a daily or monthly partition interval and the cleanup cadence.",
     rule_overrides:
-      "Lets a routing rule replace the tenant's retry policy, read timeout and upstream protocol for the requests it matches."
+      "Lets a routing rule replace the tenant's retry policy, read timeout and upstream protocol for the requests it matches.",
+    masking_access:
+      "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks."
   }
 
   @doc "Every licensable feature, in declaration order."

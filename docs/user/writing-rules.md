@@ -269,8 +269,12 @@ One rule: the pause or play button on a tree leaf, a click on the
 **Status** badge in the table, or **Enable**/**Disable** and **Delete**
 in the expanded row's **Actions** menu. Many rules: **Enable all**,
 **Disable all** and **Delete all** on a tree group, the last after a
-confirmation. Any member of the tenant may create, change and delete
-rules in the UI; over the JSON:API a key needs the tenant admin role. Deleting a rule
+confirmation. Creating, changing and deleting rules needs the
+`tenant_admin` role, in the application, over the JSON:API and through
+the MCP tools. Other members read: they see the list and the
+executions, **Test Rule** and **Export** work, the row's action is
+**View** and opens the rule with every field disabled, and **New Rule**,
+**Import** and the enable, disable and delete controls are not shown. Deleting a rule
 deletes its executions with it.
 
 The view, grouping, expanded rows, filters, label chips, sort order and

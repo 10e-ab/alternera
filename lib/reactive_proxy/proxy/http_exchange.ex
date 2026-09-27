@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     routes do
       base "/tenants/:tenant_id/http-exchanges"
-      get :read
+      get :api_get
       index :api_read
     end
 
@@ -94,6 +94,19 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
   actions do
     defaults [:read, :destroy]
+
+    read :api_get do
+      description "API get for a single HTTP exchange, masked for a caller " <>
+                    "who may not see the tenant's recorded values unmasked " <>
+                    "(ReactiveProxy.MaskingAccess); the internal :read action stays raw"
+
+      # The real JSON:API get route always filters on `id` before this
+      # preparation runs (AshJsonApi builds that filter from the path param),
+      # so this is a no-op there; it only guards a hypothetical direct call
+      # with no filter — see ReactiveProxy.Proxy.Preparations.RequireTimeRange.
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
+      prepare ReactiveProxy.Proxy.Preparations.MaskApiResults
+    end
 
     create :create do
       primary? true
@@ -266,6 +279,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
       # Apply custom filters in preparation
       prepare __MODULE__.PrepareSearchFilters
+
+      # JSON:API only: masks the response for a caller who may not see the
+      # tenant's recorded values unmasked. The internal :search action below
+      # stays raw for the web UI, which masks for display itself.
+      prepare ReactiveProxy.Proxy.Preparations.MaskApiResults
     end
 
     read :search do
@@ -371,17 +389,22 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     use Ash.Resource.Preparation
     require Logger
 
+    alias ReactiveProxy.MaskingAccess
     alias ReactiveProxy.Search.MaskedSearch
     alias ReactiveProxy.Search.QueryBuilder
 
-    def prepare(query, _opts, _context) do
+    def prepare(query, _opts, context) do
       import Ash.Query
 
       # The header, query-param and body filters match the masked forms of
       # the columns while the tenant's allow_filter_on_masked_data is off,
-      # as every other search does (MaskedSearch). The response itself is
-      # not masked here — that gap belongs to API masking, not to search.
-      masked = MaskedSearch.config(get_argument(query, :tenant_id))
+      # as every other search does (MaskedSearch) — unless the caller may see
+      # this tenant's recorded values unmasked (MaskingAccess), in which case
+      # their search matches the stored values like everything else they read.
+      # The response itself is masked by a separate preparation on :api_read,
+      # not here.
+      scope = MaskingAccess.scope(context.actor, get_argument(query, :tenant_id))
+      masked = MaskedSearch.config(scope)
 
       query
       |> apply_method_filter(get_argument(query, :methods))
@@ -689,8 +712,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       authorize_if expr(tenant_id == ^actor(:id))
     end
 
-    # Super admins can do everything
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    # Super admins can do everything — licensed check
+    # (`ReactiveProxy.Policies.SuperAdminCheck`), not the bare
+    # `is_super_admin` flag: on an unlicensed installation nothing else
+    # honours the flag, so this bypass firing on the flag alone let an
+    # unlicensed "super admin" read and delete every tenant's traffic.
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 
@@ -704,14 +731,16 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       authorize_if always()
     end
 
-    # Tenant admins and owners can delete exchanges (including bulk delete)
+    # No membership role reaches `:admin`/`:owner` (the roles are
+    # `:tenant_admin`/`:test_admin`/`:log_viewer` — see
+    # `ReactiveProxy.Accounts.UserTenantMembership`), so this authorized
+    # no one — only the super-admin bypass above ever deleted an exchange.
+    # There is no user-facing destroy today (checked: no LiveView, JSON:API
+    # route or MCP tool calls this action as a user); spelled out as an
+    # explicit refusal rather than left as a condition that can never match,
+    # so a future membership role rename can't accidentally make it true.
     policy action_type(:destroy) do
-      authorize_if expr(
-                     exists(
-                       tenant.memberships,
-                       user_id == ^actor(:id) and role in [:admin, :owner]
-                     )
-                   )
+      forbid_if always()
     end
   end
 

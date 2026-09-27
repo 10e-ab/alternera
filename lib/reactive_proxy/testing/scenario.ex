@@ -169,6 +169,8 @@ defmodule ReactiveProxy.Testing.Scenario do
     end
 
     policy action_type([:create, :update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,

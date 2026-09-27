@@ -8,23 +8,35 @@ defmodule ReactiveProxyWeb.TestBodyController do
   tenant through the `Test` read policy, and — like every reader of
   `response_body_file_path` — gated on `BodyStorage.within_tenant_storage?/2`
   because the column is writable over the API.
+
+  A download is a body leaving the server whole, so it passes the tenant's
+  masking like the preview the editor shows (`ReactiveProxy.BodyEgress`): a
+  viewer `ReactiveProxy.MaskingAccess.unmasked?/2` allows gets the stored
+  file, anyone else the body masked by the tenant's `mask_body_patterns`,
+  decompressed first when it is stored compressed. A compressed body that
+  cannot be decompressed while patterns apply is refused; a binary body
+  cannot be masked and passes as stored.
   """
 
   use ReactiveProxyWeb, :controller
 
   require Logger
 
+  alias ReactiveProxy.BodyEgress
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   def download_response_body(conn, %{"id" => id}) do
     user = conn.assigns.current_user
 
     with {:ok, test} <- Ash.get(TestResource, id, actor: user, tenant: user.current_tenant_id),
-         {:ok, path} <- stored_body_file(test) do
+         {:ok, path} <- stored_body_file(test),
+         {:ok, body} <- egress(path, test, MaskingAccess.scope(user, test.tenant_id)) do
       content_type = download_content_type(test)
 
-      send_download(conn, {:file, path},
+      send_download(conn, body,
         filename: download_filename(path, content_type),
         content_type: content_type
       )
@@ -38,6 +50,38 @@ defmodule ReactiveProxyWeb.TestBodyController do
         conn
         |> put_status(:not_found)
         |> text("No stored response body file for this test.")
+    end
+  end
+
+  # What is sent: the file itself when nothing is to be masked (the viewer
+  # may see the stored body, or the tenant has no body patterns), the masked
+  # content otherwise.
+  defp egress(path, _test, :unmasked), do: {:ok, {:file, path}}
+
+  defp egress(path, test, scope) do
+    if DataMasker.body_patterns(scope) == [] do
+      {:ok, {:file, path}}
+    else
+      masked_body(path, test, scope)
+    end
+  end
+
+  defp masked_body(path, test, scope) do
+    fields = %{
+      content_type: test.response_content_type,
+      headers: test.response_headers || %{},
+      # A test does not record whether its body was decompressed before it
+      # was stored; its content-encoding header, which creation drops for a
+      # decompressed body, says how the bytes are stored.
+      decompressed: false
+    }
+
+    with {:ok, stored} <- File.read(path),
+         {:ok, content, _decompressed?} <- BodyEgress.decompress(stored, fields, scope) do
+      {masked, _masked?} = BodyEgress.mask_text(content, fields, scope)
+      {:ok, {:binary, masked}}
+    else
+      {:error, reason} -> {:error, {:masking_failed, reason}}
     end
   end
 

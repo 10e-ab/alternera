@@ -10,6 +10,8 @@ defmodule ReactiveProxy.Accounts.ApiKey do
 
   require Logger
 
+  alias ReactiveProxy.Policies.SuperAdminCheck
+
   postgres do
     table "api_keys"
     repo ReactiveProxy.Repo
@@ -28,7 +30,7 @@ defmodule ReactiveProxy.Accounts.ApiKey do
 
     create :create do
       primary? true
-      accept [:tenant_id, :expires_at, :name, :user_id, :role, :default_tenant_id]
+      accept [:tenant_id, :expires_at, :name, :user_id, :role, :default_tenant_id, :view_unmasked]
 
       change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
               prefix: :apikey, hash: :api_key_hash}
@@ -58,12 +60,16 @@ defmodule ReactiveProxy.Accounts.ApiKey do
         tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
         validate_role_and_tenant(role, tenant_id, context.actor)
       end
+
+      validate fn changeset, context ->
+        validate_view_unmasked(changeset, context.actor)
+      end
     end
 
     update :update do
       primary? true
       require_atomic? false
-      accept [:name, :disabled, :role, :default_tenant_id]
+      accept [:name, :disabled, :role, :default_tenant_id, :view_unmasked]
 
       validate fn changeset, context ->
         role =
@@ -75,6 +81,10 @@ defmodule ReactiveProxy.Accounts.ApiKey do
             Ash.Changeset.get_data(changeset, :tenant_id)
 
         validate_role_and_tenant(role, tenant_id, context.actor)
+      end
+
+      validate fn changeset, context ->
+        validate_view_unmasked(changeset, context.actor)
       end
     end
   end
@@ -158,6 +168,18 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       constraints one_of: [:super_admin, :tenant_admin, :test_admin, :log_viewer]
     end
 
+    attribute :view_unmasked, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether this key may see the tenant's recorded data unmasked even \
+      below the tenant_admin role, when the masking_access feature is \
+      licensed (ReactiveProxy.MaskingAccess).
+      """
+    end
+
     timestamps()
   end
 
@@ -190,7 +212,15 @@ defmodule ReactiveProxy.Accounts.ApiKey do
 
   defp validate_role_and_tenant(:super_admin, tenant_id, actor) do
     cond do
-      !Map.get(actor, :is_super_admin) ->
+      # The licensed check, not the bare `is_super_admin` flag: on an
+      # unlicensed installation the flag is honoured nowhere else
+      # (`ReactiveProxy.Policies.SuperAdminCheck`), and a key stamped
+      # `:super_admin` while unlicensed would still be capped to the
+      # creator's actual membership by `ReactiveProxy.Accounts.EffectiveRole`
+      # at use — but refusing it here means the key's OWN role tells the
+      # truth about what its creator was, instead of a role no check will
+      # ever honour.
+      !SuperAdminCheck.match?(actor, %{}, []) ->
         {:error, field: :role, message: "only super admins can create super admin keys"}
 
       !is_nil(tenant_id) ->
@@ -209,12 +239,73 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     validate_role_cap(role, tenant_id, actor)
   end
 
-  defp validate_role_cap(role, tenant_id, actor) do
-    import Ash.Query
+  # `view_unmasked` grants a key the right to see recorded values unmasked
+  # even below tenant_admin (`ReactiveProxy.MaskingAccess`). Setting it to
+  # `true` requires the `:masking_access` feature AND caps it by what the
+  # actor writing it (the key's creator or editor) may themselves grant —
+  # `MaskingAccess.user_permits_unmasked?/2`, the same USER-side rule a
+  # reader is judged by, evaluated here for the WRITER and deliberately
+  # ignoring any key the writer is currently using (mirrors
+  # `validate_role_cap/3`, which caps a new key's role by the actor's
+  # MEMBERSHIP role alone). A tenant-less key (`tenant_id` nil, i.e. a
+  # `:super_admin` key) has no membership to check against, so it is allowed
+  # only for a currently-licensed super admin. Clearing the flag back to
+  # `false` is always allowed (a licence lapse must not lock an install into
+  # a flag it can no longer clear).
+  defp validate_view_unmasked(changeset, actor) do
+    cond do
+      not changing_view_unmasked_to_true?(changeset) ->
+        :ok
 
+      not ReactiveProxy.Licensing.feature_enabled?(:masking_access) ->
+        {:error, field: :view_unmasked, message: "requires a license"}
+
+      true ->
+        tenant_id =
+          Ash.Changeset.get_attribute(changeset, :tenant_id) ||
+            Ash.Changeset.get_data(changeset, :tenant_id)
+
+        view_unmasked_writer_permitted?(actor, tenant_id)
+    end
+  end
+
+  defp view_unmasked_writer_permitted?(actor, nil) do
+    if SuperAdminCheck.match?(actor, %{}, []) do
+      :ok
+    else
+      {:error,
+       field: :view_unmasked,
+       message: "a key without a tenant may see masked values only for a super admin"}
+    end
+  end
+
+  defp view_unmasked_writer_permitted?(actor, tenant_id) do
+    if ReactiveProxy.MaskingAccess.user_permits_unmasked?(actor, tenant_id) do
+      :ok
+    else
+      {:error,
+       field: :view_unmasked, message: "you may not grant unmasked viewing beyond your own access"}
+    end
+  end
+
+  defp changing_view_unmasked_to_true?(changeset) do
+    Ash.Changeset.get_attribute(changeset, :view_unmasked) == true and
+      Ash.Changeset.get_data(changeset, :view_unmasked) != true
+  end
+
+  defp validate_role_cap(role, tenant_id, actor) do
+    # `:enabled_for_user_and_tenant` (the same read `EffectiveRole` and the
+    # tenant-access checks use), not a bare filter: a disabled membership must
+    # cap a new key exactly like having no membership at all, not like
+    # whatever role the row still carries. Before this, disabling a
+    # tenant_admin's membership and then having them (still authenticated
+    # some other way) mint a new key let the key inherit the disabled role.
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> filter(user_id == ^actor.id and tenant_id == ^tenant_id)
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: actor.id,
+        tenant_id: tenant_id
+      })
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [membership | _]} ->

@@ -132,10 +132,36 @@ defmodule ReactiveProxy.Settings do
   @doc """
   Get allow_filter_on_masked_data setting for a tenant.
   Returns boolean indicating if searching on masked data is allowed.
+
+  This is the STORED value; a search must use
+  `get_effective_allow_filter_on_masked_data/1` instead, which is what the
+  licensed `:masking_access` feature actually gates.
   """
   def get_allow_filter_on_masked_data(tenant_id \\ nil) do
     settings = get_settings(tenant_id)
     Map.get(settings, :allow_filter_on_masked_data, @default_boolean)
+  end
+
+  @doc """
+  Whether a search may match masked values for `tenant_id`, right now.
+
+  `allow_filter_on_masked_data` is the licensed `:masking_access` feature
+  (`ReactiveProxy.Accounts.Tenant.licensed_settings_gates/0`): without it the
+  restriction cannot even be turned on (the Ash policy and the MCP settings
+  tool both strip a `true` write), but a tenant that configured it while
+  licensed and then lapsed would otherwise keep the STORED value forever.
+  This is the single place that answers "does a search actually skip masked
+  values", by reporting `true` (unrestricted — the free-tier behaviour, and
+  also the traditional default of every OTHER setting group here) whenever
+  the feature is off, whatever is stored. `ReactiveProxy.Search.MaskedSearch`,
+  `ReactiveProxy.DataMasker.get_body_for_search/2` and the search LiveView's
+  result-cache fingerprint all read through this instead of the raw
+  accessor above.
+  """
+  @spec get_effective_allow_filter_on_masked_data(String.t() | nil) :: boolean()
+  def get_effective_allow_filter_on_masked_data(tenant_id \\ nil) do
+    not ReactiveProxy.Licensing.feature_enabled?(:masking_access) or
+      get_allow_filter_on_masked_data(tenant_id)
   end
 
   @doc """

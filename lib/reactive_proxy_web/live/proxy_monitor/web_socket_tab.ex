@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   use ReactiveProxyWeb, :live_component
 
+  import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
+
   require Logger
   require Ash.Query
 
@@ -24,6 +26,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -114,7 +117,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
     RowExpansion.notify(@expanded_param, expanded_rows)
-    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+
+    {:ok,
+     socket
+     |> assign(:expanded_rows, expanded_rows)
+     |> MaskingReveal.forget_row(row_id)}
   end
 
   def update(%{clear_filters: true}, socket) do
@@ -176,6 +183,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   def update(assigns, socket) do
+    {socket, reload?} = MaskingReveal.sync_component(socket, assigns)
+
     socket =
       socket
       |> assign(:tenant_id, assigns.tenant_id)
@@ -188,8 +197,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:paused_at, assigns[:paused_at])
       |> assign(:pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
+      |> reload_for_masking(reload?)
 
     {:ok, socket}
+  end
+
+  # The viewer lost the permission to look at masked values while rows on
+  # screen were showing some. Stream rows do not re-render, so the page is
+  # read again.
+  defp reload_for_masking(socket, false), do: socket
+
+  defp reload_for_masking(socket, true) do
+    if map_size(socket.assigns.filter_errors) == 0 do
+      load_websocket_data(socket)
+    else
+      socket
+    end
   end
 
   defp maybe_initialize(socket, assigns) do
@@ -260,25 +283,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     RowExpansion.notify(@expanded_param, expanded_rows)
 
     socket =
-      case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
-        nil ->
-          # Live-inserted rows never enter loaded_rows — fall back to the DB
-          # so the toggle still re-renders the row (panel visibility is
-          # server-rendered inline style).
-          case fetch_session_for_row(row_id, socket) do
-            nil ->
-              Logger.warning("[WS Sessions] Session #{row_id} not found for expansion toggle")
-              socket
-
-            session ->
-              stream_insert(socket, :websocket_sessions, session)
-          end
-
-        row ->
-          stream_insert(socket, :websocket_sessions, row)
-      end
+      socket
+      # What was peeked at in the row goes with its panel.
+      |> MaskingReveal.forget_row(row_id)
+      |> redraw_row(row_id)
 
     {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  # The peek button beside a masked value: the stored value of that one
+  # ref, for a viewer who may look at it (MaskingReveal.peek/3 reads the
+  # permission again). Only that value and its button change, in place: the
+  # row is not inserted again, which would morph it back to what the server
+  # renders and move the page under the viewer.
+  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+    had_peeked? = MaskingReveal.had_peeked?(socket)
+
+    case MaskingReveal.peek(socket, ref, "WebSocketTab") do
+      {:ok, socket, _ref} ->
+        {:noreply, socket}
+
+      {:error, socket, message} ->
+        {:noreply, socket |> reload_for_masking(had_peeked?) |> notify_error(message)}
+    end
+  end
+
+  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+    case MaskingReveal.hide(socket, ref, "WebSocketTab") do
+      {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_row(socket, row_id)}
+      {socket, _ref} -> {:noreply, socket}
+    end
   end
 
   def handle_event("toggle_filters", _params, socket) do
@@ -475,6 +509,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> assign(:filter_errors, %{})
     |> assign(:ws_page, 1)
     |> load_websocket_data()
+  end
+
+  # Stream rows do not re-render when an assign changes, so a row whose
+  # panel opens or closes is inserted again: the masked row of the page, or
+  # the one the database holds for a row that arrived live. (A peek does
+  # not come here: it changes its value in place.)
+  defp redraw_row(socket, row_id) do
+    case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+      nil ->
+        # Live-inserted rows never enter loaded_rows — fall back to the DB
+        # so the toggle still re-renders the row (panel visibility is
+        # server-rendered inline style).
+        case fetch_session_for_row(row_id, socket) do
+          nil ->
+            Logger.warning("[WS Sessions] Session #{row_id} not found to draw the row again")
+            socket
+
+          session ->
+            stream_insert(socket, :websocket_sessions, session)
+        end
+
+      row ->
+        stream_insert(socket, :websocket_sessions, row)
+    end
   end
 
   defp default_stats do
@@ -790,6 +848,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   # Data loading functions
 
   defp load_websocket_data(socket) do
+    # The viewer asked for a page of rows: their permission is read again,
+    # and the rows are drawn masked, whatever was peeked at in the rows they
+    # replace.
+    socket =
+      socket
+      |> MaskingReveal.refresh_component("WebSocketTab")
+      |> MaskingReveal.forget_all()
+
     tenant_id = socket.assigns.tenant_id
 
     if tenant_id do
@@ -892,7 +958,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     # The upgrade request's headers and query params are masked for display
     # here, once, so the stream and `loaded_rows` (reused on expansion) both
     # carry the masked form.
-    sessions = Enum.map(sessions, &DataMasker.mask_session_for_display(&1, tenant_id))
+    sessions =
+      Enum.map(sessions, &DataMasker.mask_session_for_display(&1, socket.assigns.tenant_id))
 
     # Calculate statistics using database aggregation (efficient - no need to load all sessions)
     stats = calculate_stats_from_db(tenant_id, from_date, to_date, filters)
@@ -974,7 +1041,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     case result do
       {:ok, %WebSocketSession{} = session} ->
-        DataMasker.mask_session_for_display(session, tenant_id)
+        DataMasker.mask_session_for_display(session, socket.assigns.tenant_id)
 
       {:error, reason} ->
         Logger.error(

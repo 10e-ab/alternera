@@ -1,65 +1,124 @@
 defmodule ReactiveProxy.Checks.ApiKeyRoleTest do
-  use ExUnit.Case, async: true
+  @moduledoc """
+  `ApiKeyRole.match?/3` judges an API-key actor's EFFECTIVE role
+  (`ReactiveProxy.Accounts.EffectiveRole`) in the tenant
+  `ReactiveProxy.Checks.PolicyContext` reads off `context.subject.tenant` —
+  the lower of the key's own role and the user's CURRENT membership role —
+  with no resolvable tenant, the key's own stored role (a `:super_admin` key
+  still needs the licensed bypass). This used to read only the key's stored
+  role everywhere, which let a key outlive a demotion, a disabled
+  membership, a removed membership or a lapsed licence; `EffectiveRoleTest`
+  and `MaskingAccessTest` cover that judgment in full, this file pins the
+  wiring: which tenant this check asks about, and the tenant-less fallback
+  Observatory and the installation-wide MCP tools depend on.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers,
+    only: [create_user: 1, create_tenant: 1, create_membership: 3, with_api_key: 2]
 
   alias ReactiveProxy.Checks.ApiKeyRole
+  alias ReactiveProxy.Licensing
 
-  defp actor_with_api_key(role) do
-    %{__metadata__: %{api_key: %{role: role}}}
+  setup do
+    %{tenant: create_tenant(%{})}
   end
 
-  defp actor_without_api_key do
-    %{__metadata__: %{}}
+  defp subject(tenant_id), do: %{subject: %{tenant: tenant_id}}
+
+  describe "match?/3 with a resolvable tenant" do
+    test "true when the actor's effective role qualifies", %{tenant: tenant} do
+      user = create_user(%{})
+      create_membership(user, tenant, "tenant_admin")
+      actor = with_api_key(user, :tenant_admin)
+
+      assert ApiKeyRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
+    end
+
+    test "false when the key outranks a lower current membership (a demotion)", %{tenant: tenant} do
+      user = create_user(%{})
+      create_membership(user, tenant, "log_viewer")
+      actor = with_api_key(user, :tenant_admin)
+
+      refute ApiKeyRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
+    end
+
+    test "false when the membership is disabled", %{tenant: tenant} do
+      user = create_user(%{})
+
+      user
+      |> create_membership(tenant, "tenant_admin")
+      |> Ash.Changeset.for_update(:update, %{disabled: true})
+      |> Ash.update!(authorize?: false)
+
+      actor = with_api_key(user, :tenant_admin)
+      refute ApiKeyRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
+    end
+
+    test "a super_admin key needs its user's licensed bypass", %{tenant: tenant} do
+      admin = create_user(%{is_super_admin: true})
+      actor = with_api_key(admin, :super_admin)
+
+      Licensing.put_test_override(:features, %{super_admin_bypass: false})
+      refute ApiKeyRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
+
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      assert ApiKeyRole.match?(actor, subject(tenant.id), roles: [:log_viewer])
+    end
+
+    test "the tenant argument comes from context.subject.tenant, not the key's own tenant_id", %{
+      tenant: tenant
+    } do
+      other_tenant = create_tenant(%{})
+      user = create_user(%{})
+      create_membership(user, tenant, "tenant_admin")
+      # The key names `other_tenant`, but the action runs against `tenant`.
+      actor = %{
+        user
+        | __metadata__: %{api_key: %{role: :tenant_admin, tenant_id: other_tenant.id}}
+      }
+
+      assert ApiKeyRole.match?(actor, subject(tenant.id), roles: [:tenant_admin])
+      refute ApiKeyRole.match?(actor, subject(other_tenant.id), roles: [:tenant_admin])
+    end
   end
 
-  defp actor_with_nil_metadata do
-    %{__metadata__: nil}
+  describe "match?/3 with no resolvable tenant (installation-wide actions)" do
+    test "an ordinary role passes on the key's own stored role alone" do
+      # No real user, no membership: exactly what Observatory's tenant-less
+      # tools pass today — the key's role is all there is to ask about.
+      actor = %{__metadata__: %{api_key: %{role: :log_viewer}}}
+      assert ApiKeyRole.match?(actor, %{subject: %{}}, roles: [:tenant_admin, :log_viewer])
+      refute ApiKeyRole.match?(actor, %{subject: %{}}, roles: [:tenant_admin])
+    end
+
+    test "a super_admin key still needs the licensed bypass" do
+      admin = create_user(%{is_super_admin: true})
+      actor = with_api_key(admin, :super_admin)
+
+      Licensing.put_test_override(:features, %{super_admin_bypass: false})
+      refute ApiKeyRole.match?(actor, %{subject: %{}}, roles: [:log_viewer])
+
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      assert ApiKeyRole.match?(actor, %{subject: %{}}, roles: [:log_viewer])
+    end
+
+    test "a bare-map super_admin key (no real user) never passes: no licence to hold" do
+      actor = %{__metadata__: %{api_key: %{role: :super_admin}}}
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      refute ApiKeyRole.match?(actor, %{subject: %{}}, roles: [:log_viewer])
+    end
   end
 
-  describe "match?/3" do
-    test "returns true when actor has matching role (single role)" do
-      actor = actor_with_api_key(:tenant_admin)
-      assert ApiKeyRole.match?(actor, %{}, roles: :tenant_admin) == true
+  describe "match?/3 — no key, no actor" do
+    test "false for a session actor (no api_key in metadata)", %{tenant: tenant} do
+      user = create_user(%{})
+      create_membership(user, tenant, "tenant_admin")
+      refute ApiKeyRole.match?(user, subject(tenant.id), roles: [:tenant_admin])
     end
 
-    test "returns true when actor role is in allowed list" do
-      actor = actor_with_api_key(:test_admin)
-      assert ApiKeyRole.match?(actor, %{}, roles: [:tenant_admin, :test_admin]) == true
-    end
-
-    test "returns true for log_viewer role when allowed" do
-      actor = actor_with_api_key(:log_viewer)
-
-      assert ApiKeyRole.match?(actor, %{}, roles: [:tenant_admin, :test_admin, :log_viewer]) ==
-               true
-    end
-
-    test "returns false when actor role does not match" do
-      actor = actor_with_api_key(:log_viewer)
-      assert ApiKeyRole.match?(actor, %{}, roles: [:tenant_admin, :test_admin]) == false
-    end
-
-    test "returns true for super_admin regardless of allowed roles" do
-      actor = actor_with_api_key(:super_admin)
-      assert ApiKeyRole.match?(actor, %{}, roles: [:tenant_admin]) == true
-    end
-
-    test "returns true for super_admin even when allowed roles is empty" do
-      actor = actor_with_api_key(:super_admin)
-      assert ApiKeyRole.match?(actor, %{}, roles: []) == true
-    end
-
-    test "returns false when actor has no api_key metadata" do
-      actor = actor_without_api_key()
-      assert ApiKeyRole.match?(actor, %{}, roles: [:tenant_admin]) == false
-    end
-
-    test "returns false when actor metadata is nil" do
-      actor = actor_with_nil_metadata()
-      assert ApiKeyRole.match?(actor, %{}, roles: [:tenant_admin]) == false
-    end
-
-    test "returns false when actor is nil" do
-      assert ApiKeyRole.match?(nil, %{}, roles: [:tenant_admin]) == false
+    test "false when actor is nil" do
+      refute ApiKeyRole.match?(nil, %{subject: %{}}, roles: [:tenant_admin])
     end
   end
 

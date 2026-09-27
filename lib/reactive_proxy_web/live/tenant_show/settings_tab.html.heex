@@ -182,7 +182,7 @@
                     </p>
                     <p class="mt-1">
                       <strong>Bodies above inline threshold (saved to disk):</strong>
-                      Only the first portion is masked; remainder unmasked for performance.
+                      Masked whole when shown or downloaded; the screen shows the first portion.
                     </p>
                     <p class="mt-1 text-xs text-blue-600 dark:text-blue-300">
                       The inline threshold is set for the whole installation by <code>REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES</code>, not per tenant.
@@ -250,19 +250,39 @@
             </div>
 
             <div>
-              <label class="flex items-center">
+              <%!-- Without the masking_access gate the stored value is ignored and
+                   every search matches the recorded values, so the switch shows
+                   that and is disabled. A disabled input submits nothing, and
+                   build_section_update_params/2 leaves the field out. --%>
+              <label class={[
+                "flex items-center",
+                not @masking_access && "opacity-60 cursor-not-allowed"
+              ]}>
                 <input
                   type="checkbox"
+                  id="tenant-settings-allow-filter-on-masked-data"
                   name="form[allow_filter_on_masked_data]"
                   value="true"
-                  checked={@form_data["allow_filter_on_masked_data"] == "true"}
+                  checked={
+                    not @masking_access or @form_data["allow_filter_on_masked_data"] == "true"
+                  }
+                  disabled={not @masking_access}
+                  aria-describedby={not @masking_access && "masked-search-gate-note"}
                   class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
                 />
                 <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                   Allow filtering on masked data
                 </span>
               </label>
+              <p
+                :if={not @masking_access}
+                id="masked-search-gate-note"
+                class="mt-2 p-3 text-sm text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg"
+              >
+                Every search matches the recorded values. Keeping masked values out of search is not covered by licensing, so this setting cannot be changed.
+              </p>
               <div
+                :if={@masking_access}
                 id="masked-search-note"
                 class="mt-2 rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800"
               >
@@ -379,7 +399,13 @@
             <% end %>
           </:item>
           <:item label="Allow Filter on Masked Data">
-            {if @tenant.allow_filter_on_masked_data, do: "Yes", else: "No"}
+            <%= if @masking_access do %>
+              {if @tenant.allow_filter_on_masked_data, do: "Yes", else: "No"}
+            <% else %>
+              <span id="masked-search-gate-summary">
+                Yes. Every search matches the recorded values; keeping masked values out of search is not covered by licensing.
+              </span>
+            <% end %>
           </:item>
         </.reactive_detail_list>
       <% end %>

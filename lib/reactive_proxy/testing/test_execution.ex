@@ -152,8 +152,9 @@ defmodule ReactiveProxy.Testing.TestExecution do
       authorize_if expr(tenant_id == ^actor(:id))
     end
 
-    # Super admins can view all executions
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    # Super admins can view all executions — licensed check, not the bare
+    # `is_super_admin` flag (see ReactiveProxy.Proxy.HttpExchange for why).
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 

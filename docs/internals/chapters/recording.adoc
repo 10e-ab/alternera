@@ -337,8 +337,9 @@ Two mechanisms with different guarantees. `DataRedactor` runs before
 storage and permanently removes matches from headers, query parameters and
 bodies according to the tenant's `redact_*` settings; what it removes is
 gone. `DataMasker` runs when data is displayed and hides matches according
-to `mask_*` settings; the stored value is intact, and
-`allow_filter_on_masked_data` decides whether searches may still match it.
+to `mask_*` settings; the stored value is intact,
+`allow_filter_on_masked_data` decides whether searches may still match it,
+and a tenant admin is exempt from both (below).
 Tests created from exchanges store credentials as recorded, because
 probes replay those request headers; the policy for that is redaction, not
 stripping.
@@ -393,9 +394,11 @@ Masking has one more surface than the screen: search. The rows hold the
 real values and every text filter is a SQL `ILIKE` over the stored
 columns, so an ungated search is an oracle — search for the hidden token,
 read it off the row count. The tenant setting
-`allow_filter_on_masked_data` (default `false`) gates that through
+`allow_filter_on_masked_data` (default `false`, and in force only with
+the `:masking_access` feature) gates that through
 `ReactiveProxy.Search.MaskedSearch`; `MaskedSearch.config/1` is `nil`
-when the setting is on or the tenant masks nothing, and every predicate
+when the setting is on or ignored, when the tenant masks nothing or when
+the viewer may see the recorded values, and every predicate
 below then degrades to the plain one.
 
 Every SQL predicate is `raw ILIKE p AND masked ILIKE p`. A match inside
@@ -453,6 +456,155 @@ branch, a nested group, a negation and each `|` alternative on a query of
 its own, and each of those carries the gate. The WebSocket catalogues
 match payloads masked like the HTTP bodies and compare a whole session URL
 with masked query-param values blanked, as the HTTP `url` `eq` does.
+
+Masking is lifted for one kind of viewer, and one module decides who:
+`MaskingAccess.unmasked?/2` asks two sides and needs both. The user
+permits it (`user_permits_unmasked?/2`) as a licensed super admin, with an
+enabled `:tenant_admin` membership, or with an enabled membership whose
+`view_unmasked` is set while the `:masking_access` feature is on. The key,
+when the actor authenticated with one, permits it with a role of
+`:tenant_admin` or above (`:super_admin` under the licensed bypass only)
+or with its own `view_unmasked` while the feature is on; an actor without
+a key has no second side. Neither side lends to the other: a plain key
+of a flagged member reads masked. The membership comes from
+`Accounts.EffectiveRole.fetch_standing/2` (<<tenancy-and-auth>>), one read
+for the role and the flag. A tenant admin configures the mask lists and
+could empty them, so masking their own view protects nothing. With the
+feature off a stored flag is kept and ignored. Anything else is masked,
+including an actor whose membership could not be read. Setting either flag
+is validated on the resource: the feature must be on and the writer must
+pass `user_permits_unmasked?/2` in that tenant, so nobody grants what they
+do not have; clearing is never refused.
+`MaskingAccess.scope/2` turns the answer into the value every masking
+function takes where it used to take a tenant id: the tenant id, or
+`:unmasked`. Under `:unmasked` the `DataMasker` functions return their
+input, `DataMasker.body_patterns/1` is empty and `MaskedSearch.config/1`
+is `nil`, so a permitted viewer's searches match the stored values
+whatever `allow_filter_on_masked_data` says. That setting belongs to the
+same feature: every reader takes it from
+`Settings.get_effective_allow_filter_on_masked_data/1`, which is `true`
+while `:masking_access` is off, so an installation without the feature
+searches stored values whatever it has stored. A surface therefore differs
+between the two kinds of viewer only in the scope it passes.
+
+The surfaces and where each applies the scope:
+
+* the MCP traffic tools (`search_http_proxy_logs`,
+  `get_http_exchange_body`, `search_websocket_sessions`,
+  `search_websocket_messages`) compute it from the tool's actor and pass
+  it to the search gate and to the formatters;
+* the JSON:API reads of `HttpExchange`, `WebSocketMessage` and
+  `WebSocketSession` go through `:api_read` (index) and `:api_get` (get),
+  both carrying `Proxy.Preparations.MaskApiResults`, an `after_action`
+  that masks the loaded records. The primary `:read` stays raw: the web
+  application, the replay and the MCP tools read through it and mask, or
+  deliberately do not, themselves. `:api_get` also carries
+  `DefaultTrafficWindow`, because a named read of a partitioned table has
+  to be bounded (`RequireTimeRange`) and the route's id filter is only
+  there when the route is the caller;
+* the monitor and the search page render every value masked, for every
+  viewer, so stream rows, the collapse caches and the search result
+  caches only ever hold the masked form. `Live.Shared.MaskingReveal`
+  keeps whether the viewer is permitted, which decides two things. The
+  search gate takes `search_scope`, `:unmasked` for a permitted viewer.
+  And `Components.MaskedValue.peek_button/1` is rendered next to each
+  masked value: a press sends the value's ref
+  (`kind:row_id:record_id:field[:key]`), the process that owns the rows
+  checks `MaskingAccess.unmasked?/2` again, reads that one value and
+  keeps it in the `:peeked` assign, a map from ref to value that is empty
+  until something is peeked. The row is not inserted again, which would
+  morph it back to what the server renders and undo what the page did to
+  it since it expanded (a body in Raw view, an open `<details>`): the
+  value reaches the page as a pushed event, `peek_value` for a cell and
+  `update_body_display` with `swap_content` for a body or payload, and a
+  listener in `app.js` changes that cell and flips the one button. When a
+  row is drawn again for its own reasons, the peeked value is drawn from
+  the assign. A peeked value is dropped when it is hidden,
+  when its row collapses, when rows are loaded again, on a tenant change
+  and when the viewer loses the permission. The permission is read again
+  before every query a viewer starts, not on the live-stream path, so a
+  demoted viewer's live rows are matched under the old scope until their
+  next query. The button is a literal icon span, since it renders inside
+  streams;
+* a body download (`BodyDownload.prepare/4`) is the stored bytes for a
+  permitted viewer. For anyone else it goes through `BodyEgress`, which
+  the MCP body tools share: `decompress/3` inflates a body stored
+  compressed, since patterns match nothing in compressed bytes while the
+  values stay recoverable, and refuses when that fails and the scope has
+  body patterns; `mask_text/3` then masks a text body. A binary body
+  passes as stored;
+* `DataMasker.get_displayable_body_content/3` masks a text body stored in
+  a file whole and cuts the 1 KB preview from the masked form, because a
+  masked span may straddle the cut.
+
+A test stores what was recorded, since a mock serves it and a probe
+sends it. `Testing.TestMasking.mask/2` is the masked form of a test under
+a scope: `response_headers`, `request_headers` and `query_params` by the
+tenant's lists; `response_text_body` and `request_text_body` by the body
+patterns; `target_url` and the query string of a URL condition as
+`mask_url_query/2` does; the header, query and body values inside
+`conditions` and `assertions`, nested groups included; and
+`source_exchange_snapshot`. The JSON:API (`:api_read`, `:api_get`,
+through `Testing.Preparations.MaskApiResults`) and the MCP test tools
+return that form. `TestsCompiler` is handed the stored values
+(`test_to_map/1`): the compiled matcher compares them with real requests.
+
+The web application reads tests through `:read` and masks at the edge.
+The editor's working copy is the masked form for a viewer whose scope is
+the tenant, so the stored value never reaches the socket's diff; for a
+viewer whose scope is `:unmasked` it holds the stored values, because
+that viewer's writes are literal, and the template withholds a masked
+value until its row is revealed, which the server checks
+(`Components.MaskedValue.masked_value/1`, the form-cell sibling of the
+monitor's `peek_button/1`). The read-only renderings (tests list,
+execution details, update review, version history) keep the records in
+assigns, which their accept and restore actions need, and mask when they
+render (`Live.Shared.TestDisplayMasking`). `GET /tests/:id/response-body`
+goes through `BodyEgress` like a body download. The compiled source
+embeds the values as code and cannot be masked, so the tests page offers
+and serves it only under `:unmasked`.
+
+A caller who read a test masked and sends it back must not write the mask
+token into it, so `Testing.Changes.RestoreMaskedWrites`, the first change
+of `Test`'s `:create` and `:update`, reads the token as "keep the stored
+value": a header or query value equal to the token is replaced by the
+stored one for that key (in `conditions` and `assertions` the entry with
+the same `id` first), and refused when nothing is stored for it; a text
+equal to the masked form of the stored text, line endings aside, is
+replaced by the stored text, and a text that contains the token but is
+not that form is refused, since its masked spans cannot be
+reconstructed. The errors carry `vars[:masked_write]`
+(`:no_stored_value`, `:text_edited`) so a form can word the refusal. A
+test created from an exchange has nothing stored yet: the editor names
+the recorded values as the source through the changeset context
+`:masked_write_source`, which no API input can set. None of this applies
+to a caller whose scope is `:unmasked`, who may write any literal.
+
+An export of tests follows the same scope, on the browser and API routes
+of `ExportController` and in the MCP `export_test` and `export_all`
+tools: under `:unmasked` it is what it was, and otherwise every test is
+its `TestMasking.mask/2` form and the document says so, with `masked:
+true` and `mask_token` at its top level, in `meta.yaml` of an archive
+and in each test's own entry. `Exporter.effective_body/3` passes a
+file-stored body through `BodyEgress`; one that cannot be decompressed
+while the tenant has body patterns is left out of the archive, its
+`body_ref` kept without a `bodies/` entry, which the importer already
+reads as a body that is absent. Rules and settings hold nothing masking
+covers and are exported the same for everyone. A marked document does
+not hold the values, so on import the token means "keep the stored
+value" whoever imports: `Importer` sets the changeset context
+`:import_masked_source`, which no API input can set, and
+`RestoreMaskedWrites` then restores or refuses even for an importer
+whose own scope is `:unmasked`. A test the tenant does not have cannot
+be created from a marked document that holds the token; it is refused
+by name and the rest of the import continues, and the preview names it
+before anything is applied. A document without the mark is imported as
+before, a literal token included.
+
+Two things stay readable to a member who reads masked. A mock serves
+what it stores to any client whose request matches. And a scalar
+compared by a JSONPath or XPath assertion is not a text the body
+patterns match.
 
 Body patterns are PCRE for the screen and ARE for search. Where the two
 differ the danger is one-sided — Postgres matching less leaves the

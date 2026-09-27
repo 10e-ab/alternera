@@ -15,6 +15,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   use Phoenix.Component
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias ReactiveProxy.Testing.TestMasking
+  alias ReactiveProxyWeb.Components.MaskedValue
+
   @doc """
   Renders the assertion builder.
 
@@ -24,6 +27,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     * `target` - The LiveComponent target for event routing (required)
     * `path` - The path to this group in the structure (default: "")
     * `depth` - Current nesting depth (default: 0)
+    * `masking` - The form's masking state
+      (`ReactiveProxyWeb.Components.MaskedValue`). With one, the value of an
+      assertion on a header or query param the tenant masks is shown as the
+      mask token until the row is opened; its ref is
+      `"assertion:<path>:<index>"`. Without one nothing is masked, so a
+      caller that renders stored values passes it.
 
   ## Examples
 
@@ -36,6 +45,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :depth, :integer, default: 0
   attr :assertion_types, :list, default: nil
   attr :exchange_data, :map, default: %{}
+  attr :masking, :map, default: nil
 
   def assertion_builder(assigns) do
     # Ensure all attributes are properly set with defaults
@@ -56,6 +66,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         depth={@depth}
         assertion_types={@assertion_types}
         exchange_data={@exchange_data}
+        masking={@masking}
       />
     </div>
     """
@@ -70,6 +81,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :depth, :integer, default: 0
   attr :assertion_types, :list, default: nil
   attr :exchange_data, :map, default: %{}
+  attr :masking, :map, default: nil
 
   def assertion_group(assigns) do
     assertions = Map.get(assigns.assertions, "assertions", [])
@@ -180,6 +192,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           target={@target}
           assertion_types={@assertion_types}
           exchange_data={@exchange_data}
+          masking={@masking}
         />
       </div>
 
@@ -193,6 +206,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           depth={@depth + 1}
           assertion_types={@assertion_types}
           exchange_data={@exchange_data}
+          masking={@masking}
         />
       </div>
 
@@ -231,13 +245,17 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :assertion_types, :list, default: nil
   attr :exchange_data, :map, default: %{}
   attr :evaluation_result, :map, default: nil
+  attr :masking, :map, default: nil
 
   def assertion_row(assigns) do
     # Evaluate the assertion against exchange_data if available
     evaluation_result = evaluate_assertion_live(assigns.assertion, assigns.exchange_data)
+    value_ref = "assertion:#{assigns.path}:#{assigns.index}"
 
     assigns =
       assigns
+      |> assign(:value_ref, value_ref)
+      |> assign(:value_state, value_state(assigns.masking, assigns.assertion, value_ref))
       |> assign(:assertion_type, Map.get(assigns.assertion, "type", "response_time"))
       |> assign(:operator, Map.get(assigns.assertion, "operator", "less_than"))
       |> assign(:value, Map.get(assigns.assertion, "value", ""))
@@ -345,9 +363,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
                 "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
             ]}
             title={
-              if @evaluation_result.passed,
-                do: "Assertion passes",
-                else: @evaluation_result[:reason] || "Assertion fails"
+              cond do
+                @evaluation_result.passed -> "Assertion passes"
+                # The reason quotes the value the assertion compares.
+                @value_state == :masked -> "Assertion fails"
+                true -> @evaluation_result[:reason] || "Assertion fails"
+              end
             }
           >
             <svg
@@ -415,6 +436,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               value={@value}
               target={@target}
               autocomplete_options={Map.get(@exchange_data, :response_header_names, [])}
+              masking={@masking}
+              value_ref={@value_ref}
+              value_state={@value_state}
             />
           <% "response_body" -> %>
             <.response_body_inputs
@@ -439,6 +463,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               value={@value}
               target={@target}
               autocomplete_options={Map.get(@exchange_data, :request_header_names, [])}
+              masking={@masking}
+              value_ref={@value_ref}
+              value_state={@value_state}
             />
           <% "request_body" -> %>
             <.response_body_inputs
@@ -470,6 +497,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               value={@value}
               target={@target}
               autocomplete_options={Map.get(@exchange_data, :query_param_names, [])}
+              masking={@masking}
+              value_ref={@value_ref}
+              value_state={@value_state}
             />
           <% _ -> %>
             <span class="text-sm text-gray-500">Unknown assertion type</span>
@@ -490,6 +520,75 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           class="w-full h-8 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
       </div>
+    </div>
+    """
+  end
+
+  # How the row's value is shown (`MaskedValue.state/5`): the value of an
+  # assertion on a header or a query param follows that key's masking.
+  defp value_state(nil, _assertion, _ref), do: :plain
+
+  defp value_state(masking, assertion, ref) do
+    MaskedValue.state(
+      masking,
+      TestMasking.keyed_kind(Map.get(assertion, "type")),
+      TestMasking.entry_key(assertion),
+      Map.get(assertion, "value"),
+      ref
+    )
+  end
+
+  # The value input of a header or query assertion: the mask token and its
+  # control while the value is masked, the input otherwise, with the control
+  # that closes an open row beside it.
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :value, :any, required: true
+  attr :target, :any, required: true
+  attr :placeholder, :string, default: "value"
+  attr :masking, :map, default: nil
+  attr :value_ref, :string, default: nil
+  attr :value_state, :atom, default: :plain
+  attr :class, :string, default: nil
+
+  defp keyed_value_input(assigns) do
+    ~H"""
+    <MaskedValue.masked_value
+      :if={@value_state == :masked}
+      id={"assertion-value-#{@path}-#{@index}"}
+      ref={@value_ref}
+      masking={@masking}
+      target={@target}
+      class={@class}
+    />
+    <div :if={@value_state != :masked} class={["flex items-center gap-1 min-w-0", @class]}>
+      <input
+        type="text"
+        name="value"
+        id={"assertion-value-#{@path}-#{@index}"}
+        value={@value}
+        placeholder={
+          if(@value_state == :open and not @masking.permitted,
+            do: "Enter a new value (stored value hidden)",
+            else: @placeholder
+          )
+        }
+        phx-blur="update_assertion_value"
+        phx-value-path={@path}
+        phx-value-index={@index}
+        phx-target={@target}
+        class={[
+          "w-full min-w-0 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm",
+          @value_state == :open && "border-amber-400 dark:border-amber-500"
+        ]}
+      />
+      <MaskedValue.open_control
+        :if={@value_state == :open}
+        id={"assertion-value-#{@path}-#{@index}"}
+        ref={@value_ref}
+        masking={@masking}
+        target={@target}
+      />
     </div>
     """
   end
@@ -612,6 +711,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :value, :any, required: true
   attr :target, :any, required: true
   attr :autocomplete_options, :list, default: []
+  attr :masking, :map, default: nil
+  attr :value_ref, :string, default: nil
+  attr :value_state, :atom, default: :plain
 
   defp response_header_inputs(assigns) do
     # Generate unique ID for datalist
@@ -651,16 +753,16 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
           <span class="hidden sm:block text-gray-500 dark:text-gray-300 flex-shrink-0">=</span>
-          <input
-            type="text"
-            name="value"
+          <.keyed_value_input
+            path={@path}
+            index={@index}
             value={@value}
+            target={@target}
             placeholder={get_header_value_placeholder(@operator)}
-            phx-blur="update_assertion_value"
-            phx-value-path={@path}
-            phx-value-index={@index}
-            phx-target={@target}
-            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            masking={@masking}
+            value_ref={@value_ref}
+            value_state={@value_state}
+            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[220px]"
           />
         </div>
       <% end %>
@@ -871,6 +973,9 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :value, :any, required: true
   attr :target, :any, required: true
   attr :autocomplete_options, :list, default: []
+  attr :masking, :map, default: nil
+  attr :value_ref, :string, default: nil
+  attr :value_state, :atom, default: :plain
 
   defp request_query_inputs(assigns) do
     # Generate unique ID for datalist
@@ -896,16 +1001,15 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           <% @operator in ["exists", "not_exists"] -> %>
             <span class="text-sm text-gray-500 dark:text-gray-300">(no value needed)</span>
           <% @operator in ["equals", "contains"] -> %>
-            <input
-              type="text"
-              name="value"
+            <.keyed_value_input
+              path={@path}
+              index={@index}
               value={@value}
-              placeholder="value"
-              phx-blur="update_assertion_value"
-              phx-value-path={@path}
-              phx-value-index={@index}
-              phx-target={@target}
-              class="w-64 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              target={@target}
+              masking={@masking}
+              value_ref={@value_ref}
+              value_state={@value_state}
+              class="w-64"
             />
           <% true -> %>
             <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>

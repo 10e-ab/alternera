@@ -301,6 +301,44 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
+  `user` carrying an API key of `role`, the same shape a real request
+  produces (`ReactiveProxy.Accounts.ApiKey.from_actor/1` reads it off
+  `__metadata__`, and `AshAuthentication.Strategy.ApiKey` hangs it there for
+  a request that authenticated with an actual key).
+
+  Since `ReactiveProxy.Accounts.EffectiveRole` — and the policy checks built
+  on it, `ApiKeyRole`/`ApiKeyInsufficientRole` — judge the LOWER of this
+  role and `user`'s CURRENT membership role in whatever tenant the action
+  names, `role` here is the key's own claim, not automatically the effective
+  one: pair it with a `create_membership/3` of a different role, or a
+  disabled one, to exercise a key that outranks or has outlived its user's
+  standing. `member_with_key/3` does the common case — a key that matches a
+  freshly created membership — in one call.
+
+  A bare map (no `:id`, no real membership) used to be enough here, because
+  the checks read only the key's stored role. Once they read the actor's
+  CURRENT membership too, a bare map's `EffectiveRole.fetch/2` call falls
+  through to "no id, no role" — every check answers `nil`, refusing
+  everything regardless of the role passed in. `user` must be a real
+  `ReactiveProxy.Accounts.User` (`create_user/1`) with a membership
+  (`create_membership/3`) in the tenant the test cares about.
+  """
+  def with_api_key(user, role),
+    do: %{user | __metadata__: Map.put(user.__metadata__ || %{}, :api_key, %{role: role})}
+
+  @doc """
+  A fresh member of `tenant` in `role`, carrying an API key of `key_role`
+  (defaults to `role`, i.e. a key that exactly matches a real membership —
+  the ordinary case). Pass a different `key_role` to test a key that
+  outranks, or trails, its user's actual membership.
+  """
+  def member_with_key(tenant, role, key_role \\ nil) do
+    user = create_user(%{})
+    create_membership(user, tenant, to_string(role))
+    with_api_key(user, key_role || role)
+  end
+
+  @doc """
   Create an API key for a user.
   """
   def create_api_key(user, tenant, attrs \\ %{}) do

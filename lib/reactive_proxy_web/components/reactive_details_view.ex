@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.XmlFormatter
@@ -362,6 +363,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :show_filter_buttons, :boolean, default: true
   attr :target, :any, default: nil
 
+  attr :peek_ref, :string,
+    default: nil,
+    doc: "The ref of a masked value, for a peek button beside it (`peek_target`, `peek_shown`)."
+
+  attr :peek_target, :any, default: nil
+  attr :peek_shown, :boolean, default: false
+
   slot :inner_block
 
   def details_field(assigns) do
@@ -376,18 +384,27 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         <%= if @inner_block != [] do %>
           {render_slot(@inner_block)}
         <% else %>
-          <p class={[
-            "text-sm text-gray-600 dark:text-gray-300",
-            @monospace && "font-mono",
-            @break_all && "break-all"
-          ]}>
-            {@value}
-          </p>
+          <p
+            data-peek-value={@peek_ref}
+            phx-no-format
+            class={[
+              "text-sm text-gray-600 dark:text-gray-300",
+              @monospace && "font-mono",
+              @break_all && "break-all"
+            ]}
+          >{@value}</p>
         <% end %>
         <div
-          :if={@copy || (@filter_field && @show_filter_buttons)}
+          :if={@copy || @peek_ref || (@filter_field && @show_filter_buttons)}
           class="flex items-center gap-1 flex-shrink-0"
         >
+          <MaskedValue.peek_button
+            :if={@peek_ref}
+            id={@id && "peek-#{@id}"}
+            ref={@peek_ref}
+            shown={@peek_shown}
+            target={@peek_target}
+          />
           <.filter_buttons
             :if={@filter_field && @show_filter_buttons && @value}
             field={@filter_field}
@@ -469,6 +486,18 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     `text-gray-600 dark:text-gray-300`, so give them the `!` modifier.
     """
 
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values: each masked value gets a peek button. nil renders
+    the list as it always was.
+    """
+
+  attr :peek_ref, :string,
+    default: nil,
+    doc: "The ref of the list (`MaskedValue.peek_ref/4`); a value's ref is it and the key."
+
   def details_kv_list(assigns) do
     ~H"""
     <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* The key is displayed with a trailing colon but must not carry one in the
@@ -523,6 +552,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             filter_event={@filter_event}
             target={@target}
             value_class_fn={@value_class_fn}
+            peek={@peek_ref && @peek}
+            peek_ref={@peek_ref}
           />
         </dl>
       </div>
@@ -538,8 +569,62 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :filter_event, :string, default: "add_filter"
   attr :target, :any, default: nil
   attr :value_class_fn, :any, default: nil
+  attr :peek, :map, default: nil
+  attr :peek_ref, :string, default: nil
 
-  defp kv_item(assigns) do
+  # A masked value a permitted viewer may look at: the token and an eye, or
+  # the stored value and an eye-slash once it was asked for. Everything else,
+  # and every row for a viewer without the permission, is the plain row.
+  defp kv_item(%{peek: %{} = peek, value: value} = assigns) do
+    if MaskedValue.token?(value) do
+      ref = assigns.peek_ref <> ":" <> to_string(assigns.key)
+
+      shown =
+        case MaskedValue.peeked(peek, ref) do
+          {:ok, stored} -> MaskedValue.display_text(stored)
+          :error -> nil
+        end
+
+      assigns
+      |> assign(:ref, ref)
+      |> assign(:shown, shown)
+      |> assign(:masked_class, assigns.value_class_fn && assigns.value_class_fn.(value))
+      |> peekable_kv_row()
+    else
+      kv_row(assigns)
+    end
+  end
+
+  defp kv_item(assigns), do: kv_row(assigns)
+
+  # One row whatever the stored value is (several values of a repeated
+  # header are joined), so that the page can change the value in place:
+  # `data-peek-value` names the cell for the `peek_value` event, and
+  # `data-masked-class` the classes it wears while it shows the token. The
+  # filter buttons carry the token either way.
+  defp peekable_kv_row(assigns) do
+    ~H"""
+    <div class="flex items-start gap-2">
+      <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2" data-kv-key phx-no-format>{@key}</dt>
+      <dd
+        data-kv-value
+        data-peek-value={@ref}
+        data-masked-class={@masked_class}
+        phx-no-format
+        class={[
+          "break-all flex-1 text-gray-600 dark:text-gray-300",
+          is_nil(@shown) && @masked_class
+        ]}
+      >{@shown || @value}</dd>
+      <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
+        <.filter_buttons field={@filter_field} key={@key} value={@value} event={@filter_event} />
+      </div>
+      <MaskedValue.peek_button ref={@ref} shown={not is_nil(@shown)} target={@peek.target} />
+    </div>
+    """
+  end
+
+  defp kv_row(assigns) do
     ~H"""
     <%= if is_list(@value) do %>
       <%!-- Handle multi-value (like duplicate headers) --%>
@@ -1192,6 +1277,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
     * `record` - The record containing body data (required)
     * `tenant_id` - Tenant ID for masking configuration
+    * `masking_scope` - What the body is masked under when it is not the
+      tenant (`ReactiveProxy.DataMasker.scope/0`). Defaults to `tenant_id`
+    * `peek` / `peek_ref` - For a viewer who may look at masked values
+      (`ReactiveProxyWeb.Components.MaskedValue.peek/0`) and the ref of this
+      body: a body with masked parts gets one peek button in its header,
+      which swaps the masked body for the stored one and back
     * `body_type` - Explicit body type: "probe", "response", or nil for auto-detect
     * `target` - phx-target for events
     * `id` - Container ID for copy functionality (required if show_copy is true)
@@ -1223,6 +1314,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   """
   attr :record, :map, required: true
   attr :tenant_id, :string, default: nil
+  attr :masking_scope, :any, default: nil
+  attr :peek, :map, default: nil
+  attr :peek_ref, :string, default: nil
   attr :body_type, :string, default: nil
   attr :target, :any, default: nil
   attr :id, :string, default: nil
@@ -1260,14 +1354,43 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       |> assign(:is_decompressed, is_decompressed)
       |> assign(:container_id, container_id)
 
-    datamasker_result =
+    {datamasker_result, peek_state} = displayable_body(assigns, actual_body_type)
+
+    assigns
+    |> assign(:peek_state, peek_state)
+    |> render_body_content(datamasker_result)
+  end
+
+  # `{result, peek_state}`: `:none` (no button: nothing is masked, or the
+  # viewer may not look), `:masked` (the eye) or `:shown` (the stored body,
+  # taken from what the page holds for this ref, and the eye-slash).
+  defp displayable_body(%{peek: %{} = peek, peek_ref: ref} = assigns, body_type)
+       when is_binary(ref) do
+    case MaskedValue.peeked(peek, ref) do
+      {:ok, stored} when is_binary(stored) ->
+        {{:ok, :text, stored}, :shown}
+
+      _not_peeked ->
+        {result, masked?} =
+          DataMasker.get_displayable_body_content_flagged(
+            assigns.record,
+            assigns[:masking_scope] || assigns[:tenant_id],
+            body_type
+          )
+
+        {result, if(masked?, do: :masked, else: :none)}
+    end
+  end
+
+  defp displayable_body(assigns, body_type) do
+    result =
       DataMasker.get_displayable_body_content(
         assigns.record,
-        assigns[:tenant_id],
-        actual_body_type
+        assigns[:masking_scope] || assigns[:tenant_id],
+        body_type
       )
 
-    render_body_content(assigns, datamasker_result)
+    {result, :none}
   end
 
   # Render text content
@@ -1303,6 +1426,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         show_copy={@show_copy}
         container_id={@container_id}
         copy_button_id={"copy-#{@container_id}"}
+        peek_state={@peek_state}
+        peek_ref={@peek_ref}
+        peek_target={@peek && @peek.target}
       />
 
       <div class={["mt-1", @fill_height && "flex-1 min-h-0 flex flex-col"]}>
@@ -1461,6 +1587,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :show_copy, :boolean, default: true
   attr :container_id, :string, required: true
   attr :copy_button_id, :string, required: true
+  attr :peek_state, :atom, default: :none
+  attr :peek_ref, :string, default: nil
+  attr :peek_target, :any, default: nil
 
   defp body_header(assigns) do
     ~H"""
@@ -1475,17 +1604,26 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           🗜️ Decompressed
         </span>
       </span>
-      <button
-        :if={@show_copy}
-        type="button"
-        phx-hook="CopyContent"
-        id={@copy_button_id}
-        data-container-id={@container_id}
-        class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-        title="Copy body to clipboard"
-      >
-        <.icon name="hero-clipboard-document" class="w-4 h-4" />
-      </button>
+      <div class="flex items-center gap-1">
+        <MaskedValue.peek_button
+          :if={@peek_state != :none}
+          id={"peek-#{@container_id}"}
+          ref={@peek_ref}
+          shown={@peek_state == :shown}
+          target={@peek_target}
+        />
+        <button
+          :if={@show_copy}
+          type="button"
+          phx-hook="CopyContent"
+          id={@copy_button_id}
+          data-container-id={@container_id}
+          class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+          title="Copy body to clipboard"
+        >
+          <.icon name="hero-clipboard-document" class="w-4 h-4" />
+        </button>
+      </div>
     </div>
     """
   end

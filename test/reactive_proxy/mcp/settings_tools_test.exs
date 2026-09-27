@@ -20,11 +20,11 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
     {:ok, tenant: TestHelpers.create_tenant()}
   end
 
-  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+  defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
   defp run(action, args, tenant, role \\ :tenant_admin) do
     SettingsTools
-    |> Ash.ActionInput.for_action(action, args, actor: actor(role), tenant: tenant.id)
+    |> Ash.ActionInput.for_action(action, args, actor: actor(tenant, role), tenant: tenant.id)
     |> Ash.run_action()
   end
 
@@ -146,6 +146,50 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
     test "is refused for roles below tenant_admin", %{tenant: tenant} do
       assert {:error, _} =
                run(:update_tenant_monitor, %{monitor_max_scan_rows: 250_000}, tenant, :log_viewer)
+
+      assert reload(tenant).monitor_max_scan_rows == nil
+    end
+
+    test "a tenant_admin key whose user was demoted to log_viewer is refused", %{tenant: tenant} do
+      user = TestHelpers.create_user(%{})
+      membership = TestHelpers.create_membership(user, tenant, "tenant_admin")
+      actor = TestHelpers.with_api_key(user, :tenant_admin)
+
+      membership
+      |> Ash.Changeset.for_update(:update, %{role: :log_viewer})
+      |> Ash.update!(authorize?: false)
+
+      assert {:error, _} =
+               SettingsTools
+               |> Ash.ActionInput.for_action(
+                 :update_tenant_monitor,
+                 %{monitor_max_scan_rows: 250_000},
+                 actor: actor,
+                 tenant: tenant.id
+               )
+               |> Ash.run_action()
+
+      assert reload(tenant).monitor_max_scan_rows == nil
+    end
+
+    test "a tenant-bound key whose user's membership is disabled is refused", %{tenant: tenant} do
+      user = TestHelpers.create_user(%{})
+      membership = TestHelpers.create_membership(user, tenant, "tenant_admin")
+      actor = TestHelpers.with_api_key(user, :tenant_admin)
+
+      membership
+      |> Ash.Changeset.for_update(:update, %{disabled: true})
+      |> Ash.update!(authorize?: false)
+
+      assert {:error, _} =
+               SettingsTools
+               |> Ash.ActionInput.for_action(
+                 :update_tenant_monitor,
+                 %{monitor_max_scan_rows: 250_000},
+                 actor: actor,
+                 tenant: tenant.id
+               )
+               |> Ash.run_action()
 
       assert reload(tenant).monitor_max_scan_rows == nil
     end

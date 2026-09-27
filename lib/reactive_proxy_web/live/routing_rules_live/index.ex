@@ -38,7 +38,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.Overrides
@@ -51,6 +50,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab
+  alias ReactiveProxyWeb.RuleWriteAccess
   alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
@@ -107,6 +107,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       socket
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:tenant_id, tenant_id)
+      |> assign_rule_write_access()
       |> assign(:timezone, (current_user && current_user.timezone) || "UTC")
       # Tab navigation state - nil until handle_params resolves the rules_tab
       # param, so the first handle_params always syncs the active streams
@@ -429,7 +430,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     rule = RoutingRules.get_rule!(id, actor: socket.assigns.current_user)
 
     socket
-    |> assign(:page_title, "Edit Rule")
+    |> assign(:page_title, if(socket.assigns.can_write_rules, do: "Edit Rule", else: "View Rule"))
     |> assign(:selected_rule, rule)
     |> assign(:show_editor, true)
     |> assign(:return_to, Map.get(params, "return_to"))
@@ -445,6 +446,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       socket
       |> put_flash(:error, "Could not load that rule")
       |> push_navigate(to: ~p"/routing-rules")
+  end
+
+  # A member who may not write rules has nothing to do on the New Rule form;
+  # the list is where they can read. The access is the one computed at mount
+  # or on the tenant change `handle_params` just applied.
+  defp apply_action(%{assigns: %{rule_write_access: access}} = socket, :new, _params)
+       when access != :granted do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    RuleWriteAccess.log_refusal("RoutingRulesLive /routing-rules/new", user, tenant_id, access)
+
+    socket
+    |> put_flash(:error, RuleWriteAccess.refusal_message(access, "create rules"))
+    |> push_navigate(to: ~p"/routing-rules")
   end
 
   defp apply_action(socket, :new, _params) do
@@ -479,102 +493,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @impl true
   def handle_event("delete", %{"id" => id}, socket) do
-    # Need to pass actor for authorization
-    actor = socket.assigns.current_user
-
-    try do
-      # Get the rule - this will raise if not found
-      rule = RoutingRules.get_rule!(id, actor: actor)
-
-      # Delete the rule
-      case RoutingRules.delete_rule(rule, actor: actor) do
-        :ok ->
-          # Clear the cache for this tenant
-          RoutingRules.clear_cache(socket.assigns.tenant_id)
-
-          socket =
-            socket
-            |> notify_success("Rule deleted successfully")
-            |> maybe_load_view()
-            |> mark_rules_changed()
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to delete rule #{id}: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to delete the rule")
-          {:noreply, socket}
-      end
-    rescue
-      Ash.Error.Query.NotFound ->
-        socket = notify_error(socket, "Rule not found")
-        {:noreply, socket}
-
-      error ->
-        Logger.error("Failed to delete rule #{id}: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to delete the rule")
-        {:noreply, socket}
-    end
+    with_rule_write(socket, "delete", "delete rules", fn -> delete_rule(socket, id) end)
   end
 
   @impl true
   def handle_event("toggle_enabled", %{"rule_id" => id}, socket) do
-    actor = socket.assigns.current_user
-    require Logger
-
-    # Direct database update using Ash API
-    try do
-      # Get a fresh copy from the database - don't use cached state
-      fresh_rule = RoutingRules.get_rule!(id, actor: actor)
-
-      # Toggle based on the fresh database state
-      new_enabled = !fresh_rule.enabled
-
-      result =
-        fresh_rule
-        |> Ash.Changeset.for_update(
-          :update,
-          %{enabled: new_enabled},
-          actor: actor
-        )
-        |> Ash.update()
-
-      case result do
-        {:ok, updated_rule} ->
-          # Cache clearing happens automatically via ClearCacheAfterChange module
-          enabled_count = fetch_enabled_count(socket.assigns.tenant_id, actor)
-
-          socket =
-            if socket.assigns.view_mode == :labels do
-              socket
-              |> assign(:enabled_rules_count, enabled_count)
-              |> mark_rules_changed()
-              |> maybe_load_view()
-            else
-              socket
-              |> stream_insert(:rules, updated_rule)
-              |> assign(:enabled_rules_count, enabled_count)
-              |> mark_rules_changed()
-            end
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to update rule: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to update the rule")
-          {:noreply, socket}
-      end
-    rescue
-      Ash.Error.Query.NotFound ->
-        Logger.error("Rule not found with ID: #{id}")
-        socket = notify_error(socket, "Rule not found")
-        {:noreply, socket}
-
-      e ->
-        Logger.error("Exception in toggle_enabled: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while toggling the rule")
-        {:noreply, socket}
-    end
+    with_rule_write(socket, "toggle_enabled", "enable or disable rules", fn ->
+      toggle_rule_enabled(socket, id)
+    end)
   end
 
   # A new sort sends the table back to page 1, so the page goes too. The
@@ -636,25 +562,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @impl true
   def handle_event("reorder", %{"from" => from, "to" => to}, socket) do
-    rules = socket.assigns.rules
-    actor = socket.assigns.current_user
-
-    # Reorder rules and update priorities
-    reordered = reorder_rules(rules, from, to)
-
-    # Update priorities in database
-    Task.async(fn ->
-      Enum.with_index(reordered, fn rule, index ->
-        RoutingRules.update_rule(rule, %{priority: (index + 1) * 10}, actor: actor)
-      end)
+    with_rule_write(socket, "reorder", "reorder rules", fn ->
+      reorder_rules_event(socket, from, to)
     end)
-
-    socket =
-      socket
-      |> assign(:rules, reordered)
-      |> put_flash(:info, "Rule order updated")
-
-    {:noreply, socket}
   end
 
   def handle_event("show_compile_modal", _params, socket) do
@@ -1190,6 +1100,125 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
+  defp delete_rule(socket, id) do
+    # Need to pass actor for authorization
+    actor = socket.assigns.current_user
+
+    try do
+      # Get the rule - this will raise if not found
+      rule = RoutingRules.get_rule!(id, actor: actor)
+
+      # Delete the rule
+      case RoutingRules.delete_rule(rule, actor: actor) do
+        :ok ->
+          # Clear the cache for this tenant
+          RoutingRules.clear_cache(socket.assigns.tenant_id)
+
+          socket =
+            socket
+            |> notify_success("Rule deleted successfully")
+            |> maybe_load_view()
+            |> mark_rules_changed()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete rule #{id}: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to delete the rule")
+          {:noreply, socket}
+      end
+    rescue
+      Ash.Error.Query.NotFound ->
+        socket = notify_error(socket, "Rule not found")
+        {:noreply, socket}
+
+      error ->
+        Logger.error("Failed to delete rule #{id}: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to delete the rule")
+        {:noreply, socket}
+    end
+  end
+
+  defp toggle_rule_enabled(socket, id) do
+    actor = socket.assigns.current_user
+
+    # Direct database update using Ash API
+    try do
+      # Get a fresh copy from the database - don't use cached state
+      fresh_rule = RoutingRules.get_rule!(id, actor: actor)
+
+      # Toggle based on the fresh database state
+      new_enabled = !fresh_rule.enabled
+
+      result =
+        fresh_rule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{enabled: new_enabled},
+          actor: actor
+        )
+        |> Ash.update()
+
+      case result do
+        {:ok, updated_rule} ->
+          # Cache clearing happens automatically via ClearCacheAfterChange module
+          enabled_count = fetch_enabled_count(socket.assigns.tenant_id, actor)
+
+          socket =
+            if socket.assigns.view_mode == :labels do
+              socket
+              |> assign(:enabled_rules_count, enabled_count)
+              |> mark_rules_changed()
+              |> maybe_load_view()
+            else
+              socket
+              |> stream_insert(:rules, updated_rule)
+              |> assign(:enabled_rules_count, enabled_count)
+              |> mark_rules_changed()
+            end
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to update rule: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to update the rule")
+          {:noreply, socket}
+      end
+    rescue
+      Ash.Error.Query.NotFound ->
+        Logger.error("Rule not found with ID: #{id}")
+        socket = notify_error(socket, "Rule not found")
+        {:noreply, socket}
+
+      e ->
+        Logger.error("Exception in toggle_enabled: #{inspect(e)}")
+        socket = notify_error(socket, "An error occurred while toggling the rule")
+        {:noreply, socket}
+    end
+  end
+
+  defp reorder_rules_event(socket, from, to) do
+    rules = socket.assigns.rules
+    actor = socket.assigns.current_user
+
+    # Reorder rules and update priorities
+    reordered = reorder_rules(rules, from, to)
+
+    # Update priorities in database
+    Task.async(fn ->
+      Enum.with_index(reordered, fn rule, index ->
+        RoutingRules.update_rule(rule, %{priority: (index + 1) * 10}, actor: actor)
+      end)
+    end)
+
+    socket =
+      socket
+      |> assign(:rules, reordered)
+      |> put_flash(:info, "Rule order updated")
+
+    {:noreply, socket}
+  end
+
   defp parse_version_param(""), do: nil
   defp parse_version_param(nil), do: nil
   defp parse_version_param(v) when is_binary(v) and v != "", do: String.to_integer(v)
@@ -1536,6 +1565,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   def handle_info({:version_restore_failed, _resource_id}, socket) do
     {:noreply, put_flash(socket, :error, "Failed to restore version")}
+  end
+
+  # The editor refused an event (logged there) and hands over the message.
+  def handle_info({:rule_write_refused, message}, socket) do
+    {:noreply, notify_error(socket, message)}
+  end
+
+  # The version history panel refused a restore (logged there): the editor
+  # was opened read-only. The message follows why it is read-only.
+  def handle_info({:version_restore_refused, _resource_id}, socket) do
+    message =
+      case socket.assigns.rule_write_access do
+        :unknown -> RuleWriteAccess.refusal_message(:unknown, "restore rule versions")
+        _ -> RuleWriteAccess.refusal_message(:denied, "restore rule versions")
+      end
+
+    {:noreply, notify_error(socket, message)}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues
@@ -1931,6 +1977,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp start_node_bulk_update(socket, path, action) when action in [:enable, :disable, :delete] do
+    permission =
+      case action do
+        :enable -> "enable rules"
+        :disable -> "disable rules"
+        :delete -> "delete rules"
+      end
+
+    with_rule_write(socket, "node_#{action}_rules", permission, fn ->
+      do_start_node_bulk_update(socket, path, action)
+    end)
+  end
+
+  defp do_start_node_bulk_update(socket, path, action) do
     if node_busy?(socket.assigns.node_bulk_running, path) do
       {:noreply, socket}
     else
@@ -2021,12 +2080,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   attr :nodes, :list, required: true
   attr :expanded, :any, required: true
   attr :node_bulk_running, :any, default: MapSet.new()
+  attr :ctx, :map, default: %{can_write?: false}
 
   def labels_tree_nodes(assigns) do
     ~H"""
     <.reactive_expandable_tree
       entries={ReactiveExpandableTree.entries(@nodes, @expanded, @node_bulk_running)}
       renderer={__MODULE__}
+      ctx={@ctx}
       id_prefix="rules-tree"
     />
     """
@@ -2038,6 +2099,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def tree_node_actions(assigns) do
     ~H"""
     <button
+      :if={@ctx.can_write?}
       type="button"
       phx-click="node_enable_rules"
       phx-value-path={@node.group.path}
@@ -2059,6 +2121,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       />
     </button>
     <button
+      :if={@ctx.can_write?}
       type="button"
       phx-click="node_disable_rules"
       phx-value-path={@node.group.path}
@@ -2080,6 +2143,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       />
     </button>
     <button
+      :if={@ctx.can_write?}
       type="button"
       phx-click="node_delete_rules"
       phx-value-path={@node.group.path}
@@ -2168,6 +2232,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         phx-click="noop"
       >
         <button
+          :if={@ctx.can_write?}
           id={"rule-tree-toggle-#{@item.id}"}
           phx-click="toggle_enabled"
           phx-value-rule_id={@item.id}
@@ -2200,13 +2265,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
         <.link
+          :if={@ctx.can_write?}
+          id={"rule-tree-edit-#{@item.id}"}
           patch={~p"/routing-rules/#{@item}/edit"}
           class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
           aria-label={"Edit rule: #{@item.name}"}
         >
           <.icon name="hero-pencil" class="h-4 w-4" />
         </.link>
+        <%!-- Without the role the same route opens the rule read-only. --%>
+        <.link
+          :if={not @ctx.can_write?}
+          id={"rule-tree-view-#{@item.id}"}
+          patch={~p"/routing-rules/#{@item}/edit"}
+          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+          aria-label={"View rule: #{@item.name}"}
+        >
+          <.icon name="hero-eye" class="h-4 w-4" />
+        </.link>
         <button
+          :if={@ctx.can_write?}
+          id={"rule-tree-delete-#{@item.id}"}
           phx-click="delete"
           phx-value-id={@item.id}
           data-confirm="Are you sure you want to delete this rule?"
@@ -2887,6 +2966,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               :current_user,
               %{user | current_tenant: tenant, current_tenant_id: tenant.id}
             )
+            |> assign_rule_write_access()
             |> stream(:rules, [], reset: true)
             |> maybe_load_view()
             |> load_compilation_status()
@@ -3024,11 +3104,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   # Role only (super admin or tenant admin). Enough for the writes that move
   # back towards the free tier: switching to interpreted mode and deleting
-  # stored versions.
-  defp compile_role?(nil, _tenant_id), do: false
-
+  # stored versions. The super admin is the licensed one: without the
+  # super_admin_bypass gate the flag is an ordinary account's
+  # (Policies.SuperAdminCheck), held to its membership like any other.
+  # The same role a rule write needs. A membership that could not be read
+  # answers false here (logged by TenantRole): these call sites hide or refuse.
   defp compile_role?(user, tenant_id) do
-    user.is_super_admin == true or tenant_admin?(user, tenant_id)
+    RuleWriteAccess.granted?(RuleWriteAccess.check(user, tenant_id))
+  end
+
+  # Computed at mount and on a tenant change, never per render. `:unknown`
+  # (the membership read failed) renders read-only like `:denied`; the two
+  # differ only in what a refused event tells the user. The tree context is
+  # kept as one assign so the tree's renderer components get the same map on
+  # every render and nothing is re-sent.
+  defp assign_rule_write_access(socket) do
+    access = RuleWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+    can_write? = RuleWriteAccess.granted?(access)
+
+    socket
+    |> assign(:rule_write_access, access)
+    |> assign(:can_write_rules, can_write?)
+    |> assign(:rules_tree_ctx, %{can_write?: can_write?})
+  end
+
+  # Every rule-writing event goes through here. The role is read again rather
+  # than taken from the assigns: hiding a control stops nobody from pushing
+  # its event, and a role can change while the page is open.
+  defp with_rule_write(socket, event, action, fun) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case RuleWriteAccess.check(user, tenant_id) do
+      :granted ->
+        fun.()
+
+      access ->
+        RuleWriteAccess.log_refusal("RoutingRulesLive #{event}", user, tenant_id, access)
+        {:noreply, notify_error(socket, RuleWriteAccess.refusal_message(access, action))}
+    end
   end
 
   defp compiled_rules_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_rules)
@@ -3060,8 +3173,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # There is no data-plane licence check, so an active version keeps serving
   # after a lapse and the tenant must still be able to switch back to
   # interpreted mode. Versions that are merely stored are left alone.
-  defp show_compilation_bar?(user, tenant_id, licensed, active_version) do
-    compile_role?(user, tenant_id) and (licensed or not is_nil(active_version))
+  defp show_compilation_bar?(can_write_rules, licensed, active_version) do
+    can_write_rules and (licensed or not is_nil(active_version))
   end
 
   defp log_compile_refusal(event, user, tenant_id) do
@@ -3078,8 +3191,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       do: "Compiled rules are not covered by the current licence",
       else: "You don't have permission to #{action}"
   end
-
-  defp tenant_admin?(user, tenant_id), do: TenantRole.tenant_admin?(user, tenant_id)
 
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")

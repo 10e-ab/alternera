@@ -4,20 +4,28 @@ defmodule ReactiveProxyWeb.ExportController do
   require Logger
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter}
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.Testing.Test, as: TestResource
+  alias ReactiveProxy.Testing.TestMasking
 
   plug ReactiveProxyWeb.Plugs.AuthorizeTenant, browser_redirect: "/tests"
 
   # API-authenticated actions (tenant API key auth handled by pipeline)
 
-  @doc "Export a single test as YAML."
+  @doc """
+  Export a single test as YAML, masked
+  (`ReactiveProxy.Testing.TestMasking.mask/2`) for an actor who may not see
+  this tenant's recorded data unmasked (`ReactiveProxy.MaskingAccess`).
+  """
   def export_test(conn, %{"tenant_id" => tenant_id, "id" => test_id}) do
     actor = get_actor(conn)
 
     case Ash.get(TestResource, test_id, actor: actor, tenant: tenant_id) do
       {:ok, test} ->
-        yaml = test |> Exporter.export_test() |> Exporter.to_yaml()
+        scope = MaskingAccess.scope(actor, tenant_id)
+        masked_test = mask_test(test, scope)
+        yaml = masked_test |> Exporter.export_test(scope: scope) |> Exporter.to_yaml()
         send_yaml(conn, yaml, "test-#{sanitize(test.name)}.yaml")
 
       {:error, _} ->
@@ -25,13 +33,19 @@ defmodule ReactiveProxyWeb.ExportController do
     end
   end
 
-  @doc "Export all tests as ZIP (no settings.yaml: importing it leaves tenant settings alone)."
+  @doc """
+  Export all tests as ZIP (no settings.yaml: importing it leaves tenant
+  settings alone), masked for an actor who may not see this tenant's
+  recorded data unmasked.
+  """
   def export_tests(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: actor) do
-      case Archive.create_archive(tests, [], tenant, include_settings: false) do
+      scope = MaskingAccess.scope(actor, tenant_id)
+
+      case Archive.create_archive(tests, [], tenant, include_settings: false, scope: scope) do
         {:ok, zip} -> send_zip(conn, zip, "tests-export.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end
@@ -88,14 +102,20 @@ defmodule ReactiveProxyWeb.ExportController do
     end
   end
 
-  @doc "Export everything as ZIP."
+  @doc """
+  Export everything as ZIP, the tests masked for an actor who may not see
+  this tenant's recorded data unmasked. Rules and tenant settings hold no
+  recorded values, so they export the same regardless of `scope`.
+  """
   def export_all(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
          {:ok, rules} <- Ash.read(RoutingRule, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: actor) do
-      case Archive.create_archive(tests, rules, tenant) do
+      scope = MaskingAccess.scope(actor, tenant_id)
+
+      case Archive.create_archive(tests, rules, tenant, scope: scope) do
         {:ok, zip} -> send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end
@@ -133,6 +153,9 @@ defmodule ReactiveProxyWeb.ExportController do
   end
 
   defp get_actor(conn), do: conn.assigns.current_user
+
+  defp mask_test(test, :unmasked), do: test
+  defp mask_test(test, scope), do: TestMasking.mask(test, scope)
 
   defp get_tenant_id(conn) do
     conn.params["tenant_id"] || conn.assigns.current_user.current_tenant_id

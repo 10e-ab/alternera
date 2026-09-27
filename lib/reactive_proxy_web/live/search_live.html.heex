@@ -305,6 +305,7 @@
             depth={0}
             timezone={@timezone}
             masking_enabled={@masking_enabled}
+            peek={if(@masking_permitted, do: %{target: nil, values: @peeked})}
             mask_headers={@mask_headers}
             mask_query_params={@mask_query_params}
             tenant_id={@current_tenant_id}
@@ -346,6 +347,7 @@
         search_mode={@search_mode}
         recording_mode={@recording_mode}
         masking_enabled={@masking_enabled}
+        peek={if(@masking_permitted, do: %{target: nil, values: @peeked})}
         mask_headers={@mask_headers}
         mask_query_params={@mask_query_params}
         tenant_id={@current_tenant_id}
@@ -423,6 +425,7 @@
       current_user={@current_user}
       tenant_id={@current_tenant_id}
       masking_enabled={@masking_enabled}
+      masking_permitted={@masking_permitted}
       mask_headers={@mask_headers}
       mask_query_params={@mask_query_params}
     />

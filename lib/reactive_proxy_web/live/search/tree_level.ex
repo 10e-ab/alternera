@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.Search.TreeLevel do
         trail={@trail}
         timezone={@timezone}
         masking_enabled={@masking_enabled}
+        peek={@peek}
         mask_headers={@mask_headers}
         mask_query_params={@mask_query_params}
         tenant_id={@tenant_id}

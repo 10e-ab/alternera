@@ -33,7 +33,13 @@ empty response panel on the right.
 
 ### Replacing a masked value
 
-Masked values stay masked: a header or query value the tenant masks is
+Masked values stay masked. Whoever may see the recorded values
+([who that is](recording.md#who-sees-the-recorded-values)) has an eye
+button, **Show value**, on each masked header and query row, which
+turns the row into an ordinary editable field, and one beside a locked
+body, which shows the recorded body and unlocks it; hiding the body
+again locks it and discards what was edited. The response shown after a
+send has the same buttons on its masked headers and its body. Otherwise a header or query value the tenant masks is
 shown as the mask token in a disabled field and the replay sends the
 recorded value, which never leaves the server. To send a fresh value
 instead — a current session cookie, a new token — press the pencil

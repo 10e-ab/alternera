@@ -1,0 +1,136 @@
+defmodule ReactiveProxy.Accounts.EffectiveRole do
+  @moduledoc """
+  The role an actor acts with in a tenant, right now.
+
+  Two things bound it, and the lower one wins:
+
+    * **The user's role**: `:super_admin` under the licensed super-admin
+      bypass (`ReactiveProxy.Policies.SuperAdminCheck`), otherwise the role of
+      their enabled membership in the tenant, otherwise none. A disabled
+      membership is none.
+    * **The API key's role**, when the actor authenticated with one
+      (`ReactiveProxy.Accounts.ApiKey.from_actor/1`). A signed-in user has no
+      key and acts with the user's role.
+
+  A key's role is capped by its creator's membership only when the key is
+  made, so the key alone says what its owner was allowed then. Asking the
+  membership as well is what makes a demotion, a disabled membership or a
+  lapsed licence reach the keys that already exist.
+
+  `ReactiveProxyWeb.OperationalApiAccess` computes the same minimum for
+  `/api/system` and `/api/test`, from the membership row its reach check has
+  already read.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Policies.SuperAdminCheck
+
+  @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
+
+  @doc """
+  `{:ok, role}`, `{:ok, nil}` when the actor has no role in the tenant, or
+  `{:error, reason}` when the membership could not be read (logged here).
+
+  With no tenant only the installation-wide answer exists: `:super_admin`
+  under the licensed bypass, bounded by the key, and none otherwise.
+  """
+  @spec fetch(term(), Ash.UUID.t() | String.t() | nil) :: {:ok, role() | nil} | {:error, term()}
+  def fetch(%{id: _} = actor, tenant_id) do
+    with {:ok, %{role: user_role}} <- user_standing(actor, tenant_id) do
+      {:ok, bound_by_key(user_role, ApiKey.from_actor(actor))}
+    end
+  end
+
+  def fetch(_actor, _tenant_id), do: {:ok, nil}
+
+  @doc """
+  `{:ok, standing}` with the actor's OWN standing in the tenant — never
+  capped by an API key, unlike `fetch/2` — as `%{role: role() | nil,
+  view_unmasked: boolean()}`, or `{:error, reason}` when the membership
+  could not be read (logged here).
+
+  `:super_admin` under the licensed bypass reports `view_unmasked: true`
+  (the bypass already grants everything the flag would); no tenant or no
+  enabled membership reports `role: nil, view_unmasked: false`. One
+  membership read, shared with `fetch/2` so a caller that needs both the
+  role and the flag (`ReactiveProxy.MaskingAccess`) does not read the
+  membership row twice.
+  """
+  @spec fetch_standing(term(), Ash.UUID.t() | String.t() | nil) ::
+          {:ok, %{role: role() | nil, view_unmasked: boolean()}} | {:error, term()}
+  def fetch_standing(%{id: _} = actor, tenant_id), do: user_standing(actor, tenant_id)
+  def fetch_standing(_actor, _tenant_id), do: {:ok, %{role: nil, view_unmasked: false}}
+
+  @doc """
+  Whether the actor's effective role in the tenant reaches `required`. A
+  membership that could not be read answers `false`: refusing is the safe
+  degraded state.
+  """
+  @spec at_least?(term(), Ash.UUID.t() | String.t() | nil, role()) :: boolean()
+  def at_least?(actor, tenant_id, required) do
+    case fetch(actor, tenant_id) do
+      {:ok, role} -> ApiKey.role_weight(role) >= ApiKey.role_weight(required)
+      {:error, _reason} -> false
+    end
+  end
+
+  @doc """
+  Whether the actor's effective role in the tenant is one of `roles`, or
+  `:super_admin`, which passes every role check. Fails closed like
+  `at_least?/3`.
+  """
+  @spec one_of?(term(), Ash.UUID.t() | String.t() | nil, [role()]) :: boolean()
+  def one_of?(actor, tenant_id, roles) do
+    case fetch(actor, tenant_id) do
+      {:ok, :super_admin} -> true
+      {:ok, role} -> role in roles
+      {:error, _reason} -> false
+    end
+  end
+
+  defp bound_by_key(nil, _key), do: nil
+  defp bound_by_key(user_role, %{role: key_role}), do: lower(user_role, key_role)
+  defp bound_by_key(user_role, _no_key), do: user_role
+
+  defp lower(a, b) do
+    lowest = Enum.min_by([a, b], &ApiKey.role_weight/1)
+    if ApiKey.role_weight(lowest) == 0, do: nil, else: lowest
+  end
+
+  defp user_standing(actor, tenant_id) do
+    cond do
+      SuperAdminCheck.match?(actor, %{}, []) -> {:ok, %{role: :super_admin, view_unmasked: true}}
+      is_nil(tenant_id) -> {:ok, %{role: nil, view_unmasked: false}}
+      true -> membership_standing(actor, tenant_id)
+    end
+  end
+
+  defp membership_standing(actor, tenant_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: actor.id,
+        tenant_id: tenant_id
+      })
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [membership | _]} ->
+        {:ok, %{role: membership.role, view_unmasked: membership.view_unmasked}}
+
+      {:ok, []} ->
+        {:ok, %{role: nil, view_unmasked: false}}
+
+      {:error, error} ->
+        Logger.error(
+          "[EffectiveRole] Could not read the membership of user #{actor.id} in tenant " <>
+            "#{inspect(tenant_id)}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+end

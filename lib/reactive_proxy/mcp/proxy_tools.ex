@@ -5,12 +5,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias ReactiveProxy.Compression
+  alias ReactiveProxy.BodyEgress
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Mcp.QueryGuards
-  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Settings
   require Ash.Query
   require Logger
 
@@ -125,8 +124,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
             actor = Map.get(context, :actor)
             tenant_id = context.tenant
 
+            scope = MaskingAccess.scope(actor, tenant_id)
+
             # Build the query with filters and scan cap
-            query = build_filtered_query(input.arguments, tenant_id)
+            query = build_filtered_query(input.arguments, tenant_id, scope)
 
             # Execute the query with tenant context
             read_opts =
@@ -138,8 +139,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
             case Ash.read(query, read_opts) do
               {:ok, logs} ->
-                # Transform to response format
-                results = format_results(logs, tenant_id)
+                # Transform to response format, masked unless the caller
+                # may see the recorded values
+                results = format_results(logs, scope)
                 {:ok, %{logs: results, count: length(results)}}
 
               {:error, error} ->
@@ -216,13 +218,14 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
             {:ok, exchange} ->
               # Get the body based on type
               body_type_atom = String.to_existing_atom(body_type)
+              scope = MaskingAccess.scope(actor, tenant_id)
 
               if save_to_file do
                 # Save to file mode
-                save_body_to_file(exchange, body_type_atom, save_to_file, tenant_id)
+                save_body_to_file(exchange, body_type_atom, save_to_file, scope)
               else
                 # Return via MCP mode
-                retrieve_and_format_body(exchange, body_type_atom, tenant_id)
+                retrieve_and_format_body(exchange, body_type_atom, scope)
               end
 
             {:error, error} ->
@@ -244,9 +247,6 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   @max_text_size 1_000_000
   # Account for Base64 encoding overhead (~33% increase)
   @max_binary_size 750_000
-  # Bomb-safe ceiling when decompressing stored bodies before masking (same
-  # cap as the replay modal's display decompression)
-  @max_decompressed_body_bytes 10_485_760
 
   policies do
     bypass actor_attribute_equals(:system, true) do
@@ -260,7 +260,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Build the Ash query with all filters applied using QueryBuilder
-  defp build_filtered_query(arguments, tenant_id) do
+  defp build_filtered_query(arguments, tenant_id, scope) do
     import Ash.Query
     alias ReactiveProxy.Search.QueryBuilder
 
@@ -301,7 +301,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       QueryGuards.apply_scan_cap(from_date, to_date, tenant_id, "http_exchanges", filter_count)
 
     HttpExchange
-    |> QueryBuilder.gate_masked_search(tenant_id)
+    |> QueryBuilder.gate_masked_search(scope)
     |> apply_request_id_filter(arguments[:request_id])
     |> QueryBuilder.apply_date_range_filter(from_date, to_date)
     |> sort(id: :desc)
@@ -346,11 +346,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Format results for MCP response
-  defp format_results(exchanges, tenant_id) do
+  defp format_results(exchanges, scope) do
     Enum.map(exchanges, fn exchange ->
       # Get masked data
-      masked_headers = DataMasker.mask_headers(exchange.request_headers, tenant_id)
-      masked_query_params = DataMasker.mask_query_params(exchange.query_params, tenant_id)
+      masked_headers = DataMasker.mask_headers(exchange.request_headers, scope)
+      masked_query_params = DataMasker.mask_query_params(exchange.query_params, scope)
 
       # Build base request data
       result = %{
@@ -359,7 +359,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         method: exchange.method,
         # The screen shows no query string; MCP returns it with the values of
         # masked params replaced, as `headers` and `query_params` are.
-        url: DataMasker.mask_url_query(exchange.url, tenant_id),
+        url: DataMasker.mask_url_query(exchange.url, scope),
         headers: masked_headers,
         query_params: masked_query_params,
         client_ip: exchange.client_ip,
@@ -376,7 +376,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       result =
         if exchange.request_body_size && exchange.request_body_size > 0 do
           Map.merge(result, %{
-            request_body: get_body_summary_for_exchange(exchange, :request, tenant_id),
+            request_body: get_body_summary_for_exchange(exchange, :request, scope),
             request_body_size: exchange.request_body_size,
             request_content_type: exchange.request_content_type,
             request_body_info: get_body_info(exchange, :request)
@@ -387,7 +387,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       # Add response if present (status_code indicates we have a response)
       if exchange.status_code do
-        masked_response_headers = DataMasker.mask_headers(exchange.response_headers, tenant_id)
+        masked_response_headers = DataMasker.mask_headers(exchange.response_headers, scope)
 
         response_data = %{
           status_code: exchange.status_code,
@@ -400,7 +400,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         response_data =
           if exchange.response_body_size && exchange.response_body_size > 0 do
             Map.merge(response_data, %{
-              response_body: get_body_summary_for_exchange(exchange, :response, tenant_id),
+              response_body: get_body_summary_for_exchange(exchange, :response, scope),
               response_body_size: exchange.response_body_size,
               response_content_type: exchange.response_content_type,
               response_body_info: get_body_info(exchange, :response)
@@ -435,7 +435,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Get a summary of body content for exchanges
-  defp get_body_summary_for_exchange(exchange, type, tenant_id) do
+  defp get_body_summary_for_exchange(exchange, type, scope) do
     {text_body, binary_body, body_size} =
       case type do
         :request ->
@@ -451,7 +451,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         # Mask per tenant mask_body_patterns BEFORE slicing (a masked span may
         # straddle the cut), then return the first 500 characters.
         text_body
-        |> DataMasker.mask_body(tenant_id)
+        |> DataMasker.mask_body(scope)
         |> String.slice(0, 500)
 
       binary_body ->
@@ -504,8 +504,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Retrieve and format body content for MCP response
-  defp retrieve_and_format_body(exchange, body_type, tenant_id) do
-    body_fields = extract_body_fields(exchange, body_type)
+  defp retrieve_and_format_body(exchange, body_type, scope) do
+    body_fields = BodyEgress.body_fields(exchange, body_type)
 
     if body_fields.body_size == 0 || body_fields.body_size == nil do
       {:error, "No #{body_type} body available for this exchange"}
@@ -514,25 +514,25 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       with {:ok, body_content} <- retrieve_body_content(storage_result),
            {:ok, body_content, _decompressed?} <-
-             prepare_body_for_egress(body_content, body_fields, tenant_id) do
+             BodyEgress.decompress(body_content, body_fields, scope) do
         format_body_for_mcp(
           body_content,
           body_fields.content_type,
           body_fields.body_size,
           body_fields.storage_type,
           body_fields.is_truncated,
-          tenant_id
+          scope
         )
       end
     end
   end
 
   # Save body content directly to a file, bypassing MCP size limits
-  defp save_body_to_file(exchange, body_type, requested_path, tenant_id) do
+  defp save_body_to_file(exchange, body_type, requested_path, scope) do
     require Logger
     alias ReactiveProxy.BodyStorage
 
-    body_fields = extract_body_fields(exchange, body_type)
+    body_fields = BodyEgress.body_fields(exchange, body_type)
 
     if body_fields.body_size == 0 || body_fields.body_size == nil do
       {:error, "No #{body_type} body available for this exchange"}
@@ -542,8 +542,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       with {:ok, file_path} <- resolve_export_path(requested_path),
            {:ok, body_content} <- retrieve_body_content(storage_result),
            {:ok, body_content, decompressed?} <-
-             prepare_body_for_egress(body_content, body_fields, tenant_id),
-           {body_content, masked?} = mask_text_body_content(body_content, body_fields, tenant_id),
+             BodyEgress.decompress(body_content, body_fields, scope),
+           {body_content, masked?} = BodyEgress.mask_text(body_content, body_fields, scope),
            :ok <- ensure_directory_exists(file_path),
            :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
         {:ok,
@@ -580,97 +580,6 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     (Application.get_env(:reactive_proxy, :storage_paths, [])[:mcp_export_dir] ||
        "priv/mcp_exports")
     |> Path.expand()
-  end
-
-  # Saved files leave the server like any MCP response — mask text bodies per
-  # the tenant's mask_body_patterns; binary bodies are best-effort (unmasked).
-  # Returns {content, masked?} where masked? means the masking actually
-  # changed the content.
-  defp mask_text_body_content(body_content, body_fields, tenant_id) do
-    if ReactiveProxy.BodyStorage.is_binary_content?(body_content, body_fields.content_type || "") do
-      {body_content, false}
-    else
-      masked = DataMasker.mask_body(body_content, tenant_id)
-      {masked, masked != body_content}
-    end
-  end
-
-  # The stored bytes are compressed at rest only when the exchange carries a
-  # non-identity content-encoding AND the recorder did not decompress before
-  # storage (tenant disabled decompression, the bomb cap was exceeded, or the
-  # encoding was unknown).
-  defp stored_content_encoding(%{decompressed: true}), do: "identity"
-
-  defp stored_content_encoding(%{headers: headers}) do
-    headers
-    |> HeaderUtils.get_header_case_insensitive("content-encoding")
-    |> Compression.normalize_encoding()
-  end
-
-  # Regex masking is blind to compressed bytes: patterns match nothing while
-  # the secrets stay gunzip-recoverable. Decompress (bomb-capped) before any
-  # classification or masking. When the bytes can't be decompressed and the
-  # tenant has mask patterns configured, refuse rather than leak; with no
-  # patterns configured there is nothing to mask and the raw bytes pass
-  # through.
-  defp prepare_body_for_egress(body_content, body_fields, tenant_id) do
-    case stored_content_encoding(body_fields) do
-      "identity" ->
-        {:ok, body_content, false}
-
-      encoding ->
-        case Compression.decompress_capped(body_content, encoding, @max_decompressed_body_bytes) do
-          {:ok, decompressed} ->
-            {:ok, decompressed, true}
-
-          {:error, reason} ->
-            if Settings.get_mask_body_patterns(tenant_id) == [] do
-              Logger.warning(
-                "Cannot decompress #{encoding} body for MCP egress (#{inspect(reason)}); " <>
-                  "no mask patterns configured, passing the stored bytes through"
-              )
-
-              {:ok, body_content, false}
-            else
-              Logger.error(
-                "Refusing MCP body egress: #{encoding} body cannot be decompressed " <>
-                  "(#{inspect(reason)}) so the tenant's mask_body_patterns cannot be applied"
-              )
-
-              {:error,
-               "Body is stored #{encoding}-compressed and cannot be decompressed, " <>
-                 "so masking cannot be applied"}
-            end
-        end
-    end
-  end
-
-  defp extract_body_fields(exchange, :request) do
-    %{
-      text_body: exchange.request_text_body,
-      binary_body: exchange.request_binary_body,
-      storage_file_path: exchange.request_body_file_path,
-      content_type: exchange.request_content_type,
-      body_size: exchange.request_body_size,
-      storage_type: exchange.request_storage_type,
-      is_truncated: exchange.request_is_truncated,
-      headers: exchange.request_headers,
-      decompressed: exchange.request_body_decompressed
-    }
-  end
-
-  defp extract_body_fields(exchange, :response) do
-    %{
-      text_body: exchange.response_text_body,
-      binary_body: exchange.response_binary_body,
-      storage_file_path: exchange.response_body_file_path,
-      content_type: exchange.response_content_type,
-      body_size: exchange.response_body_size,
-      storage_type: exchange.response_storage_type,
-      is_truncated: exchange.response_is_truncated,
-      headers: exchange.response_headers,
-      decompressed: exchange.response_body_decompressed
-    }
   end
 
   defp build_storage_result(body_fields) do
@@ -758,7 +667,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
          original_size,
          storage_type,
          was_truncated_at_storage,
-         tenant_id
+         scope
        ) do
     alias ReactiveProxy.BodyStorage
 
@@ -766,7 +675,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     is_binary_content = BodyStorage.is_binary_content?(body_content, content_type || "")
 
     body_content =
-      if is_binary_content, do: body_content, else: DataMasker.mask_body(body_content, tenant_id)
+      if is_binary_content, do: body_content, else: DataMasker.mask_body(body_content, scope)
 
     {content, encoding, returned_size, mcp_truncated} =
       if is_binary_content do

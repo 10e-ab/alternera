@@ -75,13 +75,16 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     end
   end
 
-  # MCP tools are Ash generic actions authorized by ApiKeyRole, which only
-  # inspects actor.__metadata__.api_key.role — a plain-map actor suffices.
-  defp api_actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+  # MCP tools are Ash generic actions authorized by ApiKeyRole, which now
+  # judges the actor's EFFECTIVE role (ReactiveProxy.Accounts.EffectiveRole:
+  # the lower of the key's role and the user's CURRENT membership role in
+  # `tenant`) — a plain-map actor with no real membership no longer
+  # authorizes anything, so this is a real member carrying a key of `role`.
+  defp api_actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
   defp run_mcp(mod, action, args, tenant, role) do
     mod
-    |> Ash.ActionInput.for_action(action, args, actor: api_actor(role), tenant: tenant.id)
+    |> Ash.ActionInput.for_action(action, args, actor: api_actor(tenant, role), tenant: tenant.id)
     |> Ash.run_action()
   end
 
@@ -144,6 +147,119 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       with_feature_disabled(:multi_tenant, fn ->
         assert :ok = UserTenantMembership.destroy(membership, actor: admin, tenant: tenant.id)
       end)
+    end
+  end
+
+  describe "masking_access" do
+    test "MCP add_tenant_member with view_unmasked is blocked when disabled", %{tenant: tenant} do
+      user = TestHelpers.create_user()
+
+      with_feature_disabled(:masking_access, fn ->
+        assert {:error, _} =
+                 run_mcp(
+                   AdminTools,
+                   :add_tenant_member,
+                   %{user_id: user.id, role: :log_viewer, view_unmasked: true},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+
+      # Positive control: allowed once the feature is on.
+      assert {:ok, membership} =
+               run_mcp(
+                 AdminTools,
+                 :add_tenant_member,
+                 %{user_id: user.id, role: :log_viewer, view_unmasked: true},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert membership.view_unmasked
+    end
+
+    test "MCP update_member_role clearing view_unmasked stays allowed when disabled", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+      other = TestHelpers.create_user()
+      membership = TestHelpers.create_membership(other, tenant, "log_viewer")
+
+      membership
+      |> Ash.Changeset.for_update(:update, %{view_unmasked: true},
+        actor: ReactiveProxy.SystemActor.new()
+      )
+      |> Ash.update!()
+
+      with_feature_disabled(:masking_access, fn ->
+        assert {:ok, result} =
+                 run_mcp(
+                   AdminTools,
+                   :update_member_role,
+                   %{membership_id: membership.id, view_unmasked: false},
+                   tenant,
+                   :tenant_admin
+                 )
+
+        refute result.view_unmasked
+      end)
+    end
+
+    test "data-layer UserTenantMembership create is forbidden when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+      new_user = TestHelpers.create_user()
+
+      with_feature_disabled(:masking_access, fn ->
+        assert {:error, %Ash.Error.Invalid{} = error} =
+                 UserTenantMembership
+                 |> Ash.Changeset.for_create(
+                   :create,
+                   %{
+                     user_id: new_user.id,
+                     tenant_id: tenant.id,
+                     role: :log_viewer,
+                     view_unmasked: true
+                   },
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.create(tenant: tenant.id, authorize?: false)
+
+        assert Exception.message(error) =~ "masking_access"
+      end)
+    end
+
+    test "Tenant allow_filter_on_masked_data is stripped by the MCP settings tool when disabled",
+         %{tenant: tenant} do
+      with_feature_disabled(:masking_access, fn ->
+        assert {:ok, result} =
+                 run_mcp(
+                   SettingsTools,
+                   :update_tenant_masking,
+                   %{allow_filter_on_masked_data: true},
+                   tenant,
+                   :tenant_admin
+                 )
+
+        assert result.id == tenant.id
+        reloaded = Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+        refute reloaded.allow_filter_on_masked_data
+      end)
+
+      # Positive control: applied once the feature is on.
+      assert {:ok, _result} =
+               run_mcp(
+                 SettingsTools,
+                 :update_tenant_masking,
+                 %{allow_filter_on_masked_data: true},
+                 tenant,
+                 :tenant_admin
+               )
+
+      reloaded = Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      assert reloaded.allow_filter_on_masked_data
     end
   end
 

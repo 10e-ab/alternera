@@ -5,6 +5,9 @@ defmodule ReactiveProxy.ExportImport.Exporter do
 
   require Logger
 
+  alias ReactiveProxy.BodyEgress
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ExportImport.Format
 
   @inline_threshold 64 * 1024
@@ -21,11 +24,37 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     and every binary body become a `body_ref` to a `bodies/<sha256>.bin`
     sidecar the archive carries (see `extract_body/2`).
 
-  A single-file export must never carry a `body_ref`: there is no sidecar to
-  resolve it against, and the importer would land the test without its body.
+  A single-file export must never carry a `body_ref` for an ordinary body:
+  there is no sidecar to resolve it against, and the importer would land the
+  test without its body. The one deliberate exception is `scope` (see below):
+  a body that cannot be masked also lands as an (unresolvable) `body_ref` here,
+  on purpose — the importer already treats a `body_ref` with nothing to
+  resolve it against as "leave this body out", which is exactly what an
+  unmaskable body must do.
+
+  `scope` (a `t:ReactiveProxy.DataMasker.scope/0`, default `:unmasked`) is for
+  a caller exporting for an actor who may not see this tenant's recorded data
+  unmasked (`ReactiveProxy.MaskingAccess`). The caller is expected to have
+  already run `test` through `ReactiveProxy.Testing.TestMasking.mask/2`, which
+  masks headers, query params, `conditions`/`assertions`, the
+  `source_exchange_snapshot`, and the `response_text_body` /
+  `request_text_body` attributes; passing `scope` here additionally:
+
+    * marks the export `"masked" => true` with the `"mask_token"` in use, so
+      an importer can tell a masked file from one where a literal mask token
+      was really stored;
+    * masks a FILE-STORED body, which `TestMasking.mask/2` cannot reach since
+      it never touches disk: the file is read, decompressed if needed and
+      masked exactly like a body download
+      (`ReactiveProxy.BodyEgress.decompress/3` then `mask_text/3`) — see
+      `effective_body/3`. A binary body is never masked and passes as stored.
+
+  Under `:unmasked` nothing here changes: the export is byte for byte what it
+  was before `scope` existed.
   """
   def export_test(%{} = test, opts \\ []) do
     bodies = Keyword.get(opts, :bodies, :inline)
+    scope = Keyword.get(opts, :scope, :unmasked)
 
     base = %{
       "format_version" => Format.current_version(),
@@ -45,9 +74,18 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     }
 
     base
-    |> maybe_add_request(test, bodies)
-    |> maybe_add_response(test, bodies)
+    |> mark_masked(scope)
+    |> maybe_add_request(test, bodies, scope)
+    |> maybe_add_response(test, bodies, scope)
     |> maybe_add_probe_fields(test)
+  end
+
+  # Only stamped when the export is actually masked: an unmasked export must
+  # stay byte for byte what it was before this field existed.
+  defp mark_masked(map, :unmasked), do: map
+
+  defp mark_masked(map, _scope) do
+    Map.merge(map, %{"masked" => true, "mask_token" => DataMasker.mask_value()})
   end
 
   @doc "Export a RoutingRule resource to a YAML-ready map."
@@ -220,29 +258,51 @@ defmodule ReactiveProxy.ExportImport.Exporter do
 
   @doc """
   Returns a test's effective body for one side (`:response` | `:request`) as
-  `{kind, body}` with kind `:text` or `:binary`, or nil when there is none.
+  `{kind, body}` with kind `:text` or `:binary`, `{:unavailable, raw}` (see
+  below), or nil when there is none.
 
   Handles all storage variants: inline text, inline binary, and file-stored
   (read back from disk; file content that is not valid UTF-8 is treated as
   binary so it is never inlined into YAML).
+
+  `scope` (a `t:ReactiveProxy.DataMasker.scope/0`, default `:unmasked`) matters
+  only for a FILE-STORED body: an inline attribute is never re-read from disk,
+  so masking it is the caller's job
+  (`ReactiveProxy.Testing.TestMasking.mask/2`) before the test ever reaches
+  here, and an inline binary body is never masked (it passes as stored,
+  whatever `scope` is). Under any other scope, a file's bytes are decompressed
+  and masked exactly like a body download does
+  (`ReactiveProxy.BodyEgress.decompress/3` then `mask_text/3`) — the
+  UTF-8-validity check this function otherwise uses to tell text from binary
+  is not enough on its own: a compressed text body is not valid UTF-8 either,
+  and would otherwise leave here, and the tenant's data, unmasked. When the
+  bytes are compressed and cannot be decompressed while the tenant has body
+  patterns, the raw bytes are refused rather than leaked compressed:
+  `{:unavailable, raw}` — the caller drops the body rather than exporting it.
   """
-  def effective_body(test, :response) do
+  def effective_body(test, side, scope \\ :unmasked)
+
+  def effective_body(test, :response, scope) do
     effective_body_from(
       test.response_storage_type,
       test.response_text_body,
       test.response_binary_body,
       test.response_body_file_path,
-      test
+      test,
+      :response,
+      scope
     )
   end
 
-  def effective_body(test, :request) do
+  def effective_body(test, :request, scope) do
     effective_body_from(
       test.request_storage_type,
       test.request_text_body,
       test.request_binary_body,
       test.request_body_file_path,
-      test
+      test,
+      :request,
+      scope
     )
   end
 
@@ -266,25 +326,25 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   # update hooks never clear the other body attributes, so a record can carry
   # e.g. stale inline text alongside storage_type :file. Fall back to
   # presence-based detection for unstamped/legacy records.
-  defp effective_body_from(storage_type, text, binary, path, test) do
-    stamped_body(storage_type, text, binary, path, test) ||
-      fallback_body(text, binary, path, test)
+  defp effective_body_from(storage_type, text, binary, path, test, side, scope) do
+    stamped_body(storage_type, text, binary, path, test, side, scope) ||
+      fallback_body(text, binary, path, test, side, scope)
   end
 
-  defp stamped_body(:inline_text, text, _binary, _path, _test)
+  defp stamped_body(:inline_text, text, _binary, _path, _test, _side, _scope)
        when is_binary(text) and text != "",
        do: {:text, text}
 
-  defp stamped_body(:inline_binary, _text, binary, _path, _test)
+  defp stamped_body(:inline_binary, _text, binary, _path, _test, _side, _scope)
        when is_binary(binary) and binary != "",
        do: {:binary, binary}
 
-  defp stamped_body(:file, _text, _binary, path, test) when is_binary(path),
-    do: read_stored_body_kind(path, test)
+  defp stamped_body(:file, _text, _binary, path, test, side, scope) when is_binary(path),
+    do: read_stored_body_kind(path, test, side, scope)
 
-  defp stamped_body(_storage_type, _text, _binary, _path, _test), do: nil
+  defp stamped_body(_storage_type, _text, _binary, _path, _test, _side, _scope), do: nil
 
-  defp fallback_body(text, binary, path, test) do
+  defp fallback_body(text, binary, path, test, side, scope) do
     cond do
       is_binary(text) and text != "" ->
         {:text, text}
@@ -293,18 +353,75 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         {:binary, binary}
 
       is_binary(path) ->
-        read_stored_body_kind(path, test)
+        read_stored_body_kind(path, test, side, scope)
 
       true ->
         nil
     end
   end
 
-  defp read_stored_body_kind(path, test) do
+  defp read_stored_body_kind(path, test, side, scope) do
     case read_stored_body(path, test) do
       nil -> nil
-      body -> {if(String.valid?(body), do: :text, else: :binary), body}
+      body -> classify_stored_body(body, test, side, scope)
     end
+  end
+
+  # `:unmasked` (including every existing caller, which only ever passes the
+  # default 2-arity `effective_body/2`): the plain UTF-8-validity check this
+  # always used.
+  defp classify_stored_body(body, _test, _side, :unmasked),
+    do: {if(String.valid?(body), do: :text, else: :binary), body}
+
+  # Any other scope: decompress first — a compressed body is never valid
+  # UTF-8, so the check above would call it binary and skip masking it
+  # entirely, exporting the tenant's data compressed but otherwise unmasked.
+  # `mask_text/3` itself tells real binary content (an image, say) from text
+  # once decompressed, via the content type; real binary content still passes
+  # through unmasked, same as `:unmasked` above.
+  defp classify_stored_body(body, test, side, scope) do
+    fields = body_egress_fields(test, side)
+
+    case BodyEgress.decompress(body, fields, scope) do
+      {:ok, content, _decompressed?} ->
+        {masked, _changed?} = BodyEgress.mask_text(content, fields, scope)
+
+        kind =
+          if BodyStorage.is_binary_content?(content, fields.content_type || ""),
+            do: :binary,
+            else: :text
+
+        {kind, masked}
+
+      {:error, reason} ->
+        Logger.warning(
+          "Cannot mask file-stored #{side} body of test #{inspect(test.name)} for export " <>
+            "(#{inspect(reason)}); leaving it out of the export"
+        )
+
+        {:unavailable, body}
+    end
+  end
+
+  # A test does not record whether its file-stored body was decompressed
+  # before it was stored (see `ReactiveProxyWeb.TestBodyController`, which
+  # applies this exact same treatment to a body download); its content-type
+  # and headers, which creation drops the content-encoding of for a
+  # decompressed body, say how the bytes are stored.
+  defp body_egress_fields(test, :response) do
+    %{
+      content_type: test.response_content_type,
+      headers: test.response_headers || %{},
+      decompressed: false
+    }
+  end
+
+  defp body_egress_fields(test, :request) do
+    %{
+      content_type: test.request_content_type,
+      headers: test.request_headers || %{},
+      decompressed: false
+    }
   end
 
   defp read_stored_body(path, test) do
@@ -386,7 +503,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   defp atoms_to_strings(nil), do: nil
   defp atoms_to_strings(atoms) when is_list(atoms), do: Enum.map(atoms, &atom_to_string/1)
 
-  defp maybe_add_request(map, test, bodies) do
+  defp maybe_add_request(map, test, bodies, scope) do
     request = %{}
 
     request =
@@ -394,7 +511,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(request, "content_type", test.request_content_type),
         else: request
 
-    request = put_exported_body(request, test, :request, bodies)
+    request = put_exported_body(request, test, :request, bodies, scope)
 
     request =
       if test.request_headers && map_size(test.request_headers) > 0,
@@ -409,7 +526,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     if map_size(request) > 0, do: Map.put(map, "request", request), else: map
   end
 
-  defp maybe_add_response(map, test, bodies) do
+  defp maybe_add_response(map, test, bodies, scope) do
     response = %{
       "status_code" => test.status_code,
       "delay_ms" => test.response_delay_ms || 0
@@ -430,7 +547,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(response, "headers", test.response_headers),
         else: response
 
-    response = put_exported_body(response, test, :response, bodies)
+    response = put_exported_body(response, test, :response, bodies, scope)
 
     Map.put(map, "response", response)
   end
@@ -440,8 +557,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   # "body_encoding" mark tells the importer which, and that the binary
   # attribute is the target. Text bodies inline, except that the archive
   # references them above the threshold to keep its YAML readable.
-  defp put_exported_body(section_map, test, side, bodies) do
-    case {effective_body(test, side), bodies} do
+  defp put_exported_body(section_map, test, side, bodies, scope) do
+    case {effective_body(test, side, scope), bodies} do
       {nil, _} ->
         section_map
 
@@ -466,6 +583,18 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         section_map
         |> Map.put("body", body_value)
         |> Map.put("body_encoding", "binary")
+
+      # The one deliberate exception to "a single-file export never carries a
+      # body_ref" (see the moduledoc of `export_test/2`): this body could not
+      # be masked, so it must not leave at all. A `body_ref` with no sidecar
+      # to resolve it against is already how the importer says "leave this
+      # body out" (`ReactiveProxy.ExportImport.Importer`), in both the archive
+      # (a missing `bodies/` entry) and a single file (nothing ever resolves
+      # one there); reusing it here, instead of just omitting the key, keeps
+      # that fact visible in the file and in the import preview, rather than
+      # silently looking like the test never had a body.
+      {{:unavailable, raw}, _bodies} ->
+        Map.put(section_map, "body", %{"body_ref" => "sha256:#{body_hash(raw)}"})
     end
   end
 

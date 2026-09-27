@@ -6,6 +6,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.RoutingRules.{Overrides, RoutingRule}
@@ -363,6 +364,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
         existing = find_existing(test_data, existing_by_id, existing_by_name)
 
         errs = unresolved_body_errors(test_data, errs)
+        errs = masked_create_errors(test_data, existing, errs)
 
         cond do
           name == nil ->
@@ -422,6 +424,69 @@ defmodule ReactiveProxy.ExportImport.Importer do
       end
     end)
   end
+
+  @mask_value DataMasker.mask_value()
+
+  # A masked document (`"masked" => true`, see `ReactiveProxy.ExportImport.Exporter`)
+  # creating a brand new test — no existing test to restore a mask token's
+  # stored value from — is refused at apply time by
+  # `ReactiveProxy.Testing.TestMasking.restore/5`, the same way it is for any
+  # other caller writing a masked value with nothing stored. Say so in the
+  # preview too, before the user applies the import and finds out from a
+  # `failed` count.
+  #
+  # An update (`existing != nil`) is not checked here: whether a mask token
+  # would be refused there depends on whether it matches the CURRENT stored
+  # value's masked form, which needs the tenant's real mask lists to answer —
+  # exactly what `TestMasking.restore/5` already computes at apply time. This
+  # only catches the unconditional case: creating from a masked document
+  # never has a stored value to fall back on, whatever the tenant's lists say.
+  defp masked_create_errors(%{"masked" => true} = test_data, nil, errs) do
+    case masked_field_names(test_data) do
+      [] ->
+        errs
+
+      fields ->
+        [
+          "Test #{inspect(test_data["name"])}: masked and there is no existing test to " <>
+            "restore its stored value from (#{Enum.join(fields, ", ")}) — creating it will fail"
+          | errs
+        ]
+    end
+  end
+
+  defp masked_create_errors(_test_data, _existing, errs), do: errs
+
+  @masked_scan_sections [
+    {["response", "headers"], "response headers"},
+    {["response", "body"], "response body"},
+    {["request", "headers"], "request headers"},
+    {["request", "body"], "request body"},
+    {["request", "query_params"], "query params"},
+    {["probe", "target_url"], "target URL"}
+  ]
+
+  defp masked_field_names(test_data) do
+    section_hits =
+      for {path, label} <- @masked_scan_sections,
+          contains_mask_token?(get_in(test_data, path)),
+          do: label
+
+    extra_hits =
+      for key <- ["conditions", "assertions"],
+          contains_mask_token?(Map.get(test_data, key)),
+          do: key
+
+    section_hits ++ extra_hits
+  end
+
+  defp contains_mask_token?(text) when is_binary(text), do: String.contains?(text, @mask_value)
+
+  defp contains_mask_token?(%{} = map) when not is_struct(map),
+    do: Enum.any?(map, fn {_key, value} -> contains_mask_token?(value) end)
+
+  defp contains_mask_token?(list) when is_list(list), do: Enum.any?(list, &contains_mask_token?/1)
+  defp contains_mask_token?(_other), do: false
 
   defp preview_rules(rules, tenant_id, mode) do
     summary = %{create: 0, update: 0, skip: 0}
@@ -1035,7 +1100,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       |> Map.merge(test_body_params(data, :replace))
       |> Map.put(:tenant_id, tenant_id)
 
-    opts = build_ash_opts(tenant_id, actor)
+    opts = masked_ash_opts(data, tenant_id, actor)
 
     TestResource
     |> Ash.Changeset.for_create(:create, params, opts)
@@ -1052,7 +1117,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       |> Map.merge(test_body_params(data, :merge))
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-    write_test(existing, params, tenant_id, actor)
+    write_test(existing, params, data, tenant_id, actor)
   end
 
   # Replace: the record becomes the document. A field the document does not
@@ -1066,15 +1131,32 @@ defmodule ReactiveProxy.ExportImport.Importer do
       |> with_defaults(@test_defaults)
       |> Map.merge(test_body_params(data, :replace))
 
-    write_test(existing, params, tenant_id, actor)
+    write_test(existing, params, data, tenant_id, actor)
   end
 
-  defp write_test(existing, params, tenant_id, actor) do
-    opts = build_ash_opts(tenant_id, actor)
+  defp write_test(existing, params, data, tenant_id, actor) do
+    opts = masked_ash_opts(data, tenant_id, actor)
 
     existing
     |> Ash.Changeset.for_update(:update, params, opts)
     |> Ash.update(Keyword.take(opts, [:tenant]))
+  end
+
+  # `build_ash_opts/2` plus, for a test document the exporter marked
+  # `"masked" => true`, a changeset context no API input can set
+  # (`ReactiveProxy.Testing.Changes.RestoreMaskedWrites` reads it) that makes
+  # a mask token in the document mean "keep the stored value" for THIS write,
+  # whatever the importer's own masking scope is — the file never held the
+  # values in the first place, so nobody importing it may write its tokens
+  # back as literals.
+  defp masked_ash_opts(data, tenant_id, actor) do
+    opts = build_ash_opts(tenant_id, actor)
+
+    if data["masked"] == true do
+      Keyword.put(opts, :context, %{import_masked_source: true})
+    else
+      opts
+    end
   end
 
   defp create_rule_from_import(data, tenant_id, actor) do

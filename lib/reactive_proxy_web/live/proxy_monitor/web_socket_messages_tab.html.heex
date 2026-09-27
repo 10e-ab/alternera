@@ -290,6 +290,7 @@
       id="ws-messages-stream"
       target={@myself}
       expanded_rows={@expanded_rows}
+      peek={if(@masking_permitted, do: %{target: @myself, values: @peeked})}
     />
 
     <%!-- New Messages Notification --%>

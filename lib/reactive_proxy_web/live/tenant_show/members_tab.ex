@@ -13,16 +13,36 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   password, under Admin → Users first. Existing accounts are added either
   way. The Unverified marker and the resend-invitation control go too, since
   nothing is ever confirmed without mail.
+
+  ## May see masked values
+
+  With the `:masking_access` gate on (`@masking_access`, read when the tab
+  updates and again when a dialog or row editor opens), the Add Member dialog
+  and the row editor carry the `view_unmasked` checkbox of
+  `ReactiveProxyWeb.Components.UnmaskedAccess`, and the list marks a member
+  below Administrator who has the flag. An Administrator gets no mark: the
+  role says it. With the gate off none of it is rendered.
+
+  The forms send what was submitted and nothing else decides: the
+  membership's own validation refuses a grant, and the refusal is shown on
+  the checkbox with the form left open.
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.UnmaskedAccess,
+    only: [view_unmasked_field: 1, view_unmasked_mark: 1]
+
   require Logger
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
   alias ReactiveProxy.ErrorMessage
+  alias ReactiveProxyWeb.Components.UnmaskedAccess
   alias ReactiveProxyWeb.Live.Shared.Pagination
   alias ReactiveProxyWeb.NotificationHelpers
+
+  @blank_add_member_form %{"email" => "", "role" => "log_viewer", "view_unmasked" => "false"}
 
   @impl true
   def mount(socket) do
@@ -35,9 +55,13 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       |> assign(:members_total_count, 0)
       |> assign(:editing_member_id, nil)
       |> assign(:editing_member_role, nil)
+      |> assign(:editing_member_view_unmasked, false)
+      |> assign(:edit_member_errors, [])
       |> assign(:show_add_member_modal, false)
-      |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
+      |> assign(:add_member_form, @blank_add_member_form)
       |> assign(:add_member_error, nil)
+      |> assign(:add_member_flag_errors, [])
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
       |> assign(:email_enabled, ReactiveProxy.SystemSettings.email_enabled?())
 
     {:ok, socket}
@@ -50,6 +74,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
     # Load members if not already loaded or if tenant changed
     socket =
@@ -70,8 +95,10 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     socket =
       socket
       |> assign(:show_add_member_modal, true)
-      |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
+      |> assign(:add_member_form, @blank_add_member_form)
       |> assign(:add_member_error, nil)
+      |> assign(:add_member_flag_errors, [])
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
     {:noreply, socket}
   end
@@ -81,6 +108,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       socket
       |> assign(:show_add_member_modal, false)
       |> assign(:add_member_error, nil)
+      |> assign(:add_member_flag_errors, [])
 
     {:noreply, socket}
   end
@@ -88,6 +116,14 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   def handle_event("update_add_member_form", %{"add_member_form" => form_params}, socket) do
     socket = assign(socket, :add_member_form, form_params)
     {:noreply, socket}
+  end
+
+  # The dialog's own change event. It exists for the checkbox: which role is
+  # selected decides whether the box is the member's to tick or implied, so
+  # the form state has to follow the select. A disabled checkbox sends
+  # nothing, and the state keeps what was ticked before the role implied it.
+  def handle_event("add_member_form_change", params, socket) do
+    {:noreply, assign(socket, :add_member_form, merge_add_member_form(socket, params))}
   end
 
   def handle_event("add_member", params, socket) do
@@ -99,6 +135,12 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       form_params = params["add_member_form"] || params
       email = form_params["email"]
       role = String.to_existing_atom(form_params["role"])
+      attrs = UnmaskedAccess.put_submitted(%{role: role}, form_params)
+
+      socket =
+        socket
+        |> assign(:add_member_form, merge_add_member_form(socket, form_params))
+        |> assign(:add_member_flag_errors, [])
 
       # Read fresh, not from the mount-time assign: email switched off under
       # Admin → System while this tab is open must not create an account
@@ -115,7 +157,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
             {:noreply, socket}
           else
-            create_tenant_membership(user, tenant, role, current_user, socket)
+            create_tenant_membership(user, tenant, attrs, current_user, socket)
           end
 
         {:error, reason} ->
@@ -140,6 +182,9 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
           socket
           |> assign(:editing_member_id, member_id)
           |> assign(:editing_member_role, to_string(member.role))
+          |> assign(:editing_member_view_unmasked, member.view_unmasked == true)
+          |> assign(:edit_member_errors, [])
+          |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
         {:noreply, socket}
 
@@ -150,28 +195,38 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   end
 
   def handle_event("cancel_edit_role", _params, socket) do
+    {:noreply, close_member_editor(socket)}
+  end
+
+  # See "add_member_form_change": the row editor follows its role select.
+  def handle_event("edit_member_form_change", params, socket) do
     socket =
       socket
-      |> assign(:editing_member_id, nil)
-      |> assign(:editing_member_role, nil)
+      |> assign(:editing_member_role, params["role"] || socket.assigns.editing_member_role)
+      |> assign(
+        :editing_member_view_unmasked,
+        submitted_flag(params, socket.assigns.editing_member_view_unmasked)
+      )
 
     {:noreply, socket}
   end
 
-  def handle_event("update_member_role", %{"member-id" => member_id, "role" => role}, socket) do
+  def handle_event(
+        "update_member_role",
+        %{"member-id" => member_id, "role" => role} = params,
+        socket
+      ) do
     if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
       current_user = socket.assigns.current_user
+      attrs = UnmaskedAccess.put_submitted(%{role: String.to_existing_atom(role)}, params)
 
       case get_membership(member_id, current_user) do
         {:ok, membership} ->
-          case UserTenantMembership.update(membership, %{role: String.to_existing_atom(role)},
-                 actor: current_user
-               ) do
+          case UserTenantMembership.update(membership, attrs, actor: current_user) do
             {:ok, _updated_membership} ->
               socket =
                 socket
-                |> assign(:editing_member_id, nil)
-                |> assign(:editing_member_role, nil)
+                |> close_member_editor()
                 |> load_members()
 
               notify_parent({:success, "Role updated successfully"})
@@ -179,8 +234,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
             {:error, error} ->
               Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
-              notify_parent({:error, "Failed to update role"})
-              {:noreply, socket}
+              {:noreply, show_member_update_refusal(socket, error, params)}
           end
 
         _ ->
@@ -273,6 +327,53 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
   # Private helpers
 
+  defp close_member_editor(socket) do
+    socket
+    |> assign(:editing_member_id, nil)
+    |> assign(:editing_member_role, nil)
+    |> assign(:editing_member_view_unmasked, false)
+    |> assign(:edit_member_errors, [])
+  end
+
+  # The row editor stays open on what was submitted. A refusal of the flag is
+  # shown on the checkbox; without the checkbox on the page (the gate is off,
+  # so the event was hand-made) the toast names it.
+  defp show_member_update_refusal(socket, error, params) do
+    flag_errors = UnmaskedAccess.errors(error)
+    field_shown? = socket.assigns.masking_access and flag_errors != []
+
+    case UnmaskedAccess.general_message(error, field_shown?) do
+      nil -> :ok
+      message -> notify_parent({:error, "Failed to update role: #{message}"})
+    end
+
+    socket
+    |> assign(:editing_member_role, params["role"])
+    |> assign(
+      :editing_member_view_unmasked,
+      submitted_flag(params, socket.assigns.editing_member_view_unmasked)
+    )
+    |> assign(:edit_member_errors, if(field_shown?, do: flag_errors, else: []))
+  end
+
+  defp submitted_flag(params, current) do
+    case UnmaskedAccess.submitted(params) do
+      {:ok, value} -> value
+      :unchanged -> current
+    end
+  end
+
+  defp merge_add_member_form(socket, params) do
+    form = socket.assigns.add_member_form
+    ticked? = submitted_flag(params, form["view_unmasked"] == "true")
+
+    %{
+      "email" => params["email"] || form["email"],
+      "role" => params["role"] || form["role"],
+      "view_unmasked" => to_string(ticked?)
+    }
+  end
+
   defp toggle_membership_status(membership, member_id, current_user, socket) do
     # Don't allow disabling yourself
     if membership.user_id == current_user.id do
@@ -324,7 +425,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
       |> Ash.Query.sort(joined_at: :asc)
-      |> Ash.Query.select([:id, :user_id, :role, :joined_at, :disabled])
+      |> Ash.Query.select([:id, :user_id, :role, :joined_at, :disabled, :view_unmasked])
       |> Ash.Query.load(
         user: Ash.Query.select(User, [:id, :email, :is_super_admin, :confirmed_at])
       )
@@ -382,9 +483,9 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     end
   end
 
-  defp create_tenant_membership(user, tenant, role, current_user, socket) do
+  defp create_tenant_membership(user, tenant, attrs, current_user, socket) do
     case UserTenantMembership.create(
-           %{user_id: user.id, tenant_id: tenant.id, role: role},
+           Map.merge(attrs, %{user_id: user.id, tenant_id: tenant.id}),
            actor: current_user
          ) do
       {:ok, _membership} ->
@@ -392,6 +493,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
           socket
           |> assign(:show_add_member_modal, false)
           |> assign(:add_member_error, nil)
+          |> assign(:add_member_flag_errors, [])
           |> load_members()
 
         notify_parent({:success, "Member added successfully"})
@@ -399,8 +501,14 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
       {:error, error} ->
         Logger.error("Failed to add member to tenant #{tenant.id}: #{inspect(error)}")
-        error_message = format_membership_error(error)
-        socket = assign(socket, :add_member_error, error_message)
+        flag_errors = UnmaskedAccess.errors(error)
+        field_shown? = socket.assigns.masking_access and flag_errors != []
+
+        socket =
+          socket
+          |> assign(:add_member_error, format_membership_error(error, field_shown?))
+          |> assign(:add_member_flag_errors, if(field_shown?, do: flag_errors, else: []))
+
         {:noreply, socket}
     end
   end
@@ -488,7 +596,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     end
   end
 
-  defp format_membership_error(error) do
+  defp format_membership_error(error, flag_field_shown?) do
     cond do
       String.contains?(inspect(error), "user_tenant_memberships_user_id_tenant_id_index") ->
         "User is already a member of this tenant"
@@ -496,8 +604,11 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       String.contains?(inspect(error), "unique_constraint") ->
         "This user is already a member"
 
-      true ->
+      match?(%Ash.Changeset{}, error) ->
         format_changeset_errors(error)
+
+      true ->
+        UnmaskedAccess.general_message(error, flag_field_shown?)
     end
   end
 
@@ -513,8 +624,6 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
         inspect(error)
     end)
   end
-
-  defp format_changeset_errors(error), do: inspect(error)
 
   # The template's label comes from the one formatter the rest of the UI uses;
   # a copy here is how the same role ends up under two names on two tabs.

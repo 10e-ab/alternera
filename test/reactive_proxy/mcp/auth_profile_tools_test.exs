@@ -28,11 +28,11 @@ defmodule ReactiveProxy.Mcp.AuthProfileToolsTest do
     {:ok, tenant: tenant}
   end
 
-  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+  defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
   defp run(action, args, tenant, role) do
     AdminTools
-    |> Ash.ActionInput.for_action(action, args, actor: actor(role), tenant: tenant.id)
+    |> Ash.ActionInput.for_action(action, args, actor: actor(tenant, role), tenant: tenant.id)
     |> Ash.run_action()
   end
 

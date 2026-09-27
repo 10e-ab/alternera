@@ -440,7 +440,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   value) are not gated: a masked header is shown with its name and a hidden
   value, so whether the key is present reveals nothing the screen does not.
   """
-  @spec gate_masked_search(Ash.Query.t() | module(), Ash.UUID.t() | String.t() | nil) ::
+  @spec gate_masked_search(Ash.Query.t() | module(), ReactiveProxy.DataMasker.scope()) ::
           Ash.Query.t()
   def gate_masked_search(query, tenant_id) do
     query

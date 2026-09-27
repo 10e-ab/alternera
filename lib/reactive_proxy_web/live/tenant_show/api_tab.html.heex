@@ -64,6 +64,12 @@
       >
         {Layouts.format_role(api_key.role)}
       </.reactive_badge>
+      <.view_unmasked_mark
+        :if={@masking_access}
+        id={"api-key-view-unmasked-#{api_key.id}"}
+        role={api_key.role}
+        view_unmasked={api_key.view_unmasked}
+      />
     </:col>
     <:col :let={api_key} label="Default Tenant" class="w-36 hidden xl:block">
       <%= if api_key.default_tenant do %>
@@ -211,8 +217,22 @@
     size="sm"
   >
     <:body>
-      <form phx-submit="update_api_key" phx-target={@myself}>
+      <form
+        id="edit-tenant-api-key-form"
+        phx-submit="update_api_key"
+        phx-change="edit_form_change"
+        phx-target={@myself}
+      >
         <div class="space-y-4">
+          <%= if @edit_form_error do %>
+            <div
+              id="edit-tenant-api-key-error"
+              class="rounded-md bg-red-50 dark:bg-red-900/20 p-3"
+            >
+              <p class="text-sm text-red-800 dark:text-red-200">{@edit_form_error}</p>
+            </div>
+          <% end %>
+
           <div>
             <label
               for="edit_api_key_role"
@@ -240,6 +260,16 @@
               <% end %>
             </select>
           </div>
+
+          <.view_unmasked_field
+            :if={@masking_access and @edit_may_grant}
+            id="edit-tenant-api-key-view-unmasked"
+            name="view_unmasked"
+            subject={:key}
+            checked={@edit_view_unmasked}
+            implied={UnmaskedAccess.implied_by_role?(@edit_role_value)}
+            errors={@edit_flag_errors}
+          />
 
           <div class="flex justify-end space-x-3 pt-4">
             <button

@@ -189,14 +189,12 @@ defmodule ReactiveProxy.Mcp.ObservabilityToolsRecordingGapTest do
     end
   end
 
-  # MCP API-key authentication resolves the actor to the Tenant struct with
-  # the api_key in its Ash metadata; ObservabilityTools' policy checks
-  # `__metadata__.api_key.role`.
+  # MCP API-key authentication resolves the actor to the real User the key
+  # belongs to, with the key in its Ash metadata; ObservabilityTools' policy
+  # checks the actor's EFFECTIVE role (the lower of the key's role and the
+  # user's current membership role — ReactiveProxy.Accounts.EffectiveRole).
   defp run(action, args, tenant) do
-    actor = %{
-      tenant
-      | __metadata__: Map.put(tenant.__metadata__ || %{}, :api_key, %{role: :tenant_admin})
-    }
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
 
     ObservabilityTools
     |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)

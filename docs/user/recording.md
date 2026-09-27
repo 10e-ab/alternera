@@ -328,17 +328,65 @@ tenant's masking lists (**Data Masking Settings** in the
 tenant admins: masked headers, masked query parameters and body
 patterns) are replaced by the mask token when displayed, in red
 monospace so a masked value is recognisable as one. Masking changes only
-what is shown: the exchange is stored in full, and anyone with access to
-the data can still read the original values. **Allow filtering on masked
+what is shown: the exchange is stored in full. **Allow filtering on masked
 data** ([tenant settings](tenant-settings.md#masking))
 decides whether a search may still match the hidden values; off, the
 default, every search treats them as absent, at some cost in search
 time. Use masking to keep tokens and personal
-data out of screenshots and off shared screens.
+data out of screenshots and off shared screens, and away from the
+members and API keys that have no need of them.
 
 WebSocket message payloads are masked the same way, when they are shown
 on the [**WebSocket Messages**](app:/monitor?monitor_tab=websocket_messages)
 tab; the stored payload is the full one.
+
+### Who sees the recorded values
+
+Masking applies wherever recorded data leaves the server: the monitor
+and search, a body download, the JSON:API and the MCP tools, and a
+test's stored headers and bodies read over the API. It is lifted for
+whoever acts as an Administrator of the tenant
+([roles](members-and-proxy-users.md#roles)), since an Administrator
+configures the lists and could empty them, and for the members and API
+keys an Administrator has given
+[**May see masked values**](members-and-proxy-users.md#may-see-masked-values).
+Below, "an Administrator" includes them:
+
+- **In the web application** an Administrator still sees masked values
+  first, and looks at one value at a time. Next to each masked header,
+  query parameter and WebSocket session URL, and beside the controls
+  of a body or WebSocket payload that has masked parts, is an eye
+  button, **Show value**. It shows that value in place and turns into
+  **Hide value**. A shown value is masked again when its row is
+  collapsed, when the list is filtered, paged or refreshed and when the
+  tenant is switched, so a screen is never left unmasked. Other members
+  do not get the button, and the recorded value is not sent to their
+  browser.
+- **An Administrator's searches match the recorded values** whatever
+  **Allow filtering on masked data** says: whoever may read a value has
+  nothing to guess.
+- **A body download** is the stored file for an Administrator. For
+  anyone else the body is decompressed if it was stored compressed,
+  masked by the body patterns and then sent; when it cannot be
+  decompressed and the tenant has body patterns, the download is
+  refused.
+- **An API key** reads recorded values when both the key and its owner
+  may: each by the **Administrator** role or by **May see masked
+  values**. A key never borrows from its owner, nor the owner from the
+  key, so a plain key of a member who may see them still reads masked.
+- **A test read masked can be sent back.** On a write the mask token
+  means "keep the stored value": a header or query value equal to the
+  token keeps what is stored for that name, and is refused when nothing
+  is. A body is kept when it comes back exactly as it was read; a body
+  that contains the token and was edited elsewhere is refused, because
+  the hidden parts cannot be put back.
+
+Masking a mock's stored response does not keep it from the clients the
+mock answers: whoever sends a matching request through the proxy
+receives the response as stored.
+
+A binary body is never masked, for anyone: the patterns are written for
+text.
 
 ## Redaction
 

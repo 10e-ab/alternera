@@ -372,13 +372,15 @@
                 Failure Reason
               </h3>
               <p class="text-sm text-red-600 dark:text-red-300">
-                {execution.failure_reason}
+                {TestDisplayMasking.failure_reason(execution, @masking_scope)}
               </p>
             </div>
           <% end %>
 
           <%!-- Request Snapshot --%>
-          <% req = execution.request_snapshot || %{} %>
+          <%!-- Rendered from the masked snapshots and results: the row holds
+               what was recorded, which the accept action reads again. --%>
+          <% req = TestDisplayMasking.snapshot(execution.request_snapshot || %{}, @masking_scope) %>
           <%= if map_size(req) > 0 do %>
             <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Request</h3>
@@ -437,7 +439,8 @@
           <% end %>
 
           <%!-- Response Snapshot --%>
-          <% resp = execution.response_snapshot || %{} %>
+          <% resp =
+            TestDisplayMasking.snapshot(execution.response_snapshot || %{}, @masking_scope) %>
           <%= if map_size(resp) > 0 do %>
             <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
@@ -483,7 +486,7 @@
           <% end %>
 
           <%!-- Assertion Results --%>
-          <% results = execution.assertion_results %>
+          <% results = TestDisplayMasking.assertion_results(execution, @masking_scope) %>
           <% # Every assertion, including ones nested in groups - the header
           # counts those, so leaving them out drops rows silently.
           assertion_list = AssertionHelpers.flatten_assertion_results(results)

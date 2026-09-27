@@ -342,6 +342,7 @@
         expanded_sections={@expanded_sections}
         test_executions={@test_executions}
         timezone={@timezone}
+        masking_scope={@masking_scope}
       />
     <% end %>
   </div>
@@ -638,7 +639,9 @@
           <%!-- Conditions --%>
           <.details_kv_list
             :if={test.conditions && map_size(test.conditions) > 0}
-            items={conditions_to_kv_list(test.conditions)}
+            items={
+              conditions_to_kv_list(TestDisplayMasking.typed(test.conditions, @masking_scope))
+            }
             id={"conditions-#{test.id}"}
             label="Match Conditions"
             show_filter_buttons={false}
@@ -1015,13 +1018,16 @@
                     Failure Reason
                   </h3>
                   <p class="text-sm text-red-600 dark:text-red-300">
-                    {@selected_execution.failure_reason}
+                    {TestDisplayMasking.failure_reason(@selected_execution, @masking_scope)}
                   </p>
                 </div>
               <% end %>
 
-              <%!-- Assertion Results --%>
-              <% results = @selected_execution.assertion_results
+              <%!-- Assertion Results. Rendered from the masked results: the
+                    execution in the assigns holds what was observed, which
+                    the accept actions write. --%>
+              <% results =
+                TestDisplayMasking.assertion_results(@selected_execution, @masking_scope)
 
               # Grouped assertions are counted in the header, so they have to be
               # rendered too - see AssertionHelpers.flatten_assertion_results/1.
@@ -1393,7 +1399,11 @@
               <% end %>
 
               <%!-- Request Snapshot --%>
-              <% req = @selected_execution.request_snapshot || %{} %>
+              <% req =
+                TestDisplayMasking.snapshot(
+                  @selected_execution.request_snapshot || %{},
+                  @masking_scope
+                ) %>
               <%= if map_size(req) > 0 do %>
                 <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
                   <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
@@ -1835,7 +1845,14 @@
                   >
                     <.colorized_diff
                       diff={
-                        display_body_diff(@drift_sample.response_diff, @diff_test, @diff_tenant)
+                        TestDisplayMasking.body_diff(
+                          display_body_diff(
+                            @drift_sample.response_diff,
+                            @diff_test,
+                            @diff_tenant
+                          ),
+                          @masking_scope
+                        )
                       }
                       context_lines={3}
                     />
@@ -1983,7 +2000,10 @@
                 Headers Changed <.section_badge state={states.headers} />
               </h4>
               <div class="space-y-2 text-sm max-h-[45vh] overflow-y-auto">
-                <%= for {header_name, change} <- @diff_view.headers_diff do %>
+                <%!-- The values of a header the tenant masks are shown as the
+                     mask token; accepting the change still takes the recorded
+                     value, which is read from the exchange. --%>
+                <%= for {header_name, change} <- TestDisplayMasking.headers_diff(@diff_view.headers_diff, @masking_scope) do %>
                   <% is_skipped = MapSet.member?(@skipped_headers, header_name) %>
                   <% ignore_source = Map.get(@ignored_header_names, header_name) %>
                   <% is_ignored = ignore_source != nil %>
@@ -2194,7 +2214,11 @@
           <%!-- Body Changes --%>
           <%= if states.body != :none do %>
             <% body_rules = get_in(@diff_test.ignored_diff_patterns || %{}, ["body"]) || %{} %>
-            <% shown_diff = display_body_diff(@diff_view.response_diff, @diff_test, @diff_tenant) %>
+            <% shown_diff =
+              TestDisplayMasking.body_diff(
+                display_body_diff(@diff_view.response_diff, @diff_test, @diff_tenant),
+                @masking_scope
+              ) %>
             <div class={[
               "p-4 rounded-lg",
               states.body == :ignored && "bg-gray-100 dark:bg-gray-800/60",

@@ -1,6 +1,10 @@
-<div class="mt-3">
+<div id="test-editor" class="mt-3">
   <%= if @form_error do %>
-    <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+    <div
+      id="test-editor-form-error"
+      role="alert"
+      class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4"
+    >
       {@form_error}
     </div>
   <% end %>
@@ -103,6 +107,9 @@
           myself={@myself}
           available_variables={@available_variables}
           tenant_id={@tenant_id}
+          masking={@masking}
+          body_masking={@body_masking}
+          field_errors={@field_errors}
         />
 
         <%!-- Priority and Method (not for probes) --%>
@@ -203,10 +210,11 @@
                           <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
                         </span>
                       <% {:no_match, details} -> %>
+                        <% actual = mismatch_actual(@masking, key, condition, details) %>
                         <div class="flex flex-col gap-1">
                           <span
                             class="inline-flex items-center gap-1 text-red-600 dark:text-red-300"
-                            title={"Full value: #{to_string(details[:actual] || "nil")}"}
+                            title={"Full value: #{actual}"}
                           >
                             <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
                             <span class="text-xs font-medium">Mismatch</span>
@@ -214,17 +222,8 @@
                           <div class="text-xs text-gray-600 dark:text-gray-300 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded border border-red-200 dark:border-red-800">
                             <span class="font-semibold">Linked exchange has:</span>
                             <span class="font-mono">
-                              {String.slice(to_string(details[:actual] || "nil"), 0, 150)}{if String.length(
-                                                                                                to_string(
-                                                                                                  details[
-                                                                                                    :actual
-                                                                                                  ] ||
-                                                                                                    ""
-                                                                                                )
-                                                                                              ) >
-                                                                                                150,
-                                                                                              do:
-                                                                                                "..."}
+                              {String.slice(actual, 0, 150)}{if String.length(actual) > 150,
+                                do: "..."}
                             </span>
                           </div>
                         </div>
@@ -452,18 +451,43 @@
                         matches regex
                       </option>
                     </select>
-                    <input
-                      type="text"
+                    <% value_state = condition_state(@masking, key, condition) %>
+                    <MaskedValue.masked_value
+                      :if={value_state == :masked}
                       id={"condition-#{key}-value"}
-                      value={Map.get(condition, "value", "")}
-                      phx-keyup="update_condition"
-                      phx-debounce="300"
-                      phx-value-key={key}
-                      phx-value-field="value"
-                      phx-target={@myself}
-                      placeholder="Value"
-                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      ref={"condition:#{key}"}
+                      masking={@masking}
+                      target={@myself}
                     />
+                    <div :if={value_state != :masked} class="flex items-center gap-1 min-w-0">
+                      <input
+                        type="text"
+                        id={"condition-#{key}-value"}
+                        value={Map.get(condition, "value", "")}
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-target={@myself}
+                        placeholder={
+                          if(value_state == :open and not @masking.permitted,
+                            do: "Enter a new value (stored value hidden)",
+                            else: "Value"
+                          )
+                        }
+                        class={[
+                          "w-full min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                          value_state == :open && "border-amber-400 dark:border-amber-500"
+                        ]}
+                      />
+                      <MaskedValue.open_control
+                        :if={value_state == :open}
+                        id={"condition-#{key}-value"}
+                        ref={"condition:#{key}"}
+                        masking={@masking}
+                        target={@myself}
+                      />
+                    </div>
                   </div>
                 <% "query" -> %>
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -510,18 +534,43 @@
                         matches regex
                       </option>
                     </select>
-                    <input
-                      type="text"
+                    <% value_state = condition_state(@masking, key, condition) %>
+                    <MaskedValue.masked_value
+                      :if={value_state == :masked}
                       id={"condition-#{key}-value"}
-                      value={Map.get(condition, "value", "")}
-                      phx-keyup="update_condition"
-                      phx-debounce="300"
-                      phx-value-key={key}
-                      phx-value-field="value"
-                      phx-target={@myself}
-                      placeholder="Value"
-                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      ref={"condition:#{key}"}
+                      masking={@masking}
+                      target={@myself}
                     />
+                    <div :if={value_state != :masked} class="flex items-center gap-1 min-w-0">
+                      <input
+                        type="text"
+                        id={"condition-#{key}-value"}
+                        value={Map.get(condition, "value", "")}
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-target={@myself}
+                        placeholder={
+                          if(value_state == :open and not @masking.permitted,
+                            do: "Enter a new value (stored value hidden)",
+                            else: "Value"
+                          )
+                        }
+                        class={[
+                          "w-full min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                          value_state == :open && "border-amber-400 dark:border-amber-500"
+                        ]}
+                      />
+                      <MaskedValue.open_control
+                        :if={value_state == :open}
+                        id={"condition-#{key}-value"}
+                        ref={"condition:#{key}"}
+                        masking={@masking}
+                        target={@myself}
+                      />
+                    </div>
                   </div>
                 <% "port" -> %>
                   <input
@@ -717,6 +766,7 @@
               <% end %>
             </div>
           </div>
+          <.field_errors id="conditions-errors" errors={Map.get(@field_errors, :conditions, [])} />
         </div>
       </div>
       <%!-- End LEFT COLUMN --%>
@@ -740,18 +790,31 @@
           body_file={@response_body_file}
           uploads={@uploads}
           tenant_id={@tenant_id}
+          masking={@masking}
+          body_masking={@body_masking}
+          field_errors={@field_errors}
         />
         <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
         <.response_assertions_section
           test={@test}
           myself={@myself}
           exchange_data={@exchange_data}
+          tenant_id={@tenant_id}
+          masking={@masking}
+          errors={Map.get(@field_errors, :assertions, [])}
         />
       </div>
       <%!-- End MIDDLE COLUMN --%>
 
       <%!-- THIRD COLUMN: Request Assertions (mocks and spies; middle column for spies) --%>
-      <.request_assertions_column test={@test} myself={@myself} exchange_data={@exchange_data} />
+      <.request_assertions_column
+        test={@test}
+        myself={@myself}
+        exchange_data={@exchange_data}
+        tenant_id={@tenant_id}
+        masking={@masking}
+        errors={Map.get(@field_errors, :assertions, [])}
+      />
       <%!-- End THIRD COLUMN --%>
     </div>
     <%!-- End three column grid --%>

@@ -114,6 +114,7 @@ Every feature falls into one of three categories:
 | `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 | `rule_overrides` | Config surface + runtime | A routing rule's configuration overrides (`retry_policy`, `timeout_ms`, `protocol_preference` in its `metadata`): writing them and applying them on the request path | Rules match and transform as before; the editor shows the override fields disabled; stored overrides (from a licensed period, an import or the API) are kept but never applied |
+| `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
 
 ## Per-feature detail
 
@@ -645,6 +646,33 @@ apply them per request.
   `test/reactive_proxy/proxy/streaming/h1_pool_forwarder_overrides_test.exs` /
   `h2_holder_codec_overrides_test.exs` (each override with the feature on and
   off).
+
+### `masking_access` — Config surface + read path
+
+Masking itself is free: the mask lists, masking on every surface and the
+administrator's view of recorded values (`ReactiveProxy.MaskingAccess`).
+The feature adds the two things that only matter once an installation has
+more than its one administrator.
+
+- **`view_unmasked`** on `UserTenantMembership` and `ApiKey`. A validation
+  on `:create` and `:update` of both refuses setting it to `true` unless
+  the feature is on and the writer may see unmasked data in that tenant
+  (`MaskingAccess.user_permits_unmasked?/2`); it runs under
+  `authorize?: false` too, so the MCP member tools are covered, and they
+  check the feature first for a plain error message. Clearing the flag is
+  never gated.
+- **Read path.** `MaskingAccess.unmasked?/2` counts a flag only while the
+  feature is on. A stored `true` from a licensed period is kept and
+  ignored.
+- **`allow_filter_on_masked_data`.** Gated like the other settings fields
+  (`Tenant.licensed_settings_gates/0`, so the policy, the MCP settings tool
+  and the importer agree): changing it to a non-default value needs the
+  feature, reverting does not. Every reader goes through
+  `Settings.get_effective_allow_filter_on_masked_data/1`, which answers
+  `true` while the feature is off. An unlicensed installation therefore
+  searches stored values whatever it has stored; its one user is an
+  administrator, who searches stored values in any case, and its API keys
+  below that role read masked but search unrestricted.
 
 ## Enforcement audit — is each feature actually blocked?
 

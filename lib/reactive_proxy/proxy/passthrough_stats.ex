@@ -195,8 +195,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
       authorize_if always()
     end
 
-    # Super admins can do everything
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    # Super admins can do everything — licensed check, not the bare
+    # `is_super_admin` flag (see ReactiveProxy.Proxy.HttpExchange for why).
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 
@@ -220,14 +221,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
       forbid_if always()
     end
 
-    # Tenant admins and owners can delete stats
+    # No membership role reaches `:admin`/`:owner` (see
+    # ReactiveProxy.Proxy.HttpExchange for the same defect); only the
+    # super-admin bypass above ever deleted stats. No user-facing destroy
+    # today (checked: no LiveView, JSON:API route or MCP tool calls this
+    # action). Spelled out as an explicit refusal — see HttpExchange.
     policy action_type(:destroy) do
-      authorize_if expr(
-                     exists(
-                       tenant.memberships,
-                       user_id == ^actor(:id) and role in [:admin, :owner]
-                     )
-                   )
+      forbid_if always()
     end
   end
 

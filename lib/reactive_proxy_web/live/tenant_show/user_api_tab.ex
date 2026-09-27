@@ -5,16 +5,33 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
   Shows all API keys belonging to the current user (both tenant-scoped and super admin).
   Allows creating new keys with configurable tenant, role, and expiry.
   Super admin keys can only be created if current_user.is_super_admin is true.
+
+  ## May see masked values
+
+  The create and edit dialogs carry the `view_unmasked` checkbox of
+  `ReactiveProxyWeb.Components.UnmaskedAccess` when the `:masking_access`
+  gate is on AND the user may see the recorded values of the tenant the form
+  has selected (`ReactiveProxy.MaskingAccess.user_permits_unmasked?/2`): a
+  key cannot be granted more than its owner holds. `*_form_may_grant` is
+  recomputed when the selected tenant changes, as the role list is. The
+  dialogs send what was submitted; `ReactiveProxy.Accounts.ApiKey` refuses a
+  grant, and the refusal is shown on the checkbox with the form left open.
   """
 
   use ReactiveProxyWeb, :live_component
 
   import ReactiveProxyWeb.Components.ReactiveDetailsView
+
+  import ReactiveProxyWeb.Components.UnmaskedAccess,
+    only: [view_unmasked_field: 1, view_unmasked_mark: 1]
+
   require Logger
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxyWeb.Components.UnmaskedAccess
   alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
@@ -34,11 +51,19 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
       |> assign(:create_form_selected_tenant_id, nil)
       |> assign(:create_form_selected_role, "log_viewer")
       |> assign(:create_form_selected_expires, "30")
+      |> assign(:create_form_name, "")
+      |> assign(:create_form_may_grant, false)
+      |> assign(:create_form_view_unmasked, false)
+      |> assign(:create_form_flag_errors, [])
       |> assign(:edit_api_key, nil)
       |> assign(:edit_form_error, nil)
       |> assign(:edit_form_available_roles, [])
       |> assign(:edit_form_selected_tenant_id, nil)
       |> assign(:edit_form_selected_role, nil)
+      |> assign(:edit_form_may_grant, false)
+      |> assign(:edit_form_view_unmasked, false)
+      |> assign(:edit_form_flag_errors, [])
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
       |> assign(:regenerate_api_key_id, nil)
       |> assign(:regenerate_expires_days, "30")
 
@@ -51,6 +76,7 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
       socket
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
     # Load keys if not already loaded or if user changed
     socket =
@@ -83,6 +109,11 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
       |> assign(:create_form_available_roles, available_roles)
       |> assign(:create_form_selected_role, first_role(available_roles))
       |> assign(:create_form_selected_expires, "30")
+      |> assign(:create_form_name, "")
+      |> assign(:create_form_may_grant, may_grant?(current_user, initial_tenant_id))
+      |> assign(:create_form_view_unmasked, false)
+      |> assign(:create_form_flag_errors, [])
+      |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
     {:noreply, socket}
   end
@@ -119,12 +150,25 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
         do: params["role"],
         else: List.first(valid_role_values)
 
+    # What the user may grant follows the tenant, like the role list. It is a
+    # membership read, so it runs when the tenant changes, not per keystroke.
+    may_grant =
+      if selected_tenant_id == socket.assigns.create_form_selected_tenant_id,
+        do: socket.assigns.create_form_may_grant,
+        else: may_grant?(current_user, selected_tenant_id)
+
     socket =
       socket
       |> assign(:create_form_selected_tenant_id, selected_tenant_id)
       |> assign(:create_form_available_roles, available_roles)
       |> assign(:create_form_selected_role, selected_role)
       |> assign(:create_form_selected_expires, params["expires_in_days"] || "30")
+      |> assign(:create_form_name, params["name"] || "")
+      |> assign(:create_form_may_grant, may_grant)
+      |> assign(
+        :create_form_view_unmasked,
+        submitted_flag(params, socket.assigns.create_form_view_unmasked)
+      )
 
     {:noreply, socket}
   end
@@ -187,6 +231,13 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
         |> assign(:edit_form_selected_tenant_id, api_key.tenant_id)
         |> assign(:edit_form_available_roles, available_roles)
         |> assign(:edit_form_selected_role, to_string(api_key.role))
+        |> assign(
+          :edit_form_may_grant,
+          may_grant?(socket.assigns.current_user, api_key.tenant_id)
+        )
+        |> assign(:edit_form_view_unmasked, api_key.view_unmasked == true)
+        |> assign(:edit_form_flag_errors, [])
+        |> assign(:masking_access, UnmaskedAccess.gate_on?())
 
       {:noreply, socket}
     else
@@ -200,6 +251,7 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
       |> assign(:edit_api_key, nil)
       |> assign(:edit_form_error, nil)
       |> assign(:edit_form_selected_tenant_id, nil)
+      |> assign(:edit_form_flag_errors, [])
 
     {:noreply, socket}
   end
@@ -228,6 +280,10 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
       |> assign(:edit_form_selected_tenant_id, selected_tenant_id)
       |> assign(:edit_form_available_roles, available_roles)
       |> assign(:edit_form_selected_role, selected_role)
+      |> assign(
+        :edit_form_view_unmasked,
+        submitted_flag(params, socket.assigns.edit_form_view_unmasked)
+      )
 
     {:noreply, socket}
   end
@@ -298,37 +354,84 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
     tenant_id = nilify_blank(params["tenant_id"])
     default_tenant_id = nilify_blank(params["default_tenant_id"])
 
-    create_params = %{
-      name: params["name"],
-      expires_at: expires_at,
-      role: role,
-      tenant_id: tenant_id,
-      default_tenant_id: default_tenant_id
-    }
+    create_params =
+      UnmaskedAccess.put_submitted(
+        %{
+          name: params["name"],
+          expires_at: expires_at,
+          role: role,
+          tenant_id: tenant_id,
+          default_tenant_id: default_tenant_id
+        },
+        params
+      )
 
     case ApiKey.create(create_params, actor: current_user) do
       {:ok, api_key} ->
         socket
         |> assign(:new_api_key_credentials, api_key.__metadata__[:plaintext_api_key])
         |> assign(:create_form_error, nil)
+        |> assign(:create_form_flag_errors, [])
         |> assign(:show_create_modal, true)
         |> load_api_keys()
 
       {:error, error} ->
         Logger.error("Failed to create API key for user #{current_user.id}: #{inspect(error)}")
-        assign(socket, :create_form_error, format_errors(error))
+        field_shown? = flag_field_shown?(socket, :create, error)
+
+        socket
+        |> assign(:create_form_name, params["name"] || "")
+        |> assign(
+          :create_form_view_unmasked,
+          submitted_flag(params, socket.assigns.create_form_view_unmasked)
+        )
+        |> assign(:create_form_error, format_errors(error, field_shown?))
+        |> assign(
+          :create_form_flag_errors,
+          if(field_shown?, do: UnmaskedAccess.errors(error), else: [])
+        )
     end
+  end
+
+  # Whether the checkbox is on the page to carry the refusal. When it is not
+  # (the event was hand-made), the dialog's error box names the flag instead.
+  defp flag_field_shown?(socket, form, error) do
+    may_grant =
+      case form do
+        :create -> socket.assigns.create_form_may_grant
+        :edit -> socket.assigns.edit_form_may_grant
+      end
+
+    socket.assigns.masking_access and may_grant and UnmaskedAccess.errors(error) != []
+  end
+
+  defp submitted_flag(params, current) do
+    case UnmaskedAccess.submitted(params) do
+      {:ok, value} -> value
+      :unchanged -> current
+    end
+  end
+
+  # The checkbox is offered only for a flag the resource would accept from
+  # this user: the gate is on and the user may see the tenant's recorded
+  # values themselves. `ReactiveProxy.Accounts.ApiKey` decides on save.
+  defp may_grant?(current_user, tenant_id) do
+    UnmaskedAccess.gate_on?() and MaskingAccess.user_permits_unmasked?(current_user, tenant_id)
   end
 
   defp nilify_blank(val) when val == "" or is_nil(val), do: nil
   defp nilify_blank(val), do: val
 
   defp do_update_api_key(socket, api_key, params, role, current_user) do
-    update_params = %{
-      name: params["name"],
-      role: role,
-      default_tenant_id: nilify_blank(params["default_tenant_id"])
-    }
+    update_params =
+      UnmaskedAccess.put_submitted(
+        %{
+          name: params["name"],
+          role: role,
+          default_tenant_id: nilify_blank(params["default_tenant_id"])
+        },
+        params
+      )
 
     case ApiKey.update(api_key, update_params, actor: current_user) do
       {:ok, _updated} ->
@@ -338,11 +441,23 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
         |> assign(:edit_api_key, nil)
         |> assign(:edit_form_error, nil)
         |> assign(:edit_form_selected_tenant_id, nil)
+        |> assign(:edit_form_flag_errors, [])
         |> load_api_keys()
 
       {:error, error} ->
         Logger.error("Failed to update API key #{api_key.id}: #{inspect(error)}")
-        assign(socket, :edit_form_error, format_errors(error))
+        field_shown? = flag_field_shown?(socket, :edit, error)
+
+        socket
+        |> assign(
+          :edit_form_view_unmasked,
+          submitted_flag(params, socket.assigns.edit_form_view_unmasked)
+        )
+        |> assign(:edit_form_error, format_errors(error, field_shown?))
+        |> assign(
+          :edit_form_flag_errors,
+          if(field_shown?, do: UnmaskedAccess.errors(error), else: [])
+        )
     end
   end
 
@@ -365,7 +480,8 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
              name: old_key.name,
              expires_at: expires_at,
              role: old_key.role,
-             default_tenant_id: old_key.default_tenant_id
+             default_tenant_id: old_key.default_tenant_id,
+             view_unmasked: carried_view_unmasked(old_key, current_user)
            },
            actor: current_user
          ) do
@@ -391,6 +507,32 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
         user_tab_rollback_disable(old_key, current_user, socket)
     end
   end
+
+  # The replacement carries the old key's flag when the resource would accept
+  # it from this user now. When it would not (the gate went off, or the user
+  # lost the permission), the key is regenerated without it rather than not
+  # at all: a stored flag that nothing honours is no reason to refuse a new
+  # secret.
+  defp carried_view_unmasked(%{view_unmasked: true} = old_key, current_user) do
+    if may_grant?(current_user, old_key.tenant_id) do
+      true
+    else
+      Logger.warning(
+        "API key #{old_key.id} regenerated without view_unmasked: " <>
+          "user #{current_user.id} may not grant it for tenant #{inspect(old_key.tenant_id)}"
+      )
+
+      if UnmaskedAccess.gate_on?() do
+        notify_parent(
+          {:info, "The regenerated key no longer carries \"#{UnmaskedAccess.label()}\""}
+        )
+      end
+
+      false
+    end
+  end
+
+  defp carried_view_unmasked(_old_key, _current_user), do: false
 
   defp user_tab_rollback_disable(old_key, current_user, socket) do
     case ApiKey.update(old_key, %{disabled: false}, actor: current_user) do
@@ -545,7 +687,7 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
   defp parse_role(role_str), do: {:error, "Invalid role: #{role_str}"}
 
-  defp format_errors(%Ash.Changeset{errors: errors}) when errors != [] do
+  defp format_errors(%Ash.Changeset{errors: errors}, _flag_field_shown?) when errors != [] do
     Enum.map_join(errors, ", ", fn error ->
       case error do
         %{field: field, message: message} -> "#{field}: #{message}"
@@ -555,5 +697,14 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
     end)
   end
 
-  defp format_errors(_), do: "Unknown error"
+  # A refusal of "May see masked values" is the one error this dialog names:
+  # it is either shown on the checkbox (`nil` here when nothing else was
+  # wrong) or, without the checkbox, by its label.
+  defp format_errors(error, flag_field_shown?) do
+    if UnmaskedAccess.errors(error) == [] do
+      "Unknown error"
+    else
+      UnmaskedAccess.general_message(error, flag_field_shown?)
+    end
+  end
 end

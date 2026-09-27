@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.ImportLive do
   alias ReactiveProxy.ExportImport.Importer
   alias ReactiveProxyWeb.Components.VersionDiff
   alias ReactiveProxyWeb.LiveUserAuth
+  alias ReactiveProxyWeb.RuleWriteAccess
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -24,6 +25,7 @@ defmodule ReactiveProxyWeb.ImportLive do
       |> assign(:import_mode, "create_only")
       |> assign(:include_tests, true)
       |> assign(:include_rules, true)
+      |> assign(:can_import_rules, true)
       |> assign(:include_settings, true)
       |> assign(:results, nil)
       |> assign(:error, nil)
@@ -59,11 +61,34 @@ defmodule ReactiveProxyWeb.ImportLive do
         {:noreply,
          socket
          |> assign(:import_tenant_id, tenant.id)
-         |> assign(:import_tenant_name, tenant.name)}
+         |> assign(:import_tenant_name, tenant.name)
+         |> assign_rule_import_access(user, tenant.id)}
 
       {:error, reason} ->
         {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
     end
+  end
+
+  # Importing a rule is a rule write, which needs the tenant admin role. For
+  # anyone else the rules in a file are left out: the Include row shows them
+  # unticked and disabled, and Apply never hands them to the importer. The
+  # rest of the file (tests, settings) is governed by its own policies.
+  defp assign_rule_import_access(socket, user, tenant_id) do
+    can_import_rules = RuleWriteAccess.granted?(RuleWriteAccess.check(user, tenant_id))
+
+    socket
+    |> assign(:can_import_rules, can_import_rules)
+    |> assign(:include_rules, can_import_rules and socket.assigns.include_rules)
+  end
+
+  defp refuse_rule_import(socket, event, access) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+    RuleWriteAccess.log_refusal("ImportLive #{event}", user, tenant_id, access)
+
+    socket
+    |> assign(:can_import_rules, false)
+    |> assign(:include_rules, false)
+    |> assign(:error, RuleWriteAccess.refusal_message(access, "import rules"))
   end
 
   defp refuse_tenant(socket, user, tenant_id, reason) do
@@ -304,15 +329,36 @@ defmodule ReactiveProxyWeb.ImportLive do
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Tests</span>
                 </label>
-                <label :if={has_rules} class="inline-flex items-center gap-1.5 cursor-pointer">
+                <label
+                  :if={has_rules}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_rules, do: "cursor-pointer", else: "cursor-not-allowed opacity-60")
+                  ]}
+                  title={
+                    if(@can_import_rules,
+                      do: nil,
+                      else: "Importing rules needs the tenant admin role"
+                    )
+                  }
+                >
                   <input
+                    id="import-include-rules"
                     type="checkbox"
                     checked={@include_rules}
+                    disabled={not @can_import_rules}
                     phx-click="toggle_include"
                     phx-value-group="rules"
                     class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Rules</span>
+                  <span
+                    :if={not @can_import_rules}
+                    id="import-rules-read-only-note"
+                    class="text-xs text-gray-600 dark:text-gray-300"
+                  >
+                    (needs the tenant admin role)
+                  </span>
                 </label>
                 <label :if={has_settings} class="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -543,11 +589,22 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   @impl true
+  def handle_event("toggle_include", %{"group" => "rules"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    case RuleWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply, assign(socket, :include_rules, !socket.assigns.include_rules)}
+
+      access ->
+        {:noreply, refuse_rule_import(socket, "toggle_include", access)}
+    end
+  end
+
   def handle_event("toggle_include", %{"group" => group}, socket) do
     key =
       case group do
         "tests" -> :include_tests
-        "rules" -> :include_rules
         "settings" -> :include_settings
       end
 
@@ -576,6 +633,20 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   def handle_event("apply_import", _params, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    # Read again: the role can have changed since the page resolved it. A
+    # refusal unticks Rules, so applying once more imports the rest.
+    access = if socket.assigns.include_rules, do: RuleWriteAccess.check(user, tenant_id)
+
+    if access in [:denied, :unknown] do
+      {:noreply, refuse_rule_import(socket, "apply_import", access)}
+    else
+      apply_import(socket)
+    end
+  end
+
+  defp apply_import(socket) do
     tenant_id = socket.assigns.import_tenant_id
     data = socket.assigns[:import_data]
     {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)

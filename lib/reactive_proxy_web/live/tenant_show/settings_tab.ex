@@ -106,6 +106,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:lapsed_gates, lapsed_gates(tenant))
+      |> assign(:masking_access, masking_access?())
       |> assign_mask_pattern_problems(tenant)
 
     {:ok, socket}
@@ -139,6 +140,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         |> assign(:editing_section, section)
         |> assign(:form_data, form_data)
         |> assign(:error, nil)
+        |> assign(:masking_access, masking_access?())
 
       {:noreply, socket}
     end
@@ -579,13 +581,27 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp build_section_update_params("basic", params), do: %{name: params["name"]}
 
+  # Whether search may match masked values belongs to the masking_access
+  # gate. Without it the switch is disabled, and a disabled input submits
+  # nothing: reading that as `false` would rewrite a value stored while the
+  # gate was on, so the field is left out and the stored value stays. The
+  # mask lists themselves are not gated.
   defp build_section_update_params("masking", params) do
-    %{
+    base = %{
       mask_headers: parse_list_field(params["mask_headers"]),
       mask_query_params: parse_list_field(params["mask_query_params"]),
-      mask_body_patterns: parse_list_field(params["mask_body_patterns"]),
-      allow_filter_on_masked_data: params["allow_filter_on_masked_data"] == "true"
+      mask_body_patterns: parse_list_field(params["mask_body_patterns"])
     }
+
+    if masking_access?() do
+      Map.put(
+        base,
+        :allow_filter_on_masked_data,
+        params["allow_filter_on_masked_data"] == "true"
+      )
+    else
+      base
+    end
   end
 
   defp build_section_update_params("redaction", params) do
@@ -977,6 +993,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   # parse_list_field/1 over a missing param and silently wipe patterns the
   # tenant had already configured.
   def redaction_editable?(form_data), do: form_data["redaction_enabled"] == "true"
+
+  defp masking_access?, do: ReactiveProxy.Licensing.feature_enabled?(:masking_access)
 
   defp pro_only_section?(section) when section in ~w(rate_limits), do: true
   defp pro_only_section?(_), do: false

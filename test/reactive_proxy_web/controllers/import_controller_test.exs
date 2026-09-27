@@ -24,7 +24,11 @@ defmodule ReactiveProxyWeb.ImportControllerTest do
     target = create_tenant()
     user = create_user(%{})
     create_membership(user, target, "tenant_admin")
-    key = create_api_key(user, target)
+    # tenant_admin: importing settings updates the Tenant resource, whose
+    # :update policy now bars an API key below tenant_admin
+    # (ReactiveProxy.Checks.ApiKeyInsufficientRole) — this test exercises
+    # the settings-import path, so the key must actually qualify for it.
+    key = create_api_key(user, target, %{role: :tenant_admin})
 
     conn =
       conn

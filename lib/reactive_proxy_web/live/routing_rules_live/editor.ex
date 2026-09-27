@@ -4,6 +4,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{Overrides, Transformation}
+  alias ReactiveProxyWeb.RuleWriteAccess
+
+  # What a read-only editor still answers: the history panel is a read.
+  @read_only_events ~w(toggle_history)
 
   # Convert list to map for UI editing
   defp list_to_map_for_ui(nil), do: %{}
@@ -33,6 +37,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     socket =
       socket
       |> assign(assigns)
+      |> assign_new(:read_only, fn -> false end)
       |> assign(:rule, rule)
       |> assign(:form, to_form(changeset))
       |> assign(:form_error, nil)
@@ -46,7 +51,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     {:ok, socket}
   end
 
+  # A read-only editor (the member may not write rules) renders its fields
+  # disabled and has no Save, so none of the editing events can come from the
+  # page itself. One pushed by hand changes nothing, not even the form state.
   @impl true
+  def handle_event(event, _params, %{assigns: %{read_only: true}} = socket)
+      when event not in @read_only_events do
+    {:noreply, refuse_write(socket, event, read_only_access(socket))}
+  end
+
   def handle_event("update_new_label", %{"field" => "key", "value" => value}, socket) do
     {:noreply, assign(socket, :new_label_key, value)}
   end
@@ -121,17 +134,25 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
   @impl true
   def handle_event("save", %{"routing_rule" => rule_params}, socket) do
-    # Include the current conditions and transformations from the component state
-    rule = socket.assigns.rule
+    # The role is read again: the editor can have been open since before the
+    # user's role changed.
+    case RuleWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
+      :granted ->
+        # Include the current conditions and transformations from the component state
+        rule = socket.assigns.rule
 
-    complete_params =
-      rule_params
-      |> Map.put("conditions", rule.conditions)
-      |> Map.put("request_transformations", rule.request_transformations)
-      |> Map.put("response_transformations", rule.response_transformations)
-      |> Map.put("labels", rule.labels || %{})
+        complete_params =
+          rule_params
+          |> Map.put("conditions", rule.conditions)
+          |> Map.put("request_transformations", rule.request_transformations)
+          |> Map.put("response_transformations", rule.response_transformations)
+          |> Map.put("labels", rule.labels || %{})
 
-    save_rule(socket, rule.id, complete_params)
+        save_rule(socket, rule.id, complete_params)
+
+      access ->
+        {:noreply, refuse_write(socket, "save", access)}
+    end
   end
 
   @impl true
@@ -510,6 +531,25 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
   end
 
+  # Why the editor is read-only, for the message: "not a tenant admin" and
+  # "could not be determined" must not read the same.
+  defp read_only_access(socket) do
+    case RuleWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
+      :unknown -> :unknown
+      _ -> :denied
+    end
+  end
+
+  # Logs the refusal and hands the message to the page, which owns the
+  # notification.
+  defp refuse_write(socket, event, access) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    RuleWriteAccess.log_refusal("RoutingRulesLive.Editor #{event}", user, tenant_id, access)
+    message = RuleWriteAccess.refusal_message(access, "change rules")
+    send(self(), {:rule_write_refused, message})
+    assign(socket, :form_error, message)
+  end
+
   defp extract_operator_key_value(params) do
     case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
       {field_name, val} ->
@@ -806,10 +846,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="mt-3">
+    <div id="routing-rule-editor" class="mt-3">
       <div class="flex items-center gap-3 mb-4">
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-          {if @rule.id, do: "Edit Routing Rule", else: "Create New Routing Rule"}
+          {cond do
+            @read_only -> "Routing Rule"
+            @rule.id -> "Edit Routing Rule"
+            true -> "Create New Routing Rule"
+          end}
           <.help_link topic={:rule_editor} />
         </h3>
         <%= if @rule.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
@@ -829,6 +873,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         <% end %>
       </div>
 
+      <p
+        :if={@read_only}
+        id="rule-editor-read-only-note"
+        class="text-sm text-gray-600 dark:text-gray-300 mb-4"
+      >
+        Read-only: changing rules needs the tenant admin role.
+      </p>
+
       <%= if @form_error do %>
         <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
           {@form_error}
@@ -842,8 +894,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         phx-submit="save"
         class="space-y-4"
       >
-        <%!-- Two-column layout on large screens, single column on mobile --%>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <%!-- Two-column layout on large screens, single column on mobile.
+             A fieldset so that one attribute disables every field and button
+             in it for a member who may only read the rule. --%>
+        <fieldset
+          id="routing-rule-editor-fields"
+          disabled={@read_only}
+          class="grid grid-cols-1 lg:grid-cols-2 gap-6 min-w-0 border-0 p-0 m-0"
+        >
           <%!-- Left Column: Basic Fields + Conditions --%>
           <div class="space-y-4">
             <div>
@@ -1612,17 +1670,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               </div>
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <div class="flex justify-end gap-3 mt-6">
           <button
             type="button"
+            id="rule-editor-cancel"
             phx-click={JS.push("close_editor")}
             class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
           >
-            Cancel
+            {if @read_only, do: "Close", else: "Cancel"}
           </button>
           <button
+            :if={not @read_only}
+            id="rule-editor-save"
             type="submit"
             class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
           >
@@ -1642,6 +1703,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             tenant_id={@tenant_id}
             resource_label="Rule"
             current_user={@current_user}
+            can_restore={not @read_only}
           />
         </div>
       <% end %>

@@ -241,8 +241,14 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
     end
   end
 
+  # The collapsed row carries the URL tooltip too, so it is masked as
+  # `prepare_rows/2` masks the rows of a page.
   @impl true
-  def load_row(id, actor, tenant_id), do: read_one(id, @row_fields, actor, tenant_id)
+  def load_row(id, actor, tenant_id) do
+    with {:ok, session} <- read_one(id, @row_fields, actor, tenant_id) do
+      {:ok, DataMasker.mask_session_for_display(session, tenant_id)}
+    end
+  end
 
   # Filters on the primary key, a UUIDv7, which the resource's
   # RequireTimeRange preparation accepts as a partition bound.
@@ -435,6 +441,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
+  attr :peek, :map, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
@@ -452,6 +459,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
       unrestricted_sort_fields={unrestricted_sort_fields()}
       expanded_rows={@expanded_rows}
       actions={false}
+      peek={assigns[:peek]}
     />
     """
   end
@@ -477,12 +485,18 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
 
   attr :row, :map, required: true
   attr :timezone, :string, required: true
+  attr :peek, :map, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.websocket_session_details session={@row} timezone={@timezone} actions={false} />
+    <.websocket_session_details
+      session={@row}
+      timezone={@timezone}
+      actions={false}
+      peek={assigns[:peek]}
+    />
     """
   end
 

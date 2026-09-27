@@ -32,10 +32,12 @@ defmodule ReactiveProxy.Mcp.MaskedUrlsTest do
   end
 
   defp run(module, action, args, tenant) do
-    actor = %{
-      tenant
-      | __metadata__: Map.put(tenant.__metadata__ || %{}, :api_key, %{role: :tenant_admin})
-    }
+    # log_viewer, not tenant_admin: these tools authorize any real tenant
+    # role, but a tenant_admin has UNMASKED view of recorded values
+    # (ReactiveProxy.MaskingAccess) — this file is about the masked-by-
+    # default case, so the actor must qualify for the tool without also
+    # qualifying to see the raw values.
+    actor = TestHelpers.member_with_key(tenant, :log_viewer)
 
     module
     |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)

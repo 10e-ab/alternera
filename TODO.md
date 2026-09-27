@@ -36,67 +36,39 @@ repositories"). Do them right after the visibility flip.
     gauge per tenant per buffer type)?
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
 - [ ] Manually test body transformers
-- [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
-  - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
-    two web surfaces apply *different halves* of `DataMasker`:
-    - Exchange / search / replay views → `config_masked_key?/3`: the tenant's
-      configured list only, built-in patterns deliberately NOT applied
-      (documented at `http_exchange_components.ex:1461`).
-    - Test editor → `sensitive_key?/2`: built-in patterns, plus the tenant's
-      list as of 2026-08-29 (it passed no `tenant_id` before, so the configured
-      list was silently ignored — fixed, `tests_editor_masking_test.exs`).
-    The editor renders a password input with a reveal toggle rather than
-    substituting `mask_value()`, which is correct there: you must be able to
-    edit the value, and saving `**********` would write the mask into the test.
-    Any role/flag has to decide which of these two rules it gates, or unify them
-    first.
-  - ⚠️ **The test surfaces return everything unmasked** (re-surveyed
-    2026-09-25). The MCP exchange tools (`proxy_tools.ex`:
-    `search_http_proxy_logs`, `get_http_exchange_body`) DO apply the tenant's
-    configured lists and body patterns, and `search_websocket_messages` masks
-    the preview it returns. What is in the clear is a TEST's request headers
-    and body: the MCP `get_test`/`list_tests` tools and the JSON:API `test`
-    resource carry no `DataMasker` at all, so an API/MCP caller reads on
-    those surfaces what the web editor would render as a password input.
-    That is the gap this item names, and it is larger than the UI role: a
-    reader token today sees strictly more of a test than a logged-in user
-    does. Re-checked 2026-09-26 from the MCP side: `get_test`/`list_tests`
-    (callable by a `log_viewer` key) return a mock's `response_headers` and
-    `response_text_body` in the clear, and `create_test_from_exchange`
-    (`test_admin`) copies a recorded response into a mock minus only
-    `strip_mock_response_headers` — so a test-admin key can launder a value
-    the exchange view masks: copy the exchange into a mock, read the mock.
-    The web editor hides sensitive headers behind a reveal toggle but shows
-    the body as stored. Masking the read side is easy; the catch is the
-    round trip — a caller that edits and sends a test back would write the
-    mask token into it (why the editor uses a reveal toggle). Decide this
-    with the reveal role. A role/flag also has to accept that `masking_enabled` is hardcoded
-    `true` in the monitor and search LiveViews — it is an assign, not a
-    tenant setting, so the toggle already has its hook point.
-  - Scope note: masking never affects storage. What is stored is `DataRedactor`'s
-    call, made once before the exchange row is written — and, since
-    2026-09-25, once per text WebSocket frame in `WebSocketRecorder`, which
-    until then ran `DataMasker.mask_body/2` at write time instead (masked
-    values were unrecoverable, the preview still carried them, redaction
-    never applied). Both substitutions now share `ReactiveProxy.BodyPatterns`;
-    the WebSocket tab and MCP mask at display time like the HTTP tab. One EMISSION policy now exists alongside them: the tenant setting
-    `strip_mock_response_headers` (default `["set-cookie"]`, backfilled to
-    existing tenants by `20260829122355`) names response headers never copied
-    into a mock created from an exchange. Applied AT CREATION (mocks only —
-    a spy never serves its stored response headers; they are the reference
-    `ResponseDiffer.diff_headers/2` compares live traffic against), so the
-    stored mock is what it sends and existing mocks are unaffected. Lives in the
-    Tenant resource's `@testing_fields`, so it surfaces on the Testing &
-    Auto-Mock settings tab, the JSON:API `/:id/testing` route, the MCP
-    settings tools and export/import.
-    ⚠️ `ResponseDiffer.@volatile_headers` already ignores `set-cookie`, so the
-    default costs nothing in drift terms — but a tenant adding a NON-volatile
-    header to the strip list gets a permanent phantom "removed" diff on every
-    stripped mock.
-  - `sensitive_key?/2`'s built-in patterns are **substring** matches ("auth"
-    matches `X-Author`, "token" matches `X-Custom-Token`). Fine for choosing a
-    password field; do not reuse them for anything destructive or for an
+- [ ] Licensed per-member and per-key "view unmasked" flag, and `allow_filter_on_masked_data` behind the same gate
+  - Done 2026-09-27: masking applies on every surface that shows recorded
+    data (monitor, search, body preview and download, JSON:API, MCP, test
+    reads over the API) and is lifted for whoever acts as `tenant_admin`
+    there (`ReactiveProxy.MaskingAccess`, on `Accounts.EffectiveRole`). In
+    the web application a permitted viewer still sees masked values until
+    they press **Show masked values**.
+  - Left, as agreed: an orthogonal boolean on the membership and on the API
+    key (a key's capped by its creator's), editable where roles are, that
+    lets a role below `tenant_admin` see recorded values.
+    `MaskingAccess.unmasked?/2` is the one function that changes. One new
+    licensing feature gates the flag and `allow_filter_on_masked_data`;
+    without it a stored `allow_filter_on_masked_data` is ignored and every
+    search matches stored values (read it through an `effective_` function,
+    as `Tenant.effective_partition_interval/1` does), since the one user
+    of such an installation is its admin.
+  - Not masked, by decision: binary bodies (the patterns are written for
+    text), and the values `TestsCompiler` is handed, which the compiled
+    matcher compares with real requests.
+  - A mock serves its stored response to any client whose request matches,
+    so masking a mock's read does not keep its content from someone who may
+    create a mock from an exchange (`test_admin`; over the JSON:API any
+    member, `Test`'s create policy is `actor_present()`) and send a request
+    through the proxy. Closing it means deciding who may create a mock from
+    an exchange.
+  - The test editor still chooses its password inputs by
+    `DataMasker.sensitive_key?/2` (built-in substring patterns plus the
+    tenant's lists), a different rule from the one every read applies
+    (`config_masked_key?/3`, the tenant's lists only). The patterns are
+    substring matches ("auth" matches `X-Author`); do not reuse them for an
     authorization decision without tightening them first.
+- [ ] Remove the `Tenant`-struct actor bypasses (`RoutingRule`, `HttpExchange`, `Test`, `TestExecution`, `Scenario`, `TestCompilationStatus`, `RuleExecution`): nothing authenticates as a `Tenant`, so they never match.
+- [ ] Decide whether creating a test should need `test_admin` for signed-in members: `Test`'s create policy is `actor_present()`, so a `log_viewer` may create one in the web application and over the JSON:API; the MCP tool needs `test_admin`.
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)

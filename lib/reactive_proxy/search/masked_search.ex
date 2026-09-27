@@ -7,9 +7,12 @@ defmodule ReactiveProxy.Search.MaskedSearch do
   columns. Left alone, the two disagree in a way that leaks — a viewer who
   sees `authorization: **********` can search headers for `Bearer abc` and
   read the hidden value off the row count, one guess at a time. The tenant
-  setting `allow_filter_on_masked_data` names that choice. When it is off
-  (the default), every text filter over a sensitive column matches a
-  *masked* form of it instead:
+  setting `allow_filter_on_masked_data` names that choice, and is itself the
+  licensed `:masking_access` feature (`Settings.get_effective_allow_filter_on_masked_data/1`):
+  without the feature every search is unrestricted whatever is stored, so
+  `config/1` reads the effective value, never the raw one. When it is off
+  (the default, and always the answer while unlicensed), every text filter
+  over a sensitive column matches a *masked* form of it instead:
 
   * headers and query params keep every key, with the value of each masked
     key blanked — so a masked header's NAME still matches, as it is shown;
@@ -74,11 +77,16 @@ defmodule ReactiveProxy.Search.MaskedSearch do
   The masking configuration for a tenant's searches, or `nil` when a search
   may match the stored columns as they are.
   """
-  @spec config(Ash.UUID.t() | String.t() | nil) :: config() | nil
+  @spec config(ReactiveProxy.DataMasker.scope()) :: config() | nil
   def config(nil), do: nil
 
+  # A viewer who may see the recorded values has nothing to guess by
+  # searching, so their searches match what is stored whatever the tenant's
+  # allow_filter_on_masked_data says (ReactiveProxy.MaskingAccess).
+  def config(:unmasked), do: nil
+
   def config(tenant_id) do
-    if Settings.get_allow_filter_on_masked_data(tenant_id) do
+    if Settings.get_effective_allow_filter_on_masked_data(tenant_id) do
       nil
     else
       {body_patterns, problems} =

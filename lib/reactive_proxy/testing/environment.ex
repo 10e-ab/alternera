@@ -221,11 +221,17 @@ defmodule ReactiveProxy.Testing.Environment do
     end
 
     policy action_type(:create) do
+      # `ActorTenantMembership` below only ever looks at the real membership
+      # row — see ReactiveProxy.Testing.Variable for the same fix/rationale.
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
                     roles: [:tenant_admin, :test_admin]}
     end
 
     policy action_type([:update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
       authorize_if expr(
                      exists(
                        tenant.memberships,

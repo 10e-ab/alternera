@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
   import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Search.SpanLink
 
   @doc """
@@ -41,6 +42,13 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
   attr :unrestricted_sort_fields, :list, default: [:id]
   attr :target, :any, default: nil, doc: "phx-target for the row and panel events"
   attr :expanded_rows, :any, default: nil, doc: "MapSet of expanded row ids"
+
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values; nil renders no peek button.
+    """
 
   attr :actions, :boolean,
     default: true,
@@ -108,6 +116,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
           timezone={@timezone}
           target={@target}
           actions={@actions}
+          peek={@peek}
         />
       </:expanded>
     </.reactive_expandable_table>
@@ -120,7 +129,16 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
   attr :target, :any, default: nil
   attr :actions, :boolean, default: true
 
+  attr :peek, :map,
+    default: nil,
+    doc: """
+    `t:ReactiveProxyWeb.Components.MaskedValue.peek/0` for a viewer who may
+    look at masked values; nil renders no peek button.
+    """
+
   def websocket_session_details(assigns) do
+    assigns = assign_url_peek(assigns)
+
     ~H"""
     <div id={"ws-session-details-#{@session.id}"}>
       <.details_grid>
@@ -176,9 +194,12 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
 
           <.details_field
             label="URL"
-            value={format_session_url(@session.upstream_url)}
+            value={@url_shown}
             id={"copy-session-url-#{@session.id}"}
-            copy_value={@session.upstream_url}
+            copy_value={@url_copied}
+            peek_ref={@url_peek != :none && @url_ref}
+            peek_shown={@url_peek == :shown}
+            peek_target={@peek && @peek.target}
             monospace
             break_all
             copy
@@ -235,6 +256,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
               :if={@session.query_params && map_size(@session.query_params) > 0}
               items={@session.query_params}
               value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+              peek={@peek}
+              peek_ref={@peek && session_peek_ref(@session, "query_param")}
               id={"ws-session-query-params-#{@session.id}"}
               label="Query Parameters"
               copy_pair_sep="="
@@ -245,6 +268,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
               :if={@session.headers && map_size(@session.headers) > 0}
               items={@session.headers}
               value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+              peek={@peek}
+              peek_ref={@peek && session_peek_ref(@session, "header")}
               id={"ws-session-headers-#{@session.id}"}
               label="Headers"
             />
@@ -355,6 +380,35 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
       </span>
     </div>
     """
+  end
+
+  defp session_peek_ref(session, field),
+    do: MaskedValue.peek_ref("wss", session.id, session.id, field)
+
+  # The URL is drawn without its query string, and its copy button carries
+  # it whole, with the values of masked query params replaced. A viewer who
+  # may look at them gets a peek button when there are any; while the page
+  # holds the stored URL for the ref, that is what is drawn and copied.
+  defp assign_url_peek(%{session: session, peek: peek} = assigns) do
+    ref = session_peek_ref(session, "url")
+
+    {state, shown, copied} =
+      case MaskedValue.peeked(peek, ref) do
+        {:ok, stored} when is_binary(stored) ->
+          {:shown, stored, stored}
+
+        _not_peeked ->
+          masked? = peek != nil and MaskedValue.contains_token?(session.upstream_url)
+
+          {if(masked?, do: :masked, else: :none), format_session_url(session.upstream_url),
+           session.upstream_url}
+      end
+
+    assigns
+    |> assign(:url_ref, ref)
+    |> assign(:url_peek, state)
+    |> assign(:url_shown, shown)
+    |> assign(:url_copied, copied)
   end
 
   @doc "The session URL as `scheme://host:port/path`, without the query string."

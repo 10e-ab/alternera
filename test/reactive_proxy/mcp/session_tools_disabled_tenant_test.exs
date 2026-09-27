@@ -7,8 +7,20 @@ defmodule ReactiveProxy.Mcp.SessionToolsDisabledTenantTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Mcp.SessionTools
   alias ReactiveProxy.TestHelpers
+
+  # These actions are called here with no `tenant:` option (they run
+  # installation-wide, not against one tenant), so `ApiKeyRole` judges a
+  # `:super_admin` key by whether its user actually holds the licensed
+  # super-admin bypass (`ReactiveProxy.Policies.SuperAdminCheck`), same as
+  # every other super-admin path — a plain `role: :super_admin` key row is
+  # not enough by itself, on a user that isn't flagged and licensed for it.
+  setup do
+    Licensing.put_test_override(:features, %{super_admin_bypass: true})
+    :ok
+  end
 
   defp disable!(tenant) do
     Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
@@ -44,7 +56,7 @@ defmodule ReactiveProxy.Mcp.SessionToolsDisabledTenantTest do
   describe "switch_tenant" do
     test "refuses a disabled tenant" do
       tenant = TestHelpers.create_tenant()
-      user = TestHelpers.create_user()
+      user = TestHelpers.create_user(%{is_super_admin: true})
       TestHelpers.create_membership(user, tenant)
       actor = actor_with_key(user, :super_admin)
       disable!(tenant)
@@ -55,7 +67,7 @@ defmodule ReactiveProxy.Mcp.SessionToolsDisabledTenantTest do
 
     test "still switches to an enabled tenant" do
       tenant = TestHelpers.create_tenant()
-      user = TestHelpers.create_user()
+      user = TestHelpers.create_user(%{is_super_admin: true})
       TestHelpers.create_membership(user, tenant)
       actor = actor_with_key(user, :super_admin)
 
@@ -70,7 +82,7 @@ defmodule ReactiveProxy.Mcp.SessionToolsDisabledTenantTest do
     test "a super admin key's listing omits disabled tenants" do
       enabled = TestHelpers.create_tenant()
       disabled = TestHelpers.create_tenant()
-      user = TestHelpers.create_user()
+      user = TestHelpers.create_user(%{is_super_admin: true})
       TestHelpers.create_membership(user, enabled)
       TestHelpers.create_membership(user, disabled)
       actor = actor_with_key(user, :super_admin)
