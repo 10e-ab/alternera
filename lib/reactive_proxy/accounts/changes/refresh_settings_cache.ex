@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshSettingsCache do
   create/update on a Tenant.
 
   Without this hook, attribute updates (e.g. `allowed_outbound_protocols`,
-  `body_inspection_required`) write to the database but the in-process
+  `body_matching_enabled`) write to the database but the in-process
   ETS cache stays stale until the next periodic refresh — meaning
   `Streaming.PathSelector` (and every other consumer of `SettingsCache`)
   reads pre-update values for an unbounded window.

@@ -21,7 +21,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.{ConditionEvaluator, TestsRuntime, VariableSubstitutor}
 
   # Header names for test identification (normalized to uppercase for comparison)
@@ -127,7 +126,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   def invalidate_for_tenant(tenant_id) when is_binary(tenant_id) do
     ensure_test_list_cache()
     _ = bump_generation(tenant_id)
-    _ = TenantFlags.invalidate(tenant_id)
 
     :ets.delete(@test_list_cache, tenant_id)
 

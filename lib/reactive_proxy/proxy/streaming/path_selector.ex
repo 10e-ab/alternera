@@ -1,12 +1,13 @@
 defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   @moduledoc """
-  Decides at protocol-detection time whether an inbound connection (and
-  its requests) flows through the streaming path or the legacy
-  parse-and-reserialize path.
+  Decides at protocol-detection time which streaming codec serves an inbound
+  connection. A connection no codec can serve comes back as
+  `{:refuse, reason}`; the caller refuses it, since there is no other
+  forwarding path.
 
-  Pure function — no I/O. Reads tenant flags off the supplied args map;
-  callers (`HttpProxyServer`, eventually) populate them from
-  `ReactiveProxy.Settings.TenantFlags.lookup/1` plus tenant settings.
+  `decide/1` is a pure function — no I/O. Whether a request body is read
+  before matching is not decided here: the codecs ask
+  `ReactiveProxy.Testing.BodyMatch` per request.
 
   Spec: feature 023, FR-030. Contract:
   `specs/023-streaming-proxy/contracts/path-selector.md`.
@@ -15,34 +16,27 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
   Evaluated top-to-bottom; the first match wins:
 
-    1. `inbound_protocol == :h2c_upgrade` → `{:legacy, :h2c_upgrade_deferred}`
+    1. `inbound_protocol == :h2c_upgrade` → `{:refuse, :h2c_upgrade_deferred}`
+       (the H1 codec handles the upgrade itself, through `H2cUpgrade`)
     2. inbound protocol not compatible with `allowed_outbound_protocols`
-       → `{:legacy, :protocol_mismatch}`
+       → `{:refuse, :protocol_mismatch}`
     3. otherwise → `{:streaming, decision}`
 
   ## Streaming decision shape
 
       %{
         codec: :h1 | :h2 | :ws_relay,
-        transport: :tcp | :tls,
-        inspection_buffer: :allocate | :skip,
-        inspection_cap_bytes: pos_integer | nil
+        transport: :tcp | :tls
       }
 
   ## Telemetry
 
   Emits exactly one `[:reactive_proxy, :path_selector, :decision]` event
   per call with metadata `tenant_id`, `decision`, `reason`, `codec`,
-  `entry_point`, `inspection_buffer`. On `:legacy` decisions `codec` and
-  `inspection_buffer` are `nil`.
+  `entry_point`. On `:refuse` decisions `codec` is `nil`.
   """
 
   require Logger
-
-  @type tenant_flags :: %{
-          body_inspection_required: boolean(),
-          body_inspect_max_bytes: pos_integer()
-        }
 
   @type inbound_protocol :: :http1 | :http2 | :websocket_upgrade | :h2c_upgrade
   @type transport :: :tcp | :tls
@@ -50,7 +44,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
   @type args :: %{
           tenant_id: term(),
-          tenant_flags: tenant_flags(),
           allowed_outbound_protocols: [protocol()],
           inbound_protocol: inbound_protocol(),
           transport: transport()
@@ -66,20 +59,16 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
   @type streaming_decision :: %{
           codec: :h1 | :h2 | :ws_relay,
-          transport: transport(),
-          inspection_buffer: :allocate | :skip,
-          inspection_cap_bytes: pos_integer() | nil
+          transport: transport()
         }
 
-  @type result :: {:streaming, streaming_decision()} | {:legacy, atom()}
+  @type result :: {:streaming, streaming_decision()} | {:refuse, atom()}
 
   @doc """
-  Decide the path for a connection / request given protocol, transport,
-  and tenant flags.
+  Decide the path for a connection / request given protocol and transport.
   """
   @spec decide(args()) :: result()
   def decide(%{} = args) do
-    flags = Map.fetch!(args, :tenant_flags)
     inbound_protocol = Map.fetch!(args, :inbound_protocol)
     allowed = Map.fetch!(args, :allowed_outbound_protocols)
     transport = Map.fetch!(args, :transport)
@@ -90,41 +79,22 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
     result =
       cond do
         inbound_protocol == :h2c_upgrade ->
-          {:legacy, :h2c_upgrade_deferred}
+          {:refuse, :h2c_upgrade_deferred}
 
         not protocol_compatible?(inbound_protocol, allowed) ->
-          {:legacy, :protocol_mismatch}
+          {:refuse, :protocol_mismatch}
 
         true ->
-          {:streaming, build_streaming_decision(inbound_protocol, transport, flags)}
+          {:streaming, %{codec: codec_for(inbound_protocol), transport: transport}}
       end
 
     emit_decision(result, tenant_id, entry_point)
     result
   end
 
-  defp build_streaming_decision(inbound_protocol, transport, flags) do
-    inspection? = Map.get(flags, :body_inspection_required, false)
-    cap = Map.get(flags, :body_inspect_max_bytes)
-
-    %{
-      codec: codec_for(inbound_protocol),
-      transport: transport,
-      inspection_buffer: if(inspection?, do: :allocate, else: :skip),
-      inspection_cap_bytes: if(inspection?, do: cap, else: nil)
-    }
-  end
-
   defp codec_for(:http1), do: :h1
   defp codec_for(:http2), do: :h2
   defp codec_for(:websocket_upgrade), do: :ws_relay
-  # Unreachable today: `decide/1` short-circuits `:h2c_upgrade` to
-  # `{:legacy, :h2c_upgrade_deferred}` before `build_streaming_decision/3`
-  # runs — the upgrade is parsed on the H1 path and handed to `H2cUpgrade`,
-  # which starts an `H2HolderCodec` directly. Kept (with its
-  # `protocol_compatible?` sibling below) as the contract for a future
-  # fully-streaming-native h2c entry point.
-  defp codec_for(:h2c_upgrade), do: :h2
 
   defp entry_point_for(:http1, :tcp), do: :h1_plain
   defp entry_point_for(:http1, :tls), do: :h1_tls
@@ -142,16 +112,14 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   # when `h1_outbound_disallowed?` makes `bridge_required?` true). This mirrors
   # the `:http2` clause below: the forwarder makes the per-request bridge/policy
   # call, and PathSelector only blocks when no outbound at all could serve the
-  # request. Without the H2 atoms here, H1-in/h2-only-out short-circuits to
-  # legacy parse-reserialize before the (already-built) streaming bridge can
-  # engage — the "auto-engage, no flag required" path would be unreachable
-  # for that subcase.
+  # request. Without the H2 atoms here, H1-in/h2-only-out would come back
+  # `:refuse` and be refused before the streaming bridge could engage.
   defp protocol_compatible?(:http1, allowed),
     do: has_any?(allowed, [:http1, :https1, :h2, :h2c, :http2, :https2])
 
   # WebSocket stays H1-only — there is no WS-over-H2 bridge, so a WS upgrade to
-  # an H2-only-outbound tenant must NOT be treated as bridgeable (it falls
-  # through to legacy / refusal rather than a non-existent bridge).
+  # an H2-only-outbound tenant must NOT be treated as bridgeable (it is
+  # refused rather than handed to a bridge that does not exist).
   defp protocol_compatible?(:websocket_upgrade, allowed), do: has_any?(allowed, [:http1, :https1])
 
   # H2 inbound is compatible whenever ANY HTTP outbound is allowed — H1 cases
@@ -168,71 +136,64 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
   defp has_any?(_, _), do: false
 
-  ## Legacy-compatible adapter ---------------------------------------------
+  ## Dispatcher adapters ----------------------------------------------------
 
   @doc """
   Dispatcher-shaped wrapper for `decide/1`.
 
-  Used during T044's incremental wiring so existing dispatch sites in
-  `HttpProxyServer` and `Http2Handler` can switch over without changing
-  their match-shape. Translates between the legacy
-  `{:streaming_forward, entry_point} | :parse_reserialize` shape and this
-  module's `{:streaming, decision} | {:legacy, reason}` result.
+  Answers `{:streaming_forward, entry_point} | :refuse`, the shape the
+  dispatch site in `Http2Handler` matches on.
 
-  The `protocol` argument follows the legacy connection-protocol vocabulary
-  used by the old `ReactiveProxy.Proxy.PathSelector`:
+  The `protocol` argument follows the connection-protocol vocabulary of
+  protocol detection:
 
     * `:http1`, `:http1_websocket_upgrade` → `inbound_protocol: :http1`
     * `:tls_alpn_h2` → `inbound_protocol: :http2, transport: :tls`
     * `:http2_prior_knowledge` → `inbound_protocol: :http2, transport: :tcp`
     * `:http1_h2c_upgrade` → `inbound_protocol: :h2c_upgrade` (always
-      legacy via `:h2c_upgrade_deferred`)
+      `:refuse`, via `:h2c_upgrade_deferred`)
 
-  Tenant flags are loaded from the tenant settings and the
-  `TenantFlags` ETS cache. Pass `:opts` with explicit overrides to bypass
-  the lookup (useful for tests).
+  The tenant's allowed outbound protocols are read from its settings. Pass
+  `:allowed_outbound_protocols` in `opts` to bypass the lookup (useful for
+  tests).
   """
   @spec select(atom(), binary() | nil, keyword()) ::
-          :parse_reserialize | {:streaming_forward, :h1 | :h2_alpn | :h2_cleartext | :h2_upgrade}
+          :refuse | {:streaming_forward, :h1 | :h2_alpn | :h2_cleartext | :h2_upgrade}
   def select(protocol, tenant_id, opts \\ []) do
-    {inbound_protocol, transport, legacy_entry_point} = legacy_protocol_to_args(protocol)
+    {inbound_protocol, transport, entry_point} = protocol_to_args(protocol)
 
-    flags = legacy_load_flags(tenant_id, opts)
-    allowed = legacy_load_allowed_outbound(tenant_id, opts)
+    allowed = load_allowed_outbound(tenant_id, opts)
 
     args = %{
       tenant_id: tenant_id,
-      tenant_flags: flags,
       allowed_outbound_protocols: allowed,
       inbound_protocol: inbound_protocol,
       transport: transport
     }
 
     case decide(args) do
-      {:streaming, _decision} -> {:streaming_forward, legacy_entry_point}
-      {:legacy, _reason} -> :parse_reserialize
+      {:streaming, _decision} -> {:streaming_forward, entry_point}
+      {:refuse, _reason} -> :refuse
     end
   end
 
   @doc """
-  Like `select/3`, but returns the rich `{:streaming, decision} | :legacy`
+  Like `select/3`, but returns the rich `{:streaming, decision} | :refuse`
   shape so callers can hand the decision to
   `ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection/3`.
 
-  Same flag/setting lookup as `select/3` — this is the streaming-aware
+  Same setting lookup as `select/3` — this is the streaming-aware
   entry point used by `HttpProxyServer` to route through the Forwarder.
   """
   @spec select_streaming(atom(), binary() | nil, keyword()) ::
-          {:streaming, streaming_decision()} | :legacy
+          {:streaming, streaming_decision()} | :refuse
   def select_streaming(protocol, tenant_id, opts \\ []) do
-    {inbound_protocol, transport, _legacy_entry_point} = legacy_protocol_to_args(protocol)
+    {inbound_protocol, transport, _entry_point} = protocol_to_args(protocol)
 
-    flags = legacy_load_flags(tenant_id, opts)
-    allowed = legacy_load_allowed_outbound(tenant_id, opts)
+    allowed = load_allowed_outbound(tenant_id, opts)
 
     args = %{
       tenant_id: tenant_id,
-      tenant_flags: flags,
       allowed_outbound_protocols: allowed,
       inbound_protocol: inbound_protocol,
       transport: transport
@@ -240,56 +201,23 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
     case decide(args) do
       {:streaming, decision} -> {:streaming, decision}
-      {:legacy, _reason} -> :legacy
+      {:refuse, _reason} -> :refuse
     end
   end
 
-  defp legacy_protocol_to_args(:http1), do: {:http1, :tcp, :h1}
-  defp legacy_protocol_to_args(:http1_websocket_upgrade), do: {:http1, :tcp, :h1}
-  defp legacy_protocol_to_args(:http1_h2c_upgrade), do: {:h2c_upgrade, :tcp, :h2_upgrade}
-  defp legacy_protocol_to_args(:http2_prior_knowledge), do: {:http2, :tcp, :h2_cleartext}
-  defp legacy_protocol_to_args(:tls_alpn_h2), do: {:http2, :tls, :h2_alpn}
+  defp protocol_to_args(:http1), do: {:http1, :tcp, :h1}
+  defp protocol_to_args(:http1_websocket_upgrade), do: {:http1, :tcp, :h1}
+  defp protocol_to_args(:http1_h2c_upgrade), do: {:h2c_upgrade, :tcp, :h2_upgrade}
+  defp protocol_to_args(:http2_prior_knowledge), do: {:http2, :tcp, :h2_cleartext}
+  defp protocol_to_args(:tls_alpn_h2), do: {:http2, :tls, :h2_alpn}
 
-  defp legacy_protocol_to_args(unknown) do
+  defp protocol_to_args(unknown) do
     Logger.warning("[PathSelector] Unknown protocol #{inspect(unknown)}, defaulting to HTTP/1.1")
 
     {:http1, :tcp, :h1}
   end
 
-  defp legacy_load_flags(nil, _opts) do
-    # No tenant context — only the streaming-derived inspection flags apply.
-    %{
-      body_inspection_required: false,
-      body_inspect_max_bytes: 1_048_576
-    }
-  end
-
-  defp legacy_load_flags(tenant_id, _opts) do
-    settings = safe_get_settings(tenant_id)
-
-    %{
-      body_inspection_required: Map.get(settings, :body_inspection_required, false),
-      body_inspect_max_bytes: Map.get(settings, :body_inspect_max_bytes, 1_048_576)
-    }
-  end
-
-  defp safe_get_settings(tenant_id) when is_binary(tenant_id) do
-    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
-      ReactiveProxy.SettingsCache.get_settings(tenant_id)
-    else
-      %{}
-    end
-  rescue
-    e ->
-      Logger.warning(
-        "[PathSelector] settings lookup failed for tenant #{inspect(tenant_id)}, " <>
-          "falling back to defaults (body inspection disabled): #{inspect(e)}"
-      )
-
-      %{}
-  end
-
-  defp legacy_load_allowed_outbound(tenant_id, opts) do
+  defp load_allowed_outbound(tenant_id, opts) do
     case Keyword.fetch(opts, :allowed_outbound_protocols) do
       {:ok, list} -> list
       :error -> safe_setting(tenant_id, :get_allowed_outbound_protocols, [:http1, :https1])
@@ -319,23 +247,21 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
         decision: :streaming,
         reason: nil,
         codec: decision.codec,
-        entry_point: entry_point,
-        inspection_buffer: decision.inspection_buffer
+        entry_point: entry_point
       }
     )
   end
 
-  defp emit_decision({:legacy, reason}, tenant_id, entry_point) do
+  defp emit_decision({:refuse, reason}, tenant_id, entry_point) do
     :telemetry.execute(
       [:reactive_proxy, :path_selector, :decision],
       %{system_time: System.system_time()},
       %{
         tenant_id: tenant_id,
-        decision: :legacy,
+        decision: :refuse,
         reason: reason,
         codec: nil,
-        entry_point: entry_point,
-        inspection_buffer: nil
+        entry_point: entry_point
       }
     )
   end

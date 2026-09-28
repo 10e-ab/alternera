@@ -4,15 +4,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeBodyInspectionTest do
   `Upgrade: h2c` on the forward door.
 
   `H1PoolForwarder` hands the upgrade to `H2cUpgrade`, which starts an
-  `H2HolderCodec` with the streaming decision the forwarder computed. The
-  holder only defers a stream (and so only matches on its body) when that
-  decision asks for an inspection buffer. The forwarder used to ask
-  `PathSelector` about `:http1_h2c_upgrade`, which is refused outright, so the
-  decision was nil and a tenant whose mocks match on the request body had
-  them silently skipped: the request went to the upstream instead.
+  `H2HolderCodec` and makes the upgrading request its stream 1. The holder
+  asks `Testing.BodyMatch` per stream whether to hold it for its body, as it
+  does on any other HTTP/2 connection, so a tenant that allows body matching
+  gets it on an upgraded connection too.
 
   Driven through `H1PoolForwarder.handle_connection/2`, not `H2cUpgrade`
-  directly, because the decision is made at the forwarder's call site.
+  directly: that is the path a real upgrade takes.
   """
 
   use ReactiveProxy.DataCase, async: true
@@ -23,7 +21,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeBodyInspectionTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
   alias ReactiveProxy.Proxy.Streaming.{H1PoolForwarder, H2FrameRouter, H2HpackCodecPair}
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
@@ -81,16 +78,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeBodyInspectionTest do
     :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
     :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
 
-    # What the tests UI does after a mock change: derive and publish the
-    # tenant's `body_inspection_required`, which `PathSelector` reads.
-    {:ok, %{body_inspection_required: true}} = TenantFlags.refresh_for_tenant(tenant.id)
+    tenant =
+      tenant
+      |> Ash.Changeset.for_update(:update, %{body_matching_enabled: true}, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
   end
 
   # The forwarder on the server end of a loopback pair, in a task that
   # carries the test's `$callers` into the sandbox. The task is also pointed
-  # at this test's own `SettingsCache` instance: that is where
-  # `refresh_for_tenant/1` published `body_inspection_required`, and a
-  # process that inherits nothing reads the global (empty) table.
+  # at this test's own `SettingsCache` instance: that is where the tenant's
+  # `body_matching_enabled` was published, and a process that inherits
+  # nothing reads the global (empty) table.
   defp start_forwarder(tenant) do
     {client, server} = ReactiveProxy.H2TestClient.loopback_pair()
     settings_cache = SettingsCache.instance_pdict_entries()

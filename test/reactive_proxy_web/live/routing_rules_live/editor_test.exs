@@ -3,8 +3,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  import Ecto.Query, only: [from: 2]
-
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.RoutingRules.RoutingRule
 
@@ -385,34 +383,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       refute html =~ ~s(<option value="body">)
       assert html =~ ~s(<option value="headers">)
-    end
-
-    test "a stray body transformation still renders and can be deleted", %{
-      conn: conn,
-      rule: rule
-    } do
-      # The resource refuses this shape, so it can only be planted underneath
-      # Ash. Nothing should create one any more, but a row that predates the
-      # retirement must not break the editor that has to remove it.
-      {1, _} =
-        ReactiveProxy.Repo.update_all(
-          from(r in "routing_rules", where: r.id == type(^rule.id, :binary_id)),
-          set: [
-            request_transformations: [
-              %{"type" => "body", "action" => "replace", "value" => "{}"}
-            ]
-          ]
-        )
-
-      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
-
-      # It falls through to the generic branch with a delete button, and says
-      # it is retired: "Configuration needed" invited the author to configure
-      # something the changeset refuses on every save.
-      assert html =~ "Retired: body transformations can no longer be saved"
-      refute html =~ "Configuration needed"
-      assert html =~ ~s(phx-click="remove_transformation")
-      refute html =~ ~s(phx-change="update_body_action")
     end
   end
 end

@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
     mock
   end
 
-  defp create_header_rule(tenant, header, value) do
+  defp create_header_rule(tenant, header, value, opts \\ []) do
     rule =
       insert_routing_rule(%{
         tenant_id: tenant.id,
@@ -176,7 +176,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         host_pattern: "127.0.0.1",
         enabled: true,
         priority: 10,
-        continue: false,
+        continue: Keyword.get(opts, :continue, false),
+        conditions: Keyword.get(opts, :conditions, []),
         request_transformations: [%{"type" => "headers", "add" => %{header => value}}]
       })
 
@@ -186,19 +187,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
     rule
   end
 
-  # Phase B (inspection buffering, and therefore body-condition matching) only
-  # engages when the codec is handed a streaming decision that asks for a
-  # buffer. Production threads this in from `PathSelector`; the other H2 codec
-  # tests leave it nil, which is why none of them defer.
-  defp inspecting(cap_bytes) do
-    [
-      streaming_decision: %{
-        codec: :h2,
-        transport: :tcp,
-        inspection_buffer: :allocate,
-        inspection_cap_bytes: cap_bytes
+  # Body-condition matching is off until the tenant turns it on; the other H2
+  # codec tests leave it off, which is why none of them hold a stream for its
+  # body.
+  defp allow_body_matching(tenant, cap_bytes) do
+    tenant =
+      tenant
+      |> Ash.Changeset.for_update(
+        :update,
+        %{body_matching_enabled: true, body_match_max_bytes: cap_bytes},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    tenant
+  end
+
+  @buffered_event [:reactive_proxy, :streaming, :body_inspection, :buffered]
+
+  # Telemetry is global and this module is async: only this test's tenant.
+  defp watch_buffered_bodies(%{id: tenant_id}) do
+    test_pid = self()
+    handler_id = {:h2_dispatch_buffered, System.unique_integer()}
+
+    :telemetry.attach(
+      handler_id,
+      @buffered_event,
+      fn _event, _measurements, metadata, _config ->
+        if metadata.tenant_id == tenant_id, do: send(test_pid, {:buffered, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+  end
+
+  defp body_mock_conditions(path, needle) do
+    %{
+      "1" => %{"type" => "method", "value" => "POST", "enabled" => true},
+      "2" => %{"type" => "path", "pattern" => path, "operator" => "equals", "enabled" => true},
+      "3" => %{
+        "type" => "request_body",
+        "operator" => "contains",
+        "value" => needle,
+        "enabled" => true
       }
-    ]
+    }
   end
 
   describe "dispatch parity (integration)" do
@@ -329,7 +364,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         "served-by-body-mock"
       )
 
-      conn = connect(tenant.id, inspecting(1_024))
+      allow_body_matching(tenant, 1_024)
+      conn = connect(tenant.id)
       conn = send_request(conn, 1, post_headers(authority, "/body-match"), body)
       {_conn, status, resp_body, _} = read_response(conn, 1)
 
@@ -422,11 +458,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         "served-by-url-mock"
       )
 
-      conn = connect(tenant.id, inspecting(cap))
+      allow_body_matching(tenant, cap)
+      conn = connect(tenant.id)
 
       # A body that declares more than the cap is never buffered, so the body
-      # condition is evaluated against <<>> at HEADERS time and cannot match —
-      # even though the payload does contain the needle.
+      # condition cannot match — even though the payload does contain the
+      # needle.
       over_cap = ~s({"kind":"needle","pad":") <> String.duplicate("x", 4 * cap) <> ~s("})
       assert byte_size(over_cap) > cap
 
@@ -449,6 +486,179 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
       assert status == "200"
       assert body == "served-by-url-mock"
+    end
+
+    test "body matching off: a body condition never matches and nothing is buffered" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+      watch_buffered_bodies(tenant)
+
+      create_mock(tenant, "POST /off", body_mock_conditions("/off", "needle"), "served-by-mock")
+
+      conn = connect(tenant.id)
+      conn = send_request(conn, 1, post_headers(authority, "/off"), ~s({"kind":"needle"}))
+      {_conn, status, body, _} = read_response(conn, 1)
+
+      assert status == "200"
+      assert body == "upstream:MISSING"
+      assert_receive {:upstream_hit, %{path: "/off"}}, 2_000
+      refute_receive {:buffered, _}, 100
+    end
+
+    test "body matching on: a request no body test can match is not buffered" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+      watch_buffered_bodies(tenant)
+
+      create_mock(tenant, "POST /wanted", body_mock_conditions("/wanted", "needle"), "mock")
+      allow_body_matching(tenant, 1_024)
+
+      # Same tenant, same method, a body that holds the needle: only the path
+      # differs, and that is enough to know the body cannot change anything.
+      conn = connect(tenant.id)
+      conn = send_request(conn, 1, post_headers(authority, "/other"), ~s({"kind":"needle"}))
+      {conn, status, body, _} = read_response(conn, 1)
+
+      assert status == "200"
+      assert body == "upstream:MISSING"
+      assert_receive {:upstream_hit, %{path: "/other"}}, 2_000
+      refute_receive {:buffered, _}, 100
+
+      # The request the test is written for is buffered, and matched.
+      conn = send_request(conn, 3, post_headers(authority, "/wanted"), ~s({"kind":"needle"}))
+      {_conn, status, body, _} = read_response(conn, 3)
+
+      assert status == "200"
+      assert body == "mock"
+      assert_receive {:buffered, %{tenant_id: tenant_id}}, 500
+      assert tenant_id == tenant.id
+    end
+
+    test "has_request_body on a rule answers from the HEADERS frame" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      # A rule's condition value is stored as a string.
+      for {value, header} <- [{"true", "x-with-body"}, {"false", "x-without-body"}] do
+        create_header_rule(tenant, header, "yes",
+          continue: true,
+          conditions: [%{"type" => "boolean", "field" => "has_request_body", "value" => value}]
+        )
+      end
+
+      conn = connect(tenant.id)
+
+      # The rule runs when HEADERS arrive, before any DATA frame.
+      conn = send_request(conn, 1, post_headers(authority, "/with"), ~s({"kind":"x"}))
+      {conn, "200", _body, _} = read_response(conn, 1)
+      assert_receive {:upstream_hit, %{path: "/with"} = hit}, 2_000
+      assert {"x-with-body", "yes"} in hit.headers
+      refute {"x-without-body", "yes"} in hit.headers
+
+      # END_STREAM on HEADERS: no body.
+      conn = send_request(conn, 3, get_headers(authority, "/without"))
+      {conn, "200", _body, _} = read_response(conn, 3)
+      assert_receive {:upstream_hit, %{path: "/without"} = hit}, 2_000
+      assert {"x-without-body", "yes"} in hit.headers
+      refute {"x-with-body", "yes"} in hit.headers
+
+      # `content-length: 0` followed by an empty DATA frame: no body either.
+      conn = send_request(conn, 5, post_headers(authority, "/empty"), "")
+      {_conn, "200", _body, _} = read_response(conn, 5)
+      assert_receive {:upstream_hit, %{path: "/empty"} = hit}, 2_000
+      assert {"x-without-body", "yes"} in hit.headers
+      refute {"x-with-body", "yes"} in hit.headers
+    end
+
+    test "has_request_body on a mock answers from the HEADERS frame, body matching off" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      create_mock(
+        tenant,
+        "requests with a body",
+        %{"1" => %{"type" => "boolean", "field" => "has_request_body", "value" => true}},
+        "has-body"
+      )
+
+      conn = connect(tenant.id)
+
+      conn = send_request(conn, 1, post_headers(authority, "/with"), ~s({"kind":"x"}))
+      {conn, "200", body, _} = read_response(conn, 1)
+      assert body == "has-body"
+      refute_receive {:upstream_hit, _}, 200
+
+      conn = send_request(conn, 3, get_headers(authority, "/without"))
+      {conn, "200", body, _} = read_response(conn, 3)
+      assert body == "upstream:MISSING"
+      assert_receive {:upstream_hit, %{path: "/without"}}, 2_000
+
+      conn = send_request(conn, 5, post_headers(authority, "/empty"), "")
+      {_conn, "200", body, _} = read_response(conn, 5)
+      assert body == "upstream:MISSING"
+      assert_receive {:upstream_hit, %{path: "/empty"}}, 2_000
+    end
+
+    test "has_request_body holds next to a body condition, on a stream held for its body" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      conditions =
+        "/held"
+        |> body_mock_conditions("needle")
+        |> Map.put("4", %{"type" => "boolean", "field" => "has_request_body", "value" => true})
+
+      create_mock(tenant, "POST /held", conditions, "held")
+      allow_body_matching(tenant, 1_024)
+
+      conn = connect(tenant.id)
+      conn = send_request(conn, 1, post_headers(authority, "/held"), ~s({"kind":"needle"}))
+      {_conn, "200", body, _} = read_response(conn, 1)
+
+      assert body == "held"
+      refute_receive {:upstream_hit, _}, 200
+    end
+
+    test "a body test ahead of a head-only mock decides first, on the real body" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      # `create_mock/4` gives both the same priority, so they are tried in the
+      # order they were created: the body test first.
+      create_mock(tenant, "POST /both (body)", body_mock_conditions("/both", "needle"), "body")
+
+      create_mock(
+        tenant,
+        "POST /both (head)",
+        %{
+          "1" => %{
+            "type" => "path",
+            "pattern" => "/both",
+            "operator" => "equals",
+            "enabled" => true
+          }
+        },
+        "head"
+      )
+
+      allow_body_matching(tenant, 1_024)
+      conn = connect(tenant.id)
+
+      conn = send_request(conn, 1, post_headers(authority, "/both"), ~s({"kind":"needle"}))
+      {conn, _status, body, _} = read_response(conn, 1)
+      assert body == "body"
+
+      conn = send_request(conn, 3, post_headers(authority, "/both"), ~s({"kind":"other"}))
+      {_conn, _status, body, _} = read_response(conn, 3)
+      assert body == "head"
+
+      refute_receive {:upstream_hit, _}, 300
     end
   end
 end

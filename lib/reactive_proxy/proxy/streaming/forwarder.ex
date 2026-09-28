@@ -20,8 +20,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   (`H1PoolForwarder`, `H2HolderCodec`, `WebSocketRelay`). The Phase 3.4
   integration this module was scaffolded for is complete — protocol
   dispatch is wired (T044), upstream connections run on the streaming
-  substrate (`H1ConnectionPool` / `H2ConnectionHolder`; the legacy Mint
-  pools were deleted in 024), and recording is wired through the codecs
+  substrate (`H1ConnectionPool` / `H2ConnectionHolder`), and recording is
+  wired through the codecs
   with connection-id linkage (T046).
 
   ## Public API
@@ -31,9 +31,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   Where `ctx` is a context map carrying:
 
     * `:decision` — a `PathSelector.decide/1` result of shape
-      `{:streaming, %{codec: ..., transport: ..., inspection_buffer: ...}}`.
-      A `{:legacy, _}` decision is a programming error here — the caller
-      must dispatch legacy decisions to the parse-and-reserialize path.
+      `{:streaming, %{codec: ..., transport: ...}}`.
+      A `{:refuse, _}` decision is a programming error here — the
+      caller refuses those connections itself.
     * `:tenant_id` — opaque tenant identifier (binary).
     * `:tenant_settings` — settings struct with `body_max_size_bytes`,
       `body_inspect_max_bytes`, etc.
@@ -56,7 +56,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
-  alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
 
   @type ctx :: %{
           required(:decision) => {:streaming, map()},
@@ -76,8 +75,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
     * Calling `PathSelector.decide/1` to produce the decision.
     * Verifying the decision is `{:streaming, _}` before invoking this
-      function. `{:legacy, _}` decisions go to the parse-and-reserialize
-      path, not here.
+      function. A `{:refuse, _}` decision is refused by the caller.
     * Establishing the inbound connection (TLS handshake if applicable,
       protocol detection).
   """
@@ -162,19 +160,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         opts
       )
 
-    # T104 drives WebSocket upgrades inside the pool path
-    # (`WebSocketUpgrade.upgrade_and_relay`), so there is no longer a
-    # `{:ws_fallback, _}` return to hand back to a legacy path.
+    # WebSocket upgrades are driven inside the pool path
+    # (`WebSocketUpgrade.upgrade_and_relay`).
     H1PoolForwarder.handle_connection(inbound_socket, pool_opts)
   end
 
   defp tls_inbound?(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: true
   defp tls_inbound?(_), do: false
 
-  # H2 inbound always routes through the holder after T076. The legacy
-  # 1:1 `Streaming.H2Codec` path is gone; interception (rules / mocks /
-  # spies) was ported into `H2HolderCodec` in 024 T009–T011, so H2 never
-  # needed the H1 interception → legacy fallback that T106 removed.
+  # H2 inbound always routes through the holder; interception (rules /
+  # mocks / spies) runs inside `H2HolderCodec`.
   defp dispatch_h2(inbound_socket, ctx, _decision, opts) do
     H2HolderCodec.handle_connection(
       inbound_socket,
@@ -199,28 +194,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
       )
     )
   end
-
-  ## Inspection-buffer helpers ---------------------------------------------
-
-  @doc """
-  Allocate an inspection buffer if the path-selector decision says to.
-  Returns `nil` when no buffer is needed — call sites should treat `nil`
-  as "no body inspection on this exchange" and skip feed/complete.
-
-  Encoding is the request's `Content-Encoding` mapped to one of
-  `:identity | :gzip | :deflate | :br | :zstd`.
-  """
-  @spec maybe_allocate_buffer(map(), atom(), keyword()) :: InspectionBuffer.t() | nil
-  def maybe_allocate_buffer(
-        %{inspection_buffer: :allocate, inspection_cap_bytes: cap},
-        encoding,
-        opts
-      )
-      when is_integer(cap) and cap > 0 do
-    InspectionBuffer.allocate(cap, encoding, opts)
-  end
-
-  def maybe_allocate_buffer(_decision, _encoding, _opts), do: nil
 
   ## Telemetry --------------------------------------------------------------
 

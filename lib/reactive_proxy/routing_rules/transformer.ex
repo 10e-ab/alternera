@@ -10,7 +10,6 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
   - Scheme (replace)
   - Port (replace)
   - Method (replace)
-  - Body (replace, append, prepend, regex_replace)
   """
 
   alias ReactiveProxy.RegexCache
@@ -41,7 +40,6 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
       "scheme" -> apply_scheme(data, transformation)
       "port" -> apply_port(data, transformation)
       "method" -> apply_method(data, transformation)
-      "body" -> apply_body(data, transformation)
       _ -> data
     end
   end
@@ -176,32 +174,5 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
       "replace" -> Map.put(data, :method, String.upcase(transformation.value))
       _ -> data
     end
-  end
-
-  defp apply_body(data, transformation) do
-    body = Map.get(data, :body, "")
-
-    updated_body =
-      case transformation.action do
-        "replace" ->
-          transformation.value
-
-        "append" ->
-          body <> transformation.value
-
-        "prepend" ->
-          transformation.value <> body
-
-        "regex_replace" ->
-          case RegexCache.compile(transformation.pattern) do
-            {:ok, regex} -> Regex.replace(regex, body, transformation.replacement)
-            {:error, _} -> body
-          end
-
-        _ ->
-          body
-      end
-
-    Map.put(data, :body, updated_body)
   end
 end

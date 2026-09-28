@@ -9,9 +9,10 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
   @moduledoc """
   Spec § 023-streaming-proxy Acceptance Scenario 8a (T021).
 
-  Tenant has a mock with a `request_body_json` matcher; the inspection
-  cap (`body_inspect_max_bytes`) is set to 1 MiB. A client sends a
-  ~50 KB JSON request that fits under the cap. The proxy:
+  Tenant allows body matching (`body_matching_enabled`) and has a mock with
+  a `request_body_json` matcher; the body match cap (`body_match_max_bytes`)
+  is 64 KiB. A client sends a ~50 KB JSON request that fits under the cap
+  and whose URL the mock matches. The proxy:
     1. Buffers the request body up to the cap into the inspection buffer
     2. Decompresses if necessary (not necessary here — identity body)
     3. Evaluates the JSONPath matcher against the decoded view
@@ -28,15 +29,6 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
       forwarded to upstream with body bytes intact at upstream
     - URL matcher still gates the body matcher
     - The `body_inspection: :buffered` telemetry event fires exactly once
-
-  EXPECTED STATE: RED until T037 (compression decoders), T038
-  (InspectionBuffer with telemetry), T039 (PathSelector reading
-  body_inspection_required), T043 (Forwarder integrating inspection
-  buffer + TestExecutor).
-
-  TODO(T046): once the tenant settings API exposes `body_inspect_max_bytes`,
-  this test should set it explicitly via SystemTestHelper.update_tenant_via_api.
-  Until then it relies on the default (1 MiB per the migration default).
   """
   use ExUnit.Case, async: false
   require Logger
@@ -58,7 +50,19 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
 
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_tests(@tenant_id, api_key)
-    on_exit(fn -> cleanup_all_tests(@tenant_id, api_key) end)
+
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: true,
+        body_match_max_bytes: 65_536
+      })
+
+    on_exit(fn ->
+      cleanup_all_tests(@tenant_id, api_key)
+      # The tenant is shared with every other system test file.
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{body_matching_enabled: false})
+    end)
+
     {:ok, api_key: api_key}
   end
 
@@ -108,7 +112,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
     padding = String.duplicate("x", 50_000)
     json_body = ~s({"user":{"id":42,"name":"alice"},"padding":"#{padding}"})
 
-    assert byte_size(json_body) >= 50_000 and byte_size(json_body) < 1_048_576,
+    assert byte_size(json_body) >= 50_000 and byte_size(json_body) < 65_536,
            "Test JSON not in expected size range: #{byte_size(json_body)}"
 
     # Sentinel listener — must never accept.

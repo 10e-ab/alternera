@@ -21,10 +21,6 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
       verbatim (including original case)
     - the recorded http_exchange row carries `forwarding_mode:
       :streaming` (not `:parse_reserialize`)
-
-  EXPECTED STATE: RED until T030/T031 (TenantFlags + rule compiler),
-  T039 (PathSelector), T040 (H1Codec), T043 (Forwarder), T044
-  (dispatch wiring), T046 (recorder forwarding_mode :streaming) land.
   """
   use ExUnit.Case, async: false
   require Ash.Query

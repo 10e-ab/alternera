@@ -495,10 +495,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => to_string(tenant.enable_response_decompression != false),
-      # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
-      # body_inspection_required is read-only (rule compiler writes it).
+      # Body inspection and body matching: two independent caps and the
+      # switch that allows body conditions to be evaluated at all.
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
-      "body_inspection_required" => to_string(tenant.body_inspection_required || false)
+      "body_matching_enabled" => to_string(tenant.body_matching_enabled || false),
+      "body_match_max_bytes" => to_string(tenant.body_match_max_bytes || 65_536)
     }
   end
 
@@ -623,6 +624,9 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true",
       body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576,
+      # An unticked box submits nothing, which reads as off.
+      body_matching_enabled: params["body_matching_enabled"] == "true",
+      body_match_max_bytes: parse_integer_field(params["body_match_max_bytes"]) || 65_536,
       # T112: Bridge operator controls (FR-013).
       streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),
       streaming_bridge_h1_to_h2: safe_to_existing_atom(params["streaming_bridge_h1_to_h2"]),

@@ -232,7 +232,7 @@ order and value.
 
 The reverse path always streams. The ingress hands `PathSelector` the full
 outbound protocol set, because the upstream is site configuration rather
-than the tenant's forward-proxy policy, and a `legacy` decision, which
+than the tenant's forward-proxy policy, and a `refuse` decision, which
 cannot occur, is refused 500 rather than misrouted. The upstream protocol
 is not the client's: an h2 client reaching a site whose upstream scheme is
 `http` auto-engages the H2-to-H1 bridge, since a cleartext dial has no ALPN

@@ -7,11 +7,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   the originating request as stream 1 of the new HTTP/2 connection,
   and hands the socket off to `H2HolderCodec`.
 
-  This is the streaming-path counterpart to the legacy
-  `http_proxy_server.ex:perform_h2c_upgrade/2` which hands off to the
-  legacy `Http2Handler`. The streaming variant hands off to
-  `H2HolderCodec` so the upgraded connection benefits from the bridge
-  translator dispatch and the holder substrate.
+  The hand-off goes to `H2HolderCodec`, so the upgraded connection gets the
+  bridge translator dispatch and the holder substrate.
 
   Contract: `specs/024-streaming-bridging/contracts/h2c-upgrade.md`.
   """
@@ -161,12 +158,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
           entry_point: :h2c,
           inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
           prefix_bytes: stream1_bytes,
-          # Thread the PathSelector decision so the holder allocates per-stream
-          # InspectionBuffers and runs Phase-B body-matcher dispatch — without
-          # it, `body_inspection_required?(nil)` is false and mocks/spies/rules
-          # that key off request BODY content silently never fire for an
-          # h1→h2c-upgraded request (parity with the ALPN `run_holder_codec` path).
-          streaming_decision: Keyword.get(opts, :streaming_decision),
           bridge_opts: Keyword.get(opts, :bridge_opts, []),
           # Thread per-proxy-user auth context so the upgraded H2 connection
           # keeps mock/spy version pinning, record opt-out, and auth_method /

@@ -265,12 +265,56 @@ and a protocol not ticked is refused with a 403 "Protocol not allowed
 for this tenant". Saving a change to either list, or to the bridging
 policy, clears the tenant's upstream connection pools at once.
 
-**Body inspection cap (bytes)** (default 1,048,576) limits how much of a
-body the streaming path buffers for rules, mocks and assertions; above
-it the request is forwarded uninspected. Emptying the box writes the
-default back. Next to it **Body inspection required** is a derived,
-read-only flag the rule compiler sets when any rule, mock or test
-matches on the request body.
+### Request body matching and inspection
+
+The [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
+card has one switch and two caps for request and response bodies. The
+two caps are independent: they limit different things at different
+moments, and changing one does not change the other.
+
+| Setting | Default | What it limits |
+|---------|---------|----------------|
+| **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy is evaluated at all |
+| **Body matching cap (bytes)** | 65,536 (64 KiB), minimum 1 | The request body read *before* a test is chosen, to evaluate a body condition. Nothing else |
+| **Body inspection cap (bytes)** | 1,048,576 (1 MiB) | Bodies read *after* a test has matched, for assertions, and response bodies recorded on bridged exchanges. Not body conditions |
+
+**Allow body matching** is off by default. While it is off no request
+body is held back for matching: a body condition never matches, so a
+test that has one never matches. While it is on, the proxy first matches
+a request on method, host, path, headers and query, and only when that
+shows the body decides which test matches does it read the whole request
+body into memory before matching. Every other request streams to the
+upstream as before. A request with no body is matched against the empty
+body.
+
+Reading a body for matching has a cost. The body is held in memory, up
+to the cap, and the upstream does not see the request until the client
+has finished sending the body. This happens for every request that
+matches the other conditions of a test with a body condition, so give
+such a test a method, host and path that are as narrow as possible.
+
+**Body matching cap (bytes)** is the largest request body read before
+matching. A larger body — a `Content-Length` over the cap, or a chunked
+or compressed body that grows past it — is not matched on its content:
+body conditions do not match for that request, which is matched on the
+rest of its head and forwarded. Nothing is truncated or refused, and
+recording is not affected. Over HTTP/2 a body without a `Content-Length`
+header is not read for matching either. Emptying the box writes the
+default back.
+
+**Body inspection cap (bytes)** has nothing to do with body conditions.
+It limits three things:
+
+- how much of a request body is read for a body assertion of a test that
+  has already matched; with a larger body the assertion is evaluated
+  without it,
+- how much of a response body a spy buffers for its assertions,
+- how much of a response body is recorded on an exchange that is bridged
+  between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with
+  its full size.
+
+Emptying the box writes the default back. A value of 0 or less does not
+turn the cap off: the inline storage threshold is used in its place.
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All

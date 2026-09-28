@@ -55,6 +55,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.AutoMockDispatch
+  alias ReactiveProxy.Testing.BodyMatch
   alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.TestMatcher
 
@@ -366,10 +367,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # per-stream `:authority`-vs-pinned-site refusal, forwarded-header
       # injection / Host policy, and `direction: :reverse` recording.
       reverse: Keyword.get(opts, :reverse),
-      # Streaming decision threaded from PathSelector — controls per-stream
-      # InspectionBuffer allocation for Phase B body-matcher dispatch (T011).
-      # `nil` ⇒ no body inspection (plain forwarding for every stream).
-      streaming_decision: Keyword.get(opts, :streaming_decision),
       # Bridge policy opts threaded through from settings (T026):
       # `:allowed_outbound_protocols_set`, `:protocol_bridging`,
       # `:allowed_protocol_bridges`. Used per bridge dispatch.
@@ -953,7 +950,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # T010: routing-rule engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
     # (used both for TestExecutor matching and for upstream forwarding).
-    case run_rule_engine(state, decoded) do
+    case run_rule_engine(state, decoded, end_stream?) do
       {:transformed, new_decoded, rule_meta} ->
         state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
@@ -978,23 +975,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # hook re-recorded the mock's stale answer as the upstream's. Checked on
     # the client's ORIGINAL headers, the identity the hook itself keys on.
     #
-    # Otherwise match first. A matched test that asserts on the REQUEST body
-    # needs the DATA frames that haven't arrived yet, so hold the stream
-    # until END_STREAM instead of answering it here — the deferred path
-    # re-runs the executor with the buffered body. Only the matched test's
-    # own assertions decide this; no tenant-wide inspection involved.
+    # Otherwise match first, on the head (`BodyMatch.decide/3`). The DATA
+    # frames haven't arrived yet, so the stream is held until END_STREAM, and
+    # the executor re-run against the buffered body, in two cases only:
+    #
+    #   * `:read_body` — the tenant allows body matching and the body decides
+    #     which test matches. Held up to `body_match_max_bytes`.
+    #   * the matched test asserts on the REQUEST body. Held up to
+    #     `body_inspect_max_bytes`; the match itself already stands.
+    #
+    # Every other stream is answered or forwarded here, unbuffered.
     match =
       if TestMatcher.auto_mock_mutation?(original_decoded || decoded),
         do: :no_match,
-        else: match_before_dispatch(state, decoded, original_decoded)
+        else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
 
     case match do
+      :read_body ->
+        dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
+
       {:matched, test, matched} ->
+        cap = inspection_cap_bytes(state)
+
         if SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) and
-             body_deferrable?(state, decoded, end_stream?) do
+             body_deferrable?(decoded, end_stream?, cap) do
           # This test reads a body that hasn't arrived; the deferred path
-          # re-runs the executor once it has, against the real bytes.
-          defer_phase_b(state, sid, decoded)
+          # re-runs the executor once it has, against the real bytes. The
+          # match was decided on the head, and stays decided on it.
+          defer_phase_b(state, sid, decoded, cap, :unavailable)
         else
           dispatch_executed(state, sid, decoded, end_stream?, matched)
         end
@@ -1004,26 +1012,108 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The body decides which test matches. Hold the stream for it when it can
+  # be held; otherwise it is not read, the body condition that made this
+  # stream a candidate cannot match, and the stream is matched on its head.
+  defp dispatch_body_match(state, sid, decoded, original_decoded, end_stream?) do
+    cap = BodyMatch.cap_bytes(state.tenant_id)
+
+    if body_deferrable?(decoded, end_stream?, cap) do
+      defer_phase_b(state, sid, decoded, cap, :evaluate)
+    else
+      emit_body_match_skipped(state, decoded, cap)
+      matched = match_head_without_body(state, decoded, original_decoded)
+      dispatch_executed(state, sid, decoded, end_stream?, matched)
+    end
+  end
+
+  defp emit_body_match_skipped(state, decoded, cap) do
+    {reason, wire_size} =
+      case content_length_for(decoded) do
+        {:ok, n} -> {:over_cap, n}
+        _ -> {:no_content_length, 0}
+      end
+
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :body_inspection, :skipped],
+      %{decoded_size_at_skip: 0, wire_size_at_skip: wire_size},
+      %{
+        tenant_id: state.tenant_id,
+        reason: reason,
+        cap_bytes: cap,
+        encoding: h2_header_value(decoded, "content-encoding") || "identity"
+      }
+    )
+  end
+
   # Match only — the execution happens once the deferral question is settled.
   # The resolved test travels with the answer so the non-deferred path FINISHES
   # this match (`TestExecutor.execute_matched/5`) instead of repeating the whole
   # lookup, and a miss here is a miss for the same request the executor would
   # have built, so it short-circuits rather than looking twice.
-  defp match_before_dispatch(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
+  defp match_before_dispatch(%{tenant_id: nil}, _decoded, _original_decoded, _end_stream?),
+    do: :no_match
 
-  defp match_before_dispatch(state, decoded, original_decoded) do
+  defp match_before_dispatch(state, decoded, original_decoded, end_stream?) do
     exchange_record_id = Uniq.UUID.uuid7()
-    rule_request = build_test_request(state, decoded, <<>>, original_decoded, exchange_record_id)
 
-    case TestExecutor.find_match_timed(rule_request, state.tenant_id) do
-      {{:ok, test, match_info}, lookup_us} ->
+    rule_request =
+      state
+      |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
+      |> put_has_body(decoded, end_stream?)
+
+    case BodyMatch.decide(rule_request, state.tenant_id, not end_stream?) do
+      :read_body ->
+        :read_body
+
+      {:head, rule_request, result, lookup_us} ->
+        head_match_result(result, rule_request, exchange_record_id, lookup_us)
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] test match error: " <> Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      :no_match
+  end
+
+  # The head match of a stream whose body is there but will not be read: body
+  # conditions fail.
+  defp match_head_without_body(state, decoded, original_decoded) do
+    exchange_record_id = Uniq.UUID.uuid7()
+
+    rule_request =
+      state
+      |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
+      |> put_has_body(decoded, false)
+      |> BodyMatch.unavailable()
+
+    {result, lookup_us} = TestExecutor.find_match_timed(rule_request, state.tenant_id)
+
+    case head_match_result(result, rule_request, exchange_record_id, lookup_us) do
+      {:matched, _test, matched} -> matched
+      :no_match -> :no_match
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] test match error: " <> Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      :no_match
+  end
+
+  defp head_match_result(result, rule_request, exchange_record_id, lookup_us) do
+    case result do
+      {:ok, test, match_info} ->
         {:matched, test, {test, match_info, rule_request, exchange_record_id, lookup_us}}
 
-      {{:error, miss}, _lookup_us} when miss in [:no_match, :no_tests, :no_host_tests] ->
+      {:error, miss} when miss in [:no_match, :no_tests, :no_host_tests] ->
         # Ordinary misses: no test matched, or the tenant/host has none at all.
         :no_match
 
-      {{:error, reason}, _lookup_us} ->
+      {:error, reason} ->
         # A real match failure means mocks/spies silently stopped firing for
         # this tenant on H2 — same reasoning as `H1PoolForwarder`'s W8.19.
         Logger.warning(
@@ -1036,13 +1126,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       _ ->
         :no_match
     end
-  rescue
-    e ->
-      Logger.warning(
-        "[H2HolderCodec] test match error: " <> Exception.format(:error, e, __STACKTRACE__)
-      )
-
-      :no_match
   end
 
   defp dispatch_executed(state, sid, decoded, end_stream?, matched) do
@@ -1067,22 +1150,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           Map.put(spy_info, :request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
 
         state = put_spy_info(state, sid, spy_info)
-
-        if phase_b_eligible?(state, decoded, end_stream?) do
-          defer_phase_b(state, sid, decoded)
-        else
-          open_upstream_stream(state, sid, decoded, end_stream?)
-        end
+        open_upstream_stream(state, sid, decoded, end_stream?)
 
       :no_mock ->
-        # T011: defer HEADERS forwarding if the tenant has body-matcher
-        # dispatch configured AND this stream is Phase-B eligible (length-
-        # framed body under inspection cap). Otherwise open upstream now.
-        if phase_b_eligible?(state, decoded, end_stream?) do
-          defer_phase_b(state, sid, decoded)
-        else
-          open_upstream_stream(state, sid, decoded, end_stream?)
-        end
+        open_upstream_stream(state, sid, decoded, end_stream?)
     end
   end
 
@@ -1249,37 +1320,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     }
   end
 
-  ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
-
-  defp phase_b_eligible?(state, decoded, end_stream?) do
-    body_inspection_required?(state.streaming_decision) and
-      body_deferrable?(state, decoded, end_stream?)
-  end
+  ## ── Phase B: streams held for their body ──────────────────────────────
 
   # Can this stream's body be held at all? END_STREAM means there is no body;
   # a body without a declared length, or one over the cap, is streamed rather
-  # than buffered (same limit body matchers live with).
-  defp body_deferrable?(_state, _decoded, true), do: false
+  # than buffered. `cap` is `BodyMatch.cap_bytes/1` for a body held to MATCH
+  # a test and `inspection_cap_bytes/1` for one held because the matched test
+  # ASSERTS on it.
+  defp body_deferrable?(_decoded, true, _cap), do: false
 
-  defp body_deferrable?(state, decoded, _end_stream?) do
+  defp body_deferrable?(decoded, _end_stream?, cap) do
     case content_length_for(decoded) do
-      {:ok, n} -> n >= 0 and n <= inspection_cap_bytes(state)
+      {:ok, n} -> n >= 0 and n <= cap
       _ -> false
     end
   end
 
-  defp body_inspection_required?(%{inspection_buffer: :allocate}), do: true
-  defp body_inspection_required?(_), do: false
-
-  # `streaming_decision` only carries a cap when the tenant needs a
-  # tenant-wide inspection buffer. Per-match assertion deferral happens
-  # without that, so fall back to the operator's own `body_inspect_max_bytes`
-  # rather than a hardcoded ceiling — same source `H1PoolForwarder.inspection_buf_cap/1`
-  # reads, so the two protocols cap the same request the same way.
-  defp inspection_cap_bytes(%{streaming_decision: %{inspection_cap_bytes: n}})
-       when is_integer(n) and n > 0,
-       do: n
-
+  # The operator's own `body_inspect_max_bytes` — same source
+  # `H1PoolForwarder.inspection_buf_cap/1` reads, so the two protocols cap
+  # the same request the same way.
   defp inspection_cap_bytes(%{tenant_id: tenant_id}) when not is_nil(tenant_id) do
     case ReactiveProxy.Settings.get_body_inspect_max_bytes(tenant_id) do
       n when is_integer(n) and n > 0 -> n
@@ -1321,8 +1380,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp defer_phase_b(state, sid, decoded) do
-    cap = inspection_cap_bytes(state)
+  # `body_match` says what the body is held for. `:evaluate`: it decides which
+  # test matches, so body conditions are evaluated against it. `:unavailable`:
+  # the match was made on the head and the body is only there for the matched
+  # test's assertions, so body conditions keep failing as they did then.
+  defp defer_phase_b(state, sid, decoded, cap, body_match) do
     # encoding from Content-Encoding (if present); :identity by default.
     encoding =
       case h2_header_value(decoded, "content-encoding") do
@@ -1349,6 +1411,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           deferred_headers: decoded,
           deferred_data: [],
           inspection_buffer: inspection_buffer,
+          body_match: body_match,
           rec: nil,
           rule_meta: rule_meta,
           spy_info: spy_info
@@ -1378,16 +1441,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
-        body =
+        # A body the buffer could not decode was not read as far as matching
+        # goes: body conditions fail rather than being evaluated against
+        # nothing.
+        {body, body_match} =
           case InspectionBuffer.complete(entry.inspection_buffer) do
-            {:ok, decoded} -> decoded
-            {:skip, _} -> <<>>
+            {:ok, decoded} -> {decoded, Map.get(entry, :body_match, :evaluate)}
+            {:skip, _} -> {<<>>, :unavailable}
           end
 
         headers = entry.deferred_headers
         original_decoded = pending_meta_for(state, sid).original_decoded
 
-        case run_test_executor(state, headers, body, original_decoded) do
+        case run_deferred_executor(state, headers, body, original_decoded, body_match) do
           {:mock, mock_response} ->
             test_response = TestExecutor.create_response(mock_response)
             payload = response_to_mock_payload(test_response)
@@ -1533,10 +1599,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── RoutingRuleEngine integration (T010) ──────────────────────────────
 
-  defp run_rule_engine(%{tenant_id: nil}, _headers), do: {:unchanged, empty_rule_meta()}
+  defp run_rule_engine(%{tenant_id: nil}, _headers, _end_stream?),
+    do: {:unchanged, empty_rule_meta()}
 
-  defp run_rule_engine(state, decoded_headers) do
-    rule_request = build_rule_request(state, decoded_headers)
+  defp run_rule_engine(state, decoded_headers, end_stream?) do
+    rule_request =
+      state
+      |> build_rule_request(decoded_headers)
+      |> put_has_body(decoded_headers, end_stream?)
 
     # Per-proxy-user rule-version override — parity with
     # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
@@ -2148,6 +2218,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     run_executor(state, rule_request, exchange_record_id, fn ->
       TestExecutor.execute(rule_request, state.tenant_id)
     end)
+  end
+
+  defp run_deferred_executor(%{tenant_id: nil}, _headers, _body, _original, _body_match),
+    do: :no_mock
+
+  defp run_deferred_executor(state, headers, body, original_decoded, body_match) do
+    exchange_record_id = Uniq.UUID.uuid7()
+
+    # A held stream's HEADERS frame did not end it.
+    rule_request =
+      state
+      |> build_test_request(headers, body, original_decoded, exchange_record_id)
+      |> put_has_body(headers, false)
+
+    rule_request =
+      case body_match do
+        :evaluate -> rule_request
+        :unavailable -> BodyMatch.unavailable(rule_request)
+      end
+
+    run_executor(state, rule_request, exchange_record_id, fn ->
+      TestExecutor.execute(rule_request, state.tenant_id)
+    end)
+  end
+
+  # What the head declares, for the `has_request_body` condition. A HEADERS
+  # frame that ends the stream has no body; one that does not is followed by
+  # DATA, unless it says `content-length: 0`. The body itself has not arrived,
+  # and one without a declared length may still turn out empty.
+  defp put_has_body(request, decoded, end_stream?) do
+    has_body = not end_stream? and content_length_for(decoded) != {:ok, 0}
+    Map.put(request, :has_body, has_body)
   end
 
   # Pre-generate the exchange record id and expose it as `request[:id]` so a
@@ -3478,14 +3580,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `:skipped` telemetry, and emit `:phase_b :over_cap_dispatched` with
   # outcome `:flush`.
   #
-  # URL/header-only mocks do NOT fire here: they already had their
-  # chance against the same `(headers, <<>>)` shape in
-  # `dispatch_after_rules` at HEADERS-received time, before the stream
-  # was deferred. A URL-only match there short-circuits to
-  # `serve_mock_stream` and the stream is never deferred, so this point
-  # is only reachable when no header/URL-only mock matched. Re-running
-  # `run_test_executor` with empty body at over_cap would produce the
-  # same decision and is therefore omitted.
+  # No mock is served here, not even one that matches on the head alone:
+  # the request body is still arriving, and the stream goes to the upstream.
+  # Only a body whose DECODED size passes the cap gets here, since a declared
+  # length over the cap is never deferred.
   defp flush_deferred_overcap(state, sid, end_stream?) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->

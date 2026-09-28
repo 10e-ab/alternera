@@ -9,17 +9,16 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
   @moduledoc """
   Over-cap body with a URL-only mock match.
 
-  When a tenant has body-matcher rules active (driving
-  `body_inspection_required: true`) AND a URL-only mock, and a client
-  sends a body that exceeds the inspection cap, the proxy must:
+  The tenant allows body matching and has two mocks that match the same
+  URL: one with a body condition, tried first, and a URL-only one behind it.
+  The body decides between them, so the request is a candidate for reading
+  its body. When the body exceeds `body_match_max_bytes`, the proxy must:
 
-    1. Pre-buffer up to the cap; transition the inspection buffer to
-       `:over_cap` (so body matchers cannot run).
-    2. Run `TestExecutor.execute/2` with `body=<<>>` so URL/header-only
-       mocks still get a chance to fire.
-    3. Drain the rest of the inbound body (so keep-alive can survive),
-       fire `:skipped` telemetry once (`reason: :over_cap`), and serve
-       the URL-mock response to the client without contacting upstream.
+    1. Not match on the body: the body condition fails, and `:skipped`
+       telemetry fires once (`reason: :over_cap`).
+    2. Match the request on its head, so the URL-only mock fires.
+    3. Drain the inbound body (so keep-alive can survive) and serve the
+       URL-mock response to the client without contacting upstream.
     4. Continue serving the next pipelined request on the same socket.
 
   Tests cover:
@@ -39,8 +38,9 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
-  # Default inspection cap is 1 MiB; pick a body comfortably above it.
+  # The body match cap is 64 KiB; pick a body comfortably above it.
   @over_cap_size 1_500_000
+  @mock_path_prefix "/api/url-mock-"
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
@@ -50,23 +50,22 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_tests(@tenant_id, api_key)
 
-    # Body-matcher mock active for the whole file: makes
-    # `body_inspection_required: true` on the tenant so the inspection
-    # buffer is allocated for every request. The matcher itself is
-    # designed to never fire (`$.action == "__never_match__"`); on
-    # over-cap requests this matcher is skipped and the URL-only mock
-    # below fires (or, in the no-match scenario, the request streams
-    # to upstream as before).
+    # Body-condition mock active for the whole file, ahead of the URL-only
+    # mocks the tests create (priority 1 against their 2) and matching the
+    # same URLs. Its body condition is designed to never match
+    # (`$.action == "__never_match__"`); on over-cap requests it is not
+    # evaluated at all and the URL-only mock fires.
     {:ok, body_matcher_mock} =
       create_mock(
         @tenant_id,
         %{
           name: "Over-cap body inspection driver (never fires)",
+          priority: 1,
           conditions: %{
             "url" => %{
               "type" => "url",
               "operator" => "contains",
-              "pattern" => "/api/over-cap-driver"
+              "pattern" => @mock_path_prefix
             },
             "request_body_json" => %{
               "type" => "request_body_json",
@@ -81,10 +80,19 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
         api_key
       )
 
-    on_exit(fn -> delete_test(@tenant_id, body_matcher_mock.id, api_key) end)
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: true,
+        body_match_max_bytes: 65_536
+      })
 
-    # Allow TenantFlags refresh + SettingsCache update to land before
-    # the first test sends a request.
+    on_exit(fn ->
+      delete_test(@tenant_id, body_matcher_mock.id, api_key)
+      # The tenant is shared with every other system test file.
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{body_matching_enabled: false})
+    end)
+
+    # Allow the test list cache to pick the mock up before the first request.
     Process.sleep(300)
 
     {:ok, api_key: api_key}
@@ -109,7 +117,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
 
   test "chunked over-cap with URL-only mock: mock fires, upstream untouched, keep-alive survives",
        %{api_key: api_key} do
-    mock_path = "/api/url-mock-chunked-overcap-#{System.unique_integer([:positive])}"
+    mock_path = "#{@mock_path_prefix}chunked-overcap-#{System.unique_integer([:positive])}"
     mock_body = ~s({"mock":"chunked-url-fired"})
 
     {:ok, mock} =
@@ -117,6 +125,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
         @tenant_id,
         %{
           name: "URL-only mock for over-cap chunked #{mock_path}",
+          priority: 2,
           conditions: %{
             "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path}
           },
@@ -200,7 +209,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
 
   test "length over-cap with URL-only mock: mock fires, upstream untouched, keep-alive survives",
        %{api_key: api_key} do
-    mock_path = "/api/url-mock-length-overcap-#{System.unique_integer([:positive])}"
+    mock_path = "#{@mock_path_prefix}length-overcap-#{System.unique_integer([:positive])}"
     mock_body = ~s({"mock":"length-url-fired"})
 
     {:ok, mock} =
@@ -208,6 +217,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
         @tenant_id,
         %{
           name: "URL-only mock for over-cap length #{mock_path}",
+          priority: 2,
           conditions: %{
             "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path}
           },
@@ -317,10 +327,8 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
     {port, task}
   end
 
-  # Build a JSON body whose top-level $.action would have matched the
-  # body-matcher mock if it weren't over-cap. The body matcher is what
-  # drives `body_inspection_required: true`; the test verifies that the
-  # over-cap path skips it and lets the URL-only mock fire.
+  # A JSON body over the cap. The test verifies that the over-cap path does
+  # not evaluate the body condition and lets the URL-only mock fire.
   defp build_large_json(target_size) do
     prefix = ~s({"action":"approve","data":")
     suffix = ~s("})

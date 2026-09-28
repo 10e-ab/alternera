@@ -144,7 +144,9 @@
               class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
               <option value="">Add condition...</option>
-              <option :for={{label, value} <- condition_types()} value={value}>{label}</option>
+              <option :for={{label, value} <- condition_types()} value={value}>
+                {condition_picker_label(label, value)}
+              </option>
             </select>
           </div>
 
@@ -775,6 +777,12 @@
               <% end %>
             </div>
           </div>
+          <.body_matching_note
+            conditions={Map.get(@test, :conditions, %{})}
+            enabled={@body_matching_enabled}
+            max_bytes={@body_match_max_bytes}
+            tenant_id={@tenant_id}
+          />
           <.field_errors id="conditions-errors" errors={Map.get(@field_errors, :conditions, [])} />
         </div>
       </div>

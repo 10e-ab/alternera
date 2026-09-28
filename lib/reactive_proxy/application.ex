@@ -21,7 +21,6 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.Telemetry.MetricsAccumulator
@@ -79,11 +78,6 @@ defmodule ReactiveProxy.Application do
 
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
-
-    # Initialize tenant streaming-flags cache (ETS table) — owned by this
-    # application supervisor process so it persists for the proxy's lifetime
-    # instead of being created lazily by short-lived proxy workers.
-    TenantFlags.init_cache()
 
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()

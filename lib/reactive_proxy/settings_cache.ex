@@ -300,29 +300,6 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
-  Merge specific settings keys into a tenant's cached entry.
-
-  Unlike `update_tenant_settings/2` this does NOT replace the whole cached map
-  with a snapshot of the caller's tenant struct. A caller that read the tenant
-  BEFORE a concurrent settings write (e.g. `TenantFlags.refresh_for_tenant/1`,
-  whose Ash read → derived-flag update → cache cast can span seconds under DB
-  contention) would clobber the cache back to its stale snapshot — in practice
-  this reverted `outbound_protocol_preference` mid-request-stream and flipped
-  proxied requests off the H1→H2 bridge onto plain H1 (502s against H2-only
-  upstreams). Merging only the keys the caller actually derived cannot revert
-  anyone else's settings.
-
-  `fallback_tenant` is used only when the tenant has no cache entry yet
-  (nothing to merge into) — then the full snapshot is inserted, matching
-  `update_tenant_settings/2` behavior.
-  """
-  @spec merge_tenant_settings(String.t(), map(), struct()) :: :ok
-  def merge_tenant_settings(tenant_id, keys_map, fallback_tenant)
-      when is_map(keys_map) and is_struct(fallback_tenant) do
-    GenServer.cast(server_name(), {:merge_tenant, tenant_id, keys_map, fallback_tenant})
-  end
-
-  @doc """
   Invalidate cached settings for a specific tenant.
   The next request for this tenant will reload settings from database.
   Uses async cast for performance.
@@ -453,25 +430,6 @@ defmodule ReactiveProxy.SettingsCache do
     normalized_id = normalize_tenant_id(tenant_id)
     :ets.delete(table, {:settings, normalized_id})
     Logger.info("Invalidated settings cache for tenant #{normalized_id}")
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_cast({:merge_tenant, tenant_id, keys_map, fallback_tenant}, %{table: table} = state) do
-    normalized_id = normalize_tenant_id(tenant_id)
-
-    {base, op} =
-      case :ets.lookup(table, {:settings, normalized_id}) do
-        [{_, settings}] ->
-          {settings, :merge_tenant}
-
-        [] ->
-          {tenant_to_settings_map(fallback_tenant, state.certificate_lookup),
-           :merge_tenant_fallback}
-      end
-
-    put_settings(table, normalized_id, Map.merge(base, keys_map), op)
-
     {:noreply, state}
   end
 
@@ -679,9 +637,10 @@ defmodule ReactiveProxy.SettingsCache do
       allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
       allowed_inbound_protocols_set: MapSet.new(allowed_inbound),
       allowed_outbound_protocols_set: MapSet.new(allowed_outbound),
-      # Spec 023-streaming-proxy: derived streaming flags + inspection cap
+      # Spec 023-streaming-proxy: inspection cap + explicit body-matching switch
       body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
-      body_inspection_required: tenant.body_inspection_required || false,
+      body_matching_enabled: tenant.body_matching_enabled || false,
+      body_match_max_bytes: tenant.body_match_max_bytes || 65_536,
       # T109: Bridge operator controls (FR-013). Nil from DB → :auto/:error default.
       streaming_bridge_h2_to_h1: tenant.streaming_bridge_h2_to_h1 || :auto,
       streaming_bridge_h1_to_h2: tenant.streaming_bridge_h1_to_h2 || :auto,
@@ -693,7 +652,7 @@ defmodule ReactiveProxy.SettingsCache do
   # Feature 026: reverse-proxy gating layer 3 (tenant enable switch) +
   # per-tenant site cap. Read by ReverseProxy.SiteCache off
   # ctx.tenant_settings (or a direct SettingsCache.get_settings/1 lookup) —
-  # NOT a TenantFlags-derived value, operator-set only.
+  # operator-set only.
   defp reverse_proxy_settings(tenant) do
     %{
       reverse_proxy_enabled: tenant.reverse_proxy_enabled || false,

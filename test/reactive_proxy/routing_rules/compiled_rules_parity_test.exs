@@ -551,6 +551,30 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
       )
     end
 
+    test "has_request_body from the request's bytes" do
+      condition_parity(
+        %{"type" => "boolean", "field" => "has_request_body", "value" => true},
+        base_request(%{body: "data"}),
+        base_request(%{body: ""})
+      )
+    end
+
+    test "has_request_body answers from what the head declares, not the placeholder body" do
+      # Rules run before the body has arrived: `:body` is empty and
+      # `:has_body` says whether one is on its way.
+      condition_parity(
+        %{"type" => "boolean", "field" => "has_request_body", "value" => true},
+        base_request(%{body: <<>>, has_body: true}),
+        base_request(%{body: <<>>, has_body: false})
+      )
+
+      condition_parity(
+        %{"type" => "boolean", "field" => "has_request_body", "value" => false},
+        base_request(%{body: <<>>, has_body: false}),
+        base_request(%{body: <<>>, has_body: true})
+      )
+    end
+
     test "has_query_params" do
       condition_parity(
         %{"type" => "boolean", "field" => "has_query_params", "value" => "true"},

@@ -74,6 +74,14 @@ starts_with, contains, regex, wildcard, equals_without_query), `boolean`
 path operator `matches`, which takes a wildcard or `^` regex like a host
 pattern.
 
+`has_request_body` is answered from the request's head, since a rule runs
+before the body has arrived: a request has a body when it declares one,
+with a `Content-Length` above zero or a chunked transfer coding on
+HTTP/1.1, and on HTTP/2 when its HEADERS frame does not end the stream and
+does not say `content-length: 0`. A chunked body, or an HTTP/2 one without
+a declared length, counts even if it turns out to be empty. The same
+holds for the condition on a mock or spy.
+
 Conditions see the request as earlier rules left it, so a rule with
 **Continue Processing** can feed a later one.
 
@@ -325,8 +333,8 @@ saving. Picking **Host Rewrite** a second time is refused at once with
 "Only one host rewrite is allowed per rule".
 
 **Create Rule** or **Update Rule** validates the rule — a duplicate name,
-a condition without a type, a retired body-mutating transformation — and
-shows a problem above the form without saving. A successful save clears
+a condition without a type — and shows a problem above the form without
+saving. A successful save clears
 the tenant's rule cache.
 
 ## Executions
@@ -399,10 +407,8 @@ debug mode** (off by default; it adds two log lines and nothing else).
 Compiling takes the tenant's enabled rules and stores a new version with
 its bytecode and source. Nothing changes for live traffic yet: a fresh
 version is inert until it is activated, so compiling is always safe to do
-on a running tenant. A compile is given sixty seconds, one tenant
-compiles one version at a time ("Compilation already in progress"), and a
-single rule still carrying a retired body-mutating transformation fails
-the whole compile.
+on a running tenant. A compile is given sixty seconds, and one tenant
+compiles one version at a time ("Compilation already in progress").
 
 ### Selecting a version
 

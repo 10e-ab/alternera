@@ -259,6 +259,43 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Whether `tenant_id` has explicitly enabled request-body matching.
+
+  Operator setting (`body_matching_enabled`): when true, a test (mock or
+  spy) may match on the request body — the proxy buffers a request body, up
+  to `get_body_match_max_bytes/1`, before matching. When false (the
+  default), no request body is buffered for matching and body conditions
+  never match. Returns `false` for a `nil` tenant or a settings-cache miss.
+  """
+  @spec body_matching_enabled?(binary() | nil) :: boolean()
+  def body_matching_enabled?(nil), do: false
+
+  def body_matching_enabled?(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :body_matching_enabled, false) == true
+  end
+
+  @doc """
+  Get the `body_match_max_bytes` cap for a tenant.
+
+  Largest request body, in bytes, the proxy buffers before matching a test
+  with a body condition. A larger body is forwarded without being matched
+  on its content. Defaults to 64 KiB for a `nil` tenant, a settings-cache
+  miss, or a non-positive stored value.
+  """
+  @spec get_body_match_max_bytes(binary() | nil) :: pos_integer()
+  def get_body_match_max_bytes(nil), do: 65_536
+
+  def get_body_match_max_bytes(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    case Map.get(settings, :body_match_max_bytes) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> 65_536
+    end
+  end
+
+  @doc """
   Get protocol bridging policy for a tenant.
   Returns atom: :any, :same_only, :upgrade_only, or :explicit.
   """

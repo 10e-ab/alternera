@@ -45,12 +45,11 @@ response side. Both send an auto-mock CREATE/UPDATE/DELETE request to the
 upstream before matching anything, so the hook sees the real response
 rather than re-recording an existing mock's own answer; the predicate is
 shared, `TestMatcher.auto_mock_mutation?/1`, and H2 evaluates it on the
-client's original headers, the same identity the hook keys on. The one
-difference is body handling: where H1 buffers an inspectable body first
-and runs a single matching pass over it, H2 matches against the headers
-first and only holds the stream (Phase B) when the matched test asserts on
-the request body, or when the tenant has body matchers and the stream is
-eligible, so on H2 a URL-only mock can answer before the body arrives. Nothing below applies to a WebSocket:
+client's original headers, the same identity the hook keys on. Both match
+on the request head first and read the body before matching only when it
+decides which test matches (<<body-matching>>); H1 reads it off the socket
+before dialling, H2 holds the stream until END_STREAM. Nothing below
+applies to a WebSocket:
 the upgrade branch is taken before the rule engine runs, so a rule cannot
 retarget or rewrite a WebSocket handshake, no mock or spy is matched
 against it, and `WebSocketRelay` copies frames without consulting either
@@ -69,10 +68,12 @@ flowchart TD
     REQ["parsed request"] --> RE["run_rule_engine<br/>(host fast path, then compiled or interpreted)"]
     RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
     AM -->|yes| AMF["forward normally, then<br/>create/update the mock<br/>from the real response"]
-    AM -->|no| BI{"body inspection<br/>required and eligible?"}
-    BI -->|yes| BUF["InspectionBuffer: buffer + decode,<br/>then one TestExecutor pass<br/>with the decoded body"]
-    BI -->|"no, or over cap"| UHM["TestExecutor pass<br/>against the head only<br/>(empty body)"]
-    BUF --> OUTC{"mock / spy / none"}
+    AM -->|no| HM["BodyMatch.decide:<br/>match on the head"]
+    HM --> BI{"body decides<br/>which test matches?"}
+    BI -->|"yes, within the cap"| BUF["InspectionBuffer: buffer + decode,<br/>then one TestExecutor pass<br/>with the decoded body"]
+    BI -->|"yes, over the cap"| UHM["TestExecutor pass on the head,<br/>body conditions failing"]
+    BI -->|no| OUTC{"mock / spy / none"}
+    BUF --> OUTC
     UHM --> OUTC
     OUTC -->|"mock matched"| SERVE2["serve mock, record execution"]
     OUTC -->|"spy matched"| SPY["forward with spy_info"]
@@ -96,13 +97,79 @@ every test authored from a recorded exchange carries `erp.local:443`, and
 the two could never agree. Rule-added or modified headers other than
 `Host` do survive, so header conditions still see the post-rule request,
 and auto-mock creation keys on the same reverted identity as recording.
-Body inspection sits between rules and the mock lookup: when
-the tenant has body-matching mocks or body predicates, the request body is
-buffered through `InspectionBuffer` up to the tenant's cap, and a body that
-exceeds the cap skips inspection with a telemetry event while the request
-is still forwarded. Spies are matched at the same point as mocks but act on
+Spies are matched at the same point as mocks but act on
 the *response*: the codec forwards the request with the spy attached and
 evaluates the assertions once the upstream head is in.
+
+[[body-matching]]
+=== Matching on the request body
+
+A test condition of type `request_body`, `request_body_json` or
+`request_body_xml` needs the request body, and a codec has the head long
+before the body. Reading the body first costs memory and holds the request
+back from the upstream until the client has finished sending, so it
+happens only for a tenant whose `body_matching_enabled` setting is on
+(default `false`) and only for a request whose body can change the
+outcome. Routing rules have no body conditions and run before any body is
+read.
+
+`Testing.BodyMatch.decide/3` answers the question from the head. It
+matches the request through the ordinary matcher, so compiled modules,
+version pinning and the runtime enabled state apply as they do for the
+real match, under a marker `ConditionEvaluator.evaluate_condition/2` reads
+off the request:
+
+* `body_match: :assumed` makes every body condition match. A miss here
+  means no test matches this head whatever the body holds, and the request
+  is forwarded.
+* `body_match: :unavailable` makes every body condition fail. It is the
+  second pass, run only when the first one matched.
+
+Tests are tried in priority order and the first match wins. When both
+passes return the same test, that test matched without a body condition
+and every test ahead of it fails on its head, so it wins whatever the body
+holds: the codec carries on with that match and does not look it up again.
+When they differ, the first pass found a test whose body condition
+decides, and `decide/3` answers `:read_body`.
+
+On `:read_body` the codec buffers the body through `InspectionBuffer`, up
+to the tenant's `body_match_max_bytes` (default 64 KiB), and runs
+`TestExecutor` with the decoded body in place of the placeholder. A body
+that cannot be read is not matched on its content: the request is matched
+on its head with body conditions failing, a
+`[:reactive_proxy, :streaming, :body_inspection, :skipped]` event says
+why, and the request is forwarded whole. That covers a declared length
+over the cap, a chunked or compressed body that passes it, and on H2 a
+body without a `content-length`, which the codec does not hold.
+
+Every request matched before its body was read carries `:unavailable`,
+including all of them for a tenant with the setting off. Without the
+marker a body condition would be evaluated against the empty placeholder
+body, and `contains ""`, which is what the editor creates for a new body
+condition, matches that. A request known to have no body carries no
+marker when the setting is on: its body is the empty string and is
+matched as such.
+
+The `boolean` condition on `has_request_body`, which rules and tests
+share, does not need the body either. Both codecs put what the head
+declares under `:has_body` in the request they match on: `body_mode` other
+than `:none` on H1, which is a `Content-Length` above zero or a chunked
+transfer coding, and on H2 a HEADERS frame without END_STREAM whose
+`content-length` is not `0`. `RoutingRuleMatcher` and `ConditionEvaluator`
+read that key, and fall back to the bytes under `:body` for a request that
+carries none, such as one built from a recorded exchange.
+
+`Testing.Validations.BodyConditionNeedsOtherCondition` refuses a mock or
+spy whose enabled conditions are body conditions only. Such a test matches
+any head, so every request with a body in the tenant would be read. The
+validation runs on create, and on update when `conditions` changes or the
+test is being enabled.
+
+Body *assertions* are separate. An assertion runs after its test has
+matched, so the codec reads the body of that one exchange on demand, up to
+`body_inspect_max_bytes` (default 1 MiB), whatever `body_matching_enabled`
+says. The match was made on the head and stays made: the request keeps
+its `:unavailable` marker while the assertion reads the body.
 
 === Routing rules
 
@@ -111,14 +178,10 @@ A rule belongs to a tenant and has a `host_pattern`, a `priority`, an
 transformations, one applied to the request and one to the response.
 `continue` decides whether a matched rule ends the scan or lets lower
 priority rules also apply. Transformations act on headers, query
-parameters, path, host, scheme, port and method. Body transformations
-still exist in the schema but cannot be saved: `Transformation.changeset/2`
-rejects the `body.*` and `xml_*` types and the mutating actions on type
-`body`, and `RulesCompiler` refuses to compile a tenant whose rules
-contain one anyway, so a direct database write or a row predating the
-retirement is caught there rather than silently compiled. A streaming
-proxy cannot rewrite a body it does not buffer, and the deprecated feature
-was retired rather than reintroducing the buffer.
+parameters, path, host, scheme, port and method. There are no body
+transformations: a streaming proxy cannot rewrite a body it does not
+buffer. A transformation of a type the transformer does not know is
+skipped.
 
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches

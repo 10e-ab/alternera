@@ -1666,10 +1666,9 @@ defmodule ReactiveProxy.Proxy.Connect do
          _host,
          _port
        ) do
-    # No tenant context inside the MITM tunnel. Legacy parse-reserialize
-    # forwarding was removed (feature 024), so there is no fall-through. This
-    # is unreachable under normal auth (the outer CONNECT already resolved the
-    # tenant) and measured zero in the legacy-removal soak — refuse.
+    # No tenant context inside the MITM tunnel, so no codec can be chosen.
+    # Unreachable under normal auth (the outer CONNECT already resolved the
+    # tenant) — refuse.
     send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
     :handled
   end
@@ -1684,10 +1683,9 @@ defmodule ReactiveProxy.Proxy.Connect do
          connect_port
        ) do
     case PathSelector.select_streaming(:http1, tenant_id, []) do
-      :legacy ->
-        # Defensive: PathSelector never returns `:legacy` for `:http1` inbound
-        # (h2c rides streaming; protocol_mismatch is bridged). Legacy forwarding
-        # is removed — refuse rather than fall through.
+      :refuse ->
+        # Defensive: PathSelector never returns `:refuse` for `:http1`
+        # inbound (h2c rides streaming; protocol_mismatch is bridged).
         send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
         :handled
 

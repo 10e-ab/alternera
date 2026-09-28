@@ -9,17 +9,15 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduledoc """
   T022 — Acceptance Scenario 8b (spec § 023-streaming-proxy).
 
-  Given a tenant has a mock with a `request_body_json` matcher and the
-  inspection cap is set to 1 MB, when a client sends a 5 MB JSON request
-  that exceeds the inspection cap, then:
-    * body buffering aborts mid-stream
-    * the body matcher is skipped (telemetry "body inspection over cap")
+  Given a tenant allows body matching (`body_matching_enabled`) with the
+  default 64 KiB `body_match_max_bytes` and has a mock with a
+  `request_body_json` condition, when a client sends a 5 MB JSON request the
+  mock's other conditions match, then:
+    * the body is not read for matching
+    * the body condition does not match (telemetry `:skipped`, `:over_cap`)
     * forwarding proceeds streaming
     * URL/method/header-based mocks/rules still apply
-    * the exchange is recorded with the skip annotated
-
-  This test MUST FAIL until the streaming forwarding path with inspection
-  buffer (FR-029a, FR-029e) is implemented.
+    * the exchange is recorded
   """
   use ExUnit.Case, async: false
   require Ash.Query
@@ -28,17 +26,14 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Settings.TenantFlags
-  alias ReactiveProxy.SystemTest.Bootstrap
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
-  # 5 MB JSON: a single key whose value is a large filler string. JSON-valid,
-  # decompressed size > cap, ensures matcher would be evaluated against decoded
-  # view but aborts when buffer hits the cap.
+  # 5 MB JSON: a single key whose value is a large filler string. JSON-valid
+  # and far over the body match cap.
   @over_cap_size 5 * 1_048_576
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
@@ -50,11 +45,10 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_tests(@tenant_id, api_key)
 
-    # Body-matcher mock active for the whole file: makes
-    # body_inspection_required: true on the tenant so the inspection
-    # buffer is allocated for every request. The matcher itself is
-    # designed to never fire (the body never has $.action == "never"),
-    # so the over-cap path uniformly skips and forwards to upstream.
+    # Body-condition mock active for the whole file. Its URL condition makes
+    # every `/api/orders` request a candidate for reading the body; the body
+    # condition itself is designed to never match, so the over-cap path
+    # uniformly skips and forwards to upstream.
     {:ok, mock} =
       create_mock(
         @tenant_id,
@@ -75,41 +69,25 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
         api_key
       )
 
+    set_body_matching(true)
+
     on_exit(fn ->
       delete_test(@tenant_id, mock.id, api_key)
+      # The tenant is shared with every other system test file.
+      set_body_matching(false)
     end)
-
-    # Force a synchronous TenantFlags refresh on the proxy node so the derived
-    # flag deterministically reflects our fixture (body_inspection_required:
-    # true). A prior test file's cleanup destroys skip the after-transaction
-    # refresh, so the flag can be stale; recompute it from the current DB and
-    # write the proxy-node ETS the buffer-allocation path reads.
-    flags = force_refresh_flags()
-
-    unless Map.get(flags, :body_inspection_required) == true do
-      raise "over-cap fixture: expected body_inspection_required=true, got #{inspect(flags)}"
-    end
 
     {:ok, api_key: api_key}
   end
 
-  # Recompute + persist the tenant's derived streaming flags on the proxy node,
-  # returning the fresh flags map. Bypasses the async/CRUD-triggered refresh so
-  # setup is deterministic regardless of prior-file cleanup.
-  defp force_refresh_flags do
-    Bootstrap.start_distributed()
+  defp set_body_matching(enabled) do
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: enabled,
+        body_match_max_bytes: 65_536
+      })
 
-    case :rpc.call(proxy_node(), TenantFlags, :refresh_for_tenant, [@tenant_id]) do
-      {:ok, flags} -> flags
-      other -> raise "TenantFlags.refresh_for_tenant failed: #{inspect(other)}"
-    end
-  end
-
-  defp proxy_node do
-    case System.get_env("PROXY_NODE") do
-      nil -> :"reactive_proxy@127.0.0.1"
-      val -> String.to_atom(val)
-    end
+    :ok
   end
 
   setup do
@@ -133,7 +111,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     :ok
   end
 
-  test "5 MB JSON over 1 MB cap: matcher skipped, forwarding proceeds streaming" do
+  test "5 MB JSON over the 64 KiB cap: matcher skipped, forwarding proceeds streaming" do
     {upstream_port, server_task} = BF.start_capture_upstream(body_bytes: @over_cap_size)
 
     test_id = "streaming-over-cap-#{System.unique_integer([:positive])}"
@@ -191,6 +169,9 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     assert metadata[:reason] == :over_cap,
            "Expected skip reason :over_cap, got #{inspect(metadata[:reason])}"
 
+    assert metadata[:cap_bytes] == 65_536,
+           "Expected the body match cap, got #{inspect(metadata[:cap_bytes])}"
+
     # Recording: forwarding_mode is :streaming (NOT :mock) and the skip
     # appears in the recorded exchange (per FR-029e + Scenario 8b).
     exchange = wait_for_recording(test_id, 10_000)
@@ -205,10 +186,10 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
              "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}"
   end
 
-  test "URL-only mock still fires when the body matcher is skipped over cap", %{api_key: api_key} do
-    # Scenario 8b bullet: URL/method/header-based mocks/rules are independent
-    # of body inspection. With the body matcher skipped over-cap, a URL-only
-    # mock must still fire and serve its response to the client.
+  test "URL-only mock fires for an over-cap body no body test can match", %{api_key: api_key} do
+    # URL/method/header-based mocks are independent of body matching: this
+    # request's path rules the body-condition mock out, so its body is never
+    # a candidate for reading, whatever its size.
     #
     # The mock path deliberately does NOT contain "/api/orders" so the
     # setup_all body-matcher mock's URL condition can't also match — that
@@ -232,7 +213,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
       )
 
     on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
-    # Let the mock create + TenantFlags refresh land before sending.
+    # Let the mock create land before sending.
     Process.sleep(500)
 
     {upstream_port, _server_task} = BF.start_capture_upstream()
@@ -258,26 +239,25 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     response = BF.recv_response(sock, 15_000)
     :gen_tcp.close(sock)
 
-    # The URL-only mock fired despite the over-cap body-inspection skip: the
-    # client received the synthesized mock response (unique body), proving the
-    # URL-match path is independent of body inspection.
+    # The URL-only mock fired: the client received the synthesized mock
+    # response (unique body).
     assert response =~ "200", "Expected 200 from the URL mock, got:\n#{response}"
 
     assert String.contains?(response, mock_body),
            "URL mock did not fire alongside the skipped body matcher:\n#{response}"
 
-    # The over-cap skip still fired for this exchange — the inspection buffer
-    # was allocated (tenant has body_inspection_required: true) then aborted.
+    # Nothing was skipped either: the body was never going to be read.
     events = RemoteTelemetry.drain(500)
 
-    skipped =
+    inspection =
       Enum.filter(events, fn
-        {[:reactive_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:reactive_proxy, :streaming, :body_inspection, _], _, _} -> true
         _ -> false
       end)
 
-    assert skipped != [],
-           "Expected a body_inspection :skipped event for the over-cap request, got: #{inspect(events)}"
+    assert inspection == [],
+           "Expected no body inspection telemetry for a request no body test can match, " <>
+             "got: #{inspect(inspection)}"
 
     # The exchange is still recorded for the mocked request.
     exchange = wait_for_recording(test_id, 10_000)

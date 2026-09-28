@@ -28,7 +28,6 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
   alias ReactiveProxy.RateLimiting.RateLimitManager
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxyWeb.Plugs.AuthorizeApiTenant
 
@@ -283,15 +282,6 @@ defmodule ReactiveProxyWeb.SystemController do
       ArgumentError -> :ok
     end
 
-    # Recompute derived `TenantFlags` (has_active_interception,
-    # body_inspection_required) for this tenant. When system tests create
-    # rules locally via Ash, the `ClearCacheAfterChange` hook refreshes
-    # flags only in the test BEAM — the proxy's ETS stays stale, leaving
-    # the H1 streaming pool fast-path engaged (which skips rule dispatch).
-    # Without this refresh, newly-created rules wouldn't take effect on
-    # the H1 path until the next periodic recompute.
-    _ = TenantFlags.refresh_for_tenant(tenant_id)
-
     Logger.info("[SystemController] Invalidated routing rules cache for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
@@ -325,11 +315,6 @@ defmodule ReactiveProxyWeb.SystemController do
       "tests:changes",
       {:tests_changed, tenant_id}
     )
-
-    # Recompute derived `TenantFlags` so the H1 streaming pool fast-path
-    # falls back to the legacy interception-capable path when mocks/spies
-    # exist. See sibling comment in `invalidate_routing_rules_cache/2`.
-    _ = TenantFlags.refresh_for_tenant(tenant_id)
 
     Logger.info("[SystemController] Invalidated tests cache for tenant #{tenant_id}")
 
@@ -475,18 +460,10 @@ defmodule ReactiveProxyWeb.SystemController do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.RuleEvaluator
     alias ReactiveProxy.RoutingRules.Runtime
-    alias TenantFlags
 
     RoutingRuleEngine.clear_cache(tenant_id)
     RuleEvaluator.invalidate_host_rules_cache(tenant_id)
     RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-
-    # `has_active_interception` is derived from rules + tests; without
-    # this invalidate, the streaming dispatcher's per-tenant pin to the
-    # legacy parse-reserialize path outlives the rule it was reacting
-    # to. Same rationale as the matching line in
-    # `TestMatcher.invalidate_test_list_cache/1`.
-    TenantFlags.invalidate(tenant_id)
 
     # Unload compiled rules module to force use of interpreted rules
     # This is critical for system tests that create rules dynamically
@@ -588,10 +565,10 @@ defmodule ReactiveProxyWeb.SystemController do
       "auto_mock_create_enabled",
       "auto_mock_update_enabled",
       "auto_mock_delete_enabled",
-      # Streaming proxy (feature 023) tenant flag. Tests need to flip
+      # Streaming proxy (feature 023) operator setting. Tests need to flip
       # it via API; allowlist it so the param-drop allowlist doesn't
       # silently swallow it.
-      "body_inspection_required"
+      "body_matching_enabled"
     ]
 
     # Integer/numeric fields that should be passed through as-is (already numbers from JSON)
@@ -624,6 +601,7 @@ defmodule ReactiveProxyWeb.SystemController do
       "inbound_http2_max_concurrent_streams",
       # Streaming proxy tunables.
       "body_inspect_max_bytes",
+      "body_match_max_bytes",
       "streaming_h1_pool_size"
     ]
 

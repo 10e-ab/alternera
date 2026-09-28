@@ -6,7 +6,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.Recording
-  alias ReactiveProxy.Settings.TenantFlags
 
   setup do
     # The request path reads settings/rules and the dial gets recorded; own
@@ -412,13 +411,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
       tenant_id = "h1pf-#{:rand.uniform(1_000_000)}"
 
-      # Pin body inspection OFF so this takes the STREAMING body pump. The
-      # prebuffer path (body inspection on) reads the whole body before any
-      # upstream contact and already answered 400 for a framing error; the
-      # streaming path is the one that forwarded and then blamed the upstream,
-      # and it is what a tenant with no body matchers uses.
-      :ok = TenantFlags.put(tenant_id, %{body_inspection_required: false})
-
+      # No settings row exists for this made-up tenant id, so
+      # `body_matching_enabled` reads as its default `false` and the request
+      # takes the STREAMING body pump. The prebuffer path (body matching on)
+      # reads the whole body before any upstream contact and already answered
+      # 400 for a framing error; the streaming path is the one that forwarded
+      # and then blamed the upstream, and it is what a tenant with no body
+      # matchers uses.
       {client_sock, task} = start_forwarder(tenant_id: tenant_id, upstream_scheme: :http)
 
       :ok =
@@ -1306,10 +1305,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     # fresh connection succeeded; every subsequent one 405'd.
     #
     # The bug lived in the streaming pump (`do_pump_chunked`), which only
-    # runs when the tenant has no body inspection configured — body-matcher
+    # runs when the tenant has no body matching configured — body-matcher
     # tenants prebuffer under-cap bodies and replay the raw stream verbatim
-    # (terminator-correct). Pin `body_inspection_required: false` so the
-    # request takes the pump path, matching the production tenant.
+    # (terminator-correct). This made-up tenant id has no settings row, so
+    # `body_matching_enabled` reads as its default `false` and the request
+    # takes the pump path, matching the production tenant.
     test "second chunked POST on the pooled connection is not prefixed by a stray terminator" do
       parent = self()
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
@@ -1321,7 +1321,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       end)
 
       tenant_id = "h1pf-chunked-#{:rand.uniform(1_000_000)}"
-      :ok = TenantFlags.put(tenant_id, %{body_inspection_required: false})
 
       {client_sock, task} =
         start_forwarder(

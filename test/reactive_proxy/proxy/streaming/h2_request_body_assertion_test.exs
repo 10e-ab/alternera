@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
   # H2 half of the per-match request-body capture: a mock whose assertions
   # read the request body must be held until END_STREAM so the assertion sees
-  # the DATA frames, WITHOUT the tenant-wide body_inspection_required flag
-  # (forced off here via the TenantFlags ETS cache).
+  # the DATA frames, WITHOUT the tenant-wide `body_matching_enabled` setting
+  # (it defaults to `false` and nothing here turns it on).
   use ReactiveProxy.DataCase, async: false
 
   @moduletag :use_traffic_repo
@@ -10,7 +10,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderCodec, H2HpackCodecPair}
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
@@ -144,7 +143,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
 
     :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
     :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
-    TenantFlags.put(tenant.id, %{body_inspection_required: false})
   end
 
   # Sends HEADERS (no END_STREAM) then DATA (END_STREAM) and returns the

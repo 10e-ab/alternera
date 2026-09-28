@@ -1253,8 +1253,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:ok, remaining_data} ->
         # T044 dispatch: route through PathSelector. For h2c prior-knowledge,
         # IP-based auth gives us a tenant_id which lets PathSelector decide
-        # whether byte-faithful applies. We DO NOT propagate the authenticated
-        # auth_info into the legacy handler — h2c expects auth_info == %{}
+        # which codec serves it. We DO NOT propagate the authenticated
+        # auth_info into `Http2Handler` — h2c expects auth_info == %{}
         # so its first-HEADERS auth flow runs (Http2Handler line 1394).
         {tenant_id, ip_auth_info} =
           case Authenticator.authenticate(%{}, client_ip) do
@@ -1333,8 +1333,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts) do
     # Plain HTTP/1.1 is served by the streaming substrate. `:continue` routes to
-    # the shared parse front door, which after feature 024 handles only CONNECT/
-    # MITM tunnel establishment (legacy parse-reserialize forwarding is gone). A
+    # the shared parse front door, which handles only CONNECT/MITM tunnel
+    # establishment. A
     # non-CONNECT request that still reaches it — e.g. a fragmented
     # Proxy-Authorization head that auth couldn't resolve yet — is refused there.
     case maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts) do
@@ -1582,8 +1582,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       :incomplete ->
         # Route 2a: the request head wasn't fully present in `initial_data`, so a
         # Proxy-Authorization tenant couldn't be resolved (IP auth also missed).
-        # Read more of the head from the socket and retry on the streaming path,
-        # rather than dropping to a (now-removed) legacy handler. Bounded by the
+        # Read more of the head from the socket and retry. Bounded by the
         # head-size cap so a slow or oversized head can't stall or DoS.
         handle_incomplete_streaming_head(socket, initial_data, real_client_ip, opts)
 
@@ -1791,12 +1790,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         # Record the inbound TCP connection here if it hasn't been
-        # recorded already. Auth happens at dispatch time and the
-        # parse-reserialize handler records inbound from
-        # `handle_http_request`, but the byte-faithful / streaming
-        # path bypasses that handler entirely. Without this call,
-        # http_exchange.inbound_connection_id stays nil for every
-        # streaming-path exchange (FR-033a).
+        # recorded already. The streaming path never goes through
+        # `handle_http_request`, which records it for CONNECT, so without
+        # this call http_exchange.inbound_connection_id stays nil for
+        # every exchange (FR-033a).
         inbound_connection_id =
           Map.get(auth_info, :inbound_connection_id) ||
             record_inbound_for_streaming(socket, real_client_ip, tenant_id, auth_info)
@@ -1851,19 +1848,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :handled
 
           _ ->
-            # The streaming Forwarder owns the connection end-to-end; it no longer
-            # produces a `{:fallback, _}` handoff (legacy parse-reserialize was
-            # removed in feature 024). Close the inbound and we're done.
+            # The streaming Forwarder owns the connection end-to-end. Close
+            # the inbound and we're done.
             ProxyHelpers.close_socket(socket)
             :handled
         end
 
-      :legacy ->
-        # Defensive: PathSelector never returns `:legacy` for `:http1` inbound
-        # (h2c rides streaming via H2cUpgrade; protocol_mismatch is bridged).
-        # Legacy forwarding is removed, so refuse rather than fall through.
+      :refuse ->
+        # Defensive: PathSelector never returns `:refuse` for `:http1`
+        # inbound (h2c rides streaming via H2cUpgrade; protocol_mismatch is
+        # bridged).
         Logger.warning(
-          "[legacy-removed] unexpected :legacy path decision (tenant=#{tenant_id}) — refusing 502"
+          "[streaming] unexpected :refuse path decision (tenant=#{tenant_id}) — refusing 502"
         )
 
         ProxyHelpers.send_error_response(socket, 502, "Bad Gateway")
@@ -2462,15 +2458,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # inbound_connection_id, never method/display_name.
       inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id, auth_info)
 
-      # Legacy parse-reserialize forwarding was removed (feature 024). The
-      # streaming path serves all plain HTTP/1.1 traffic; this clause is only
+      # The streaming path serves all plain HTTP/1.1 traffic; this clause is only
       # reachable when the request head was fragmented across TCP segments so
       # streaming auth dispatch returned `:continue` (CONNECT is handled by the
-      # clause above). With no legacy forwarder to fall back to, refuse. This
-      # measured zero under the legacy-removal soak.
+      # clause above). Nothing here can forward it, so refuse.
 
       Logger.warning(
-        "[legacy-removed] plain HTTP/1.1 reached the retired parse-reserialize tail " <>
+        "[streaming] plain HTTP/1.1 reached the CONNECT-only front door " <>
           "(tenant=#{tenant_id} ip=#{request_data.client_ip}) — refusing 502"
       )
 
@@ -2500,13 +2494,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # --- Inbound connection recording ---
 
   # Record an inbound TCP connection from the streaming dispatch path.
-  # The parse-reserialize handler records inbound from
-  # `handle_http_request`, but the streaming codec path bypasses that
-  # handler entirely — so without this call the http_exchange row's
-  # `inbound_connection_id` stays nil for every streaming-path exchange
-  # (FR-033a). If the streaming forwarder later hands the connection back,
-  # the dispatch site carries this id in the `{:fallback, raw_bytes, id}`
-  # tuple so the parse-reserialize handler reuses it.
+  # The streaming codec path never goes through `handle_http_request`,
+  # which records it for CONNECT — so without this call the http_exchange
+  # row's `inbound_connection_id` stays nil for every exchange (FR-033a).
   defp record_inbound_for_streaming(socket, client_ip, tenant_id, auth_info) do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
     {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)

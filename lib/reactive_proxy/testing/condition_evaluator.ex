@@ -25,6 +25,14 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
   @variable_marker "{{"
 
+  @body_condition_types ~w(request_body request_body_json request_body_xml)
+
+  @doc """
+  The condition types that read the request body.
+  """
+  @spec body_condition_types() :: [String.t()]
+  def body_condition_types, do: @body_condition_types
+
   @doc """
   Normalizes a test's raw conditions (map or list) into the list of enabled,
   well-formed condition maps — the same filtering the interpreted matcher
@@ -211,7 +219,20 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   @doc """
   Evaluates a single condition against a request. Returns `{:match, details}`
   or `:no_match`.
+
+  A request whose body has not been read carries `:body_match`, and a body
+  condition (`body_condition_types/0`) is then answered without looking at
+  `:body`: `:unavailable` never matches, `:assumed` always does. See
+  `ReactiveProxy.Testing.BodyMatch` for who sets them and why.
   """
+  def evaluate_condition(%{"type" => type}, %{body_match: :unavailable})
+      when type in @body_condition_types,
+      do: :no_match
+
+  def evaluate_condition(%{"type" => type}, %{body_match: :assumed})
+      when type in @body_condition_types,
+      do: {:match, %{}}
+
   def evaluate_condition(%{"type" => "url"} = condition, request) do
     operator = Map.get(condition, "operator", "equals")
     pattern = String.trim(Map.get(condition, "pattern", ""))
@@ -703,8 +724,15 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     String.downcase(to_string(scheme)) == "https"
   end
 
+  # A codec matches a request before its body has arrived, with an empty
+  # placeholder under `:body`, so it states what the request head declares
+  # under `:has_body`. A request built from something that holds the body
+  # itself (a recorded exchange) carries no `:has_body` and is answered from
+  # the bytes.
+  defp get_boolean_field("has_request_body", %{has_body: has_body}) when is_boolean(has_body),
+    do: has_body
+
   defp get_boolean_field("has_request_body", request) do
-    # Check if request has a body
     body = request[:body] || request[:request_body]
     body != nil and body != ""
   end

@@ -2558,7 +2558,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_transformation(%{"type" => "scheme"} = t), do: [action_value_line("Scheme", t)]
   defp format_transformation(%{"type" => "port"} = t), do: [action_value_line("Port", t)]
   defp format_transformation(%{"type" => "method"} = t), do: [action_value_line("Method", t)]
-  defp format_transformation(%{"type" => "body"} = t), do: [action_value_line("Body", t)]
 
   defp format_transformation(%{"type" => type} = t) when is_binary(type),
     do: [{humanize_type(type), compact_map(t)}]

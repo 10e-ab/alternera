@@ -14,14 +14,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
       assert {:streaming_forward, :h1} = PathSelector.select(:http1, nil, [])
     end
 
-    test "HTTP/1 with h2c upgrade selects :parse_reserialize" do
-      assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
+    test "HTTP/1 with h2c upgrade is refused by the selector" do
+      assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :refuse
     end
 
     test "HTTP/2 prior knowledge selects streaming forward (streaming holder)" do
       # Post-T076 all H2 inbound routes through the streaming H2 holder
       # (`decide/1` rule 3: only :h2c_upgrade defers to legacy). So
-      # prior-knowledge H2 is a streaming decision, not :parse_reserialize.
+      # prior-knowledge H2 is a streaming decision, not :refuse.
       assert {:streaming_forward, :h2_cleartext} =
                PathSelector.select(:http2_prior_knowledge, nil, [])
     end

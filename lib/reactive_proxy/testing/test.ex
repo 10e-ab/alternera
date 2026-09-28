@@ -11,7 +11,6 @@ defmodule ReactiveProxy.Testing.Test do
   require Ash.Query
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMatcher
@@ -571,10 +570,6 @@ defmodule ReactiveProxy.Testing.Test do
   def cap_metadata(value) when is_binary(value), do: String.slice(value, 0, @varchar_limit)
   def cap_metadata(value), do: value
 
-  # Recompute body_inspection_required for the tenant after a Test
-  # resource change, so PathSelector routes the next request correctly.
-  # Without this, adding/removing a body matcher wouldn't flip the
-  # streaming inspection decision until the next explicit test compile.
   # Every write hook derives the tenant from the CHANGESET, never from
   # `record.tenant_id`: the record is whatever the caller selected, and a list
   # view's narrow select leaves `tenant_id` as `%Ash.NotLoaded{}` — which is
@@ -604,7 +599,6 @@ defmodule ReactiveProxy.Testing.Test do
     else
       tenant = hook_tenant(changeset, record)
       TestMatcher.invalidate_for_tenant(tenant)
-      refresh_tenant_flags(tenant)
     end
   end
 
@@ -621,31 +615,6 @@ defmodule ReactiveProxy.Testing.Test do
         _ = TestsRuntime.set_test_enabled(hook_tenant(changeset, record), record.id, enabled)
       end
     end
-
-    :ok
-  end
-
-  defp refresh_tenant_flags(tenant_id) when is_binary(tenant_id) do
-    case TenantFlags.refresh_for_tenant(tenant_id) do
-      {:ok, _} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning(
-          "[TenantFlags] refresh failed after test change for #{tenant_id}: #{inspect(reason)}"
-        )
-
-        :ok
-    end
-  end
-
-  # tenant_id may be nil or `%Ash.NotLoaded{}` — e.g. a destroy whose record
-  # didn't load the attribute (AutoMockCreator.delete_mocks). Nothing to
-  # refresh; skip gracefully instead of crashing the action's after_transaction.
-  defp refresh_tenant_flags(other) do
-    Logger.warning(
-      "[TenantFlags] NOT refreshed after test change: expected a tenant id, got #{inspect(other)}"
-    )
 
     :ok
   end
@@ -827,6 +796,8 @@ defmodule ReactiveProxy.Testing.Test do
     # form. The readers hand the path straight to File.read / stream it back as
     # a mock response, so an unconstrained path is an arbitrary file read.
     validate fn changeset, _context -> validate_body_file_paths(changeset) end
+
+    validate {ReactiveProxy.Testing.Validations.BodyConditionNeedsOtherCondition, []}
   end
 
   # A file-backed mock that shrinks back to an inline body used to keep its

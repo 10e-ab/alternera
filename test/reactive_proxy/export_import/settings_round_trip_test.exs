@@ -46,6 +46,8 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     ssl_verification_mode: :verify_none,
     ssl_skip_verification_hostnames: ["*.internal.example.com"],
     body_inspect_max_bytes: 4096,
+    body_matching_enabled: true,
+    body_match_max_bytes: 4096,
     streaming_bridge_h2_to_h1: :force_on,
     streaming_bridge_h1_to_h2: :disabled,
     bridge_refusal_action: :retry_on_h1,

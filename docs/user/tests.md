@@ -360,6 +360,41 @@ check, or **Mismatch** with the value the exchange actually has. Typing a header
 value; a JSONPath or XPath fills in the extracted value, or shows the
 parse error inline.
 
+### Body conditions
+
+**Request Body**, **Request Body JSON** and **Request Body XML** are the
+three conditions that read the request body, and they work differently
+from the others:
+
+- They need **Allow body matching** turned on in the tenant's
+  [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
+  ([Request body matching and inspection](tenant-settings.md#request-body-matching-and-inspection)).
+  It is off by default, and while it is off a body condition never
+  matches, so the test never matches. The editor says so under the
+  conditions and links to the setting.
+- They need at least one other enabled condition (method, host, path,
+  header or query). A mock or spy whose only enabled conditions are body
+  conditions is refused on save, so that the proxy only reads request
+  bodies for requests that can match.
+- They cost memory and time. The proxy matches a request on its other
+  conditions first; when the body decides, it holds the whole request
+  body in memory and the upstream does not see the request until the
+  client has finished sending it. That happens for every request that
+  matches the test's other conditions, so keep those narrow: a method, a
+  host and a path rather than a host alone.
+- A body larger than the tenant's **Body matching cap (bytes)** (65,536
+  unless changed) is not matched on its content: the body conditions do
+  not match, so the test does not match that request, and the request is
+  forwarded whole. Nothing is truncated or refused.
+- Over HTTP/2 the request needs a `Content-Length` header; a body
+  without one is not read for matching.
+- A request with no body is matched against the empty body.
+
+The **Add condition...** picker marks the three with "holds the body in
+memory". Body *assertions* are a different thing: they read the body of
+a request whose test has already matched, need no setting turned on, and
+are limited by the **Body inspection cap (bytes)**.
+
 The middle column is **Mock Response** for a mock, or **Response
 Assertions** for a spy; both also get **Request Assertions**. A spy keeps the status code it was created with, which
 the staleness check compares against; only a mock's can be edited.

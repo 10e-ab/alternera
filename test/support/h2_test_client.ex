@@ -131,10 +131,16 @@ defmodule ReactiveProxy.H2TestClient do
         opts
       )
 
+    # The codec reads tenant settings in its own process, which would resolve
+    # to the global cache: point it at the test's isolated instance.
+    settings_cache = ReactiveProxy.SettingsCache.instance_pdict_entries()
+
     # With the test's `$callers`, so an async test's private sandbox
     # connection reaches the codec (and what it starts).
     codec_pid =
       ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
+        Enum.each(settings_cache, fn {key, value} -> Process.put(key, value) end)
+
         receive do
           :start ->
             send(parent, {:codec_done, H2HolderCodec.handle_connection(codec_sock, codec_opts)})
