@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.{ConditionEvaluator, TestsRuntime, VariableSubstitutor}
 
@@ -914,6 +915,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       type: "client_ip",
       expected: Map.get(condition, "pattern") || Map.get(condition, "value"),
       actual: request[:client_ip]
+    }
+  end
+
+  defp dispatch_extract_details("proxy_user", condition, request) do
+    %{
+      type: "proxy_user",
+      expected: Map.get(condition, "value"),
+      actual: RoutingRuleMatcher.request_proxy_user_id(request)
     }
   end
 

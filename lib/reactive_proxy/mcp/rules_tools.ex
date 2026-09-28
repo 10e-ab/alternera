@@ -126,6 +126,8 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       - method: {"type": "method", "operator": "equals", "value": "GET"}
       - header: {"type": "headers", "operator": "exists", "pattern": "X-Custom"}
       - query: {"type": "query", "operator": "equals", "pattern": "page", "value": "1"}
+      - proxy user: {"type": "proxy_user", "value": "<proxy user id>"} — the proxy user
+        the request authenticated as; a request with none never matches
 
       Operators: equals, contains, starts_with, exists, regex, matches
       Add "negate": true to a condition to require that it does NOT hold.

@@ -62,8 +62,8 @@ Staleness**.
 
 A mock matches on its conditions. The [editor](app:/tests/new) offers
 URL Pattern, Host Pattern, Path Pattern, Method, Protocol, Header, Query
-Parameter, Port, Client IP, Request Body, Request Body JSON and Request
-Body XML; every
+Parameter, Port, Client IP, Proxy User, Request Body, Request Body JSON
+and Request Body XML; every
 enabled condition must hold. Condition values may contain
 [variables](variables-and-auth-profiles.md#variables) written as
 `{{NAME}}`.

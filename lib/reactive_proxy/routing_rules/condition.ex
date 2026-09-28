@@ -36,7 +36,8 @@ defmodule ReactiveProxy.RoutingRules.Condition do
       "user_agent",
       "content_type",
       "request_size",
-      "client_ip"
+      "client_ip",
+      "proxy_user"
     ]
   end
 
@@ -88,6 +89,21 @@ defmodule ReactiveProxy.RoutingRules.Condition do
         []
     end)
     |> validate_readable_negate(attrs)
+    |> validate_proxy_user()
+  end
+
+  # A proxy_user condition names one proxy user by id. A blank or malformed
+  # one can never equal an authenticated user's id, so it would quietly match
+  # nothing (or, negated, everything).
+  defp validate_proxy_user(changeset) do
+    if get_field(changeset, :type) == "proxy_user" do
+      case Ecto.UUID.cast(get_field(changeset, :value) || "") do
+        {:ok, _} -> changeset
+        :error -> add_error(changeset, :value, "must be the id of a proxy user")
+      end
+    else
+      changeset
+    end
   end
 
   # This changeset validates; it does not write. What reaches the engines is

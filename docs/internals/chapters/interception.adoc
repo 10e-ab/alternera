@@ -230,7 +230,7 @@ interpreted matcher computes: an exact ASCII host against a downcased host
 slot, an explicit port, path equality or prefix against a trimmed path,
 single-value methods, and header or query equality against a stated value.
 Everything else, wildcard and regex hosts, `contains` and `regex`
-operators, client IP, protocol and body conditions, any condition carrying
+operators, client IP, proxy user, protocol and body conditions, any condition carrying
 `negate: true` (a head can prove that a slot has a value, not that it
 lacks one), and a header or query condition whose expected value is blank
 — which the editor writes for a name-only condition and the interpreted

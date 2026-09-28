@@ -49,7 +49,7 @@ case-insensitively against the request host without its port:
 | `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex; one that does not compile is treated as a wildcard pattern |
 | `api.example.com:8443`    | The host, and only requests on port 8443; works with wildcard and regex patterns too |
 
-The [editor](app:/routing-rules/new) offers seven condition types:
+The [editor](app:/routing-rules/new) offers eight condition types:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
@@ -60,6 +60,7 @@ The [editor](app:/routing-rules/new) offers seven condition types:
 | Query Parameters | A query parameter name, exactly                                      |
 | Port             | The request port                                                     |
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex** or **In List** (comma-separated, each entry an exact address) |
+| Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The rules list names the user by id |
 
 Headers and Query Parameters conditions test presence only: the header
 or parameter has to be there, whatever its value. A condition on the

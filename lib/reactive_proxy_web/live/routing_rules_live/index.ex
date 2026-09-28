@@ -2501,6 +2501,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_condition(%{"type" => "client_ip"} = c),
     do: {"Client IP", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
 
+  # The detail panel renders from the rule alone, so it names the user by id;
+  # the editor shows the display name.
+  defp format_condition(%{"type" => "proxy_user"} = c),
+    do: {"Proxy User", "= #{c["value"]}"}
+
   defp format_condition(%{"type" => "host"} = c),
     do: {"Host", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
 

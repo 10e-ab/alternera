@@ -56,6 +56,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       "status_code" => fetch(exchange, :status_code),
       "response_time_us" => fetch(exchange, :response_time_us),
       "client_ip" => fetch(exchange, :client_ip),
+      "proxy_user_id" => fetch(exchange, :proxy_user_id),
       "requested_at" => format_datetime(fetch(exchange, :requested_at))
     }
   end
@@ -82,6 +83,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       status_code: snapshot["status_code"],
       response_time_us: snapshot["response_time_us"],
       client_ip: snapshot["client_ip"],
+      proxy_user_id: snapshot["proxy_user_id"],
       requested_at: parse_datetime(snapshot["requested_at"])
     }
   end
@@ -105,6 +107,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       status_code: nil,
       response_time_us: nil,
       client_ip: nil,
+      proxy_user_id: nil,
       requested_at: nil
     }
   end

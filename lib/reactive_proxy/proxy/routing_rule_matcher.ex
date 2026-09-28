@@ -362,6 +362,16 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     evaluate_ip_comparison(operator, request_ip, pattern)
   end
 
+  # The proxy user the request authenticated as. A request with none — the
+  # reverse proxy, an internal replay, an unauthenticated forward listener —
+  # matches no proxy_user condition, and a negated one matches it.
+  defp evaluate_condition_object(%{"type" => "proxy_user"} = condition, request) do
+    expected = Map.get(condition, "value")
+    actual = request_proxy_user_id(request)
+
+    is_binary(expected) and expected != "" and actual == expected
+  end
+
   defp evaluate_condition_object(
          %{"type" => "boolean", "field" => field, "value" => expected_value},
          request
@@ -666,4 +676,15 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   defp parse_boolean("1"), do: true
   defp parse_boolean("0"), do: false
   defp parse_boolean(_), do: false
+
+  @doc """
+  The id of the proxy user a request authenticated as, or nil when it
+  authenticated as none. Rules and tests both read it from `auth_info`.
+  """
+  def request_proxy_user_id(request) do
+    case request[:auth_info] do
+      %{proxy_user_id: id} when is_binary(id) -> id
+      _ -> nil
+    end
+  end
 end

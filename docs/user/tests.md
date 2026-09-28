@@ -334,8 +334,8 @@ The left column holds the identity and matching fields:
 **Match Conditions** (mocks and spies) are added from the **Add
 condition...** picker: **URL Pattern**, **Host Pattern**, **Path
 Pattern**, **Method**, **Protocol**, **Header**, **Query Parameter**,
-**Port**, **Client IP**, **Request Body**, **Request Body JSON** and
-**Request Body XML**. Every enabled condition must hold. A new
+**Port**, **Client IP**, **Proxy User**, **Request Body**, **Request
+Body JSON** and **Request Body XML**. Every enabled condition must hold. A new
 mock that did not come from an exchange starts with one condition, a
 `REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID. Values may
 contain `{{VARIABLE}}` placeholders; field names, JSON paths and XPaths
@@ -350,6 +350,7 @@ may not.
 | **Protocol** | **HTTP** or **HTTPS** |
 | **Port** | Exact |
 | **Client IP** | **equals**, **starts with**, **contains**, **matches regex**, **wildcard** or **in list** (comma-separated) |
+| **Proxy User** | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list and prefilled from the linked exchange. A request that authenticated as none (reverse proxy traffic, a replay) never matches |
 | **Request Body** | **Contains**, **Equals (exact match)** or **Regex** |
 | **Request Body JSON** | A JSONPath and an expected value; an empty value checks that the path exists, a list result passes when any element matches, strings compare case-insensitively. A new condition is prefilled with `$` and the whole recorded body |
 | **Request Body XML** | An XPath and an expected value, on the same terms; prefilled with `/*` |

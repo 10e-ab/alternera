@@ -639,6 +639,15 @@
                       class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                     />
                   </div>
+                <% "proxy_user" -> %>
+                  <ProxyUserCondition.select
+                    key={key}
+                    value={Map.get(condition, "value")}
+                    options={@proxy_user_options}
+                    target={@myself}
+                    label={"Proxy user for condition #{index}"}
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
                 <% "request_body" -> %>
                   <div class="space-y-2">
                     <select

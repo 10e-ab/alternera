@@ -4,6 +4,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{Overrides, Transformation}
+  alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.RuleWriteAccess
 
   # What a read-only editor still answers: the history panel is a read.
@@ -43,6 +44,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> assign(:form_error, nil)
       |> assign(:transformation_types, transformation_types())
       |> assign(:condition_types, condition_types())
+      |> assign_new(:proxy_user_options, fn ->
+        ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
+      end)
       |> assign_new(:show_history, fn -> false end)
       |> assign(:new_label_key, "")
       |> assign(:new_label_value, "")
@@ -188,6 +192,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         "client_ip" ->
           %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
 
+        "proxy_user" ->
+          %{"type" => "proxy_user", "value" => ""}
+
         _ ->
           %{"type" => condition_type, "value" => ""}
       end
@@ -238,6 +245,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     changeset = build_changeset(updated_rule)
 
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  # The proxy user select names itself after its condition: a change event
+  # carries the input's own name and value, not its phx-value-* attributes.
+  @impl true
+  def handle_event("update_condition", %{"proxy_user_condition" => _} = params, socket) do
+    {key, value} = ProxyUserCondition.changed(params)
+
+    handle_event(
+      "update_condition",
+      %{"key" => key, "field" => "value", "value" => value},
+      socket
+    )
   end
 
   @impl true
@@ -839,7 +859,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       {"Query Parameters", "query"},
       {"Port", "port"},
       {"Protocol", "protocol"},
-      {"Client IP", "client_ip"}
+      {"Client IP", "client_ip"},
+      {"Proxy User", "proxy_user"}
     ]
   end
 
@@ -1088,6 +1109,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   <option value="query">Query Parameters</option>
                   <option value="port">Port</option>
                   <option value="client_ip">Client IP</option>
+                  <option value="proxy_user">Proxy User</option>
                 </select>
               </div>
 
@@ -1113,6 +1135,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           Port
                         <% "client_ip" -> %>
                           Client IP
+                        <% "proxy_user" -> %>
+                          Proxy User
                         <% _ -> %>
                           {condition["type"] || "Condition"}
                       <% end %>
@@ -1296,6 +1320,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           />
                         </div>
                       </div>
+                    <% "proxy_user" -> %>
+                      <ProxyUserCondition.select
+                        key={key}
+                        value={Map.get(condition, "value")}
+                        options={@proxy_user_options}
+                        target={@myself}
+                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
                     <% _ -> %>
                       <input
                         type="text"

@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Testing.VariableSubstitutor
   alias ReactiveProxyWeb.Components.MaskedValue
+  alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
   # Helper functions for JSONPath and XPath extraction
@@ -152,7 +153,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       # URL from it), not from :query_params.
       query_string: exchange_data |> Map.get(:query_params, %{}) |> URI.encode_query(),
       body: Map.get(exchange_data, :request_body, ""),
-      client_ip: Map.get(exchange_data, :client_ip, "")
+      client_ip: Map.get(exchange_data, :client_ip, ""),
+      auth_info: %{proxy_user_id: Map.get(exchange_data, :proxy_user_id)}
     }
 
     # Use TestMatcher to evaluate with details
@@ -176,11 +178,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Extract condition params from various event patterns
   defp extract_condition_params(params) do
-    extract_direct_params(params) ||
+    extract_proxy_user_params(params) ||
+      extract_direct_params(params) ||
       extract_select_change_params(params) ||
       extract_target_params(params) ||
       {nil, nil, nil}
   end
+
+  # The proxy user select: a change event carries the input's own name and
+  # value, so the select names itself after its condition.
+  defp extract_proxy_user_params(%{"proxy_user_condition" => _} = params) do
+    {key, value} = ProxyUserCondition.changed(params)
+    {key, "value", value}
+  end
+
+  defp extract_proxy_user_params(_), do: nil
 
   # Pattern 1: Direct key/field/value from phx-value-*
   defp extract_direct_params(%{"key" => key, "field" => field, "value" => value})
@@ -370,6 +382,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: scheme,
       port: port,
       client_ip: Map.get(snapshot, "client_ip") || "",
+      proxy_user_id: Map.get(snapshot, "proxy_user_id"),
       response_time_us: Map.get(snapshot, "response_time_us"),
       request_headers: request_headers,
       response_headers: response_headers,
@@ -421,6 +434,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: scheme,
       port: port,
       client_ip: Map.get(exchange, :client_ip) || "",
+      proxy_user_id: Map.get(exchange, :proxy_user_id),
       response_time_us: Map.get(exchange, :response_time_us),
       request_headers: request_headers,
       response_headers: response_headers,
@@ -471,6 +485,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: "https",
       port: nil,
       client_ip: "",
+      proxy_user_id: nil,
       response_time_us: nil,
       request_headers: request_headers,
       response_headers: response_headers,
@@ -492,6 +507,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: "https",
       port: nil,
       client_ip: "",
+      proxy_user_id: nil,
       response_time_us: nil,
       request_headers: %{},
       response_headers: %{},
@@ -873,6 +889,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
       |> assign_new(:show_history, fn -> false end)
+      |> assign_new(:proxy_user_options, fn ->
+        ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
+      end)
 
     # Reading the file head is disk I/O, so do it only when the test actually
     # changed — `update/2` also fires on every keystroke in the form.
@@ -3317,7 +3336,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       method: get_method_from_test(test),
       protocol: guess_protocol_from_test(test),
       port: if(is_integer(port), do: Integer.to_string(port), else: port),
-      client_ip: client_ip
+      client_ip: client_ip,
+      proxy_user_id: Map.get(exchange_data, :proxy_user_id) || ""
     }
   end
 
@@ -3347,6 +3367,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp build_condition_for_type("client_ip", defaults, _),
     do: %{"type" => "client_ip", "operator" => "equals", "pattern" => defaults.client_ip}
+
+  defp build_condition_for_type("proxy_user", defaults, _),
+    do: %{"type" => "proxy_user", "value" => defaults.proxy_user_id}
 
   defp build_condition_for_type("request_body", _, _),
     do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
@@ -4217,6 +4240,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {"Query Parameter", "query"},
       {"Port", "port"},
       {"Client IP", "client_ip"},
+      {"Proxy User", "proxy_user"},
       {"Request Body", "request_body"},
       {"Request Body JSON", "request_body_json"},
       {"Request Body XML", "request_body_xml"}

@@ -659,6 +659,34 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
     end
   end
 
+  describe "proxy_user condition parity" do
+    @user_id "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
+    @other_id "0e1b8f7c-2d3a-4e5f-8a9b-1c2d3e4f5a6b"
+
+    test "matches the authenticated proxy user only" do
+      condition_parity(
+        %{"type" => "proxy_user", "value" => @user_id},
+        base_request(%{auth_info: %{proxy_user_id: @user_id}}),
+        base_request(%{auth_info: %{proxy_user_id: @other_id}})
+      )
+    end
+
+    test "a request with no proxy user never matches" do
+      tests = [mock_test([%{"type" => "proxy_user", "value" => @user_id}])]
+
+      assert_parity(tests, [
+        {base_request(), false},
+        {base_request(%{auth_info: nil}), false},
+        {base_request(%{auth_info: %{method: :reverse_site}}), false}
+      ])
+    end
+
+    test "a blank value matches nothing" do
+      tests = [mock_test([%{"type" => "proxy_user", "value" => ""}])]
+      assert_parity(tests, [{base_request(%{auth_info: %{proxy_user_id: @user_id}}), false}])
+    end
+  end
+
   describe "client_ip condition parity" do
     test "equals" do
       condition_parity(

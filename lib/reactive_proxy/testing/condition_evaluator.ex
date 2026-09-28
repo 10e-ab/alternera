@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   require Logger
 
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.VariableSubstitutor
 
@@ -355,6 +356,19 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
     if match_ip_pattern?(request_ip, pattern, operator) do
       {:match, %{client_ip: %{pattern: pattern, actual: request_ip, operator: operator}}}
+    else
+      :no_match
+    end
+  end
+
+  # The proxy user the request authenticated as; a request with none never
+  # matches. Same reading as `RoutingRuleMatcher` for rules.
+  def evaluate_condition(%{"type" => "proxy_user"} = condition, request) do
+    expected = Map.get(condition, "value")
+    actual = RoutingRuleMatcher.request_proxy_user_id(request)
+
+    if is_binary(expected) and expected != "" and actual == expected do
+      {:match, %{proxy_user: %{expected: expected, actual: actual}}}
     else
       :no_match
     end

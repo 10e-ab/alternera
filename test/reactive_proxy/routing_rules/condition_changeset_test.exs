@@ -41,4 +41,20 @@ defmodule ReactiveProxy.RoutingRules.ConditionChangesetTest do
       refute build(%{"type" => "path", "value" => ["/a", "/b"]}).valid?
     end
   end
+
+  describe "a proxy_user condition" do
+    test "is accepted with a proxy user id" do
+      assert build(%{"type" => "proxy_user", "value" => Ecto.UUID.generate()}).valid?
+    end
+
+    # A blank or malformed id can never equal an authenticated user's id.
+    test "is refused without a valid id" do
+      for value <- [nil, "", "alice"] do
+        cs = build(%{"type" => "proxy_user", "value" => value})
+        refute cs.valid?, "expected #{inspect(value)} to be refused"
+        assert {:value, {message, _}} = Enum.find(cs.errors, &(elem(&1, 0) == :value))
+        assert message =~ "id of a proxy user"
+      end
+    end
+  end
 end

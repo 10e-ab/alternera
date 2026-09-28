@@ -525,6 +525,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     {:client_ip, operator(c, "equals"), Map.get(c, "pattern") || Map.get(c, "value", "")}
   end
 
+  defp condition_fingerprint(%{"type" => "proxy_user"} = c) do
+    {:proxy_user, Map.get(c, "value")}
+  end
+
   defp condition_fingerprint(%{"type" => "boolean", "field" => field, "value" => value}) do
     {:boolean, field, value in [true, "true", 1, "1"]}
   end

@@ -110,6 +110,91 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
     end
   end
 
+  describe "proxy user condition" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+      user = create_user(%{current_tenant_id: tenant.id})
+      alice = create_proxy_user(tenant, %{display_name: "Alice client"})
+      bob = create_proxy_user(tenant, %{display_name: "Bob client", active: false})
+
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{tenant_id: tenant.id, name: "User Rule", host_pattern: "*.test.com", priority: 50},
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule, alice: alice, bob: bob}
+    end
+
+    test "is picked from the tenant's proxy users and saved as the user's id", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/routing-rules/#{ctx.rule.id}/edit")
+
+      view
+      |> element("select[name='condition_type']")
+      |> render_change(%{"condition_type" => "proxy_user"})
+
+      html = render(view)
+      assert html =~ "Alice client"
+      assert html =~ "Bob client (inactive)"
+
+      [key] =
+        Regex.run(~r/name="proxy_user_condition\[([^\]]+)\]"/, html, capture: :all_but_first)
+
+      view
+      |> element("select[name='proxy_user_condition[#{key}]']")
+      |> render_change(%{"proxy_user_condition" => %{key => ctx.alice.id}})
+
+      view
+      |> form("form[phx-submit='save']", %{
+        "routing_rule" => %{"name" => "User Rule", "host_pattern" => "*.test.com"}
+      })
+      |> render_submit()
+
+      saved = Ash.get!(RoutingRule, ctx.rule.id, authorize?: false, tenant: ctx.tenant.id)
+      assert [%{"type" => "proxy_user", "value" => value}] = saved.conditions
+      assert value == ctx.alice.id
+    end
+
+    test "cannot be saved without a proxy user", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/routing-rules/#{ctx.rule.id}/edit")
+
+      view
+      |> element("select[name='condition_type']")
+      |> render_change(%{"condition_type" => "proxy_user"})
+
+      html =
+        view
+        |> form("form[phx-submit='save']", %{
+          "routing_rule" => %{"name" => "User Rule", "host_pattern" => "*.test.com"}
+        })
+        |> render_submit()
+
+      assert html =~ "id of a proxy user"
+      saved = Ash.get!(RoutingRule, ctx.rule.id, authorize?: false, tenant: ctx.tenant.id)
+      assert saved.conditions == []
+    end
+
+    test "a stored id no visible proxy user has is shown as unknown", ctx do
+      gone = Ecto.UUID.generate()
+
+      ctx.rule
+      |> Ash.Changeset.for_update(
+        :update,
+        %{conditions: [%{"type" => "proxy_user", "value" => gone}]},
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+      |> Ash.update!(tenant: ctx.tenant.id)
+
+      {:ok, _view, html} = live(ctx.conn, "/routing-rules/#{ctx.rule.id}/edit")
+      assert html =~ "Unknown proxy user (#{gone})"
+    end
+  end
+
   describe "configuration overrides" do
     setup %{conn: conn} do
       tenant = create_tenant()
