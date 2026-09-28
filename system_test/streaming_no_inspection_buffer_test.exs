@@ -7,17 +7,18 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
   @moduledoc """
-  T023 — Acceptance Scenario 8c (spec § 023-streaming-proxy).
+  When the proxy reads a request body before matching a test, and when it
+  streams from the first byte instead.
 
-  Given a tenant has only header-mutating rules and URL-based mocks (no
-  body-touching configuration), when any request flows through the proxy,
-  then the proxy streams from the first byte with no inspection buffer.
-  The derived `body_inspection_required` flag is `false` for this tenant.
+  The tenant carries a header-mutating rule, a URL-only mock and a mock with
+  a body condition on `/orders`. A request body is read before matching only
+  when the tenant has `body_matching_enabled` on AND the request's head
+  already satisfies the test with the body condition
+  (`ReactiveProxy.Testing.BodyMatch`):
 
-  The `streaming-clean` fixture is configured in `setup_all`: the tenant is
-  cleared of all rules/tests, then given exactly one header-mutating rule
-  and one URL-based mock — no body matchers, predicates, or body-mutating
-  rules — so `body_inspection_required` is derived as false.
+    * setting off (the default): nothing is read, even on `/orders`.
+    * setting on, a path no body test can match: nothing is read.
+    * setting on, `/orders`: the body is read, and the mock matches on it.
 
   Telemetry is observed via `RemoteTelemetry`, which attaches on the proxy
   node and forwards events to this process. A plain local
@@ -31,8 +32,6 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
 
   require Logger
 
-  alias ReactiveProxy.Settings.TenantFlags
-  alias ReactiveProxy.SystemTest.Bootstrap
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -40,10 +39,12 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
   @tenant_id BF.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
-  # Header rule is scoped to its own path so it does NOT fire on the /noop
-  # request below — that keeps the body byte-equality assertion exact while
-  # still giving the tenant a header-mutating rule for flag derivation.
+  # Header rule is scoped to its own path so it does NOT fire on the requests
+  # below — that keeps the body byte-equality assertion exact.
   @header_rule_path "/streaming-clean-header"
+
+  @body_mock_path "/orders"
+  @needle "streaming-body-match-needle"
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
@@ -52,10 +53,8 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
 
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    # `streaming-clean` fixture: start from a clean slate, then add ONLY a
-    # header-mutating rule and a URL-based mock. Neither reads the body, so
-    # derived `body_inspection_required` is false and no inspection buffer is
-    # allocated for requests on this tenant.
+    # Start from a clean slate: a header-mutating rule, a URL-based mock, and
+    # one mock with a body condition.
     cleanup_all_rules(@tenant_id, api_key)
     cleanup_all_tests(@tenant_id, api_key)
 
@@ -89,24 +88,46 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
         api_key
       )
 
+    {:ok, body_mock} =
+      create_mock(
+        @tenant_id,
+        %{
+          name: "streaming body-condition mock",
+          conditions: %{
+            "path" => %{"type" => "path", "operator" => "equals", "pattern" => @body_mock_path},
+            "request_body" => %{
+              "type" => "request_body",
+              "operator" => "contains",
+              "value" => @needle
+            }
+          },
+          status_code: 200,
+          response_text_body: ~s({"mock":"body"})
+        },
+        api_key
+      )
+
+    set_body_matching(false)
+
     on_exit(fn ->
       delete_rule(@tenant_id, rule.id, api_key)
       delete_test(@tenant_id, mock.id, api_key)
+      delete_test(@tenant_id, body_mock.id, api_key)
+      # The tenant is shared with every other system test file.
+      set_body_matching(false)
     end)
 
-    # Force a synchronous TenantFlags refresh on the proxy node so the derived
-    # flag deterministically reflects our streaming-clean fixture
-    # (body_inspection_required: false). A prior test file may have left the
-    # flag true, and destroys during cleanup skip the after-transaction
-    # refresh; recompute from the current DB and write the proxy-node ETS the
-    # buffer-allocation path reads.
-    flags = force_refresh_flags()
-
-    unless Map.get(flags, :body_inspection_required) == false do
-      raise "streaming-clean fixture: expected body_inspection_required=false, got #{inspect(flags)}"
-    end
-
     {:ok, api_key: api_key}
+  end
+
+  defp set_body_matching(enabled) do
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: enabled,
+        body_match_max_bytes: 65_536
+      })
+
+    :ok
   end
 
   setup do
@@ -126,19 +147,60 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     :ok
   end
 
-  test "header rule + URL mock only: no buffered telemetry, body streams from byte 1" do
-    {upstream_port, server_task} = BF.start_capture_upstream(body_bytes: 100_000)
+  test "body matching off: nothing is read, even where a body condition would match" do
+    assert_streams_unread(@body_mock_path, @needle <> String.duplicate("x", 10_000))
+  end
+
+  test "body matching on: a request no body test can match streams from byte 1" do
+    set_body_matching(true)
+    on_exit(fn -> set_body_matching(false) end)
+
+    # The body holds the needle; the path is what rules the body test out.
+    assert_streams_unread("/noop", @needle <> String.duplicate("x", 10_000))
+  end
+
+  test "body matching on: the body of a request a body test can match is read and matched" do
+    set_body_matching(true)
+    on_exit(fn -> set_body_matching(false) end)
+
+    body = ~s({"kind":"#{@needle}"})
+
+    request =
+      IO.iodata_to_binary([
+        "POST #{@body_mock_path} HTTP/1.1\r\n",
+        "Host: 127.0.0.1:9\r\n",
+        "Content-Type: application/json\r\n",
+        "Content-Length: #{byte_size(body)}\r\n",
+        "Connection: close\r\n",
+        "\r\n",
+        body
+      ])
+
+    {:ok, sock} = BF.connect_proxy()
+    :ok = :gen_tcp.send(sock, request)
+    response = BF.recv_response(sock, 5_000)
+    :gen_tcp.close(sock)
+
+    # Port 9 is nobody's upstream: only the mock can have answered.
+    assert response =~ ~s({"mock":"body"}), "expected the body mock, got: #{inspect(response)}"
+
+    buffered =
+      for {[:reactive_proxy, :streaming, :body_inspection, :buffered], _, meta} <-
+            RemoteTelemetry.drain(500),
+          to_string(meta[:tenant_id]) == @tenant_id,
+          do: meta
+
+    assert length(buffered) == 1, "expected one buffered body, got: #{inspect(buffered)}"
+  end
+
+  defp assert_streams_unread(path, body) do
+    {upstream_port, server_task} = BF.start_capture_upstream(body_bytes: byte_size(body))
 
     test_id = "streaming-no-buffer-#{System.unique_integer([:positive])}"
-    # 100 KB body — well under any plausible cap. If a buffer were allocated,
-    # we'd see a :buffered event. We assert NO :buffered event fires. The
-    # request path (/noop) does not match the header rule, so the body streams
-    # to upstream verbatim.
-    body = :crypto.strong_rand_bytes(100_000)
 
     request =
       [
-        "POST /noop HTTP/1.1\r\n",
+        "POST #{path} HTTP/1.1\r\n",
         "Host: 127.0.0.1:#{upstream_port}\r\n",
         "User-Agent: StreamingNoBuffer/1.0\r\n",
         "Content-Type: application/octet-stream\r\n",
@@ -157,13 +219,13 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     upstream_bytes = Task.await(server_task, 15_000)
 
     # Body byte-equality: client bytes reach upstream verbatim (no rule fires
-    # on /noop, so the request is forwarded unchanged).
+    # on these paths, so the request is forwarded unchanged).
     assert upstream_bytes == request, """
     Body byte-equality violated.
     sent_size=#{byte_size(request)} got_size=#{byte_size(upstream_bytes)}
     """
 
-    # Critical assertion: no inspection buffer was allocated, so neither a
+    # Critical assertion: the body was not read for matching, so neither a
     # :buffered nor a :skipped event fired on the proxy node for this exchange.
     events = RemoteTelemetry.drain(500)
 
@@ -175,58 +237,11 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
       end)
 
     assert relevant == [], """
-    Expected NO body inspection telemetry for tenant with body_inspection_required=false,
-    got: #{inspect(relevant)}
-    """
-  end
-
-  test "tenant settings show body_inspection_required: false" do
-    settings = SystemTestHelper.get_tenant_settings(@tenant_id)
-
-    # Read derived flag — its presence/value drives inspection-buffer
-    # allocation (FR-029c).
-    flag = read_flag(settings)
-
-    assert flag == false, """
-    Expected body_inspection_required: false for the streaming-clean fixture
-    (header-rule + URL-mock only configuration). Got: #{inspect(flag)}.
-    Tenant settings: #{inspect(settings)}
+    Expected NO body inspection telemetry for POST #{path}, got: #{inspect(relevant)}
     """
   end
 
   ## Fixture helpers --------------------------------------------------------
-
-  defp read_flag(settings) do
-    cond do
-      is_map(settings) and Map.has_key?(settings, :body_inspection_required) ->
-        Map.get(settings, :body_inspection_required)
-
-      is_map(settings) and Map.has_key?(settings, "body_inspection_required") ->
-        Map.get(settings, "body_inspection_required")
-
-      true ->
-        :missing
-    end
-  end
-
-  # Recompute + persist the tenant's derived streaming flags on the proxy node,
-  # returning the fresh flags map. Bypasses the async/CRUD-triggered refresh so
-  # setup is deterministic regardless of prior-file cleanup.
-  defp force_refresh_flags do
-    Bootstrap.start_distributed()
-
-    case :rpc.call(proxy_node(), TenantFlags, :refresh_for_tenant, [@tenant_id]) do
-      {:ok, flags} -> flags
-      other -> raise "TenantFlags.refresh_for_tenant failed: #{inspect(other)}"
-    end
-  end
-
-  defp proxy_node do
-    case System.get_env("PROXY_NODE") do
-      nil -> :"reactive_proxy@127.0.0.1"
-      val -> String.to_atom(val)
-    end
-  end
 
   defp create_routing_rule(tenant_id, attrs, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"

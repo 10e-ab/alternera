@@ -41,8 +41,7 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
   # both tests in this module speak h2c to the proxy, so they are ip-auth-only.
   @moduletag :requires_ip_auth
 
-  # Spy body cap is the tenant's `body_inspect_max_bytes` (default
-  # 1 MiB; PathSelector uses the same knob for inspection_cap_bytes).
+  # Spy body cap is the tenant's `body_inspect_max_bytes` (default 1 MiB).
   # We pin the tenant to 65_536 so an 80 KB upstream body overflows
   # while keeping the test fast.
   @cap_bytes 65_536

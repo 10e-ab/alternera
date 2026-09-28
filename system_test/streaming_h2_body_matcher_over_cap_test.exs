@@ -10,19 +10,20 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   H2 over-cap partial-flush — analogue of the H1 over-cap URL-mock case
   in `streaming_body_matcher_over_cap_url_mock_test.exs`.
 
-  Phase B's eligibility gate (`H2Codec.phase_b_eligible?/3`) admits a
-  request when the advertised `content-length` is ≤ the inspection
-  cap. The IB still feeds the **decoded** body view; for compressed
-  payloads (gzip/deflate/br/zstd) the decompressed size can exceed the
-  cap mid-stream even though `content-length ≤ cap`. The IB transitions
+  The tenant allows body matching. `H2HolderCodec` holds a stream for its
+  body when the body decides which test matches and the advertised
+  `content-length` is ≤ `body_match_max_bytes`. The inspection buffer
+  still feeds the **decoded** body view; for compressed payloads
+  (gzip/deflate/br/zstd) the decompressed size can exceed the cap
+  mid-stream even though `content-length ≤ cap`. The buffer transitions
   to `:over_cap`; this test verifies that:
 
     * matchers are skipped (`:skipped` telemetry, reason `:over_cap`),
-    * with no URL match, the byte-faithful body still reaches upstream
-      via the early `flush_phase_b/2` path, and
-    * with a URL-only mock match, the mock fires mid-stream and the
-      upstream sees zero HEADERS/DATA (only the proxy's preface +
-      initial SETTINGS).
+    * the body still reaches upstream unchanged via the early
+      `flush_deferred_overcap/3` path, and
+    * a request only a URL-only mock can match is never held: the mock
+      fires at HEADERS and the upstream sees zero HEADERS/DATA (only the
+      proxy's preface + initial SETTINGS).
   """
   use ExUnit.Case, async: false
   require Logger
@@ -38,6 +39,10 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+  @body_match_cap 65_536
+  # Paths under this prefix satisfy the body-condition mock's URL condition,
+  # which is what makes a stream a candidate for being held.
+  @candidate_prefix "/api/h2-over-cap-noflush-"
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
@@ -51,12 +56,15 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
-    # Body-matcher mock active for the whole file: drives
-    # `body_inspection_required: true` (and therefore
-    # `inspection_buffer: :allocate` for streams advertising a
-    # content-length within the cap). The matcher itself never fires
-    # — `$.action == "__never_match__"` — so the over-cap path
-    # uniformly skips body evaluation.
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: true,
+        body_match_max_bytes: @body_match_cap
+      })
+
+    # Body-condition mock active for the whole file. Its body condition
+    # never matches — `$.action == "__never_match__"` — so a held stream
+    # always ends up forwarded.
     {:ok, body_matcher_mock} =
       create_mock(
         @tenant_id,
@@ -66,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
             "url" => %{
               "type" => "url",
               "operator" => "contains",
-              "pattern" => "/api/h2-over-cap-driver"
+              "pattern" => @candidate_prefix
             },
             "request_body_json" => %{
               "type" => "request_body_json",
@@ -86,6 +94,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      # The tenant is shared with every other system test file.
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{body_matching_enabled: false})
     end)
 
     on_exit(fn -> delete_test(@tenant_id, body_matcher_mock.id, api_key) end)
@@ -115,11 +125,10 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
 
   test "h2c gzipped POST whose decoded body exceeds cap → matchers skipped, body forwarded to upstream",
        %{api_key: api_key} do
-    mock_path = "/api/h2-over-cap-noflush-#{System.unique_integer([:positive])}"
+    mock_path = "#{@candidate_prefix}#{System.unique_integer([:positive])}"
 
-    # Add a URL-only mock that won't match this path, so a `no_mock`
-    # decision is reached on the over-cap dispatch (forces the
-    # `flush_phase_b` early-flush branch, not the mock branch).
+    # A URL-only mock that won't match this path: the only test this
+    # request's head satisfies is the body-condition mock.
     {:ok, decoy_mock} =
       create_mock(
         @tenant_id,
@@ -142,15 +151,14 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
     Process.sleep(300)
 
     # Build a 1.5 MB plaintext payload, gzip-compress it. Compressed
-    # bytes will be far below the 1 MiB cap (very repetitive content
-    # compresses ~1000:1) so `phase_b_eligible?` admits the stream;
-    # the IB transitions to :over_cap as decompression crosses the
-    # cap mid-stream.
+    # bytes will be far below the cap (very repetitive content
+    # compresses ~1000:1) so the stream is held; the buffer transitions
+    # to :over_cap as decompression crosses the cap mid-stream.
     plaintext = :binary.copy("a", 1_500_000)
     gzipped = :zlib.gzip(plaintext)
 
-    assert byte_size(gzipped) < 1_048_576,
-           "compressed body must fit under cap so phase_b_eligible? admits it"
+    assert byte_size(gzipped) < @body_match_cap,
+           "compressed body must fit under the cap so the stream is held"
 
     {upstream_port, server_task} = start_h2c_capture_upstream(1)
 
@@ -179,8 +187,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
 
     assert first.data == gzipped,
            """
-           Gzipped DATA did not reach upstream byte-faithfully —
-           early flush_phase_b path dropped or duplicated bytes.
+           Gzipped DATA did not reach upstream unchanged —
+           the early flush path dropped or duplicated bytes.
 
            Sent: #{byte_size(gzipped)} compressed bytes
            Got:  #{byte_size(first.data)} bytes
@@ -215,20 +223,11 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
 
   test "h2c gzipped POST with URL-only mock match → mock fires at HEADERS; upstream sentinel sees no HEADERS/DATA",
        %{api_key: _api_key} = ctx do
-    # URL-only mocks match at HEADERS-received time in
-    # `H2HolderCodec.dispatch_after_rules/3` (TestExecutor invoked with
-    # empty body). The match short-circuits to `serve_mock_stream`
-    # before the stream is deferred for Phase B body inspection, so the
-    # request body is never read and the upstream is never contacted —
-    # even when the body would have decoded past the inspection cap.
-    #
-    # This test exercises the short-circuit on an over-cap-sized
-    # gzipped body to prove the body bytes never leak upstream. The
-    # earlier-version of this test asserted `:over_cap_dispatched`
-    # telemetry expecting the mock to fire from `flush_deferred_overcap`;
-    # that path is unreachable because a URL-only match at HEADERS
-    # always wins. See the `dispatch_after_rules` / `flush_deferred_overcap`
-    # comments in `lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex`.
+    # This path satisfies no test with a body condition, so the head match
+    # in `H2HolderCodec.dispatch_after_rules/4` stands: the URL-only mock is
+    # served at HEADERS, the stream is never held, the request body is never
+    # read and the upstream is never contacted — even though the body would
+    # have decoded past the cap.
     mock_path = "/api/h2-over-cap-urlmock-#{System.unique_integer([:positive])}"
     mock_body = ~s({"mock":"h2_overcap_url_fired"})
 
