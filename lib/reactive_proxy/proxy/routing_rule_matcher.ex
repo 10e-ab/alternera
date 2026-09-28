@@ -649,8 +649,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     String.downcase(to_string(scheme)) == "https"
   end
 
+  # Rules run before the request body has arrived, with an empty placeholder
+  # under `:body`, so the codec states what the request head declares under
+  # `:has_body`. Same rule as `Testing.ConditionEvaluator`.
+  defp get_boolean_field("has_request_body", %{has_body: has_body}) when is_boolean(has_body),
+    do: has_body
+
   defp get_boolean_field("has_request_body", request) do
-    # Check if request has a body
     body = request[:body] || request[:request_body]
     body != nil and body != ""
   end

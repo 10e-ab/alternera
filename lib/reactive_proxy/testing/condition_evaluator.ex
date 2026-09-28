@@ -724,8 +724,15 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     String.downcase(to_string(scheme)) == "https"
   end
 
+  # A codec matches a request before its body has arrived, with an empty
+  # placeholder under `:body`, so it states what the request head declares
+  # under `:has_body`. A request built from something that holds the body
+  # itself (a recorded exchange) carries no `:has_body` and is answered from
+  # the bytes.
+  defp get_boolean_field("has_request_body", %{has_body: has_body}) when is_boolean(has_body),
+    do: has_body
+
   defp get_boolean_field("has_request_body", request) do
-    # Check if request has a body
     body = request[:body] || request[:request_body]
     body != nil and body != ""
   end

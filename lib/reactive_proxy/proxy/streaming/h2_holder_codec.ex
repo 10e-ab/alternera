@@ -950,7 +950,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # T010: routing-rule engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
     # (used both for TestExecutor matching and for upstream forwarding).
-    case run_rule_engine(state, decoded) do
+    case run_rule_engine(state, decoded, end_stream?) do
       {:transformed, new_decoded, rule_meta} ->
         state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
@@ -1056,7 +1056,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp match_before_dispatch(state, decoded, original_decoded, end_stream?) do
     exchange_record_id = Uniq.UUID.uuid7()
-    rule_request = build_test_request(state, decoded, <<>>, original_decoded, exchange_record_id)
+
+    rule_request =
+      state
+      |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
+      |> put_has_body(decoded, end_stream?)
 
     case BodyMatch.decide(rule_request, state.tenant_id, not end_stream?) do
       :read_body ->
@@ -1082,6 +1086,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     rule_request =
       state
       |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
+      |> put_has_body(decoded, false)
       |> BodyMatch.unavailable()
 
     {result, lookup_us} = TestExecutor.find_match_timed(rule_request, state.tenant_id)
@@ -1594,10 +1599,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── RoutingRuleEngine integration (T010) ──────────────────────────────
 
-  defp run_rule_engine(%{tenant_id: nil}, _headers), do: {:unchanged, empty_rule_meta()}
+  defp run_rule_engine(%{tenant_id: nil}, _headers, _end_stream?),
+    do: {:unchanged, empty_rule_meta()}
 
-  defp run_rule_engine(state, decoded_headers) do
-    rule_request = build_rule_request(state, decoded_headers)
+  defp run_rule_engine(state, decoded_headers, end_stream?) do
+    rule_request =
+      state
+      |> build_rule_request(decoded_headers)
+      |> put_has_body(decoded_headers, end_stream?)
 
     # Per-proxy-user rule-version override — parity with
     # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
@@ -2211,23 +2220,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
-  defp run_deferred_executor(state, headers, body, original_decoded, :evaluate),
-    do: run_test_executor(state, headers, body, original_decoded)
-
-  defp run_deferred_executor(%{tenant_id: nil}, _headers, _body, _original, :unavailable),
+  defp run_deferred_executor(%{tenant_id: nil}, _headers, _body, _original, _body_match),
     do: :no_mock
 
-  defp run_deferred_executor(state, headers, body, original_decoded, :unavailable) do
+  defp run_deferred_executor(state, headers, body, original_decoded, body_match) do
     exchange_record_id = Uniq.UUID.uuid7()
 
+    # A held stream's HEADERS frame did not end it.
     rule_request =
       state
       |> build_test_request(headers, body, original_decoded, exchange_record_id)
-      |> BodyMatch.unavailable()
+      |> put_has_body(headers, false)
+
+    rule_request =
+      case body_match do
+        :evaluate -> rule_request
+        :unavailable -> BodyMatch.unavailable(rule_request)
+      end
 
     run_executor(state, rule_request, exchange_record_id, fn ->
       TestExecutor.execute(rule_request, state.tenant_id)
     end)
+  end
+
+  # What the head declares, for the `has_request_body` condition. A HEADERS
+  # frame that ends the stream has no body; one that does not is followed by
+  # DATA, unless it says `content-length: 0`. The body itself has not arrived,
+  # and one without a declared length may still turn out empty.
+  defp put_has_body(request, decoded, end_stream?) do
+    has_body = not end_stream? and content_length_for(decoded) != {:ok, 0}
+    Map.put(request, :has_body, has_body)
   end
 
   # Pre-generate the exchange record id and expose it as `request[:id]` so a

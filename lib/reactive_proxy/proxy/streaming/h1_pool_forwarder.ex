@@ -1224,7 +1224,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # mock_version/spy_version pinning; without it those overrides always
       # fall back to the tenant-level active version.
       auth_info: Map.get(state, :auth_info),
-      body: <<>>
+      body: <<>>,
+      # What the head declares, for the `has_request_body` condition: a
+      # Content-Length above zero or a chunked transfer coding. The body
+      # itself has not arrived, and a chunked one may still turn out empty.
+      has_body: parsed.body_mode != :none
     }
   end
 

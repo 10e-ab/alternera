@@ -150,6 +150,15 @@ condition, matches that. A request known to have no body carries no
 marker when the setting is on: its body is the empty string and is
 matched as such.
 
+The `boolean` condition on `has_request_body`, which rules and tests
+share, does not need the body either. Both codecs put what the head
+declares under `:has_body` in the request they match on: `body_mode` other
+than `:none` on H1, which is a `Content-Length` above zero or a chunked
+transfer coding, and on H2 a HEADERS frame without END_STREAM whose
+`content-length` is not `0`. `RoutingRuleMatcher` and `ConditionEvaluator`
+read that key, and fall back to the bytes under `:body` for a request that
+carries none, such as one built from a recorded exchange.
+
 `Testing.Validations.BodyConditionNeedsOtherCondition` refuses a mock or
 spy whose enabled conditions are body conditions only. Such a test matches
 any head, so every request with a body in the tenant would be read. The

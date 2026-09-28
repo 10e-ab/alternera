@@ -74,6 +74,14 @@ starts_with, contains, regex, wildcard, equals_without_query), `boolean`
 path operator `matches`, which takes a wildcard or `^` regex like a host
 pattern.
 
+`has_request_body` is answered from the request's head, since a rule runs
+before the body has arrived: a request has a body when it declares one,
+with a `Content-Length` above zero or a chunked transfer coding on
+HTTP/1.1, and on HTTP/2 when its HEADERS frame does not end the stream and
+does not say `content-length: 0`. A chunked body, or an HTTP/2 one without
+a declared length, counts even if it turns out to be empty. The same
+holds for the condition on a mock or spy.
+
 Conditions see the request as earlier rules left it, so a rule with
 **Continue Processing** can feed a later one.
 

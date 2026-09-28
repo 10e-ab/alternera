@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
     mock
   end
 
-  defp create_header_rule(tenant, header, value) do
+  defp create_header_rule(tenant, header, value, opts \\ []) do
     rule =
       insert_routing_rule(%{
         tenant_id: tenant.id,
@@ -176,7 +176,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         host_pattern: "127.0.0.1",
         enabled: true,
         priority: 10,
-        continue: false,
+        continue: Keyword.get(opts, :continue, false),
+        conditions: Keyword.get(opts, :conditions, []),
         request_transformations: [%{"type" => "headers", "add" => %{header => value}}]
       })
 
@@ -533,6 +534,94 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       assert body == "mock"
       assert_receive {:buffered, %{tenant_id: tenant_id}}, 500
       assert tenant_id == tenant.id
+    end
+
+    test "has_request_body on a rule answers from the HEADERS frame" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      # A rule's condition value is stored as a string.
+      for {value, header} <- [{"true", "x-with-body"}, {"false", "x-without-body"}] do
+        create_header_rule(tenant, header, "yes",
+          continue: true,
+          conditions: [%{"type" => "boolean", "field" => "has_request_body", "value" => value}]
+        )
+      end
+
+      conn = connect(tenant.id)
+
+      # The rule runs when HEADERS arrive, before any DATA frame.
+      conn = send_request(conn, 1, post_headers(authority, "/with"), ~s({"kind":"x"}))
+      {conn, "200", _body, _} = read_response(conn, 1)
+      assert_receive {:upstream_hit, %{path: "/with"} = hit}, 2_000
+      assert {"x-with-body", "yes"} in hit.headers
+      refute {"x-without-body", "yes"} in hit.headers
+
+      # END_STREAM on HEADERS: no body.
+      conn = send_request(conn, 3, get_headers(authority, "/without"))
+      {conn, "200", _body, _} = read_response(conn, 3)
+      assert_receive {:upstream_hit, %{path: "/without"} = hit}, 2_000
+      assert {"x-without-body", "yes"} in hit.headers
+      refute {"x-with-body", "yes"} in hit.headers
+
+      # `content-length: 0` followed by an empty DATA frame: no body either.
+      conn = send_request(conn, 5, post_headers(authority, "/empty"), "")
+      {_conn, "200", _body, _} = read_response(conn, 5)
+      assert_receive {:upstream_hit, %{path: "/empty"} = hit}, 2_000
+      assert {"x-without-body", "yes"} in hit.headers
+      refute {"x-with-body", "yes"} in hit.headers
+    end
+
+    test "has_request_body on a mock answers from the HEADERS frame, body matching off" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      create_mock(
+        tenant,
+        "requests with a body",
+        %{"1" => %{"type" => "boolean", "field" => "has_request_body", "value" => true}},
+        "has-body"
+      )
+
+      conn = connect(tenant.id)
+
+      conn = send_request(conn, 1, post_headers(authority, "/with"), ~s({"kind":"x"}))
+      {conn, "200", body, _} = read_response(conn, 1)
+      assert body == "has-body"
+      refute_receive {:upstream_hit, _}, 200
+
+      conn = send_request(conn, 3, get_headers(authority, "/without"))
+      {conn, "200", body, _} = read_response(conn, 3)
+      assert body == "upstream:MISSING"
+      assert_receive {:upstream_hit, %{path: "/without"}}, 2_000
+
+      conn = send_request(conn, 5, post_headers(authority, "/empty"), "")
+      {_conn, "200", body, _} = read_response(conn, 5)
+      assert body == "upstream:MISSING"
+      assert_receive {:upstream_hit, %{path: "/empty"}}, 2_000
+    end
+
+    test "has_request_body holds next to a body condition, on a stream held for its body" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      conditions =
+        "/held"
+        |> body_mock_conditions("needle")
+        |> Map.put("4", %{"type" => "boolean", "field" => "has_request_body", "value" => true})
+
+      create_mock(tenant, "POST /held", conditions, "held")
+      allow_body_matching(tenant, 1_024)
+
+      conn = connect(tenant.id)
+      conn = send_request(conn, 1, post_headers(authority, "/held"), ~s({"kind":"needle"}))
+      {_conn, "200", body, _} = read_response(conn, 1)
+
+      assert body == "held"
+      refute_receive {:upstream_hit, _}, 200
     end
 
     test "a body test ahead of a head-only mock decides first, on the real body" do

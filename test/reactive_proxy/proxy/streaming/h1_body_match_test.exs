@@ -339,6 +339,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1BodyMatchTest do
       refute_receive {:buffered, _}, 50
     end
 
+    test "has_request_body holds next to a body condition", %{tenant: tenant} do
+      create_mock(
+        tenant,
+        "POST /orders with a body containing needle",
+        %{
+          "1" => path_condition("/orders"),
+          "2" => body_condition("needle"),
+          "3" => %{"type" => "boolean", "field" => "has_request_body", "value" => true}
+        },
+        "mock"
+      )
+
+      tenant = allow_body_matching(tenant)
+      port = start_upstream()
+
+      assert tenant |> post(port, "/orders", ~s({"kind":"needle"})) |> served_by() == "mock"
+    end
+
     test "a request without a body is matched against the empty body", %{tenant: tenant} do
       create_body_mock(tenant, "/orders", "", "mock")
       tenant = allow_body_matching(tenant)
