@@ -27,7 +27,7 @@ import VariableInput from "./hooks/variable_input";
 import ResizableTable from "./hooks/resizable_table";
 import ObservatoryChart from "./hooks/observatory_chart";
 import { commandPaletteData, CommandPaletteHook } from "./hooks/command_palette";
-import { tenantSwitcherData } from "./hooks/tenant_switcher";
+import { tenantSwitcherData, TenantSwitcherHook } from "./hooks/tenant_switcher";
 import AdvancedSearchTab from "./hooks/advanced_search_tab";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
 import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
@@ -2425,6 +2425,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,
     CommandPalette: CommandPaletteHook,
+    TenantSwitcher: TenantSwitcherHook,
     AdvancedSearchTab: AdvancedSearchTab,
     LiveOutput: {
       mounted() {

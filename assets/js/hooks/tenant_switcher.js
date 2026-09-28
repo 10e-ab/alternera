@@ -66,3 +66,13 @@ export function tenantSwitcherData() {
     },
   };
 }
+
+// LiveView hook — the switcher sits in the page container, which a live
+// navigation replaces, and Alpine only tears down a removed node it
+// initialised itself. Without this the old switcher's click.away listener
+// stays on document, holding the replaced page alive, once per navigation.
+export const TenantSwitcherHook = {
+  destroyed() {
+    window.Alpine?.destroyTree(this.el);
+  },
+};

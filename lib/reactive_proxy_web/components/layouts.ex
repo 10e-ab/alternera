@@ -575,6 +575,7 @@ defmodule ReactiveProxyWeb.Layouts do
       class="relative"
       phx-update="ignore"
       id="tenant-switcher"
+      phx-hook="TenantSwitcher"
       x-data="tenantSwitcher"
       x-on:keydown="handleKey($event)"
     >
