@@ -119,9 +119,9 @@ the tenant's name and disabled flag never leave with a settings file.
 ### Gated groups and a licence lapse [pro]
 
 On a licensable installation the installation's
-[License card](admin-users-and-tenants.md#the-licence-key) sits above
-the three export and import buttons, editable only by a super admin and
-read-only for everyone else.
+[License card](admin-users-and-tenants.md#the-licence-key) sits at the
+bottom of the tab, below every settings card, editable only by a super
+admin and read-only for everyone else.
 
 Four sets of fields are gated by licensing: the rate limits
 (`rate_limiting`), the protocol bridging policy and its explicit bridge

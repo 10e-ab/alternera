@@ -192,6 +192,19 @@
   <%= case @active_tab do %>
     <% "settings" -> %>
       <div class="space-y-6">
+        <div>
+          <%!-- The help link documents the settings below it, not the licence
+                card at the bottom, so it sits inside this block rather than the tab. --%>
+          <div class="flex justify-end mb-2">
+            <.help_link topic={:tenant_settings} />
+          </div>
+          <.live_component
+            module={SettingsTab}
+            id="settings-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
+        </div>
         <%!-- The installation's licence, not the tenant's: this tab is where a
               Free-mode admin lands, and where the expiry notification links.
               The Free edition holds no key, so it has no card. --%>
@@ -203,19 +216,6 @@
           check={@license_check}
           can_manage={@can_manage_license}
         />
-        <div>
-          <%!-- The help link documents the settings below it, not the licence
-                card above, so it sits inside this block rather than the tab. --%>
-          <div class="flex justify-end mb-2">
-            <.help_link topic={:tenant_settings} />
-          </div>
-          <.live_component
-            module={SettingsTab}
-            id="settings-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-          />
-        </div>
       </div>
     <% "api" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do %>
