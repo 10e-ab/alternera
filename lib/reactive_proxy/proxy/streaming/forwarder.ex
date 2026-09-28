@@ -31,7 +31,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   Where `ctx` is a context map carrying:
 
     * `:decision` — a `PathSelector.decide/1` result of shape
-      `{:streaming, %{codec: ..., transport: ..., inspection_buffer: ...}}`.
+      `{:streaming, %{codec: ..., transport: ...}}`.
       A `{:refuse, _}` decision is a programming error here — the
       caller refuses those connections itself.
     * `:tenant_id` — opaque tenant identifier (binary).
@@ -56,7 +56,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
-  alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
 
   @type ctx :: %{
           required(:decision) => {:streaming, map()},
@@ -195,28 +194,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
       )
     )
   end
-
-  ## Inspection-buffer helpers ---------------------------------------------
-
-  @doc """
-  Allocate an inspection buffer if the path-selector decision says to.
-  Returns `nil` when no buffer is needed — call sites should treat `nil`
-  as "no body inspection on this exchange" and skip feed/complete.
-
-  Encoding is the request's `Content-Encoding` mapped to one of
-  `:identity | :gzip | :deflate | :br | :zstd`.
-  """
-  @spec maybe_allocate_buffer(map(), atom(), keyword()) :: InspectionBuffer.t() | nil
-  def maybe_allocate_buffer(
-        %{inspection_buffer: :allocate, inspection_cap_bytes: cap},
-        encoding,
-        opts
-      )
-      when is_integer(cap) and cap > 0 do
-    InspectionBuffer.allocate(cap, encoding, opts)
-  end
-
-  def maybe_allocate_buffer(_decision, _encoding, _opts), do: nil
 
   ## Telemetry --------------------------------------------------------------
 

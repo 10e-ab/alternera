@@ -149,7 +149,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       allowed_inbound_protocols, allowed_outbound_protocols, protocol_bridging,
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
       ssl_verification_mode, ssl_skip_verification_hostnames, body_inspect_max_bytes,
-      streaming_bridge_h2_to_h1, streaming_bridge_h1_to_h2, bridge_refusal_action.
+      body_matching_enabled, body_match_max_bytes, streaming_bridge_h2_to_h1,
+      streaming_bridge_h1_to_h2, bridge_refusal_action.
       """
 
       argument :outbound_protocol_preference, :atom do
@@ -202,7 +203,15 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :body_inspect_max_bytes, :integer do
-        description "Max request/response body bytes buffered for rule/mock inspection on the streaming path; 0 disables inspection buffering"
+        description "Max request/response body bytes buffered for rule/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold"
+      end
+
+      argument :body_matching_enabled, :boolean do
+        description "Allow a test (mock or spy) to match on the request body. Performance cost: every request whose cheap conditions (method/host/path/headers/query) already satisfy a body-matching test has its body held in memory until matching completes, and the upstream does not see the request until the client has finished sending it. Off by default."
+      end
+
+      argument :body_match_max_bytes, :integer do
+        description "Largest request body, in bytes, buffered before matching a test with a body condition (only relevant when body_matching_enabled is true). A larger body is forwarded without being matched on its content."
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do

@@ -558,19 +558,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          auth_info,
          upstream_authority_override
        ) do
-    # T011: thread the PathSelector streaming decision so H2HolderCodec can
-    # allocate per-stream InspectionBuffers for tenants with body-matcher
-    # mocks/tests and run Phase B body-matcher dispatch.
-    streaming_decision =
-      case PathSelector.select_streaming(
-             protocol_for_entry_point(entry_point),
-             tenant_id,
-             []
-           ) do
-        {:streaming, decision} -> decision
-        :refuse -> nil
-      end
-
     base_opts = [
       tenant_id: tenant_id,
       client_ip: client_ip,
@@ -582,7 +569,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # http_exchange rows record an honest nil instead of a dangling id.
       inbound_connection_id: inbound_connection_id,
       prefix_bytes: prefix_bytes,
-      streaming_decision: streaming_decision,
       # Per-proxy-user auth context — the codec reads it for mock/spy version
       # pinning, record opt-out, and auth_method / proxy_user_id on recordings.
       # Without threading it here every H2 exchange saw `auth_info: nil`.
@@ -962,46 +948,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {_, v} -> v
       _ -> nil
     end
-  end
-
-  # The inverse of `PathSelector.protocol_to_args/1`: maps a codec
-  # entry-point atom back to the protocol-detection vocabulary, so
-  # `run_holder_codec/9` can call `PathSelector.select_streaming/3` without
-  # restructuring the call chain.
-  #
-  # MUST cover every atom `PathSelector.select/3` can return
-  # (`:h1 | :h2_alpn | :h2_cleartext | :h2_upgrade`). Its result drives the
-  # streaming decision, which allocates per-stream InspectionBuffers for tenants
-  # with body-matcher mocks/tests — a wrong mapping silently changes inspection
-  # behavior, so the clauses are explicit and the fallback is loud.
-  #
-  # In practice only `:h2_cleartext` and `:h2_alpn` arrive: `entry_point` is
-  # produced solely by `PathSelector.select/3` in `dispatch_streaming_or_handle/3`,
-  # whose callers pass only `:http2_prior_knowledge` and `:tls_alpn_h2`. The other
-  # two are mapped anyway so a future H2 dispatch site cannot inherit the wrong
-  # protocol by falling through.
-  #
-  # Public only so the mapping can be unit-tested against the forward direction;
-  # not part of this module's API.
-  @doc false
-  @spec protocol_for_entry_point(atom()) :: atom()
-  def protocol_for_entry_point(:h2_cleartext), do: :http2_prior_knowledge
-  def protocol_for_entry_point(:h2_alpn), do: :tls_alpn_h2
-  def protocol_for_entry_point(:h2_upgrade), do: :http1_h2c_upgrade
-
-  # `:h1` is the entry point for BOTH `:http1` and `:http1_websocket_upgrade`,
-  # so the inverse is not a bijection — `:http1` is the representative. Moot
-  # today (an H1 entry point never reaches H2 dispatch), correct if it ever does.
-  def protocol_for_entry_point(:h1), do: :http1
-
-  def protocol_for_entry_point(unknown) do
-    Logger.warning(
-      "[Http2Handler] unknown entry point #{inspect(unknown)} — defaulting to " <>
-        ":http2_prior_knowledge for the streaming decision. A new PathSelector " <>
-        "entry point was added without updating protocol_for_entry_point/1."
-    )
-
-    :http2_prior_knowledge
   end
 
   defp do_recv(sock, :gen_tcp, timeout), do: :gen_tcp.recv(sock, 0, timeout)

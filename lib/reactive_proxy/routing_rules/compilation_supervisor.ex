@@ -37,7 +37,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
-  alias ReactiveProxy.Settings.TenantFlags
 
   @compilation_timeout 60_000
 
@@ -311,18 +310,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
          {:ok, version} <- compile_and_store_with_retry(tenant_id, rules, compiler_options),
          :ok <- maybe_load_module(tenant_id, version, load_after_compile) do
       Logger.info("Successfully completed compilation for tenant #{tenant_id} version #{version}")
-
-      # Refresh derived streaming flags from the new rule set (FR-029c, FR-029d).
-      # Failure is logged but not fatal: compilation already succeeded.
-      case TenantFlags.refresh_for_tenant(tenant_id) do
-        {:ok, _flags} ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning(
-            "[TenantFlags] refresh failed after rule compile for #{tenant_id}: #{inspect(reason)}"
-          )
-      end
 
       # Broadcast compilation success
       Phoenix.PubSub.broadcast(

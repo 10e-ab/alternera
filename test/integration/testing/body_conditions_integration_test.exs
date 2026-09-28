@@ -39,6 +39,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body",
                 "operator" => "contains",
@@ -56,7 +62,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
 
       assert test.name == "Admin Action Mock"
       assert test.type == :mock
-      assert map_size(test.conditions) == 1
+      assert map_size(test.conditions) == 2
 
       condition = test.conditions["1"]
       assert condition["type"] == "request_body"
@@ -96,6 +102,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body",
                 "operator" => "equals",
@@ -142,6 +154,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body",
                 "operator" => "regex",
@@ -191,6 +209,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body_json",
                 "operator" => "json_path",
@@ -245,6 +269,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body_json",
                 "operator" => "json_path",
@@ -291,6 +321,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body_json",
                 "operator" => "json_path",
@@ -338,6 +374,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body_json",
                 "operator" => "json_path",
@@ -454,6 +496,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "POST",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body_json",
                 "operator" => "json_path",
@@ -492,6 +540,12 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
             enabled: true,
             priority: 100,
             conditions: %{
+              "0" => %{
+                "type" => "method",
+                "operator" => "equals",
+                "value" => "GET",
+                "enabled" => true
+              },
               "1" => %{
                 "type" => "request_body",
                 "operator" => "contains",

@@ -1273,7 +1273,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           ignored_hosts: tenant.ignored_hosts,
           # Feature 023 streaming flags
           body_inspect_max_bytes: tenant.body_inspect_max_bytes,
-          body_inspection_required: tenant.body_inspection_required
+          body_matching_enabled: tenant.body_matching_enabled,
+          body_match_max_bytes: tenant.body_match_max_bytes
         }
 
       {:error, _} ->

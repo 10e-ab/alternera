@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     import_export: {"import-export", nil},
     tests: {"tests", nil},
     test_editor: {"tests", "the-test-editor"},
+    body_conditions: {"tests", "body-conditions"},
     # monitor tabs
     exchange_filters: {"recording", "filtering-exchanges"},
     monitor_websocket: {"monitor-tabs", "websocket-sessions"},
@@ -89,6 +90,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     redaction: {"recording", "redaction"},
     settings_recording: {"tenant-settings", "recording"},
     settings_protocol: {"tenant-settings", "protocol"},
+    settings_body_matching: {"tenant-settings", "request-body-matching-and-inspection"},
     settings_retention: {"tenant-settings", "retention"},
     settings_rate_limits: {"tenant-settings", "rate-limits"},
     settings_pool: {"tenant-settings", "connection-pool"},

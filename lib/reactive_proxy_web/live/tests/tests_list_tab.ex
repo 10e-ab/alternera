@@ -14,7 +14,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.TrafficQuery
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ProbeExecutor
@@ -3955,17 +3954,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # toast over a module still serving all N.
   defp refresh_matcher_after_bulk(tests, action, tenant_id) do
     TestMatcher.invalidate_for_tenant(tenant_id)
-
-    case TenantFlags.refresh_for_tenant(tenant_id) do
-      {:ok, _} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning(
-          "[TestsListTab] TenantFlags refresh failed after bulk #{action} for #{tenant_id}: " <>
-            inspect(reason)
-        )
-    end
 
     if action in [:enable, :disable] do
       tests

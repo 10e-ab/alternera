@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.Environment
@@ -1333,6 +1334,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign(:form_error, nil)
     |> assign(:condition_types, condition_types())
     |> assign(:add_request_assertion_select, "")
+    |> assign_body_matching(assigns.tenant_id)
   end
 
   defp update_socket_for_test(socket, _assigns, _test, local_test, false) do
@@ -1347,6 +1349,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     socket
     |> assign_new(:add_request_assertion_select, fn -> "" end)
+  end
+
+  # The tenant's body matching switch and cap, for the note under the match
+  # conditions. Read when the editor opens on a test (and after a tenant
+  # switch, which reloads the test), never per render: both come from the
+  # settings cache, but update/2 runs on every keystroke.
+  defp assign_body_matching(socket, tenant_id) do
+    socket
+    |> assign(:body_matching_enabled, Settings.body_matching_enabled?(tenant_id))
+    |> assign(:body_match_max_bytes, Settings.get_body_match_max_bytes(tenant_id))
   end
 
   # Only called from the `should_update_test` branch of update/2 — the
@@ -4245,6 +4257,110 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {"Request Body JSON", "request_body_json"},
       {"Request Body XML", "request_body_xml"}
     ]
+  end
+
+  # The label in the "Add condition..." picker: the three body types say what
+  # choosing them costs before they are chosen. The condition rows and the
+  # aria-labels keep the plain label.
+  defp condition_picker_label(label, type) do
+    if type in ConditionEvaluator.body_condition_types(),
+      do: label <> " (holds the body in memory)",
+      else: label
+  end
+
+  # What the match conditions say about the request body: `:none` without an
+  # enabled body condition, `:body_only` when the enabled conditions are all
+  # body conditions (a save the Test resource refuses), `:with_others`
+  # otherwise.
+  defp body_condition_state(conditions) do
+    {body, others} =
+      conditions
+      |> ConditionEvaluator.enabled_conditions()
+      |> Enum.split_with(&(Map.get(&1, "type") in ConditionEvaluator.body_condition_types()))
+
+    cond do
+      body == [] -> :none
+      others == [] -> :body_only
+      true -> :with_others
+    end
+  end
+
+  @doc """
+  The one note under the match conditions of a test with an enabled body
+  condition: that the condition is inactive while the tenant has body
+  matching off, or what evaluating it costs while it is on. Renders nothing
+  without an enabled body condition.
+  """
+  attr :conditions, :any, required: true
+  attr :enabled, :boolean, required: true
+  attr :max_bytes, :integer, required: true
+  attr :tenant_id, :string, required: true
+
+  def body_matching_note(assigns) do
+    assigns = assign(assigns, :state, body_condition_state(assigns.conditions))
+
+    ~H"""
+    <div
+      :if={@state != :none and not @enabled}
+      id="body-matching-off-note"
+      role="alert"
+      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Body matching is off for this tenant, so this condition never matches and the test never matches.
+            <.help_link topic={:body_conditions} />
+          </p>
+          <p>
+            Turn on
+            <.link
+              id="body-matching-settings-link"
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+              class="font-medium underline"
+            >
+              Allow body matching
+            </.link>
+            in the tenant's Proxy Settings to use body conditions.
+          </p>
+          <p :if={@state == :body_only} id="body-matching-needs-other-condition">
+            A body condition also needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div
+      :if={@state != :none and @enabled}
+      id="body-matching-cost-note"
+      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+        </div>
+        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
+          <p>
+            To evaluate a body condition the proxy holds the request body in memory, up to the tenant's body matching cap ({format_integer(
+              @max_bytes
+            )} bytes), and the upstream does not see the request until the client has finished sending it.
+          </p>
+          <p>
+            This happens for every request that matches the test's other conditions, so keep those narrow. A body larger than the cap is not matched: the request is forwarded, and this test does not match it.
+            <.help_link topic={:body_conditions} />
+          </p>
+          <p :if={@state == :body_only} id="body-matching-needs-other-condition">
+            A body condition needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
+          </p>
+        </div>
+      </div>
+    </div>
+    """
   end
 
   defp condition_type_label(type) do

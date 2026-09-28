@@ -14,7 +14,7 @@ the only forwarding path.
 | Module | Role
 
 | `Streaming.PathSelector`
-| Pure decision: codec, transport, whether to allocate an inspection buffer.
+| Pure decision: codec and transport, or a refusal.
 
 | `Streaming.Forwarder`
 | Dispatch glue from a door to a codec; connection and exchange telemetry.
@@ -50,29 +50,21 @@ the only forwarding path.
 === Choosing a codec
 
 `PathSelector.decide/1` is a pure function over the inbound protocol, the
-transport, the tenant's flags and its allowed outbound protocols. It
-returns a decision of the shape:
+transport and the tenant's allowed outbound protocols. It returns a
+decision of the shape:
 
 [source,elixir]
 ----
 {:streaming, %{
   codec: :h1 | :h2 | :ws_relay,
-  transport: :tcp | :tls,
-  inspection_buffer: :allocate | :skip,
-  inspection_cap_bytes: pos_integer | nil
+  transport: :tcp | :tls
 }}
 ----
 
-The inspection buffer is allocated only when the tenant needs to look
-inside bodies before a match decision: it has body-matching mocks or body
-predicates in rules. Body assertions are deliberately not a source. An
-assertion runs after its test has matched, and the codec captures that one
-exchange's body on demand, so it costs nothing on requests it does not
-apply to. The flag is `body_inspection_required`, derived and
-cached by `Settings.TenantFlags` when tests or rules change, and the cap is
-the tenant's `body_inspect_max_bytes` (default 1 MiB). Neither influences
-*which* codec runs; they only decide whether memory is set aside for
-inspection.
+Whether a request body is read before a test is matched is not part of
+the decision. The codecs ask per request (<<body-matching>>), so a change
+to the tenant's `body_matching_enabled` setting applies to the next
+request on a connection that is already open.
 
 The selector has two `:refuse` outcomes, for a deferred h2c
 upgrade and for an inbound protocol the tenant's outbound set cannot
@@ -780,8 +772,9 @@ multiplexed on it. The inbound codec is not adaptive: it advertises a
 fixed 4 MiB per-stream window to the client, followed by a stream-0
 `WINDOW_UPDATE` for the difference from the protocol default.
 
-`InspectionBuffer` is the bounded body buffer used for body-matching mocks
-and body predicates. Its cap applies to the *decoded*
+`InspectionBuffer` is the bounded body buffer behind body conditions
+(capped at `body_match_max_bytes`) and body assertions (capped at
+`body_inspect_max_bytes`). Its cap applies to the *decoded*
 size, so a compressed body that inflates past the cap exceeds it even when
 its wire bytes fit; the decompressor runs incrementally and stops the
 moment the cap is crossed. `gzip`, `deflate`, `br` and `zstd` are

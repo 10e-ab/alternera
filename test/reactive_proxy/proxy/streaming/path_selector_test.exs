@@ -15,15 +15,10 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
 
   @telemetry_event [:reactive_proxy, :path_selector, :decision]
 
-  # Default args representing a tenant with no body-touching configuration,
-  # streaming permitted across all protocols.
+  # Default args: streaming permitted across all protocols.
   defp base_args(overrides \\ %{}) do
     defaults = %{
       tenant_id: "tenant-#{System.unique_integer([:positive])}",
-      tenant_flags: %{
-        body_inspection_required: false,
-        body_inspect_max_bytes: 1_048_576
-      },
       allowed_outbound_protocols: [:http1, :https1, :http2, :https2],
       inbound_protocol: :http1,
       transport: :tcp
@@ -73,31 +68,18 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
   end
 
   describe "decide/1 → :streaming happy paths" do
-    test "http1 over tcp, no body inspection → :h1 codec, :skip buffer" do
+    test "http1 over tcp → :h1 codec" do
       args = base_args()
 
       assert {:streaming, decision} = PathSelector.decide(args)
-      assert decision.codec == :h1
-      assert decision.inspection_buffer == :skip
-      assert decision.inspection_cap_bytes == nil
-      assert decision.transport == :tcp
+      assert decision == %{codec: :h1, transport: :tcp}
     end
 
-    test "http1 over tls with body_inspection_required=true allocates buffer with cap" do
-      args =
-        base_args(%{
-          transport: :tls,
-          tenant_flags: %{
-            body_inspection_required: true,
-            body_inspect_max_bytes: 2_097_152
-          }
-        })
+    test "http1 over tls → :h1 codec" do
+      args = base_args(%{transport: :tls})
 
       assert {:streaming, decision} = PathSelector.decide(args)
-      assert decision.codec == :h1
-      assert decision.inspection_buffer == :allocate
-      assert decision.inspection_cap_bytes == 2_097_152
-      assert decision.transport == :tls
+      assert decision == %{codec: :h1, transport: :tls}
     end
 
     test "http2 over tls → :h2 codec" do
@@ -106,7 +88,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
       assert {:streaming, decision} = PathSelector.decide(args)
       assert decision.codec == :h2
       assert decision.transport == :tls
-      assert decision.inspection_buffer == :skip
     end
 
     test "websocket_upgrade → :ws_relay codec" do
@@ -119,7 +100,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
 
   describe "telemetry: [:reactive_proxy, :path_selector, :decision]" do
     test "fires once on a :refuse decision with reason metadata" do
-      attach_telemetry("path-selector-test-legacy-#{System.unique_integer([:positive])}")
+      attach_telemetry("path-selector-test-refuse-#{System.unique_integer([:positive])}")
 
       args = base_args(%{inbound_protocol: :h2c_upgrade})
 
@@ -129,10 +110,8 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
       assert metadata.tenant_id == args.tenant_id
       assert metadata.decision == :refuse
       assert metadata.reason == :h2c_upgrade_deferred
-      # On legacy decisions codec/inspection_buffer may be nil
-      assert Map.has_key?(metadata, :codec)
+      assert metadata.codec == nil
       assert Map.has_key?(metadata, :entry_point)
-      assert Map.has_key?(metadata, :inspection_buffer)
 
       # Should fire exactly once.
       refute_receive {:telemetry, @telemetry_event, _, _}, 50
@@ -144,11 +123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
       args =
         base_args(%{
           inbound_protocol: :http2,
-          transport: :tls,
-          tenant_flags: %{
-            body_inspection_required: true,
-            body_inspect_max_bytes: 1_048_576
-          }
+          transport: :tls
         })
 
       _ = PathSelector.decide(args)
@@ -157,7 +132,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
       assert metadata.tenant_id == args.tenant_id
       assert metadata.decision == :streaming
       assert metadata.codec == :h2
-      assert metadata.inspection_buffer == :allocate
       assert Map.has_key?(metadata, :entry_point)
       assert Map.has_key?(metadata, :reason)
 
@@ -170,17 +144,13 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
       args =
         base_args(%{
           inbound_protocol: :http2,
-          transport: :tls,
-          tenant_flags: %{
-            body_inspection_required: true,
-            body_inspect_max_bytes: 4096
-          }
+          transport: :tls
         })
 
       assert PathSelector.decide(args) == PathSelector.decide(args)
     end
 
-    test "legacy reason is stable across repeated calls" do
+    test "the refusal reason is stable across repeated calls" do
       args = base_args(%{inbound_protocol: :h2c_upgrade})
 
       assert PathSelector.decide(args) == PathSelector.decide(args)

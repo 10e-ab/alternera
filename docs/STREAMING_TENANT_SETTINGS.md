@@ -1,7 +1,7 @@
 # Streaming Tenant Settings
 
 Settings introduced by feature **023-streaming-proxy** that govern the streaming
-forwarding path. All three live on `ReactiveProxy.Accounts.Tenant`.
+forwarding path. All live on `ReactiveProxy.Accounts.Tenant`.
 
 ## `body_inspect_max_bytes` *(operator-tunable)*
 
@@ -10,8 +10,10 @@ forwarding path. All three live on `ReactiveProxy.Accounts.Tenant`.
 **Min:** `0`
 
 Per-tenant cap on how much of a request or response body the streaming forwarder
-will buffer in memory for **body inspection** — i.e. matchers, predicates, and
-inline assertions that need to look inside the body to fire.
+will buffer in memory for recording, spy buffering, and inline body assertions.
+It does **not** govern body-condition matching for tests — that is
+`body_match_max_bytes`, below, gated by the separate `body_matching_enabled`
+switch.
 
 Bodies *forward* regardless of this value; the cap only governs how much the
 proxy is willing to hold in RAM to make body-aware features work. Above the cap,
@@ -26,25 +28,22 @@ size crosses the threshold.
 ### When to raise it
 
 Raise when:
-- Tenants have rules/mocks/tests that match against bodies > 1 MiB and operators
+- Tests assert on request or response bodies larger than 1 MiB and operators
   observe `[:reactive_proxy, :streaming, :body_inspection, :skipped]` telemetry
   with reason `:over_cap` more than they want.
-- API workloads include large JSON payloads (e.g. bulk endpoints) that legitimately
-  need body matching.
+- Bridged exchanges are recorded with truncated response bodies.
 
 ### When to lower it
 
 Lower when:
-- Memory pressure is observed with `body_inspection_required: true` tenants that
-  see large bodies.
-- The tenant's matchers only inspect small bodies (typical REST APIs).
+- Memory pressure is observed on tenants with large recorded/spied bodies.
+- The tenant's assertions only inspect small bodies (typical REST APIs).
 
 ### Memory implications
 
-The streaming forwarder allocates **one** inspection buffer per in-flight
-request *and* per in-flight response when the tenant has
-`body_inspection_required: true`. Worst-case in-flight memory for a tenant is
-approximately:
+The streaming forwarder allocates **one** buffer per in-flight request *and*
+per in-flight response that needs recording, spy buffering, or an inline
+assertion. Worst-case in-flight memory for a tenant is approximately:
 
 ```
 2 × concurrent_streams × body_inspect_max_bytes
@@ -55,29 +54,48 @@ approximately:
 worst-case headroom — but in practice most exchanges complete well below the
 cap and release the buffer immediately on stream end.
 
-Set `body_inspect_max_bytes: 0` to disable inspection entirely (functionally
-equivalent to `body_inspection_required: false`).
+A non-positive `body_inspect_max_bytes` falls back to
+`BodyStorage.inline_threshold()` rather than disabling buffering outright.
 
-## `body_inspection_required` *(derived, do not set manually)*
+## `body_matching_enabled` *(operator-tunable)*
 
 **Type:** `:boolean`
 **Default:** `false`
 
-Derived flag, written by `ReactiveProxy.Settings.TenantFlags.compute/1` (T030)
-whenever a tenant's rule/mock/test set changes. True when **any** of the
-following exists:
+When `true`, a test (mock or spy) may match on the request body: the
+proxy buffers a request body, up to `body_match_max_bytes`, before matching,
+for a request whose method, host, path, headers and query already satisfy a
+test that has a body condition (`request_body`, `request_body_json`,
+`request_body_xml`) and whose body decides which test matches
+(`ReactiveProxy.Testing.BodyMatch`). When `false` (the default), no request
+body is buffered for matching and body conditions never match.
 
-- A routing rule with a body predicate
-- A mock with a `request_body*` matcher
+Turning this on costs memory and latency: every such request body is held in
+memory until matching completes, and the upstream does not see the request
+until the client has finished sending it. Body **assertions** are unaffected
+either way: an assertion runs
+after its test has already matched, and the codec captures that one
+exchange's body on demand (`capture_request_body_for_assertions/4`).
 
-Body **assertions** are deliberately not a source: an assertion runs after its
-test has already matched, and the codec captures that one exchange's body on
-demand (`capture_request_body_for_assertions/4`). Only a matcher or condition,
-which must see the body *before* a decision, forces tenant-wide buffering.
+A `ReactiveProxy.Testing.Test` create/update is validated
+(`Testing.Validations.BodyConditionNeedsOtherCondition`) so a mock or spy
+cannot be body-only: an enabled body condition needs at least one other
+enabled condition (method, host, path, header or query), so buffering only
+ever happens for requests that can otherwise already be narrowed down.
 
-When true, the streaming forwarder allocates an `InspectionBuffer` on every
-exchange. When false, the streaming forwarder forwards bytes without ever
-buffering — the cheapest possible path.
+## `body_match_max_bytes` *(operator-tunable)*
+
+**Type:** `:integer` (bytes)
+**Default:** `65_536` (64 KiB)
+**Min:** `1`
+
+Largest request body, in bytes, the proxy buffers before matching a test with
+a body condition (only relevant when `body_matching_enabled` is `true`). A
+larger body is forwarded without being matched on its content: body
+conditions fail for that request, and it is matched on the rest of its head.
+Over HTTP/2 a body without a `content-length` is not buffered for matching
+either. Distinct from `body_inspect_max_bytes` above, which governs
+recording on bridged exchanges, spy buffering and body assertions.
 
 ## `streaming_bridge_h1_to_h2` and compression
 
@@ -96,10 +114,11 @@ protocol-mismatched requests then follow `bridge_refusal_action`.
 ## Telemetry
 
 - `[:reactive_proxy, :path_selector, :decision]` — emitted with `decision:`
-  `:streaming | :legacy` and a `reason:`; the only `:legacy` reasons left are
+  `:streaming | :refuse` and a `reason:`; the `:refuse` reasons are
   `:h2c_upgrade_deferred` and `:protocol_mismatch`.
 - `[:reactive_proxy, :streaming, :body_inspection, :buffered]` — fires when an
   inspection buffer completes (`:complete` outcome).
-- `[:reactive_proxy, :streaming, :body_inspection, :skipped]` — fires when an
-  inspection buffer is abandoned mid-stream with a reason
-  (`:over_cap | :over_time | :encoding_unsupported`).
+- `[:reactive_proxy, :streaming, :body_inspection, :skipped]` — fires when a
+  body is not read, or an inspection buffer is abandoned mid-stream, with a
+  reason (`:over_cap | :over_time | :encoding_unsupported`, and
+  `:no_content_length` over HTTP/2).

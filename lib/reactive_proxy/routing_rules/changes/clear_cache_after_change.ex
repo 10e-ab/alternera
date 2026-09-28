@@ -4,20 +4,18 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
   This ensures that updates to routing rules take effect immediately.
 
   Runs in an `after_transaction` hook (not `after_action`) so the post-write
-  side effects — a `PubSub` broadcast and a `TenantFlags.refresh_for_tenant/1`
-  recompute — happen *after* the write commits. Broadcasting or recomputing
-  inside the transaction risks a subscriber (or a concurrent reader) acting on
-  the change before it is durable, and refreshing flags mid-transaction reads
-  uncommitted data. This mirrors the `after_transaction` cache-invalidation
-  pattern in `ReactiveProxy.Testing.Test`. The callback still runs before the
-  Ash action returns, so callers observe the cleared cache immediately.
+  side effect — a `PubSub` broadcast — happens *after* the write commits.
+  Broadcasting inside the transaction risks a subscriber (or a concurrent
+  reader) acting on the change before it is durable. This mirrors the
+  `after_transaction` cache-invalidation pattern in
+  `ReactiveProxy.Testing.Test`. The callback still runs before the Ash action
+  returns, so callers observe the cleared cache immediately.
   """
 
   use Ash.Resource.Change
   require Logger
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.Settings.TenantFlags
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -66,20 +64,6 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
       # The RoutingRuleEngine will handle this via the PubSub message,
       # but we also call it directly for backward compatibility
       RoutingRuleEngine.clear_cache(tenant_id)
-
-      # Recompute body_inspection_required so PathSelector routes the
-      # next request for this tenant correctly. Without this, adding a
-      # body-inspecting rule wouldn't enable inspection buffering until
-      # the next explicit `compile_rules` action.
-      case TenantFlags.refresh_for_tenant(tenant_id) do
-        {:ok, _} ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning(
-            "[TenantFlags] refresh failed after rule change for #{tenant_id}: #{inspect(reason)}"
-          )
-      end
 
       # Also clear from the ETS cache if it exists
       # Clear all cache key formats used by RoutingRuleEngine and Cache module

@@ -68,6 +68,14 @@ enabled condition must hold. Condition values may contain
 [variables](variables-and-auth-profiles.md#variables) written as
 `{{NAME}}`.
 
+The three Request Body conditions are evaluated only when **Allow body
+matching** is on in the tenant's
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); it is
+off by default, and a mock with a body condition never matches until it
+is turned on. They also need at least one other condition, and they make
+the proxy hold the request body in memory before the upstream sees the
+request: see [Body conditions](tests.md#body-conditions).
+
 Enabled tests are tried in **Priority** order (lowest number first,
 then creation order) and the first match wins. Matching runs after
 [routing rules](writing-rules.md#order-and-versions), so a rule that

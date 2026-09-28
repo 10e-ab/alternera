@@ -901,9 +901,9 @@ climb the restart-intensity ladder into an application exit. It keeps
 serving whatever survived in the table and retries every five seconds
 instead of at the normal refresh interval until the database comes back. A
 tenant write refreshes the cache through a change hook on the node that
-handled the write; other nodes pick it up on the scheduled refresh. `Settings.TenantFlags` derives `body_inspection_required` from
-the tenant's rules and tests whenever they change, so the codecs can
-decide whether to allocate an inspection buffer with one flag read.
+handled the write; other nodes pick it up on the scheduled refresh. The
+codecs read `body_matching_enabled` and `body_match_max_bytes` off the
+cache per request (<<body-matching>>).
 
 === Rate limits
 

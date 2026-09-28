@@ -1,10 +1,11 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
   # A mock's request-body assertion must see the body the client actually
-  # sent, WITHOUT the tenant-wide body_inspection_required flag: the body is
+  # sent, WITHOUT the tenant-wide `body_matching_enabled` setting: the body is
   # taken off the socket only once a test that asserts on it has matched.
   #
-  # The flag is forced off here (via the TenantFlags ETS cache) so the test
-  # fails if the assertion is silently relying on tenant-wide inspection.
+  # `body_matching_enabled` defaults to `false` and nothing here turns it on,
+  # so the test fails if the assertion is silently relying on tenant-wide
+  # body matching.
   use ReactiveProxy.DataCase, async: false
 
   @moduletag :use_traffic_repo
@@ -12,7 +13,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
-  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
   defp start_forwarder(opts) do
@@ -89,10 +89,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
       |> Ash.create(authorize?: false, tenant: tenant.id)
 
     :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
-
-    # Pretend the tenant has no body-inspection reason: this path must work
-    # on its own.
-    TenantFlags.put(tenant.id, %{body_inspection_required: false})
 
     mock
   end
@@ -286,7 +282,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
-      TenantFlags.put(tenant.id, %{body_inspection_required: false})
 
       {client_sock, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
 

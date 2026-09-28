@@ -20,12 +20,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
   # Focused field groups for specific update actions
   # This allows more granular updates with better validation
 
-  # `:body_inspection_required` deliberately does NOT appear here (or in any
-  # other operator-facing field group): it is a system-derived flag written
-  # exclusively through the `:set_derived_flags` action by
-  # `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`. Accepting it on
-  # `update_basic` would let a tenant admin flip it to `false` and bypass
-  # body-matching rules until the next rule-compiler run.
   @basic_fields [
     :name,
     :disabled
@@ -63,6 +57,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :ssl_skip_verification_hostnames,
     # Streaming inspection cap — operator-tunable.
     :body_inspect_max_bytes,
+    # Operator switch + cap for matching tests on the request body.
+    :body_matching_enabled,
+    :body_match_max_bytes,
     # T109: Bridge operator controls (FR-013). Tri-state semantics —
     # :auto preserves current auto-engage behaviour; :force_on pins
     # the bridge on; :disabled treats protocol mismatch as refusal.
@@ -392,16 +389,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Update basic tenant settings (name, disabled)"
     end
 
-    # Internal-only: persists the system-derived streaming flag computed by
-    # `TenantFlags.refresh_for_tenant/1`. No JSON:API route, MCP tool, or
-    # LiveView calls this action, and the policy below forbids any
-    # non-system actor outright.
-    update :set_derived_flags do
-      accept [:body_inspection_required]
-      require_atomic? false
-      description "Internal: persist system-derived streaming flags (TenantFlags)"
-    end
-
     update :update_masking do
       accept @masking_fields
       require_atomic? false
@@ -492,14 +479,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Super admins can do anything
     bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
-    end
-
-    # System-derived flags are written only by TenantFlags.refresh_for_tenant/1,
-    # which runs as the system actor (bypass above). Everyone else — including
-    # tenant admins — is forbidden, so the derived flag can't be flipped to
-    # bypass body-matching rules.
-    policy action(:set_derived_flags) do
-      forbid_if always()
     end
 
     # Rate limiting is a licensed feature. `:update` and `:update_rate_limits`
@@ -859,6 +838,23 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds."
     end
 
+    attribute :body_matching_enabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Operator setting. When true, a test (mock or spy) may match on the request body: the proxy buffers a request body, up to body_match_max_bytes, before matching, for requests whose method, host, path, headers and query already satisfy a test that has a body condition. When false no request body is buffered for matching and body conditions never match."
+    end
+
+    attribute :body_match_max_bytes, :integer do
+      allow_nil? false
+      default 65_536
+      public? true
+      constraints min: 1
+
+      description "Largest request body, in bytes, the proxy buffers before matching a test with a body condition. A larger body is forwarded without being matched on its content."
+    end
+
     # T109: Bridge operator controls (FR-013).
     attribute :streaming_bridge_h2_to_h1, :atom do
       allow_nil? true
@@ -905,9 +901,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       """
     end
 
-    # Feature 026: reverse-proxy support. Operator-facing settings — NOT
-    # derived flags, so they belong in @reverse_proxy_fields / :update_reverse_proxy,
-    # not TenantFlags.
+    # Feature 026: reverse-proxy support. Operator-facing settings, so they
+    # belong in @reverse_proxy_fields / :update_reverse_proxy.
     attribute :reverse_proxy_enabled, :boolean do
       allow_nil? false
       default false
@@ -923,14 +918,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 0
 
       description "Maximum number of reverse-proxy sites this tenant may create (enforced at ReverseSite create time, FR-020)."
-    end
-
-    attribute :body_inspection_required, :boolean do
-      allow_nil? false
-      default false
-      public? true
-
-      description "Derived flag (written by TenantFlags). True when any rule/mock/test for this tenant MATCHES on a request body; tells the streaming forwarder whether to buffer request bodies before matching. Body assertions do not set it — those are captured per exchange once their test has matched."
     end
 
     # Partition-based retention (weeks) for table partitioning

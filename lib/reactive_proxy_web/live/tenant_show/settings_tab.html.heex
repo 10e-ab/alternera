@@ -870,9 +870,77 @@
             </div>
 
             <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4 space-y-4">
-              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                Streaming body inspection
+              <h3
+                id="tenant-settings-body-section"
+                class="text-sm font-semibold text-gray-700 dark:text-gray-300"
+              >
+                Request body matching and inspection
+                <.help_link topic={:settings_body_matching} />
               </h3>
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                Two independent caps. The <strong>body matching cap</strong>
+                limits the request body read <em>before</em>
+                a test is chosen, to evaluate a body condition. The
+                <strong>body inspection cap</strong>
+                limits the bodies read <em>after</em>
+                a test has matched, for assertions, and the response bodies recorded on bridged exchanges. Changing one does not change the other.
+              </p>
+
+              <div>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    id="tenant-settings-body-matching-enabled"
+                    name="form[body_matching_enabled]"
+                    value="true"
+                    checked={@form_data["body_matching_enabled"] == "true"}
+                    class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                  />
+                  <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Allow body matching
+                  </span>
+                </label>
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
+                  Off (the default): no request body is held back for matching. A body condition on a mock or spy never matches, so a test that has one never matches. On: the proxy first matches a request on method, host, path, headers and query, and reads the whole request body into memory before matching only when the body decides which test matches. All other requests stream to the upstream as before. A request without a body is matched against the empty body.
+                </p>
+                <div
+                  id="tenant-settings-body-matching-cost"
+                  class="mt-2 ml-6 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+                >
+                  <div class="flex">
+                    <div class="flex-shrink-0">
+                      <.icon
+                        name="hero-exclamation-triangle"
+                        class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+                      />
+                    </div>
+                    <p class="ml-3 text-xs text-yellow-800 dark:text-yellow-300">
+                      What it costs: a body that is read for matching is held in memory, up to the body matching cap, and the upstream does not see the request until the client has finished sending the body. Every request that matches the other conditions of a test with a body condition is held this way, so give such a test a method, host and path that are as narrow as possible.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  for="tenant-settings-body-match-max-bytes"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Body matching cap (bytes)
+                </label>
+                <input
+                  type="number"
+                  id="tenant-settings-body-match-max-bytes"
+                  name="form[body_match_max_bytes]"
+                  value={@form_data["body_match_max_bytes"]}
+                  min="1"
+                  step="1"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  The largest request body the proxy reads before matching, in order to evaluate a body condition. It limits nothing else, and it is only used while Allow body matching is on. A larger body (a Content-Length over the cap, or a chunked or compressed body that grows past it) is not matched on its content: body conditions do not match for that request, which is matched on the rest of its head and forwarded. Nothing is truncated or refused, and recording is not affected. Over HTTP/2, a body without a Content-Length header is not read for matching either. Default 65,536 (64&nbsp;KiB), minimum 1; an empty box writes the default back.
+                </p>
+              </div>
 
               <div>
                 <label
@@ -890,27 +958,23 @@
                   step="1024"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
-                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  Per-tenant cap on how many decoded body bytes the streaming path will buffer for matchers, body predicates, and inline assertions. Above the cap, body inspection is skipped but forwarding still proceeds. Default 1,048,576 (1&nbsp;MiB). See <code>docs/STREAMING_TENANT_SETTINGS.md</code>.
-                </p>
-              </div>
-
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Body inspection required
-                  <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
-                    derived
-                  </span>
-                </label>
-                <div class="px-3 py-2 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-gray-700 dark:text-gray-300">
-                  {@form_data["body_inspection_required"]}
+                <div class="text-xs text-gray-500 dark:text-gray-300 mt-1 space-y-1">
+                  <p>
+                    Does not affect body conditions; those use the body matching cap above. This cap limits three things:
+                  </p>
+                  <ul class="list-disc pl-5 space-y-0.5">
+                    <li>
+                      how much of a request body is read for a body assertion of a test that has already matched; with a larger body the assertion is evaluated without it,
+                    </li>
+                    <li>how much of a response body a spy buffers for its assertions,</li>
+                    <li>
+                      how much of a response body is recorded on an exchange bridged between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with its full size.
+                    </li>
+                  </ul>
+                  <p>
+                    Default 1,048,576 (1&nbsp;MiB); an empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
+                  </p>
                 </div>
-                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  Derived flag — true when any rule, mock, or test <em>matches</em>
-                  on the request body, which makes the proxy buffer request bodies before matching. Body
-                  <em>assertions</em>
-                  don't set it: their body is captured per request, only for the test that matched. Written by the rule compiler; read-only here.
-                </p>
               </div>
             </div>
 
@@ -1451,20 +1515,35 @@
               {if @tenant.enable_response_decompression != false, do: "Enabled", else: "Disabled"}
             </.reactive_badge>
           </:item>
+          <:item label="Body matching">
+            <.reactive_badge
+              color={if @tenant.body_matching_enabled, do: "purple", else: "gray"}
+              variant="small"
+            >
+              {if @tenant.body_matching_enabled, do: "On", else: "Off"}
+            </.reactive_badge>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              {if @tenant.body_matching_enabled,
+                do:
+                  "Request bodies are read into memory before matching when a body condition decides which test matches.",
+                else: "No request body is held back for matching; body conditions never match."}
+            </p>
+          </:item>
+          <:item label="Body matching cap">
+            <.reactive_badge color="blue" variant="small">
+              {format_bytes(@tenant.body_match_max_bytes || 65_536)}
+            </.reactive_badge>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              Largest request body read before matching, for body conditions only.
+            </p>
+          </:item>
           <:item label="Body inspection cap">
             <.reactive_badge color="blue" variant="small">
               {format_bytes(@tenant.body_inspect_max_bytes || 1_048_576)}
             </.reactive_badge>
-          </:item>
-          <:item label="Body inspection required (derived)">
-            <.reactive_badge
-              color={if @tenant.body_inspection_required, do: "purple", else: "gray"}
-              variant="small"
-            >
-              {if @tenant.body_inspection_required,
-                do: "Active — buffering bodies for matchers/predicates",
-                else: "Inactive — no body buffering"}
-            </.reactive_badge>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              Bodies read for assertions after a test has matched, and response bodies recorded on bridged exchanges. Not used for body conditions.
+            </p>
           </:item>
           <%!-- T112: Bridge operator controls (FR-013) --%>
           <:item label="H2 → H1 Streaming Bridge">

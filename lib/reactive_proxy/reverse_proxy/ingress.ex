@@ -435,10 +435,6 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
     args = %{
       tenant_id: entry.tenant_id,
-      tenant_flags: %{
-        body_inspection_required: Map.get(tenant_settings, :body_inspection_required, false),
-        body_inspect_max_bytes: Map.get(tenant_settings, :body_inspect_max_bytes, 1_048_576)
-      },
       # The reverse path always streams: the upstream is fixed by site
       # config, so the tenant's forward-proxy outbound-protocol policy
       # can't produce a :protocol_mismatch refusal here.
