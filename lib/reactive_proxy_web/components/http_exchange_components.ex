@@ -57,6 +57,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :probes_enabled, :boolean, default: false
 
+  attr :can_create_test, :boolean,
+    default: false,
+    doc:
+      "Whether the viewer may create tests (ReactiveProxyWeb.TestWriteAccess); the Create Mock, Create Spy and Create Probe items render only when true"
+
   attr :target, :any,
     default: nil,
     doc: "Target for phx-click events (e.g., @myself for LiveComponent)"
@@ -93,6 +98,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         data-actions-menu
         class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
       >
+        <%!-- The create items carry no id of their own: this renders inside
+              stream rows, where every dynamic is sent again per row. They are
+              addressed through the dropdown's id and their phx-click. --%>
         <div class="py-1">
           <button
             :if={replayable_exchange?(@exchange)}
@@ -110,7 +118,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
 
           <button
-            :if={Map.get(@exchange, :status_code)}
+            :if={@can_create_test && Map.get(@exchange, :status_code)}
             type="button"
             phx-click="create_mock"
             phx-value-request_id={@exchange.id}
@@ -122,7 +130,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
 
           <button
-            :if={Map.get(@exchange, :status_code)}
+            :if={@can_create_test && Map.get(@exchange, :status_code)}
             type="button"
             phx-click="create_assertion"
             phx-value-request_id={@exchange.id}
@@ -137,7 +145,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
 
           <button
-            :if={@probes_enabled && Map.get(@exchange, :status_code)}
+            :if={@can_create_test && @probes_enabled && Map.get(@exchange, :status_code)}
             type="button"
             phx-click="create_probe"
             phx-value-request_id={@exchange.id}
@@ -298,6 +306,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :show_filter_buttons, :boolean, default: true
   attr :return_to, :string, default: nil
   attr :probes_enabled, :boolean, default: false
+  attr :can_create_test, :boolean, default: false
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
@@ -488,6 +497,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           tenant_id={@tenant_id}
           return_to={@return_to}
           probes_enabled={@probes_enabled}
+          can_create_test={@can_create_test}
           target={@target}
           group_toggle_event={@group_toggle_event}
           group_toggle_target={@group_toggle_target}
@@ -521,6 +531,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :return_to, :string, default: nil
   attr :show_filter_buttons, :boolean, default: true
   attr :probes_enabled, :boolean, default: false
+  attr :can_create_test, :boolean, default: false
 
   attr :target, :any,
     default: nil,
@@ -1040,6 +1051,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               show_file_storage_buttons={@show_file_storage_buttons}
               recording_mode={@recording_mode}
               probes_enabled={@probes_enabled}
+              can_create_test={@can_create_test}
               id_prefix="detail"
               target={@target}
             />

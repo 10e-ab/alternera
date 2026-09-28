@@ -286,7 +286,9 @@ The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**
 (see [replaying an exchange](replay.md)) for HTTP exchanges, and, once
 the exchange has a status code, **Create Mock** and **Create Spy**, both
-pre-filled from the exchange.
+pre-filled from the exchange. The two are offered to a Test Admin or an
+Administrator only
+([who may create a test](tests.md#who-may-create-a-test)).
 
 ### Ignoring a host or domain
 

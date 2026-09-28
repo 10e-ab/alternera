@@ -12,8 +12,12 @@ defmodule ReactiveProxyWeb.ImportModeParamTest do
 
   setup %{conn: conn} do
     tenant = create_tenant()
+    # `current_tenant_id` gives the user a tenant_admin membership (see
+    # `TestHelpers.maybe_set_current_tenant/2`); the key's own role must
+    # match it too — `ApiKeyInsufficientRole` judges the LOWER of the two,
+    # and a default `:log_viewer` key would still be refused.
     user = create_user(%{current_tenant_id: tenant.id})
-    key = create_api_key(user, tenant)
+    key = create_api_key(user, tenant, %{role: :tenant_admin})
 
     conn =
       conn

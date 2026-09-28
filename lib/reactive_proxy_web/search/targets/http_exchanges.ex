@@ -570,6 +570,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :peek, :map, default: nil
   attr :tenant_id, :string, default: nil
   attr :probes_enabled, :boolean, required: true
+  attr :can_create_test, :boolean, default: false
   attr :sort_field, :atom, required: true
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
@@ -594,6 +595,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       peek={assigns[:peek]}
       tenant_id={@tenant_id}
       probes_enabled={@probes_enabled}
+      can_create_test={@can_create_test}
       sort_field={@sort_field}
       sort_direction={@sort_direction}
       sort_event="sort"
@@ -640,6 +642,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :peek, :map, default: nil
   attr :tenant_id, :string, default: nil
   attr :probes_enabled, :boolean, required: true
+  attr :can_create_test, :boolean, default: false
   attr :return_to, :string, default: nil
 
   @impl true
@@ -656,6 +659,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       tenant_id={@tenant_id}
       recording_mode={@recording_mode}
       probes_enabled={@probes_enabled}
+      can_create_test={@can_create_test}
       show_ignore_buttons={@recording_mode == :record_all}
       show_file_storage_buttons={true}
       show_filter_buttons={@search_mode == "advanced"}

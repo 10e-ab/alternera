@@ -499,10 +499,37 @@ The resource policies that match a membership
 `disabled`. For a key that is unreachable, since reach and the session
 plug refuse first. For a signed-in user it is closed at mount and on
 every tenant switch; a LiveView that was already open when the membership
-was disabled keeps passing those policies until it remounts.
+was disabled keeps passing those policies until it remounts. A create
+policy cannot match through the record, which does not exist yet, so
+`RoutingRule` and `Test` read the membership with
+`Checks.ActorTenantMembership`, and that check does test `disabled`.
 
 An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
 has an authentication block, and an API key's actor is its user.
+
+Creating a `Test` needs `tenant_admin` or `test_admin`, the roles its
+update and destroy need, on both create actions (`:create` and
+`:create_from_exchange`): the floor for a key, an enabled membership with
+one of the two roles for a session actor, or `SuperAdminCheck`. A mock
+serves its stored response as recorded and answers the tenant's live
+traffic, so a `log_viewer`, who reads recorded traffic masked, may not
+make one. The MCP tools `create_test` and `create_test_from_exchange`
+call the resource with the key's user as actor, so the tool's
+`ApiKeyRole` clause and the resource policy both run. The callers that
+create tests without a user are unaffected: `AutoMockCreator` acts as
+`SystemActor`, and the importer acts as whoever started the import, so an
+import by a `log_viewer` counts each test as failed.
+
+In the web application `ReactiveProxyWeb.TestWriteAccess` asks the same
+question of `EffectiveRole.fetch/2`, with the three outcomes of
+`RuleWriteAccess`. The Tests page, the monitor, Search and the import
+page read it at mount and on a tenant switch and leave the create
+controls out unless it is granted (the import page disables its Tests
+checkbox). Every handler that leads to a create reads it again
+(`/tests/new`, `new_test`, `save_test`, the editor's `save` of a test
+without an id, `create_mock`, `create_assertion`, `create_probe`, the
+import page's `toggle_include` and `apply_import`), logs a refusal and
+answers with `refusal_message/2`.
 
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:

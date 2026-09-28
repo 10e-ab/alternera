@@ -153,7 +153,10 @@ writes need the roles the resources demand, and a member who lacks them
 sees the results as **Failed** counts. Rules need `tenant_admin`: for
 anyone else the **Rules** checkbox of the Include row is unticked and
 disabled, marked "(needs the tenant admin role)", and the rest of the
-file imports without them. Drop a `.yaml`, `.yml` or `.zip`
+file imports without them. Tests need `test_admin` or `tenant_admin`:
+for a Log Viewer the **Tests** checkbox is unticked and disabled, marked
+"(needs the test admin role)". Over the JSON:API and MCP an import by a
+key without the role counts each test as failed. Drop a `.yaml`, `.yml` or `.zip`
 file, up to 50 MB; any other extension is refused with "Invalid file
 type. Use .yaml, .yml, or .zip" when you validate it. A ZIP may hold at
 most 10,000 entries and 100 MB uncompressed.

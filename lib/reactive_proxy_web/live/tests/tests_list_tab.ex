@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:ok,
      socket
      |> assign(:initialized, false)
+     |> assign(:can_create_test, false)
      |> assign(:total_count, 0)
      |> assign(:displayed_count, 0)
      |> assign(:filters, %{"enabled" => "all", "priority" => "all", "name" => ""})
@@ -232,6 +233,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:test_type, assigns[:test_type] || :mock)
     |> assign(:url_params, url_params)
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
+    # Read by the page at mount and on a tenant change (TestWriteAccess).
+    |> assign(:can_create_test, assigns[:can_create_test] == true)
     |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
     |> assign_masking_scope(current_user, tenant_id)
     |> maybe_refresh_after_editor_close(assigns)
@@ -2864,6 +2867,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # The page reads the role again before it opens the editor, and refuses
+  # there (`TestsLive`, `{:tests_list_tab_navigate, :new, _}`).
   def handle_event("new_test", %{"type" => type}, socket) when type in ["mock", "spy"] do
     test_type = String.to_existing_atom(type)
     send(self(), {:tests_list_tab_navigate, :new, test_type})

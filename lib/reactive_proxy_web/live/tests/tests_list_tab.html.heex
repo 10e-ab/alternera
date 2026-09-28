@@ -89,68 +89,73 @@
         />
         <span class="hidden sm:inline">Refresh</span>
       </button>
-      <%= if is_list(@test_type) do %>
-        <div class="relative">
+      <%!-- Creating a test needs the tenant admin or test admin role; the
+            controls are left out for everyone else. --%>
+      <%= cond do %>
+        <% not @can_create_test -> %>
+        <% is_list(@test_type) -> %>
+          <div class="relative">
+            <button
+              type="button"
+              id="new-test-menu-button"
+              phx-click={JS.toggle_class("hidden", to: "#new-test-menu")}
+              class="inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md whitespace-nowrap hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">New</span>
+              <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
+            </button>
+            <div
+              id="new-test-menu"
+              phx-click-away={JS.add_class("hidden", to: "#new-test-menu")}
+              class="hidden absolute right-0 top-full mt-1 z-50 min-w-[10rem] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
+            >
+              <button
+                type="button"
+                id="new-test-menu-mock"
+                phx-click={
+                  JS.add_class("hidden", to: "#new-test-menu")
+                  |> JS.push("new_test", value: %{type: "mock"}, target: @myself)
+                }
+                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex items-center gap-2"
+              >
+                <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300">
+                  Mock
+                </span>
+                New Mock
+              </button>
+              <button
+                type="button"
+                id="new-test-menu-spy"
+                phx-click={
+                  JS.add_class("hidden", to: "#new-test-menu")
+                  |> JS.push("new_test", value: %{type: "spy"}, target: @myself)
+                }
+                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex items-center gap-2"
+              >
+                <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300">
+                  Spy
+                </span>
+                New Spy
+              </button>
+            </div>
+          </div>
+        <% true -> %>
           <button
             type="button"
-            id="new-test-menu-button"
-            phx-click={JS.toggle_class("hidden", to: "#new-test-menu")}
+            id="new-test-button"
+            phx-click="new_test"
+            phx-target={@myself}
             class="inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md whitespace-nowrap hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-            <span class="hidden sm:inline">New</span>
-            <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
+            <span class="hidden sm:inline">
+              {case @test_type do
+                :probe -> "New Probe"
+                _ -> "New Test"
+              end}
+            </span>
           </button>
-          <div
-            id="new-test-menu"
-            phx-click-away={JS.add_class("hidden", to: "#new-test-menu")}
-            class="hidden absolute right-0 top-full mt-1 z-50 min-w-[10rem] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
-          >
-            <button
-              type="button"
-              id="new-test-menu-mock"
-              phx-click={
-                JS.add_class("hidden", to: "#new-test-menu")
-                |> JS.push("new_test", value: %{type: "mock"}, target: @myself)
-              }
-              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex items-center gap-2"
-            >
-              <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300">
-                Mock
-              </span>
-              New Mock
-            </button>
-            <button
-              type="button"
-              id="new-test-menu-spy"
-              phx-click={
-                JS.add_class("hidden", to: "#new-test-menu")
-                |> JS.push("new_test", value: %{type: "spy"}, target: @myself)
-              }
-              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex items-center gap-2"
-            >
-              <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300">
-                Spy
-              </span>
-              New Spy
-            </button>
-          </div>
-        </div>
-      <% else %>
-        <button
-          type="button"
-          phx-click="new_test"
-          phx-target={@myself}
-          class="inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md whitespace-nowrap hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">
-            {case @test_type do
-              :probe -> "New Probe"
-              _ -> "New Test"
-            end}
-          </span>
-        </button>
       <% end %>
     </:action>
   </.reactive_filter_panel>
@@ -816,12 +821,17 @@
     <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4 mt-4">
       <.icon name="hero-document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
       <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No tests found</h3>
-      <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+      <p
+        :if={@can_create_test}
+        id="tests-empty-state-create-hint"
+        class="mt-1 text-sm text-gray-500 dark:text-gray-300"
+      >
         Get started by creating a new test.
       </p>
-      <div class="mt-6">
+      <div :if={@can_create_test} class="mt-6">
         <button
           type="button"
+          id="tests-empty-state-new-test"
           phx-click="new_test"
           phx-target={@myself}
           class="inline-flex items-center rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-500"

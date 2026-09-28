@@ -56,17 +56,18 @@ repositories"). Do them right after the visibility flip.
     matcher compares with real requests.
   - A mock serves its stored response to any client whose request matches,
     so masking a mock's read does not keep its content from someone who may
-    create a mock from an exchange (`test_admin`; over the JSON:API any
-    member, `Test`'s create policy is `actor_present()`) and send a request
-    through the proxy. Closing it means deciding who may create a mock from
-    an exchange.
+    create a mock from an exchange and send a request through the proxy.
+    Creating a test needs `test_admin` or `tenant_admin` on every surface,
+    so a `log_viewer` cannot. A `test_admin` still can, while reading
+    recorded traffic masked; closing that means deciding whether creating a
+    mock from an exchange should need the permission to see recorded
+    values.
   - The test editor still chooses its password inputs by
     `DataMasker.sensitive_key?/2` (built-in substring patterns plus the
     tenant's lists), a different rule from the one every read applies
     (`config_masked_key?/3`, the tenant's lists only). The patterns are
     substring matches ("auth" matches `X-Author`); do not reuse them for an
     authorization decision without tightening them first.
-- [ ] Decide whether creating a test should need `test_admin` for signed-in members: `Test`'s create policy is `actor_present()`, so a `log_viewer` may create one in the web application and over the JSON:API; the MCP tool needs `test_admin`.
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)

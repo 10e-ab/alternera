@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.ImportLive do
   alias ReactiveProxyWeb.Components.VersionDiff
   alias ReactiveProxyWeb.LiveUserAuth
   alias ReactiveProxyWeb.RuleWriteAccess
+  alias ReactiveProxyWeb.TestWriteAccess
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -24,6 +25,7 @@ defmodule ReactiveProxyWeb.ImportLive do
       |> assign(:preview, nil)
       |> assign(:import_mode, "create_only")
       |> assign(:include_tests, true)
+      |> assign(:can_import_tests, true)
       |> assign(:include_rules, true)
       |> assign(:can_import_rules, true)
       |> assign(:include_settings, true)
@@ -62,7 +64,8 @@ defmodule ReactiveProxyWeb.ImportLive do
          socket
          |> assign(:import_tenant_id, tenant.id)
          |> assign(:import_tenant_name, tenant.name)
-         |> assign_rule_import_access(user, tenant.id)}
+         |> assign_rule_import_access(user, tenant.id)
+         |> assign_test_import_access(user, tenant.id)}
 
       {:error, reason} ->
         {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
@@ -72,7 +75,8 @@ defmodule ReactiveProxyWeb.ImportLive do
   # Importing a rule is a rule write, which needs the tenant admin role. For
   # anyone else the rules in a file are left out: the Include row shows them
   # unticked and disabled, and Apply never hands them to the importer. The
-  # rest of the file (tests, settings) is governed by its own policies.
+  # file's tests are gated the same way (`assign_test_import_access/3`); its
+  # settings are governed by their own policies.
   defp assign_rule_import_access(socket, user, tenant_id) do
     can_import_rules = RuleWriteAccess.granted?(RuleWriteAccess.check(user, tenant_id))
 
@@ -89,6 +93,27 @@ defmodule ReactiveProxyWeb.ImportLive do
     |> assign(:can_import_rules, false)
     |> assign(:include_rules, false)
     |> assign(:error, RuleWriteAccess.refusal_message(access, "import rules"))
+  end
+
+  # Importing a test is a test write, which needs the tenant admin or test
+  # admin role. For anyone else the tests in a file are left out, as its
+  # rules are for anyone but a tenant admin.
+  defp assign_test_import_access(socket, user, tenant_id) do
+    can_import_tests = TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
+
+    socket
+    |> assign(:can_import_tests, can_import_tests)
+    |> assign(:include_tests, can_import_tests and socket.assigns.include_tests)
+  end
+
+  defp refuse_test_import(socket, event, access) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+    TestWriteAccess.log_refusal("ImportLive #{event}", user, tenant_id, access)
+
+    socket
+    |> assign(:can_import_tests, false)
+    |> assign(:include_tests, false)
+    |> assign(:error, TestWriteAccess.refusal_message(access, "import tests"))
   end
 
   defp refuse_tenant(socket, user, tenant_id, reason) do
@@ -319,15 +344,36 @@ defmodule ReactiveProxyWeb.ImportLive do
             <%= if Enum.any?([has_tests, has_rules, has_settings]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
-                <label :if={has_tests} class="inline-flex items-center gap-1.5 cursor-pointer">
+                <label
+                  :if={has_tests}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_tests, do: "cursor-pointer", else: "cursor-not-allowed opacity-60")
+                  ]}
+                  title={
+                    if(@can_import_tests,
+                      do: nil,
+                      else: "Importing tests needs the test admin role"
+                    )
+                  }
+                >
                   <input
+                    id="import-include-tests"
                     type="checkbox"
                     checked={@include_tests}
+                    disabled={not @can_import_tests}
                     phx-click="toggle_include"
                     phx-value-group="tests"
                     class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Tests</span>
+                  <span
+                    :if={not @can_import_tests}
+                    id="import-tests-read-only-note"
+                    class="text-xs text-gray-600 dark:text-gray-300"
+                  >
+                    (needs the test admin role)
+                  </span>
                 </label>
                 <label
                   :if={has_rules}
@@ -601,14 +647,20 @@ defmodule ReactiveProxyWeb.ImportLive do
     end
   end
 
-  def handle_event("toggle_include", %{"group" => group}, socket) do
-    key =
-      case group do
-        "tests" -> :include_tests
-        "settings" -> :include_settings
-      end
+  def handle_event("toggle_include", %{"group" => "tests"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
-    {:noreply, assign(socket, key, !socket.assigns[key])}
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply, assign(socket, :include_tests, !socket.assigns.include_tests)}
+
+      access ->
+        {:noreply, refuse_test_import(socket, "toggle_include", access)}
+    end
+  end
+
+  def handle_event("toggle_include", %{"group" => "settings"}, socket) do
+    {:noreply, assign(socket, :include_settings, !socket.assigns.include_settings)}
   end
 
   @impl true
@@ -635,14 +687,31 @@ defmodule ReactiveProxyWeb.ImportLive do
   def handle_event("apply_import", _params, socket) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
-    # Read again: the role can have changed since the page resolved it. A
-    # refusal unticks Rules, so applying once more imports the rest.
-    access = if socket.assigns.include_rules, do: RuleWriteAccess.check(user, tenant_id)
+    # Read again: the roles can have changed since the page resolved them. A
+    # refusal unticks Rules or Tests, so applying once more imports the rest.
+    rule_access = if socket.assigns.include_rules, do: RuleWriteAccess.check(user, tenant_id)
+    test_access = if socket.assigns.include_tests, do: TestWriteAccess.check(user, tenant_id)
 
-    if access in [:denied, :unknown] do
-      {:noreply, refuse_rule_import(socket, "apply_import", access)}
-    else
-      apply_import(socket)
+    rules_refused? = rule_access in [:denied, :unknown]
+    tests_refused? = test_access in [:denied, :unknown]
+
+    cond do
+      rules_refused? and tests_refused? ->
+        # Both are unticked in one pass, and both refusals are shown.
+        socket = refuse_rule_import(socket, "apply_import", rule_access)
+        rules_message = socket.assigns.error
+        socket = refuse_test_import(socket, "apply_import", test_access)
+        messages = Enum.uniq([rules_message, socket.assigns.error])
+        {:noreply, assign(socket, :error, Enum.join(messages, ". "))}
+
+      rules_refused? ->
+        {:noreply, refuse_rule_import(socket, "apply_import", rule_access)}
+
+      tests_refused? ->
+        {:noreply, refuse_test_import(socket, "apply_import", test_access)}
+
+      true ->
+        apply_import(socket)
     end
   end
 

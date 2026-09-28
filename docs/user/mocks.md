@@ -15,7 +15,9 @@ are tests of type mock or spy and live on the
 
 ## Walkthrough: mock an upstream
 
-To answer for an upstream that is down, slow or not built yet:
+To answer for an upstream that is down, slow or not built yet (creating
+a mock needs the `test_admin` or `tenant_admin` role, see
+[who may create a test](tests.md#who-may-create-a-test)):
 
 1. Send the request through the proxy once while the upstream still
    answers, so there is an exchange to copy.

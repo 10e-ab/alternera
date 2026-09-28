@@ -22,7 +22,7 @@ are three, each including the one before it:
 | Role           | Label             | In short                                                        |
 |----------------|-------------------|-----------------------------------------------------------------|
 | `log_viewer`   | **Log Viewer**    | Reads recorded traffic, rules, tests and the lists              |
-| `test_admin`   | **Test Admin**    | Also edits tests and variables                                  |
+| `test_admin`   | **Test Admin**    | Also creates and edits tests and variables                      |
 | `tenant_admin` | **Administrator** | Also routing rules and the tenant page: settings, members, proxy users, certificates |
 
 A role is held in two places. A **membership** gives a user account its
@@ -52,8 +52,7 @@ roles; a dash means the surface does not offer it.
 | Create, edit and delete routing rules        | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Compile rules, choose the active version     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Read tests and their executions              | Any             | Any            | Any            |
-| Create a test                                | Any             | Any            | `test_admin`   |
-| Edit and delete tests                        | `test_admin`    | `test_admin`   | `test_admin`   |
+| Create, edit and delete tests                | `test_admin`    | `test_admin`   | `test_admin`   |
 | Read variables                               | `tenant_admin`  | Any            | Any            |
 | Create, edit and delete variables            | `tenant_admin`  | `test_admin`   | `test_admin`   |
 | Read auth profiles                           | `tenant_admin`  | —              | Any            |

@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
+  alias ReactiveProxyWeb.TestWriteAccess
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "http_expanded"
@@ -349,6 +350,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> assign(:return_to, assigns[:return_to])
     |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
     |> assign_new(:probes_enabled, fn -> ReactiveProxy.Features.probes_enabled?() end)
+    # Read by the page at mount and on a tenant change (TestWriteAccess).
+    |> assign(:can_create_test, assigns[:can_create_test] == true)
     |> sync_parent_masking_assigns(assigns)
   end
 
@@ -1082,19 +1085,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
-    {:noreply, open_test_editor(socket, request_id, :mock)}
+    {:noreply, open_test_editor(socket, "create_mock", request_id, :mock)}
   end
 
   # Handle create_spy - opens the editor for a test with type :spy
   def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
-    {:noreply, open_test_editor(socket, request_id, :spy)}
+    {:noreply, open_test_editor(socket, "create_assertion", request_id, :spy)}
   end
 
   # Handle create_probe - opens the editor for a test with type :probe
   # The button is hidden with probes off; refuse a crafted event too.
   def handle_event("create_probe", %{"request_id" => request_id}, socket) do
     if ReactiveProxy.Features.probes_enabled?() do
-      {:noreply, open_test_editor(socket, request_id, :probe)}
+      {:noreply, open_test_editor(socket, "create_probe", request_id, :probe)}
     else
       Logger.warning("[HttpTab] Refused create_probe: probes feature is disabled")
       {:noreply, notify_error(socket, "Probes are not enabled")}
@@ -2850,12 +2853,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # `TestFromExchange.params/4` the JSON:API action and the MCP tool use, so the
   # editor opens on exactly the test they would have written — the operator sees
   # every field, changes what they like, and nothing exists until they save.
-  defp open_test_editor(socket, request_id, test_type) do
-    return_to = socket.assigns[:return_to] || ~p"/monitor"
+  #
+  # Creating a test needs the tenant admin or test admin role. The role is read
+  # again here rather than taken from the assigns: the menu leaves the items
+  # out for everyone else, and that stops nobody from pushing the event.
+  defp open_test_editor(socket, event, request_id, test_type) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    push_navigate(socket,
-      to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
-    )
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        return_to = socket.assigns[:return_to] || ~p"/monitor"
+
+        push_navigate(socket,
+          to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+        )
+
+      access ->
+        TestWriteAccess.log_refusal("ProxyMonitor.HttpTab #{event}", user, tenant_id, access)
+        notify_error(socket, TestWriteAccess.refusal_message(access, "create tests"))
+    end
   end
 
   defp notify_with_push(socket, :error, message) do

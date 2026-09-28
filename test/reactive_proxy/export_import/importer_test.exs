@@ -570,6 +570,52 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     end
   end
 
+  describe "apply_import/4 - tests, role-gated" do
+    test "refuses a new test per-record when the importing actor lacks tenant_admin/test_admin, without crashing",
+         %{tenant: tenant} do
+      log_viewer = create_user()
+      create_membership(log_viewer, tenant, "log_viewer")
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Refused Test",
+          "type" => "mock",
+          "response" => %{"status_code" => 200}
+        })
+
+      assert {:ok, results} =
+               Importer.apply_import(yaml, tenant.id, :create_only, actor: log_viewer)
+
+      assert results.tests.created == 0
+      assert results.tests.failed == 1
+
+      tests = TestResource |> Ash.read!(authorize?: false, tenant: tenant.id)
+      refute Enum.any?(tests, &(&1.name == "Refused Test"))
+    end
+
+    test "a test_admin actor can import a new test", %{tenant: tenant} do
+      test_admin = create_user()
+      create_membership(test_admin, tenant, "test_admin")
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Allowed Test",
+          "type" => "mock",
+          "response" => %{"status_code" => 200}
+        })
+
+      assert {:ok, results} =
+               Importer.apply_import(yaml, tenant.id, :create_only, actor: test_admin)
+
+      assert results.tests.created == 1
+      assert results.tests.failed == 0
+    end
+  end
+
   # Helpers
 
   defp create_test_resource(tenant, user, attrs) do

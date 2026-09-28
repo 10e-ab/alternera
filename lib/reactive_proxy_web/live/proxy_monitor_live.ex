@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RateLimitHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers
   alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
+  alias ReactiveProxyWeb.TestWriteAccess
 
   import ReactiveProxyWeb.NotificationHelpers
 
@@ -906,7 +907,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   @palette_events ~w[switch_tab switch_connections_subtab toggle_pause toggle_stats_panel
                      toggle_filters palette_refresh palette_clear_filters change_time_range
-                     create_test_from_exchange palette_copy_exchange_url]
+                     palette_copy_exchange_url]
 
   # Command palette: refresh the active tab component
   def handle_event("palette_refresh", _params, socket) do
@@ -1576,6 +1577,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:pause_on_focus_lost, user_prefs.pause_on_focus_lost)
     |> assign(:timezone, user_prefs.timezone)
     |> MaskingReveal.assign_masking(current_user, tenant_settings.tenant_id)
+    # Read here and on a tenant change, never per render. HttpTab reads it
+    # again before it acts on a create event.
+    |> assign(
+      :can_create_test,
+      TestWriteAccess.granted?(TestWriteAccess.check(current_user, tenant_settings.tenant_id))
+    )
     |> assign(:mask_headers, tenant_settings.mask_headers)
     |> assign(:mask_query_params, tenant_settings.mask_query_params)
   end
@@ -1889,6 +1896,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               |> assign(:rate_limit_stats, rate_limit_stats)
               # The permission is the viewer's in this tenant.
               |> MaskingReveal.assign_masking(user, tenant.id)
+              |> assign(
+                :can_create_test,
+                TestWriteAccess.granted?(TestWriteAccess.check(user, tenant.id))
+              )
 
             # Subscribe to new tenant's streams if connected
             if connected?(socket) do

@@ -524,14 +524,21 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
-    # For create actions, we can't use expr() with relationships as the record doesn't exist yet
-    # Multitenancy ensures tests are created in the correct tenant
-    # Super admin bypass above handles admin users
+    # Every create action (`:create`, `:create_from_exchange`) needs the role
+    # update and destroy need. A mock serves its stored response unmasked and
+    # answers the tenant's live traffic, so a role that reads recorded traffic
+    # masked must not be able to make one. An API-key actor needs that
+    # effective role, a session actor an enabled membership with it; the
+    # membership is read by a check because the record, and so
+    # `tenant.memberships`, does not exist on create.
     policy action_type(:create) do
-      authorize_if actor_present()
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin]}
     end
 
-    # Tenant admins and mock admins can update/destroy tests in their tenant
+    # Tenant admins and test admins can update/destroy tests in their tenant
     policy action_type([:update, :destroy]) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
 

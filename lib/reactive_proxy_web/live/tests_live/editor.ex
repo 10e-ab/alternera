@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
+  alias ReactiveProxyWeb.TestWriteAccess
 
   # Helper functions for JSONPath and XPath extraction
 
@@ -1795,61 +1796,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.info("[TestEditor.save] test_params: #{inspect(test_params)}")
 
     socket = assign(socket, :field_errors, %{})
-    test_params = settle_body_params(test_params, socket)
     test = socket.assigns.test
-    Logger.info("[TestEditor.save] socket.assigns.test.assertions: #{inspect(test.assertions)}")
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
 
-    # Validate response headers before saving. Only a mock's are the editor's to
-    # judge: a reserved name on a spy is recorded reference data, not something
-    # the operator typed, and refusing the save over one would make a seeded spy
-    # unsavable.
-    case validate_response_headers(test.response_headers, test) do
-      {:error, invalid_headers} ->
-        error_message =
-          "Cannot save test with invalid headers: #{Enum.join(invalid_headers, ", ")}. " <>
-            "Please fix or remove the invalid headers before saving."
+    # Saving a test that has no id creates one, which needs the tenant admin
+    # or test admin role. The role is read again here: the page refuses to
+    # open the editor without it, and that stops nobody from pushing the event.
+    case create_access(test, socket) do
+      :granted ->
+        save(test, test_params, socket)
 
-        {:noreply, assign(socket, :form_error, error_message)}
+      access ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        TestWriteAccess.log_refusal("TestsLive.Editor save", user, tenant_id, access)
 
-      :ok ->
-        # Conditions and assertions should stay as maps, not lists
-        # Get conditions and assertions from the test struct (which has UI updates)
-        # NOT from test_params, since the hidden field doesn't update dynamically
-        conditions = test.conditions || %{}
-        assertions = test.assertions || %{}
-
-        Logger.info(
-          "[TestEditor.save] assertions from socket.assigns.test: #{inspect(assertions, pretty: true)}"
-        )
-
-        # Convert structured response_headers back to flat map (only enabled headers)
-        response_headers = convert_headers_to_flat_map(test.response_headers, test)
-
-        # Get request_headers and query_params from socket.assigns.test (for request tests)
-        request_headers = test.request_headers || %{}
-        query_params = test.query_params || %{}
-
-        # Get labels from socket.assigns.test (managed by label editor events)
-        labels = test.labels || %{}
-
-        # Prepare final params
-        final_params =
-          test_params
-          |> Map.put("conditions", conditions)
-          |> Map.put("assertions", assertions)
-          |> Map.put("response_headers", response_headers)
-          |> Map.put("request_headers", request_headers)
-          |> Map.put("query_params", query_params)
-          |> Map.put("labels", labels)
-          |> prepare_test_params()
-
-        Logger.info(
-          "[TestEditor.save] final_params.assertions: #{inspect(final_params["assertions"], pretty: true)}"
-        )
-
-        perform_save(test, final_params, test_params, tenant_id, current_user, socket)
+        {:noreply,
+         assign(socket, :form_error, TestWriteAccess.refusal_message(access, "create tests"))}
     end
   end
 
@@ -4096,6 +4057,71 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end)
   end
 
+  # Updating is governed by the resource policy alone; only a create is
+  # checked here.
+  defp create_access(%{id: id}, _socket) when not is_nil(id), do: :granted
+
+  defp create_access(_test, socket),
+    do: TestWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id)
+
+  defp save(test, test_params, socket) do
+    test_params = settle_body_params(test_params, socket)
+    Logger.info("[TestEditor.save] socket.assigns.test.assertions: #{inspect(test.assertions)}")
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    # Validate response headers before saving. Only a mock's are the editor's to
+    # judge: a reserved name on a spy is recorded reference data, not something
+    # the operator typed, and refusing the save over one would make a seeded spy
+    # unsavable.
+    case validate_response_headers(test.response_headers, test) do
+      {:error, invalid_headers} ->
+        error_message =
+          "Cannot save test with invalid headers: #{Enum.join(invalid_headers, ", ")}. " <>
+            "Please fix or remove the invalid headers before saving."
+
+        {:noreply, assign(socket, :form_error, error_message)}
+
+      :ok ->
+        # Conditions and assertions should stay as maps, not lists
+        # Get conditions and assertions from the test struct (which has UI updates)
+        # NOT from test_params, since the hidden field doesn't update dynamically
+        conditions = test.conditions || %{}
+        assertions = test.assertions || %{}
+
+        Logger.info(
+          "[TestEditor.save] assertions from socket.assigns.test: #{inspect(assertions, pretty: true)}"
+        )
+
+        # Convert structured response_headers back to flat map (only enabled headers)
+        response_headers = convert_headers_to_flat_map(test.response_headers, test)
+
+        # Get request_headers and query_params from socket.assigns.test (for request tests)
+        request_headers = test.request_headers || %{}
+        query_params = test.query_params || %{}
+
+        # Get labels from socket.assigns.test (managed by label editor events)
+        labels = test.labels || %{}
+
+        # Prepare final params
+        final_params =
+          test_params
+          |> Map.put("conditions", conditions)
+          |> Map.put("assertions", assertions)
+          |> Map.put("response_headers", response_headers)
+          |> Map.put("request_headers", request_headers)
+          |> Map.put("query_params", query_params)
+          |> Map.put("labels", labels)
+          |> prepare_test_params()
+
+        Logger.info(
+          "[TestEditor.save] final_params.assertions: #{inspect(final_params["assertions"], pretty: true)}"
+        )
+
+        perform_save(test, final_params, test_params, tenant_id, current_user, socket)
+    end
+  end
+
   defp finish_save(result, test, socket) do
     case result do
       {:ok, saved_test} ->
@@ -4117,6 +4143,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         )
 
         {:noreply, socket}
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "[TestEditor] Save refused by policy for user " <>
+            "#{inspect(socket.assigns.current_user && socket.assigns.current_user.id)} in " <>
+            "tenant #{inspect(socket.assigns.tenant_id)}: #{inspect(error)}"
+        )
+
+        action = if Map.get(test, :id), do: "change this test", else: "create tests"
+
+        {:noreply, assign(socket, :form_error, TestWriteAccess.refusal_message(:denied, action))}
 
       {:error, error} ->
         Logger.error("[TestEditor] Failed to save test: #{inspect(error)}")
