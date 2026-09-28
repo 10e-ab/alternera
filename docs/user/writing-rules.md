@@ -325,8 +325,8 @@ saving. Picking **Host Rewrite** a second time is refused at once with
 "Only one host rewrite is allowed per rule".
 
 **Create Rule** or **Update Rule** validates the rule — a duplicate name,
-a condition without a type, a retired body-mutating transformation — and
-shows a problem above the form without saving. A successful save clears
+a condition without a type — and shows a problem above the form without
+saving. A successful save clears
 the tenant's rule cache.
 
 ## Executions
@@ -399,10 +399,8 @@ debug mode** (off by default; it adds two log lines and nothing else).
 Compiling takes the tenant's enabled rules and stores a new version with
 its bytecode and source. Nothing changes for live traffic yet: a fresh
 version is inert until it is activated, so compiling is always safe to do
-on a running tenant. A compile is given sixty seconds, one tenant
-compiles one version at a time ("Compilation already in progress"), and a
-single rule still carrying a retired body-mutating transformation fails
-the whole compile.
+on a running tenant. A compile is given sixty seconds, and one tenant
+compiles one version at a time ("Compilation already in progress").
 
 ### Selecting a version
 

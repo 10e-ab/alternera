@@ -48,18 +48,6 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.RoutingRules.Overrides
 
-  # Feature 024 / FR-027 / T064: body-mutating transformations are
-  # retired. Refused at the changeset layer
-  # (`ReactiveProxy.RoutingRules.Transformation.refuse_body_mutation/1`)
-  # so well-behaved writers can't save them. Re-checked here as
-  # defense-in-depth — a direct Repo write or a not-yet-migrated
-  # historical rule would still be caught at compile time.
-  @body_mutating_dotted_types ~w(body.replace body.append body.prepend
-                                 body.regex_replace body.json_set
-                                 body.json_remove body.json_merge)
-  @body_mutating_xml_types ~w(xml_set xml_remove xml_add_element xml_set_attribute)
-  @body_mutating_actions ~w(replace append prepend regex_replace)
-
   def compile_rules(tenant_id, rules, opts \\ []) do
     version = Keyword.fetch!(opts, :version)
     include_source = Keyword.get(opts, :include_source, true)
@@ -67,68 +55,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
     start_time = System.monotonic_time(:microsecond)
 
-    with :ok <- refuse_body_mutating_rules(tenant_id, rules) do
-      do_compile_rules(tenant_id, rules, version, include_source, compiler_options, start_time)
-    end
-  end
-
-  defp refuse_body_mutating_rules(tenant_id, rules) do
-    offending =
-      rules
-      |> Enum.flat_map(&extract_transformations/1)
-      |> Enum.filter(&body_mutating?/1)
-
-    case offending do
-      [] ->
-        :ok
-
-      [first | _] ->
-        descriptor = describe_offending_transformation(first)
-
-        Logger.error(
-          "Refusing to compile rules for tenant #{tenant_id}: body-mutating " <>
-            "transformation present (#{descriptor}). Body-mutating ops are " <>
-            "retired (feature 024 / FR-027) — see docs/BODY_MUTATION_DEPRECATION.md."
-        )
-
-        {:error,
-         "Body-mutating transformations are retired (feature 024 / FR-027). " <>
-           "Refused: #{descriptor}. See docs/BODY_MUTATION_DEPRECATION.md."}
-    end
-  end
-
-  defp extract_transformations(rule) do
-    request = rule["request_transformations"] || rule[:request_transformations] || []
-    response = rule["response_transformations"] || rule[:response_transformations] || []
-    request ++ response
-  end
-
-  defp body_mutating?(transformation) do
-    type = transformation["type"] || transformation[:type]
-    action = transformation["action"] || transformation[:action]
-
-    body_mutating_type_action?(type, action)
-  end
-
-  defp body_mutating_type_action?(type, _action)
-       when is_binary(type) and type in @body_mutating_dotted_types,
-       do: true
-
-  defp body_mutating_type_action?(type, _action)
-       when is_binary(type) and type in @body_mutating_xml_types,
-       do: true
-
-  defp body_mutating_type_action?("body", action)
-       when is_binary(action) and action in @body_mutating_actions,
-       do: true
-
-  defp body_mutating_type_action?(_type, _action), do: false
-
-  defp describe_offending_transformation(transformation) do
-    type = transformation["type"] || transformation[:type] || "<no type>"
-    action = transformation["action"] || transformation[:action]
-
-    if action, do: "type=#{type} action=#{action}", else: "type=#{type}"
+    do_compile_rules(tenant_id, rules, version, include_source, compiler_options, start_time)
   end
 
   defp do_compile_rules(tenant_id, rules, version, include_source, compiler_options, start_time) do

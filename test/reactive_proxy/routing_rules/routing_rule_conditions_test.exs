@@ -495,24 +495,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
       {:ok, tenant_id: tenant.id, rule: rule}
     end
 
-    test "a retired body-mutating transformation is refused", %{tenant_id: tenant_id, rule: rule} do
-      assert {:error, %Ash.Error.Invalid{} = error} =
-               rule
-               |> Ash.Changeset.for_update(
-                 :update,
-                 %{
-                   request_transformations: [
-                     %{"type" => "body", "action" => "replace", "value" => "x"}
-                   ]
-                 },
-                 authorize?: false,
-                 tenant: tenant_id
-               )
-               |> Ash.update(tenant: tenant_id)
-
-      assert Enum.any?(error.errors, &(&1.field == :request_transformations))
-    end
-
     test "a condition without a type is refused", %{tenant_id: tenant_id, rule: rule} do
       assert {:error, %Ash.Error.Invalid{} = error} =
                rule

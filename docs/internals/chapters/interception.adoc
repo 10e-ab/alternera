@@ -111,14 +111,10 @@ A rule belongs to a tenant and has a `host_pattern`, a `priority`, an
 transformations, one applied to the request and one to the response.
 `continue` decides whether a matched rule ends the scan or lets lower
 priority rules also apply. Transformations act on headers, query
-parameters, path, host, scheme, port and method. Body transformations
-still exist in the schema but cannot be saved: `Transformation.changeset/2`
-rejects the `body.*` and `xml_*` types and the mutating actions on type
-`body`, and `RulesCompiler` refuses to compile a tenant whose rules
-contain one anyway, so a direct database write or a row predating the
-retirement is caught there rather than silently compiled. A streaming
-proxy cannot rewrite a body it does not buffer, and the deprecated feature
-was retired rather than reintroducing the buffer.
+parameters, path, host, scheme, port and method. There are no body
+transformations: a streaming proxy cannot rewrite a body it does not
+buffer. A transformation of a type the transformer does not know is
+skipped.
 
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches

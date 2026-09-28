@@ -35,7 +35,6 @@ repositories"). Do them right after the visibility flip.
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
-- [ ] Manually test body transformers
 - [ ] Licensed per-member and per-key "view unmasked" flag, and `allow_filter_on_masked_data` behind the same gate
   - Done 2026-09-27: masking applies on every surface that shows recorded
     data (monitor, search, body preview and download, JSON:API, MCP, test

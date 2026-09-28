@@ -94,8 +94,8 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     tests = List.wrap(Map.get(sources, :tests, []))
 
     # Only enabled rules/mocks/tests count — a disabled rule has zero
-    # runtime effect, so its body-transform shouldn't pin the tenant on
-    # the legacy path.
+    # runtime effect, so its body condition shouldn't make the tenant
+    # buffer request bodies.
     active_rules = Enum.filter(rules, &enabled?/1)
     active_mocks = Enum.filter(mocks, &enabled?/1)
     active_tests = Enum.filter(tests, &enabled?/1)

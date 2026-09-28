@@ -4,9 +4,8 @@ defmodule ReactiveProxy.RoutingRules.LegacyConditionsUpdateTest do
   `get_attribute/2`, which falls back to the STORED value — so once they were
   added to the primary update action, every update re-validated conditions the
   rule was already carrying. A rule holding something a later rule refuses
-  (`case_sensitive`, a retired body transformation) could then never be
-  disabled, renamed or re-prioritised, because the refusal had nothing to do
-  with the change being made.
+  (`case_sensitive`) could then never be disabled, renamed or re-prioritised,
+  because the refusal had nothing to do with the change being made.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -34,8 +33,7 @@ defmodule ReactiveProxy.RoutingRules.LegacyConditionsUpdateTest do
       set: [
         conditions: [
           %{"type" => "path", "operator" => "equals", "value" => "/x", "case_sensitive" => true}
-        ],
-        request_transformations: [%{"type" => "body", "action" => "replace", "value" => "x"}]
+        ]
       ]
     )
 
@@ -59,7 +57,7 @@ defmodule ReactiveProxy.RoutingRules.LegacyConditionsUpdateTest do
     assert [%{"case_sensitive" => true}] = updated.conditions
   end
 
-  test "a rule carrying a legacy transformation can still be renamed", %{
+  test "a rule carrying legacy conditions can still be renamed", %{
     tenant_id: tenant_id,
     rule: rule
   } do
