@@ -290,8 +290,8 @@ them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
 **Protocol Bridging** policy — allow all, same version only, upgrades
 only, or an explicit list of eight inbound → outbound pairs — appears
 only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2
-itself is never gated, only restricting it is. An "HTTP/2 Support is Experimental"
-warning sits in the edit form. Three protocol fields have no card:
+itself is never gated, only restricting it is. Three protocol fields
+have no card:
 `outbound_protocol_preference` (one of the triggers that engages the
 H1 → H2 bridge automatically), `inbound_protocol_preference` and
 `websocket_enabled`, the last two read by nothing on the request path —
