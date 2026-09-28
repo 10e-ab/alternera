@@ -3381,9 +3381,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     # Compute the PathSelector decision here (the holder can't derive it) so
     # body-matcher mocks/spies/rules fire for h2c-upgraded requests with a body.
+    # Asked as `:http2_prior_knowledge`: after the 101 the connection IS
+    # cleartext HTTP/2, served by the same holder as a prior-knowledge one.
+    # `:http1_h2c_upgrade` names the H1 request that asks for the switch, and
+    # PathSelector always answers it `:legacy` — a nil decision, so the holder
+    # never allocated an inspection buffer and body matchers never fired.
     streaming_decision =
       case PathSelector.select_streaming(
-             :http1_h2c_upgrade,
+             :http2_prior_knowledge,
              state.tenant_id,
              []
            ) do
