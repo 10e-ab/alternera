@@ -74,6 +74,7 @@ repositories"). Do them right after the visibility flip.
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
 
 ## Proxy/Backend
+- [x] Add authenticated user match condition to Rule and Tests
 
 ### Features
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
