@@ -491,11 +491,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:noreply, socket}
   end
 
-  # Apply debounced filters (called from parent's handle_info)
-  def apply_debounced_filters(socket, filters) do
-    apply_filters_immediately(socket, filters)
-  end
-
   # Private functions
 
   defp do_clear_ws_session_filters(socket) do

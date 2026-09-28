@@ -1038,25 +1038,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
-  Filter by inbound connection ID (UUID).
-
-  Silently ignores invalid UUIDs to prevent database errors.
-
-  ## Examples
-
-      apply_inbound_connection_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
-  """
-  def apply_inbound_connection_id_filter(query, nil), do: query
-  def apply_inbound_connection_id_filter(query, ""), do: query
-
-  def apply_inbound_connection_id_filter(query, id) do
-    case Ecto.UUID.cast(id) do
-      {:ok, _} -> filter(query, inbound_connection_id == ^id)
-      :error -> query
-    end
-  end
-
-  @doc """
   Filter by connection ID — matches either inbound or outbound connection ID (UUID).
 
   ## Examples
@@ -1075,25 +1056,6 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       # `validate_uuid_filter/1`'s error, so the results must not ignore it.
       :error ->
         filter(query, false)
-    end
-  end
-
-  @doc """
-  Filter by outbound connection ID (UUID).
-
-  Silently ignores invalid UUIDs to prevent database errors.
-
-  ## Examples
-
-      apply_outbound_connection_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
-  """
-  def apply_outbound_connection_id_filter(query, nil), do: query
-  def apply_outbound_connection_id_filter(query, ""), do: query
-
-  def apply_outbound_connection_id_filter(query, id) do
-    case Ecto.UUID.cast(id) do
-      {:ok, _} -> filter(query, outbound_connection_id == ^id)
-      :error -> query
     end
   end
 

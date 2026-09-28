@@ -76,15 +76,6 @@ defmodule ReactiveProxy.Partition.UUIDv7 do
   end
 
   @doc """
-  Upper bound from NaiveDateTime (assumes UTC).
-  """
-  @spec upper_bound_naive(NaiveDateTime.t()) :: String.t()
-  def upper_bound_naive(%NaiveDateTime{} = ndt) do
-    {:ok, dt} = DateTime.from_naive(ndt, "Etc/UTC")
-    upper_bound(dt)
-  end
-
-  @doc """
   Extracts the DateTime from a UUIDv7 string.
 
   ## Examples

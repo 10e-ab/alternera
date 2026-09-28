@@ -139,33 +139,6 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilder do
     end
   end
 
-  @doc """
-  Lists all domains that have certificates generated for a tenant.
-
-  ## Returns
-  - List of domain names that have certificates
-  """
-  def list_domain_certificates(tenant_id) do
-    cert_dir = get_tenant_domains_directory(tenant_id)
-
-    if File.exists?(cert_dir) do
-      Path.wildcard(Path.join(cert_dir, "*.pem"))
-      |> Enum.reject(&String.ends_with?(&1, "-key.pem"))
-      |> Enum.map(fn path ->
-        domain = Path.basename(path, ".pem")
-
-        if String.starts_with?(domain, "wildcard.") do
-          "*." <> String.replace_prefix(domain, "wildcard.", "")
-        else
-          domain
-        end
-      end)
-      |> Enum.sort()
-    else
-      []
-    end
-  end
-
   # Get the domains directory for a tenant's active certificate
   defp get_tenant_domains_directory(tenant_id) do
     ssl_base_dir =

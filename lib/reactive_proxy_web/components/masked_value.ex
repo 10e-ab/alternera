@@ -61,10 +61,6 @@ defmodule ReactiveProxyWeb.Components.MaskedValue do
   def reveal_event, do: @reveal_event
   @doc "The event that masks a revealed row again."
   def hide_event, do: @hide_event
-  @doc "The event the pencil pushes."
-  def override_event, do: @override_event
-  @doc "The event that discards an override."
-  def discard_event, do: @discard_event
 
   @doc "The mask token."
   def token, do: DataMasker.mask_value()

@@ -351,11 +351,6 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       "[RateLimitManager] Manual override for tenant #{tenant_id}/#{traffic_type}: #{mode}"
     )
 
-    # Log event (async)
-    Task.start(fn ->
-      log_manual_override_event(tenant_id, traffic_type, mode)
-    end)
-
     # Broadcast manual override to StreamBuffer
     counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
 
@@ -530,11 +525,6 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
           "[RateLimitManager] Rate limit exceeded for tenant #{tenant_id}/#{traffic_type}: #{reason} (count: #{counter.count})"
         )
 
-        # Log event (async)
-        Task.start(fn ->
-          log_limit_exceeded_event(tenant_id, traffic_type, window, counter)
-        end)
-
         # Broadcast mode change to StreamBuffer
         counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
         mode = get_mode(tenant_id, traffic_type)
@@ -576,11 +566,6 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
             "[RateLimitManager] Auto-resumed recording for tenant #{tenant_id}/#{traffic_type}"
           )
 
-          # Log event (async)
-          Task.start(fn ->
-            log_auto_resumed_event(tenant_id, traffic_type)
-          end)
-
           # Broadcast auto-resume to StreamBuffer
           counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
 
@@ -620,29 +605,6 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   defp schedule_window_reset_check do
     # Check every second for window resets and auto-resume
     Process.send_after(self(), :check_window_resets, 1000)
-  end
-
-  # Event Logging Helpers
-
-  defp log_limit_exceeded_event(tenant_id, traffic_type, window, counter) do
-    # Will be implemented with RateLimitEventLogger in T019
-    Logger.debug(
-      "[RateLimitManager] Would log limit_exceeded event: tenant=#{tenant_id}, type=#{traffic_type}, window=#{window}, count=#{counter.count}"
-    )
-  end
-
-  defp log_auto_resumed_event(tenant_id, traffic_type) do
-    # Will be implemented with RateLimitEventLogger in T019
-    Logger.debug(
-      "[RateLimitManager] Would log auto_resumed event: tenant=#{tenant_id}, type=#{traffic_type}"
-    )
-  end
-
-  defp log_manual_override_event(tenant_id, traffic_type, mode) do
-    # Will be implemented with RateLimitEventLogger in T019
-    Logger.debug(
-      "[RateLimitManager] Would log manual_override event: tenant=#{tenant_id}, type=#{traffic_type}, mode=#{mode}"
-    )
   end
 
   # StreamBuffer Broadcasting Helpers

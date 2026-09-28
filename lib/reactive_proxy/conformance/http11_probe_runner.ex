@@ -178,9 +178,6 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
   @doc "The image tag the prepare script builds."
   def image_tag, do: String.slice(@probe_sha, 0, 8)
 
-  @doc "The probe's test categories, which double as case-selection groups."
-  def categories, do: @categories
-
   @doc """
   The name the probe, the site and the proxy all know the target by.
 

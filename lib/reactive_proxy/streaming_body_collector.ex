@@ -200,31 +200,6 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   @doc """
-  Updates the collector with content encoding and initializes decompression if needed.
-  Call this when response headers become available (after collection started).
-  Only initializes decompression if decompression_enabled is true.
-  """
-  @spec set_content_encoding(t(), String.t() | nil) :: t()
-  def set_content_encoding(
-        %__MODULE__{z_stream: nil, decompression_enabled: true} = collector,
-        content_encoding
-      ) do
-    {z_stream, will_decompress} = init_decompression_stream(content_encoding)
-
-    %{
-      collector
-      | content_encoding: content_encoding,
-        z_stream: z_stream,
-        was_decompressed: will_decompress
-    }
-  end
-
-  def set_content_encoding(%__MODULE__{} = collector, content_encoding) do
-    # Decompression disabled or already has a zlib stream, just set the encoding
-    %{collector | content_encoding: content_encoding}
-  end
-
-  @doc """
   Adds a chunk of data to the collector.
   Automatically switches to file storage if size threshold is exceeded.
   If content-encoding is gzip/deflate, chunks are decompressed on the fly.
@@ -443,17 +418,6 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       end
 
     {is_truncated, size}
-  end
-
-  @doc """
-  Cancels the collection and cleans up resources.
-  """
-  @spec cancel(t()) :: :ok
-  def cancel(%__MODULE__{} = collector) do
-    cleanup_decompression_stream(collector.z_stream)
-    close_file(collector)
-    if collector.temp_file_path, do: File.rm(collector.temp_file_path)
-    :ok
   end
 
   # Clean up decompression stream resources

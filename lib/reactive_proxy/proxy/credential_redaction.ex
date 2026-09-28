@@ -30,10 +30,6 @@ defmodule ReactiveProxy.Proxy.CredentialRedaction do
 
   @credential_headers ~w(authorization proxy-authorization)
 
-  @doc "The credential fields a body keeps redacted."
-  @spec credential_fields() :: [String.t()]
-  def credential_fields, do: @credential_fields
-
   @doc """
   Replaces the value of every `Authorization` / `Proxy-Authorization` header
   (any case) in a header map with the redaction marker.

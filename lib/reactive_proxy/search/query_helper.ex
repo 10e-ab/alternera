@@ -258,13 +258,6 @@ defmodule ReactiveProxy.Search.QueryHelper do
     end)
   end
 
-  @doc """
-  Clears all conditions and groups from the query.
-  """
-  def clear_query(_query) do
-    default_query()
-  end
-
   # Private helper functions
 
   # Update a specific condition at path and index

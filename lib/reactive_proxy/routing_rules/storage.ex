@@ -519,48 +519,6 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   end
 
   @doc """
-  Gets the active version for a tenant.
-
-  ## Returns
-  - `{:ok, version}` - Active version number or nil
-  - `{:error, reason}` - Query failed
-  """
-  @spec get_active_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
-  def get_active_version(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.active_version}
-
-      {:error, :not_found} ->
-        {:ok, nil}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Checks if compilation is currently in progress for a tenant.
-
-  ## Returns
-  - `{:ok, boolean}` - True if compiling
-  - `{:error, reason}` - Query failed
-  """
-  @spec compiling?(binary()) :: {:ok, boolean()} | {:error, term()}
-  def compiling?(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.status == "compiling"}
-
-      {:error, :not_found} ->
-        {:ok, false}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
   Sets the compilation status to "compiling".
 
   ## Returns

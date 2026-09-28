@@ -13,30 +13,6 @@ defmodule ReactiveProxy.Proxy.TlsInfoExtractor do
   @proxy_cert_cache :proxy_cert_info_cache
 
   @doc """
-  Initialize the proxy cert info cache ETS table.
-  Call once during application startup.
-  """
-  def init_cache do
-    if :ets.info(@proxy_cert_cache, :size) == :undefined do
-      :ets.new(@proxy_cert_cache, [:named_table, :public, :set, {:read_concurrency, true}])
-    end
-
-    :ok
-  end
-
-  @doc """
-  Invalidate the proxy cert cache for a specific cert file path.
-  Call when CertificateManager regenerates certificates.
-  """
-  def invalidate_proxy_cert_cache(cert_file) do
-    if :ets.info(@proxy_cert_cache, :size) != :undefined do
-      :ets.delete(@proxy_cert_cache, cert_file)
-    end
-
-    :ok
-  end
-
-  @doc """
   Extract TLS connection information from an SSL socket.
 
   Returns a map with `:tls_version`, `:cipher_suite`, `:sni_hostname`, and
@@ -86,41 +62,6 @@ defmodule ReactiveProxy.Proxy.TlsInfoExtractor do
     case :ssl.negotiated_protocol(ssl_socket) do
       {:ok, protocol} -> protocol
       {:error, _} -> nil
-    end
-  end
-
-  @doc """
-  Extract upstream server certificate information from an SSL socket.
-
-  Returns a map with certificate details (subject, issuer, fingerprint, validity, key info)
-  or an empty map if extraction fails.
-  """
-  @spec extract_server_cert_info(:ssl.sslsocket()) :: map()
-  def extract_server_cert_info(ssl_socket) do
-    case :ssl.peercert(ssl_socket) do
-      {:ok, cert_der} ->
-        case CertificateExtractor.parse_certificate(cert_der) do
-          {:ok, info} ->
-            %{
-              server_cert_fingerprint: info.fingerprint_sha256,
-              server_cert_subject: info.subject,
-              server_cert_issuer: info.issuer,
-              server_cert_valid_from: info.valid_from,
-              server_cert_valid_until: info.valid_until,
-              server_cert_key_type: to_string(info.key_type),
-              server_cert_key_size: info.key_size,
-              server_cert_san: info[:san]
-            }
-
-          {:error, reason} ->
-            Logger.warning("[TlsInfoExtractor] Failed to parse server cert: #{inspect(reason)}")
-
-            %{}
-        end
-
-      {:error, reason} ->
-        Logger.debug("[TlsInfoExtractor] No peer cert available: #{inspect(reason)}")
-        %{}
     end
   end
 

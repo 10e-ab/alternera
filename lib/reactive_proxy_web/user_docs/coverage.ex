@@ -616,8 +616,4 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
   """
   @spec undocumented() :: [{tuple(), String.t()}]
   def undocumented, do: @undocumented
-
-  @doc "The blacklisted shapes only, for set subtraction."
-  @spec undocumented_shapes() :: [tuple()]
-  def undocumented_shapes, do: Enum.map(@undocumented, &elem(&1, 0))
 end

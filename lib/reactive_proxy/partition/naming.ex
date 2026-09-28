@@ -484,14 +484,6 @@ defmodule ReactiveProxy.Partition.Naming do
   end
 
   @doc """
-  Returns the week end date (Sunday) for a given ISO year and week.
-  """
-  @spec week_end_date(integer(), integer()) :: Date.t()
-  def week_end_date(year, week) when is_integer(year) and is_integer(week) do
-    Date.add(week_start_date(year, week), 6)
-  end
-
-  @doc """
   Returns the ISO year and week for a given date.
 
   ## Examples

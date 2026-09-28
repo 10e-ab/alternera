@@ -25,54 +25,6 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
   end
 
   @doc """
-  Types of transformations that can be applied.
-  """
-  def types do
-    [
-      # Standard transformation types
-      "header",
-      "headers",
-      "query_param",
-      "query",
-      "path",
-      "host",
-      "scheme",
-      "port",
-      "method",
-      # URL rewriting types
-      "url",
-      "rewrite",
-      "rewrite_host",
-      "rewrite_url",
-      "protocol"
-    ]
-  end
-
-  @doc """
-  Actions available for transformations.
-  """
-  def actions do
-    [
-      "add",
-      "remove",
-      "replace",
-      "append",
-      "prepend",
-      "regex_replace"
-    ]
-  end
-
-  @doc """
-  Positions for append/prepend operations.
-  """
-  def positions do
-    [
-      "beginning",
-      "end"
-    ]
-  end
-
-  @doc """
   Creates a changeset for transformation validation.
 
   The validation is intentionally minimal to support various transformation formats

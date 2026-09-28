@@ -9,11 +9,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PaginationHelpers do
   @default_page_size 20
 
   @doc """
-  Returns the default page size for monitor tabs.
-  """
-  def default_page_size, do: @default_page_size
-
-  @doc """
   Splits sentinel results into display results and has_next_page flag.
 
   Instead of running a separate COUNT query, fetch `per_page + 1` rows.

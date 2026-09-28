@@ -70,16 +70,6 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
   end
 
   @doc """
-  Clears the entire variable cache.
-  """
-  def clear_cache do
-    case :ets.info(@cache_table) do
-      :undefined -> :ok
-      _ -> :ets.delete_all_objects(@cache_table)
-    end
-  end
-
-  @doc """
   Extracts all variable names from a string.
 
   Returns a unique list of variable names found in the string.
@@ -343,30 +333,6 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
 
     missing =
       required
-      |> Enum.reject(&Map.has_key?(variables, &1))
-
-    if missing == [] do
-      :ok
-    else
-      {:error, {:missing_variables, missing}}
-    end
-  end
-
-  @doc """
-  Validates all variables in multiple fields are present.
-
-  Takes a list of strings to check and returns the first error found.
-  """
-  @spec validate_fields([String.t() | nil], map()) ::
-          :ok | {:error, {:missing_variables, [String.t()]}}
-  def validate_fields(fields, variables) do
-    all_required =
-      fields
-      |> Enum.flat_map(&extract_variables/1)
-      |> Enum.uniq()
-
-    missing =
-      all_required
       |> Enum.reject(&Map.has_key?(variables, &1))
 
     if missing == [] do

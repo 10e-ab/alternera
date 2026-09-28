@@ -213,9 +213,6 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   @doc "The garden commit this suite is pinned to."
   def garden_sha, do: @garden_sha
 
-  @doc "Upstream repository, for the prepare script and error messages."
-  def garden_repo, do: @garden_repo
-
   @doc "Default reference transducers."
   def default_refs, do: @default_refs
 

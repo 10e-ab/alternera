@@ -1739,27 +1739,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :h2_h2
   ]
 
-  def valid_inbound_protocols, do: @valid_inbound_protocols
-  def valid_outbound_protocols, do: @valid_outbound_protocols
-  def valid_protocol_bridges, do: @valid_protocol_bridges
-
-  @doc """
-  Fields gated behind the `:advanced_retention` license (per-table retention
-  values, partition interval, cleanup cadence). Exposed so other gating surfaces
-  (e.g. the MCP `update_retention` tool) can derive their field lists from the
-  single source of truth instead of hand-duplicating it.
-  """
-  @spec advanced_retention_fields() :: [atom()]
-  def advanced_retention_fields, do: @advanced_retention_fields
-
-  @doc "Fields gated behind the `:advanced_staleness` license (the five staleness_* knobs)."
-  @spec advanced_staleness_fields() :: [atom()]
-  def advanced_staleness_fields, do: @advanced_staleness_fields
-
-  @doc "Fields gated behind the `:masking_access` license (`allow_filter_on_masked_data`)."
-  @spec masking_access_fields() :: [atom()]
-  def masking_access_fields, do: @masking_access_fields
-
   @doc """
   Which licensed feature gates which settings fields — the one table behind
   the `ChangingAnyAttribute` + `FeatureEnabled` policies above and behind

@@ -936,9 +936,9 @@ windows from a second to a month, for HTTP exchanges and WebSocket
 messages separately. The limits bound *recording*, not traffic: when a
 window's limit is reached the tenant switches to passthrough for that
 window and traffic keeps flowing unrecorded, and counters are saved on
-shutdown and reloaded at start. The `rate_limit_events` table and
-`RateLimitEventLogger` exist for a transition log, but nothing writes to
-them: the manager's event hooks are debug-log stubs. Each tenant and
+shutdown and reloaded at start. The `rate_limit_events` table exists for a
+transition log, but nothing writes to it: a transition is logged and
+broadcast, not stored. Each tenant and
 traffic type sits in `:recording` or `:passthrough`, plus a sticky third
 state: an admin's manual pause, written with the reason `manual_override`,
 which the auto-resume sweep deliberately skips and only an explicit resume

@@ -368,14 +368,6 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     end
   end
 
-  @doc """
-  Syncs enabled state for all tests of a tenant from the database to ETS.
-  """
-  @spec sync_enabled_state(binary()) :: :ok
-  def sync_enabled_state(tenant_id) do
-    GenServer.call(__MODULE__, {:sync_enabled_state, tenant_id})
-  end
-
   # GenServer Implementation
 
   @impl GenServer
@@ -537,12 +529,6 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   @impl GenServer
   def handle_call({:set_test_enabled, tenant_id, test_id, enabled}, _from, state) do
     :ets.insert(:tests_enabled_state, {{tenant_id, test_id}, enabled})
-    {:reply, :ok, state}
-  end
-
-  @impl GenServer
-  def handle_call({:sync_enabled_state, tenant_id}, _from, state) do
-    do_sync_enabled_state(tenant_id)
     {:reply, :ok, state}
   end
 
@@ -809,50 +795,5 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     Logger.error(
       "Unexpected error (#{kind}) during compiled #{test_type} test execution for tenant #{tenant_id}: #{inspect(reason)}"
     )
-  end
-
-  @doc """
-  Loads the active compiled modules for a tenant on startup or reconnection.
-
-  This should be called during application startup to restore compiled modules.
-  """
-  @spec load_active_modules_for_tenant(binary()) :: :ok | {:error, term()}
-  def load_active_modules_for_tenant(tenant_id) do
-    case TestsStorage.compiled_enabled?(tenant_id) do
-      {:ok, true} ->
-        # Sync enabled state from DB to ETS first
-        sync_enabled_state(tenant_id)
-
-        # Load both mock and spy modules if they have active versions
-        load_type_for_tenant(tenant_id, :mock)
-        load_type_for_tenant(tenant_id, :spy)
-        :ok
-
-      _ ->
-        Logger.debug("Compiled tests disabled for tenant #{tenant_id}")
-        :ok
-    end
-  end
-
-  defp load_type_for_tenant(tenant_id, test_type) do
-    case TestsStorage.get_active_version_by_type(tenant_id, test_type) do
-      {:ok, nil} ->
-        Logger.debug("No active #{test_type} version for tenant #{tenant_id}")
-        :ok
-
-      {:ok, version} ->
-        case load_module(tenant_id, test_type, version) do
-          :ok ->
-            :ok
-
-          {:error, reason} ->
-            Logger.warning("Failed to load #{test_type} module: #{inspect(reason)}")
-        end
-
-      {:error, reason} ->
-        Logger.error(
-          "Failed to get active #{test_type} version for tenant #{tenant_id}: #{inspect(reason)}"
-        )
-    end
   end
 end

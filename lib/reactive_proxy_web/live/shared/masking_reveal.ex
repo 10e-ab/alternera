@@ -171,17 +171,6 @@ defmodule ReactiveProxyWeb.Live.Shared.MaskingReveal do
   end
 
   @doc """
-  What the components need to offer peeking
-  (`t:ReactiveProxyWeb.Components.MaskedValue.peek/0`): nil for a viewer
-  who may not peek.
-  """
-  @spec peek_context(map(), term()) :: MaskedValue.peek()
-  def peek_context(%{masking_permitted: true} = assigns, target),
-    do: %{target: target, values: assigns[:peeked] || %{}}
-
-  def peek_context(_assigns, _target), do: nil
-
-  @doc """
   Shows the stored value of `ref`: `{:ok, socket, parsed_ref}` with the
   value in `:peeked` and the events pushed that draw it in place, or
   `{:error, socket, message}` with the text for the page's error

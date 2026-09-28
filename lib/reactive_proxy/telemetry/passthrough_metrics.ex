@@ -34,17 +34,6 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
   end
 
   @doc """
-  Detaches all telemetry handlers.
-  """
-  def detach_handlers do
-    Enum.each(@events, fn event ->
-      handler_id = handler_id(event)
-      :telemetry.detach(handler_id)
-      Logger.info("Detached telemetry handler: #{handler_id}")
-    end)
-  end
-
-  @doc """
   Handles telemetry events and forwards them to the stats collector.
   """
   def handle_event(event_name, measurements, metadata, _config) do

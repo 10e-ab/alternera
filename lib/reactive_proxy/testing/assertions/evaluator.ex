@@ -345,60 +345,6 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
     @evaluators
   end
 
-  @doc """
-  Returns metadata about available assertion types for the UI.
-
-  Returns a list of maps with:
-  - type: the assertion type identifier
-  - label: human-readable label
-  - description: what the assertion validates
-  - operators: list of supported operators
-  """
-  def assertion_types_metadata do
-    @evaluators
-    |> Enum.map(fn {type, module} ->
-      %{
-        type: type,
-        label: get_type_label(module),
-        description: get_type_description(module),
-        operators: get_supported_operators(module)
-      }
-    end)
-  end
-
-  # Helper functions to safely call optional callbacks
-
-  defp get_type_label(module) do
-    if function_exported?(module, :type_label, 0) do
-      module.type_label()
-    else
-      # Fallback: convert module name to label
-      module
-      |> to_string()
-      |> String.split(".")
-      |> List.last()
-      |> String.replace("Assertion", "")
-      |> String.replace(~r/([A-Z])/, " \\1")
-      |> String.trim()
-    end
-  end
-
-  defp get_type_description(module) do
-    if function_exported?(module, :type_description, 0) do
-      module.type_description()
-    else
-      "Validates #{get_type_label(module)}"
-    end
-  end
-
-  defp get_supported_operators(module) do
-    if function_exported?(module, :supported_operators, 0) do
-      module.supported_operators()
-    else
-      []
-    end
-  end
-
   # Variable substitution helpers
 
   defp substitute_assertion_variables(assertion, variables) when map_size(variables) == 0 do

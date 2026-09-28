@@ -89,11 +89,6 @@ defmodule ReactiveProxy.RoutingRules do
   def clear_cache(tenant_id \\ :all), do: Cache.clear(tenant_id)
 
   @doc """
-  Caches routing rules for a tenant.
-  """
-  def cache_rules(tenant_id, rules), do: Cache.put(tenant_id, rules)
-
-  @doc """
   Gets cached routing rules for a tenant, or fetches and caches them if not present.
   """
   def get_cached_rules(tenant_id, opts \\ []) do
@@ -143,13 +138,6 @@ defmodule ReactiveProxy.RoutingRules do
   """
   def apply_transformations(data, transformations, type \\ :request) do
     Transformer.apply(data, transformations, type)
-  end
-
-  @doc """
-  Records the execution of a routing rule.
-  """
-  def record_execution(attrs) do
-    create_execution(attrs)
   end
 
   @doc """

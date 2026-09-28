@@ -570,51 +570,6 @@ defmodule ReactiveProxy.Compression do
     {:ok, {:deflate, z}}
   end
 
-  @doc """
-  Compresses a chunk of data in a streaming context.
-
-  Returns `{:ok, compressed_chunk, updated_stream}` or `{:error, reason}`.
-  The compressed_chunk may be empty if zlib is buffering data.
-  """
-  @spec streaming_compress_chunk(term(), binary()) :: {:ok, binary(), term()} | {:error, term()}
-  def streaming_compress_chunk({:identity, nil}, data) do
-    {:ok, data, {:identity, nil}}
-  end
-
-  def streaming_compress_chunk({encoding, z}, data) when encoding in [:gzip, :deflate] do
-    compressed = :zlib.deflate(z, data, :sync)
-    {:ok, IO.iodata_to_binary(compressed), {encoding, z}}
-  rescue
-    e -> {:error, {:compress_chunk_error, e}}
-  end
-
-  def streaming_compress_chunk(_, _data) do
-    {:error, :invalid_stream_state}
-  end
-
-  @doc """
-  Finishes a streaming compression context and returns any remaining compressed data.
-
-  Returns `{:ok, final_chunk}` or `{:error, reason}`.
-  """
-  @spec streaming_compress_finish(term()) :: {:ok, binary()} | {:error, term()}
-  def streaming_compress_finish({:identity, nil}) do
-    {:ok, <<>>}
-  end
-
-  def streaming_compress_finish({encoding, z}) when encoding in [:gzip, :deflate] do
-    final = :zlib.deflate(z, <<>>, :finish)
-    :zlib.deflateEnd(z)
-    :zlib.close(z)
-    {:ok, IO.iodata_to_binary(final)}
-  rescue
-    e -> {:error, {:compress_finish_error, e}}
-  end
-
-  def streaming_compress_finish(_) do
-    {:error, :invalid_stream_state}
-  end
-
   # =============================================================================
   # Streaming Decompression
   # =============================================================================
@@ -868,29 +823,4 @@ defmodule ReactiveProxy.Compression do
     |> String.trim()
     |> String.downcase()
   end
-
-  @doc """
-  Extracts the Content-Encoding value from headers.
-  Headers can be a list of tuples or a map.
-  """
-  @spec get_content_encoding(list() | map()) :: String.t() | nil
-  def get_content_encoding(headers) when is_list(headers) do
-    headers
-    |> Enum.find_value(fn
-      {key, value} when is_binary(key) ->
-        if String.downcase(key) == "content-encoding", do: value
-
-      _ ->
-        nil
-    end)
-  end
-
-  def get_content_encoding(headers) when is_map(headers) do
-    headers
-    |> Enum.find_value(fn {key, value} ->
-      if String.downcase(to_string(key)) == "content-encoding", do: value
-    end)
-  end
-
-  def get_content_encoding(_), do: nil
 end

@@ -385,42 +385,6 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   @doc """
-  Cleanup orphaned files that don't have corresponding database records.
-  This should be called periodically as a maintenance task.
-  """
-  @spec cleanup_orphaned_files([String.t()]) :: {:ok, non_neg_integer()} | {:error, term()}
-  def cleanup_orphaned_files(valid_file_paths) when is_list(valid_file_paths) do
-    case File.ls(storage_dir()) do
-      {:ok, files} ->
-        valid_files = MapSet.new(valid_file_paths, &Path.basename/1)
-
-        orphaned_count =
-          files
-          |> Enum.reject(&MapSet.member?(valid_files, &1))
-          |> Enum.map(&Path.join(storage_dir(), &1))
-          |> Enum.map(fn path ->
-            case File.rm(path) do
-              :ok ->
-                :ok
-
-              {:error, reason} ->
-                Logger.warning(
-                  "[BodyStorage] Failed to delete orphaned file #{path}: #{inspect(reason)}"
-                )
-
-                {:error, reason}
-            end
-          end)
-          |> Enum.count(&match?(:ok, &1))
-
-        {:ok, orphaned_count}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  @doc """
   Cleanup all recorded-traffic body files for a specific tenant.
 
   Covers both layouts: the date tree (`tenants/<id>/`) and the period tree

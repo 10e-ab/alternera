@@ -1184,16 +1184,6 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   defp parse_int(val, _default) when is_integer(val), do: val
   defp parse_int(_, default), do: default
 
-  # Helper to get test name from available tests
-  def get_test_name(available_tests, test_id) do
-    test_id_str = if test_id, do: to_string(test_id), else: nil
-
-    case Enum.find(available_tests, fn t -> to_string(t.id) == test_id_str end) do
-      nil -> test_id || "Select a test"
-      test -> test.name
-    end
-  end
-
   # Helper to filter tests by step type
   def tests_for_step_type(available_tests, step_type) do
     case step_type do

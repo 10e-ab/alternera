@@ -225,36 +225,6 @@ defmodule ReactiveProxy.SSL.TLSConfig do
     ]
   end
 
-  # Removed unused get_supported_versions function
-
-  # Removed unused get_cipher_list function
-
-  # Removed unused format_cipher_list function
-
-  # Removed unused get_sni_hosts function
-
-  # Removed unused get_dh_params function
-
-  # Removed unused add_hostname_options function
-
-  @doc """
-  Log TLS handshake details for debugging
-  """
-  def log_handshake_info(socket, hostname) do
-    case :ssl.connection_information(socket) do
-      {:ok, info} ->
-        Logger.debug("""
-        TLS Handshake Success for #{hostname}:
-          Protocol: #{inspect(info[:protocol])}
-          Cipher: #{inspect(info[:cipher_suite])}
-          SNI: #{inspect(info[:sni_hostname])}
-        """)
-
-      {:error, reason} ->
-        Logger.warning("Could not get TLS info for #{hostname}: #{inspect(reason)}")
-    end
-  end
-
   @doc """
   Handle TLS alerts and errors
   """

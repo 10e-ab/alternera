@@ -40,32 +40,6 @@ defmodule ReactiveProxyWeb.SafeParams do
   def to_integer(value, _default) when is_integer(value), do: value
 
   @doc """
-  Safely parses an integer from a string, returning {:ok, integer} or {:error, :invalid}.
-
-  Use this when you need to handle the error case explicitly.
-
-  ## Examples
-
-      iex> SafeParams.parse_integer("42")
-      {:ok, 42}
-
-      iex> SafeParams.parse_integer("invalid")
-      {:error, :invalid}
-  """
-  @spec parse_integer(binary() | nil) :: {:ok, integer()} | {:error, :invalid}
-  def parse_integer(nil), do: {:error, :invalid}
-  def parse_integer(""), do: {:error, :invalid}
-
-  def parse_integer(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {int, ""} -> {:ok, int}
-      _other -> {:error, :invalid}
-    end
-  end
-
-  def parse_integer(value) when is_integer(value), do: {:ok, value}
-
-  @doc """
   Safely parses an integer within bounds, clamping to min/max if out of range.
 
   ## Examples

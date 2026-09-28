@@ -69,14 +69,6 @@ SQL.Query: SQL injection|lib/reactive_proxy/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|count_legacy_sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|count_new_sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|insert_sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|new_count_sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|old_count_sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|select_sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|sql
-SQL.Query: SQL injection|lib/reactive_proxy/partition/migration.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy/proxy/host_traffic_summary.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy/ssl/tenant_ca_key_migration.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy/workers/partition_maintenance_worker.ex|count_sql

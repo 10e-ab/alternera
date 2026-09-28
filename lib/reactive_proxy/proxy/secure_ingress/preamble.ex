@@ -34,10 +34,6 @@ defmodule ReactiveProxy.Proxy.SecureIngress.Preamble do
           | :duplicate_key
           | :client_port_without_ip
 
-  @doc "The hard preamble cap, terminator included (contract §2)."
-  @spec cap_bytes() :: pos_integer()
-  def cap_bytes, do: @cap
-
   @doc """
   Parse a buffer that starts at the preamble's first byte.
 

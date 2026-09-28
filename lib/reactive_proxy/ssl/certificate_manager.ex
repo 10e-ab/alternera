@@ -48,9 +48,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   def cache_table, do: Process.get(@pdict_table_key, @default_cert_cache_table)
 
-  @doc "PubSub topic carrying leaf-cache invalidations between nodes."
-  def pubsub_topic, do: @pubsub_topic
-
   @doc """
   The process-dictionary entries that point a process at whichever instance the
   *calling* process is using, as `[{key, value}]`.

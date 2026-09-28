@@ -22,47 +22,6 @@ defmodule ReactiveProxy.RoutingRules.Condition do
   end
 
   @doc """
-  Types of conditions that can be evaluated.
-  """
-  def types do
-    [
-      "method",
-      "path",
-      "header",
-      "query_param",
-      "host",
-      "scheme",
-      "port",
-      "user_agent",
-      "content_type",
-      "request_size",
-      "client_ip",
-      "proxy_user"
-    ]
-  end
-
-  @doc """
-  Operators available for condition evaluation.
-  """
-  def operators do
-    [
-      "equals",
-      "not_equals",
-      "contains",
-      "not_contains",
-      "starts_with",
-      "ends_with",
-      "regex_match",
-      "matches",
-      "exists",
-      "not_exists",
-      "greater_than",
-      "less_than",
-      "in_list"
-    ]
-  end
-
-  @doc """
   Creates a changeset for condition validation.
 
   The validation is intentionally minimal to support various condition formats

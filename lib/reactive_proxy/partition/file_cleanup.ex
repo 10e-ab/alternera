@@ -12,8 +12,9 @@ defmodule ReactiveProxy.Partition.FileCleanup do
       every body written by the streaming path lands.
 
     * the **period tree** — `{storage_dir}/{tenant_id}/{subdir}/{period}/{record_id}/body.{ext}`,
-      written by `StreamingBodyCollector` (the legacy `H1StreamWriter` and
-      CONNECT paths). Still swept so existing installs reclaim their old files.
+      written by `StreamingBodyCollector` (the CONNECT path and
+      `HttpExchangeRecorder`). Still swept so existing installs reclaim their
+      old files.
 
   Only the period tree used to be deleted here, so every body the streaming
   path spilled survived retention forever — silently, since a missing
@@ -249,86 +250,5 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   def get_storage_dir do
     Application.get_env(:reactive_proxy, :storage_paths, [])
     |> Keyword.get(:body_storage_dir, "/tmp/proxy_data/body_storage")
-  end
-
-  @doc """
-  Lists all week directories for a tenant.
-
-  Returns a list of `{year, week}` tuples for directories that exist.
-  """
-  @spec list_tenant_weeks(String.t()) :: [{integer(), integer()}]
-  def list_tenant_weeks(tenant_id) when is_binary(tenant_id) do
-    storage_dir = get_storage_dir()
-    # HTTP exchange files are stored in {storage_dir}/{tenant_id}/http/{year}w{week}/
-    http_path = Path.join([storage_dir, tenant_id, "http"])
-
-    if File.exists?(http_path) do
-      http_path
-      |> File.ls!()
-      |> Enum.filter(&week_dir?/1)
-      |> Enum.map(&parse_week_dir/1)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.sort(:desc)
-    else
-      []
-    end
-  end
-
-  @doc """
-  Lists all period directories for a tenant (day, week, and month).
-
-  Returns a list of Period structs for directories that exist.
-  """
-  @spec list_tenant_periods(String.t()) :: [Period.t()]
-  def list_tenant_periods(tenant_id) when is_binary(tenant_id) do
-    storage_dir = get_storage_dir()
-    http_path = Path.join([storage_dir, tenant_id, "http"])
-
-    if File.exists?(http_path) do
-      http_path
-      |> File.ls!()
-      |> Enum.map(&Period.parse_suffix/1)
-      |> Enum.filter(&match?({:ok, _}, &1))
-      |> Enum.map(fn {:ok, period} -> period end)
-      |> Enum.sort_by(& &1.start_date, :desc)
-    else
-      []
-    end
-  end
-
-  @doc """
-  Returns the full path for a record's body file.
-
-  ## Examples
-
-      iex> FileCleanup.record_path("tenant-id", 2025, 48, "record-id", "json")
-      "{storage_dir}/tenant-id/http/2025w48/record-id/body.json"
-  """
-  @spec record_path(String.t(), integer(), integer(), String.t(), String.t()) :: String.t()
-  def record_path(tenant_id, year, week, record_id, extension) do
-    storage_dir = get_storage_dir()
-
-    Path.join([
-      storage_dir,
-      Naming.week_storage_path(tenant_id, year, week),
-      record_id,
-      "body.#{extension}"
-    ])
-  end
-
-  # Private helpers
-
-  defp week_dir?(name) do
-    Regex.match?(~r/^\d{4}w\d{2}$/, name)
-  end
-
-  defp parse_week_dir(name) do
-    case Regex.run(~r/^(\d{4})w(\d{2})$/, name) do
-      [_, year_str, week_str] ->
-        {String.to_integer(year_str), String.to_integer(week_str)}
-
-      _ ->
-        nil
-    end
   end
 end

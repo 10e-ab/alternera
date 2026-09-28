@@ -1127,57 +1127,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   end
 
   @doc """
-  Renders a timestamp in a consistent format.
-
-  ## Attributes
-
-    * `value` - DateTime or NaiveDateTime value (required)
-    * `timezone` - Timezone for display (default: "UTC")
-    * `format` - Format: "full", "date", "time" (default: "full")
-    * `class` - Additional CSS classes
-
-  ## Examples
-
-      <.details_timestamp value={@requested_at} timezone={@timezone} />
-  """
-  attr :value, :any, required: true
-  attr :timezone, :string, default: "UTC"
-  attr :format, :string, default: "full"
-  attr :class, :string, default: nil
-
-  def details_timestamp(assigns) do
-    formatted = format_timestamp(assigns.value, assigns.timezone, assigns.format)
-    assigns = assign(assigns, :formatted, formatted)
-
-    ~H"""
-    <p class={["text-sm text-gray-600 dark:text-gray-300 font-mono", @class]}>
-      {@formatted}
-    </p>
-    """
-  end
-
-  # Format timestamp helper
-  defp format_timestamp(nil, _timezone, _format), do: "-"
-  defp format_timestamp(%Ash.NotLoaded{}, _timezone, _format), do: "-"
-
-  defp format_timestamp(datetime, timezone, format) do
-    dt =
-      case datetime do
-        %DateTime{} = dt -> DateTime.shift_zone!(dt, timezone)
-        %NaiveDateTime{} = ndt -> DateTime.from_naive!(ndt, "Etc/UTC")
-        _ -> datetime
-      end
-
-    case format do
-      "date" -> Calendar.strftime(dt, "%Y-%m-%d")
-      "time" -> Calendar.strftime(dt, "%H:%M:%S.%f")
-      _ -> Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S.%f")
-    end
-  rescue
-    _ -> inspect(datetime)
-  end
-
-  @doc """
   Renders a collapsible section that can be expanded/collapsed.
 
   ## Attributes

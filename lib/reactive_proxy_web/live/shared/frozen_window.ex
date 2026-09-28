@@ -34,9 +34,6 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
 
   @param "paused_at"
 
-  @doc "The URL parameter key carrying the pause anchor."
-  def param_key, do: @param
-
   @doc """
   Reads the pause anchor from URL params (or from an already-extracted value).
 

@@ -83,18 +83,6 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   end
 
   @doc """
-  Creates a test execution record, raising on failure.
-
-  Returns the execution ID on success.
-  """
-  def create!(attrs) when is_map(attrs) do
-    case create(attrs) do
-      {:ok, id} -> id
-      {:error, reason} -> raise "Failed to create test execution: #{inspect(reason)}"
-    end
-  end
-
-  @doc """
   Builds an execution struct-like map for broadcasting/downstream use.
 
   This returns a map with the execution data that can be used for

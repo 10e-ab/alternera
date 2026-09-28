@@ -36,7 +36,7 @@ defmodule ReactiveProxyWeb.UserDocs do
       plain `<pre><code>`.
     * A block tagged `mermaid` becomes a `<pre phx-hook="MermaidDiagram">`
       that the browser renders in the current theme. Only the diagram types
-      in `Builder.mermaid_keywords/0` are allowed — the docs bundle is
+      in `Builder`'s `@mermaid_keywords` are allowed — the docs bundle is
       budgeted for those.
     * `h2`/`h3` headings get GitHub-style ids and are collected into
       `page.toc`. A heading ending in ` [pro]` describes a gated section: it

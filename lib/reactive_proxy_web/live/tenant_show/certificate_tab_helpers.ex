@@ -14,7 +14,6 @@ defmodule ReactiveProxyWeb.Live.TenantShow.CertificateTabHelpers do
   # Error rendering lives in NotificationHelpers now (it is used outside the
   # certificate tabs too); kept here so the tabs' imports keep working.
   defdelegate format_ash_error(error), to: ReactiveProxyWeb.NotificationHelpers
-  defdelegate error_message(error), to: ReactiveProxyWeb.NotificationHelpers
 
   @doc "Normalizes an empty/whitespace-only form field to `nil` (optional PEM fields)."
   @spec blank_to_nil(String.t() | nil) :: String.t() | nil
