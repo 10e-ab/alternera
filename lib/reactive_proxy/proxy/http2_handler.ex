@@ -3,11 +3,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   Dispatcher for inbound HTTP/2 connections.
 
   Peeks the first HEADERS frame, detects self-loop / absolute-URI traps,
-  and hands the inbound socket off to `Streaming.H2HolderCodec`. The
-  legacy parse-and-reserialize H2 GenServer that this module previously
-  hosted was deleted in feature 024 T074; there is no fallback path
-  anymore — connections that can't be served through the holder are
-  closed with `refuse_connection/3`.
+  and hands the inbound socket off to `Streaming.H2HolderCodec`. There is
+  no other forwarding path: connections that can't be served through the
+  holder are closed with `refuse_connection/3`.
   """
 
   alias ReactiveProxy.Proxy.Authenticator
@@ -41,12 +39,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   consumed prefix bytes to the holder codec, which checks out a pooled
   upstream stream and runs the connection to its natural close.
 
-  Connections that cannot be served through the holder (path selector
-  pinned the tenant to the retired legacy path, an absolute-URI request
-  from an h2c forward-proxy client, or a `:authority` self-loop with no
-  usable host header) are refused: the inbound socket is closed and
-  `{:error, reason}` returned. The retired path no longer exists; there
-  is nothing to fall back to.
+  Connections that cannot be served through the holder (the path selector
+  answered `:refuse`, an absolute-URI request from an h2c forward-proxy
+  client, or a `:authority` self-loop with no usable host header) are
+  refused: the inbound socket is closed and `{:error, reason}` returned.
   """
   @spec dispatch_streaming_or_handle(
           socket :: :gen_tcp.socket() | :ssl.sslsocket(),
@@ -75,26 +71,25 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             refuse_connection(socket, opts, reason)
         end
 
-      :parse_reserialize ->
-        refuse_connection(socket, opts, :legacy_path_retired)
+      :refuse ->
+        refuse_connection(socket, opts, :path_selector_refused)
     end
   end
 
-  # The legacy parse-and-reserialize H2 path was deleted in feature 024
-  # T074. When the holder cannot serve a connection (absolute-URI from an
-  # h2c forward-proxy client, `:authority` self-loop with no usable host
+  # When the holder cannot serve a connection (absolute-URI from an h2c
+  # forward-proxy client, `:authority` self-loop with no usable host
   # override, an early read failure before any bytes were consumed, or a
-  # tenant still pinned to the retired path) the only correct outcome is
-  # to close the inbound socket.
+  # tenant whose outbound protocols cannot serve HTTP/2 inbound) the only
+  # correct outcome is to close the inbound socket.
   defp refuse_connection(socket, opts, reason) do
-    # Level split: `:legacy_path_retired` is an operator signal (a tenant is
-    # configured for a forwarding path that no longer exists — every H2
+    # Level split: `:path_selector_refused` is an operator signal (the
+    # tenant's outbound protocols cannot serve HTTP/2 inbound — every H2
     # connection for that tenant is refused until the setting is fixed), so
     # it warrants `warning`. The rest is untrusted-client noise (malformed
     # frames, HPACK garbage, probes); per-connection `warning` there would
     # hand a hostile peer a log-spam amplifier, so it stays `info`.
     level =
-      if reason in [:legacy_path_retired, :password_credentials_required],
+      if reason in [:path_selector_refused, :password_credentials_required],
         do: :warning,
         else: :info
 
@@ -427,14 +422,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp goaway_error_code({:idle_priority_error, _reason}), do: 0x01
 
   # Everything else genuinely means "we cannot serve this connection as
-  # streaming H2" — a retired path, credentials owed, no `:authority`, a peek
+  # streaming H2" — no codec for it, credentials owed, no `:authority`, a peek
   # that never found a request, a dead socket. HTTP_1_1_REQUIRED (0x0D) is the
   # honest answer there, matching `send_h2_goaway_close/1` and the holder
   # codec's `@h2_http1_1_required`.
   defp goaway_error_code(_reason), do: 0x0D
 
-  defp refusal_hint(:legacy_path_retired),
-    do: " (legacy parse-reserialize path retired, T074)"
+  defp refusal_hint(:path_selector_refused),
+    do: " (the tenant's outbound protocols cannot serve HTTP/2 inbound)"
 
   defp refusal_hint(:password_credentials_required) do
     " — the client certificate identified a proxy user whose `auth_match: :all` " <>
@@ -568,12 +563,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # mocks/tests and run Phase B body-matcher dispatch.
     streaming_decision =
       case PathSelector.select_streaming(
-             legacy_protocol_for_entry_point(entry_point),
+             protocol_for_entry_point(entry_point),
              tenant_id,
              []
            ) do
         {:streaming, decision} -> decision
-        :legacy -> nil
+        :refuse -> nil
       end
 
     base_opts = [
@@ -969,11 +964,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # Map H2Codec's entry_point atom to the PathSelector legacy-protocol
-  # vocabulary so we can call `PathSelector.select_streaming/3` without
-  # restructuring the upstream call chain.
-  # The inverse of `PathSelector.legacy_protocol_to_args/1`: maps a codec
-  # entry-point atom back to the legacy protocol vocabulary, so
+  # The inverse of `PathSelector.protocol_to_args/1`: maps a codec
+  # entry-point atom back to the protocol-detection vocabulary, so
   # `run_holder_codec/9` can call `PathSelector.select_streaming/3` without
   # restructuring the call chain.
   #
@@ -992,21 +984,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Public only so the mapping can be unit-tested against the forward direction;
   # not part of this module's API.
   @doc false
-  @spec legacy_protocol_for_entry_point(atom()) :: atom()
-  def legacy_protocol_for_entry_point(:h2_cleartext), do: :http2_prior_knowledge
-  def legacy_protocol_for_entry_point(:h2_alpn), do: :tls_alpn_h2
-  def legacy_protocol_for_entry_point(:h2_upgrade), do: :http1_h2c_upgrade
+  @spec protocol_for_entry_point(atom()) :: atom()
+  def protocol_for_entry_point(:h2_cleartext), do: :http2_prior_knowledge
+  def protocol_for_entry_point(:h2_alpn), do: :tls_alpn_h2
+  def protocol_for_entry_point(:h2_upgrade), do: :http1_h2c_upgrade
 
   # `:h1` is the entry point for BOTH `:http1` and `:http1_websocket_upgrade`,
   # so the inverse is not a bijection — `:http1` is the representative. Moot
   # today (an H1 entry point never reaches H2 dispatch), correct if it ever does.
-  def legacy_protocol_for_entry_point(:h1), do: :http1
+  def protocol_for_entry_point(:h1), do: :http1
 
-  def legacy_protocol_for_entry_point(unknown) do
+  def protocol_for_entry_point(unknown) do
     Logger.warning(
       "[Http2Handler] unknown entry point #{inspect(unknown)} — defaulting to " <>
         ":http2_prior_knowledge for the streaming decision. A new PathSelector " <>
-        "entry point was added without updating legacy_protocol_for_entry_point/1."
+        "entry point was added without updating protocol_for_entry_point/1."
     )
 
     :http2_prior_knowledge

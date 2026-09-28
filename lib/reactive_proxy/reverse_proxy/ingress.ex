@@ -441,7 +441,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
       },
       # The reverse path always streams: the upstream is fixed by site
       # config, so the tenant's forward-proxy outbound-protocol policy
-      # can't produce a :protocol_mismatch legacy fallback here.
+      # can't produce a :protocol_mismatch refusal here.
       allowed_outbound_protocols: [:http1, :https1, :h2, :h2c],
       inbound_protocol: if(codec == :h2, do: :http2, else: :http1),
       transport: meta.transport
@@ -501,15 +501,15 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             :ok
         end
 
-      {:legacy, reason} ->
+      {:refuse, reason} ->
         # Unreachable with the allowed_outbound_protocols above — defensive:
-        # there is no legacy reverse path, refuse rather than misroute.
+        # refuse rather than misroute.
         refuse(
           socket,
           500,
-          "path selector returned :legacy (#{inspect(reason)}) on the reverse " <>
+          "path selector returned :refuse (#{inspect(reason)}) on the reverse " <>
             "ingress (tenant=#{entry.tenant_id} site=#{entry.site_id})",
-          reason: :path_selector_legacy,
+          reason: :path_selector_refused,
           entry: entry
         )
     end

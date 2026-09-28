@@ -74,9 +74,9 @@ the tenant's `body_inspect_max_bytes` (default 1 MiB). Neither influences
 *which* codec runs; they only decide whether memory is set aside for
 inspection.
 
-The selector still knows two `:legacy` outcomes, for a deferred h2c
+The selector has two `:refuse` outcomes, for a deferred h2c
 upgrade and for an inbound protocol the tenant's outbound set cannot
-serve. The legacy path they named no longer exists, so the front door
+serve. There is no other forwarding path, so the front door
 answers such a decision with 502 and a log line. In practice the tenant
 protocol checks in <<inbound-lifecycle>> refuse those cases with 403
 before the selector runs. The `Upgrade: h2c` case is handled inside the

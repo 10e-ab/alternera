@@ -7,11 +7,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   the originating request as stream 1 of the new HTTP/2 connection,
   and hands the socket off to `H2HolderCodec`.
 
-  This is the streaming-path counterpart to the legacy
-  `http_proxy_server.ex:perform_h2c_upgrade/2` which hands off to the
-  legacy `Http2Handler`. The streaming variant hands off to
-  `H2HolderCodec` so the upgraded connection benefits from the bridge
-  translator dispatch and the holder substrate.
+  The hand-off goes to `H2HolderCodec`, so the upgraded connection gets the
+  bridge translator dispatch and the holder substrate.
 
   Contract: `specs/024-streaming-bridging/contracts/h2c-upgrade.md`.
   """

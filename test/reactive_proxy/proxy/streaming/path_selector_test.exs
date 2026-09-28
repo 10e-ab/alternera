@@ -48,11 +48,11 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
     :ok
   end
 
-  describe "decide/1 → :legacy reasons (priority order)" do
-    test "inbound_protocol=:h2c_upgrade returns {:legacy, :h2c_upgrade_deferred}" do
+  describe "decide/1 → :refuse reasons (priority order)" do
+    test "inbound_protocol=:h2c_upgrade returns {:refuse, :h2c_upgrade_deferred}" do
       args = base_args(%{inbound_protocol: :h2c_upgrade})
 
-      assert {:legacy, :h2c_upgrade_deferred} = PathSelector.decide(args)
+      assert {:refuse, :h2c_upgrade_deferred} = PathSelector.decide(args)
     end
 
     test "inbound HTTP/2 with allowed_outbound_protocols=[:http1] now streams (H2->H1 bridge)" do
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
   end
 
   describe "telemetry: [:reactive_proxy, :path_selector, :decision]" do
-    test "fires once on a :legacy decision with reason metadata" do
+    test "fires once on a :refuse decision with reason metadata" do
       attach_telemetry("path-selector-test-legacy-#{System.unique_integer([:positive])}")
 
       args = base_args(%{inbound_protocol: :h2c_upgrade})
@@ -127,7 +127,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
 
       assert_receive {:telemetry, @telemetry_event, _measurements, metadata}, 200
       assert metadata.tenant_id == args.tenant_id
-      assert metadata.decision == :legacy
+      assert metadata.decision == :refuse
       assert metadata.reason == :h2c_upgrade_deferred
       # On legacy decisions codec/inspection_buffer may be nil
       assert Map.has_key?(metadata, :codec)

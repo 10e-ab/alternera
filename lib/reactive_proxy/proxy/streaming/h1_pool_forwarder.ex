@@ -3393,7 +3393,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
              []
            ) do
         {:streaming, decision} -> decision
-        :legacy -> nil
+        :refuse -> nil
       end
 
     case H2cUpgrade.execute_upgrade(
