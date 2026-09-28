@@ -6,10 +6,11 @@ defmodule ReactiveProxyWeb.Components.SearchStatus do
   Every search is a chunked scan, so the line has two sources: what the scan
   has accumulated, and the timeline's count of the whole range. Until the
   count lands the scan's own figures are all there is. Once it has landed
-  the line reads "Showing D of C results", with how far the scan got in
-  parentheses while it is paused short of the range's end. The count is
-  what says how much is left, which is why the "Search deeper" button is
-  gone: paging forward resumes the scan on demand.
+  the line reads "Showing D of C results" whether or not the scan paused
+  short of the range's end: how many rows a paused scan read says nothing
+  the count does not, and appended to a settled line it read as a search
+  still running. The count is what says how much is left, which is why the
+  "Search deeper" button is gone: paging forward resumes the scan on demand.
   """
   use Phoenix.Component
 
@@ -41,11 +42,7 @@ defmodule ReactiveProxyWeb.Components.SearchStatus do
           :if={@verbose and @scan_complete}
           name="hero-check-circle"
           class="w-3 h-3 inline-block mr-1 text-green-500"
-        />
-        Showing {format_integer(@displayed_count)} of {format_integer(@total_count)} results{scanned_so_far(
-          @scan_complete,
-          @rows_scanned
-        )}
+        /> Showing {format_integer(@displayed_count)} of {format_integer(@total_count)} results
       <% @chunked_search_active and @scan_complete -> %>
         <.icon
           :if={@verbose}
@@ -67,7 +64,4 @@ defmodule ReactiveProxyWeb.Components.SearchStatus do
 
   defp of_total(count) when is_integer(count), do: " of #{format_integer(count)}"
   defp of_total(_), do: ""
-
-  defp scanned_so_far(true, _rows), do: ""
-  defp scanned_so_far(false, rows), do: " (~#{format_integer(rows)} rows scanned so far)"
 end

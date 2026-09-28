@@ -37,7 +37,7 @@ defmodule ReactiveProxyWeb.SearchAdvancedChunkedTest do
     await(view, fn -> scan_finished?(view) end)
     html = render(view)
     assert html =~ "Showing 2 of 2 results"
-    refute html =~ "scanned so far"
+    refute html =~ "rows scanned"
     assert html =~ "adv-chunk.example.test/one"
     assert html =~ "adv-chunk.example.test/two"
   end

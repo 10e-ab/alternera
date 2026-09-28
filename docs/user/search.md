@@ -342,9 +342,8 @@ count, which the timeline produces once a page is on screen. While the
 scan runs it reads *Scanning… ~N rows, N matches*. Before the count
 lands a paused scan reads *N matches found (~N rows scanned)* and a
 finished one *Searched all ~N rows. N results found.* Once the count is
-in, the line reads *Showing N of M results*, with *(~N rows scanned so
-far)* appended while the scan is paused short of the end of the range:
-the count says how many there are, the scan how many it has fetched, and
+in, the line reads *Showing N of M results*, also when the scan paused
+short of the end of the range: the count says how many there are, and
 **Next** fetches more.
 
 ### Cancelling a search
@@ -373,8 +372,7 @@ set too large for column sorting." A column sort on a scan that reached
 the end of the range orders the whole matching set. On a scan that
 paused early it orders what has been scanned until the row count lands;
 a count under the threshold then fetches the whole set in that order
-with one query, and the status line drops its *rows scanned* figure
-until the sort returns to Timestamp.
+with one query until the sort returns to Timestamp.
 
 ## Advanced search
 

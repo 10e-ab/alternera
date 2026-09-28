@@ -3316,8 +3316,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   #
   # The scan is incremental, so a non-time sort orders what has been scanned so
   # far rather than the whole matching set; scanning deeper refines it. That is
-  # inherent to chunked search; the status line's "rows scanned so far"
-  # surfaces it, and a small set gets a whole-set sort (run_whole_set_sort/1).
+  # inherent to chunked search; a small set gets a whole-set sort
+  # (run_whole_set_sort/1).
   defp sort_accumulated_results([], _assigns), do: []
 
   defp sort_accumulated_results(results, assigns) do

@@ -70,12 +70,9 @@ defmodule ReactiveProxyWeb.SearchWholeSetSortTest do
     refute assigns.scan_exhausted
     assert length(url_order(view)) == 20
 
-    # The status line drops the scan's figure: the whole set is on screen …
-    html = render(view)
-    assert html =~ "Showing 20 of 32 results"
-    refute html =~ "scanned so far"
+    assert render(view) =~ "Showing 20 of 32 results"
 
-    # … and the second page is the database's, not the accumulation's.
+    # The second page is the database's, not the accumulation's.
     render_click(view, "next_page", %{})
     await_first(view, "r-21")
     assert url_order(view) == Enum.map(21..32, &"r-#{&1}")
@@ -89,24 +86,23 @@ defmodule ReactiveProxyWeb.SearchWholeSetSortTest do
 
     await_first(view, "r-32")
     # Paused with a page's worth, one row short of the whole set, count in:
-    # the count says 32, the scan's figure says it has not fetched them all.
+    # the line gives the count alone, with no figure for how far the scan got.
     wait_until(view, &(is_integer(&1.total_count) and not &1.timeline_loading))
-    assert render(view) =~ "Showing 20 of 32 results (~30 rows scanned so far)"
+    assert render(view) =~ "Showing 20 of 32 results"
+    refute render(view) =~ "rows scanned"
     refute assigns(view).scan_exhausted
 
     render_click(view, "sort", %{"field" => "response_time_us", "direction" => "asc"})
     wait_until(view, &(&1.whole_set_sort_active and not &1.search_loading))
     await_first(view, "r-1")
-    html = render(view)
-    assert html =~ "Showing 20 of 32 results"
-    refute html =~ "scanned so far"
+    assert render(view) =~ "Showing 20 of 32 results"
 
-    # Back to Timestamp pages the scan's accumulation again, newest first,
-    # with the scan's figure back on the line.
+    # Back to Timestamp pages the scan's accumulation again, newest first.
     render_click(view, "sort", %{"field" => "requested_at", "direction" => "desc"})
     await_first(view, "r-32")
     refute assigns(view).whole_set_sort_active
-    assert render(view) =~ "Showing 20 of 32 results (~30 rows scanned so far)"
+    assert render(view) =~ "Showing 20 of 32 results"
+    refute render(view) =~ "rows scanned"
   end
 
   test "returning to Timestamp while the whole-set query is in flight abandons it", %{
