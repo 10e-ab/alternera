@@ -147,11 +147,6 @@ defmodule ReactiveProxy.Testing.TestExecution do
       authorize_if expr(execution_type != :probe)
     end
 
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
     # Super admins can view all executions — licensed check, not the bare
     # `is_super_admin` flag (see ReactiveProxy.Proxy.HttpExchange for why).
     bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do

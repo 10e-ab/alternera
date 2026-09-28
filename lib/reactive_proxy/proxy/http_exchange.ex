@@ -707,11 +707,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       authorize_if always()
     end
 
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
     # Super admins can do everything — licensed check
     # (`ReactiveProxy.Policies.SuperAdminCheck`), not the bare
     # `is_super_admin` flag: on an unlicensed installation nothing else

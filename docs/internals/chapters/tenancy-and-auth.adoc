@@ -501,11 +501,8 @@ plug refuse first. For a signed-in user it is closed at mount and on
 every tenant switch; a LiveView that was already open when the membership
 was disabled keeps passing those policies until it remounts.
 
-Several resources (`RoutingRule`, `HttpExchange`, `Test`, `TestExecution`,
-`Scenario`, `TestCompilationStatus`, `RuleExecution`) carry a bypass for
-an actor that is a `Tenant` struct. Nothing authenticates as one: only
-`User` has an authentication block, and an API key's actor is its user.
-The bypasses never match.
+An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
+has an authentication block, and an API key's actor is its user.
 
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:

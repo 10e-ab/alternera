@@ -2,9 +2,9 @@ defmodule ReactiveProxy.Testing.FeatureFlagPoliciesTest do
   @moduledoc """
   Probes and Scenarios are unfinished features behind runtime flags
   (`ReactiveProxy.Features`). The resource policies keep them unreachable for
-  every user-facing actor — a member, a super admin, a tenant (MCP) actor —
-  while their flag is off, which is what covers JSON:API and MCP. The system
-  actor stays exempt so internal callers keep working.
+  every user-facing actor — a member, a super admin — while their flag is
+  off, which is what covers JSON:API and MCP. The system actor stays exempt
+  so internal callers keep working.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -131,8 +131,8 @@ defmodule ReactiveProxy.Testing.FeatureFlagPoliciesTest do
       :ok
     end
 
-    test "a member, a super admin and a tenant actor cannot create one", ctx do
-      for actor <- [ctx.admin, ctx.super_admin, ctx.tenant] do
+    test "a member and a super admin cannot create one", ctx do
+      for actor <- [ctx.admin, ctx.super_admin] do
         assert {:error, %Ash.Error.Forbidden{}} = create_probe(ctx.tenant, actor)
       end
     end
@@ -184,7 +184,7 @@ defmodule ReactiveProxy.Testing.FeatureFlagPoliciesTest do
       record_execution(ctx.tenant, probe)
       record_execution(ctx.tenant, mock)
 
-      for actor <- [ctx.admin, ctx.super_admin, ctx.tenant] do
+      for actor <- [ctx.admin, ctx.super_admin] do
         tests = Ash.read!(Test, actor: actor, tenant: ctx.tenant.id)
         assert Enum.map(tests, & &1.id) == [mock.id]
 
@@ -224,13 +224,13 @@ defmodule ReactiveProxy.Testing.FeatureFlagPoliciesTest do
     end
 
     test "no user-facing actor can create a scenario", ctx do
-      for actor <- [ctx.admin, ctx.super_admin, ctx.tenant] do
+      for actor <- [ctx.admin, ctx.super_admin] do
         assert {:error, %Ash.Error.Forbidden{}} = create_scenario(ctx.tenant, actor)
       end
     end
 
     test "reads come back empty for user-facing actors", ctx do
-      for actor <- [ctx.admin, ctx.super_admin, ctx.tenant],
+      for actor <- [ctx.admin, ctx.super_admin],
           resource <- [Scenario, ScenarioExecution] do
         assert [] == Ash.read!(resource, actor: actor, tenant: ctx.tenant.id),
                "#{inspect(resource)} leaked to #{inspect(actor.__struct__)}"

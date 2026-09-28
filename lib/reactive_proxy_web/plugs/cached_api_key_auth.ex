@@ -175,7 +175,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
 
   @doc """
   An `on_error` callback that does nothing, allowing the next plug to try.
-  Used in pipelines that support multiple auth resource types (e.g. Tenant OR User).
+  Used in pipelines that fall back from an API key to a session or bearer token.
   """
   def passthrough_on_error(conn, _error), do: conn
 end

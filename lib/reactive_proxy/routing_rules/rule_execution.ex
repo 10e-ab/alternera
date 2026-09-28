@@ -140,11 +140,6 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       authorize_if always()
     end
 
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
     # Users can only access executions for rules in their tenants
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])

@@ -66,7 +66,6 @@ repositories"). Do them right after the visibility flip.
     (`config_masked_key?/3`, the tenant's lists only). The patterns are
     substring matches ("auth" matches `X-Author`); do not reuse them for an
     authorization decision without tightening them first.
-- [ ] Remove the `Tenant`-struct actor bypasses (`RoutingRule`, `HttpExchange`, `Test`, `TestExecution`, `Scenario`, `TestCompilationStatus`, `RuleExecution`): nothing authenticates as a `Tenant`, so they never match.
 - [ ] Decide whether creating a test should need `test_admin` for signed-in members: `Test`'s create policy is `actor_present()`, so a `log_viewer` may create one in the web application and over the JSON:API; the MCP tool needs `test_admin`.
 
 ### User Management & Admin

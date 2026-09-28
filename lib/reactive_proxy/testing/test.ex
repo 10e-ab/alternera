@@ -510,9 +510,9 @@ defmodule ReactiveProxy.Testing.Test do
     end
 
     # Probes are an unfinished feature behind `Features.probes_enabled?/0`.
-    # Ahead of the super-admin and tenant (MCP) bypasses so no user-facing
-    # actor — JSON:API, MCP, the editor — can create a probe, or turn a test
-    # into one, while the flag is off. The system actor above stays exempt.
+    # Ahead of the super-admin bypass so no user-facing actor — JSON:API,
+    # MCP, the editor — can create a probe, or turn a test into one, while
+    # the flag is off. The system actor above stays exempt.
     policy [action_type([:create, :update]), {ReactiveProxy.Policies.WritesProbeType, []}] do
       forbid_unless {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :probes_enabled}
       authorize_if always()
@@ -522,11 +522,6 @@ defmodule ReactiveProxy.Testing.Test do
     # `is_super_admin` flag (see ReactiveProxy.Proxy.HttpExchange for why).
     bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
-    end
-
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
     end
 
     # For create actions, we can't use expr() with relationships as the record doesn't exist yet

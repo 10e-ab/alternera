@@ -232,14 +232,6 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
       authorize_if always()
     end
 
-    # Tenant actors: read access for any role (API key auth)
-    bypass [
-      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant),
-      action_type(:read)
-    ] do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
     # Users can only access compilation status for their tenants
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
