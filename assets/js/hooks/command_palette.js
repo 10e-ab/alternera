@@ -84,6 +84,8 @@ export function commandPaletteData() {
     // ── Open / close ────────────────────────────────────────────────────────
 
     openPalette() {
+      // Same stale-instance guard as handleKey, for palette:open events.
+      if (!this.$root.isConnected) return;
       this.open = true;
       this.query = "";
       this.activeIndex = 0;
@@ -116,6 +118,11 @@ export function commandPaletteData() {
     // ── Global key handler (attached to window) ──────────────────────────────
 
     handleKey(e) {
+      // A live navigation replaces the palette, but the old instance's window
+      // listener survives. Left alone it opens unseen on Cmd+K and stays open
+      // after the real one closes — then eats arrow keys and runs Enter.
+      if (!this.$root.isConnected) return;
+
       // Cmd+K / Ctrl+K — toggle Focus/Jump to, even from input fields
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
@@ -760,5 +767,14 @@ export const CommandPaletteHook = {
     this._domChangedTimer = setTimeout(() => {
       document.dispatchEvent(new CustomEvent("palette:dom-changed"));
     }, 150);
+  },
+
+  // A live navigation removes the palette inside the page container, and
+  // Alpine's MutationObserver only destroys a removed node it initialised
+  // itself — the container is not one, so the component's cleanups never run
+  // and every navigation would leak a palette still listening on window.
+  destroyed() {
+    clearTimeout(this._domChangedTimer);
+    window.Alpine?.destroyTree(this.el);
   },
 };
