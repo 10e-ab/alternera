@@ -666,7 +666,8 @@ defmodule ReactiveProxy.Compression do
   # ends without saying whether input was left over. The stream ends inside
   # its final byte — the last meta-block is padded to a byte boundary — so
   # each chunk's last byte goes in a call of its own: a stream that ends
-  # before it had bytes after its end.
+  # before it had bytes after its end. The price is one extra NIF call per
+  # chunk, paid deliberately.
   defp brotli_decompress(_decoder, <<>>), do: {:ok, <<>>}
 
   defp brotli_decompress(decoder, data) do
