@@ -201,6 +201,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [F34](#f34) | **Both TLS listeners:** OTP keeps RFC 8446's SHA-1 legacy schemes in the supported list it uses for TLS 1.2 too, so a client whose `signature_algorithms` offer has nothing better is answered with an `RSA+SHA1` ServerKeyExchange — real, measured on the wire, and not the fixture's fault — **FIXED 2026-08-27** (`signature_algs` pinned to OTP's TLS 1.3 defaults minus the two SHA-1 schemes, at both front doors) | 1 (`FS_TLS12_sig_algs`) | was Low |
 | [F35](#f35) | **Forward door, HTTP/2:** a PRIORITY error (self-dependency, bad length) arriving BEFORE the first HEADERS fell through the peek loop's catch-all and was never answered — both sides waited, h2spec timed out; a regression from the `56fc1d3d` per-stream downgrade, which the reverse door handles because it dispatches straight into the codec — **FIXED 2026-08-29** (the peek halts on `{:priority_error, _, reason}` with the codec's own codes) | 1 (`http2/5.3.1/2`) | was Medium |
 | [F36](#f36) | **Harness, `http-garden-reverse`:** with our own backend dead for the whole run (the shared tenant had been left at `outbound_protocol_preference: :http2`, so every well-formed request bridged to h2c at an HTTP/1.1-only echo), the run was diffed into 51 phantom `[poisoned]` findings instead of being refused — the F29 gate checked the references' canaries and deliberately not ours — **FIXED 2026-08-29** (`validity_problems/2` applies the same rule to `us`; `Fixtures.steer_warnings/1` warns on an H2 outbound preference, and both doors now warn about enabled rules, mocks and spies) | 51 (all bogus) | Medium (harness) |
+| [F37](#f37) | **H2 codec, response direction:** an upstream response whose `DATA` does not add up to its `content-length` was forwarded whole and recorded as completed, where RFC 9113 §8.1.1 says an intermediary MUST NOT forward it — **FIXED 2026-09-29** (the codec counts response `DATA` and resets the stream with `PROTOCOL_ERROR`), and the same-protocol **request** direction was uncounted too — **FIXED 2026-09-29** | 0 — no suite reaches either | was Medium (spec) |
 
 ### Fix candidates, ranked
 
@@ -3061,6 +3062,65 @@ excluded and `Fixtures.interfering_tests/1` pins that: `TestMatcher` rejects
 probes before matching, so a leftover probe cannot intercept anything —
 though one with empty conditions reads exactly like a catch-all mock, and
 the triage of this very run lost time to that misreading.
+
+---
+
+## F37 — An HTTP/2 message that contradicts its `content-length` is forwarded — FIXED {#f37}
+
+**Found 2026-09-29** by reading the code while tracing how truncated bodies
+are recorded, not by a suite: every suite here drives the request
+direction, so none can see it. RFC 9113 §8.1.1 makes a message malformed
+when its `content-length` does not equal the sum of its `DATA` payloads,
+and an intermediary "MUST NOT forward a malformed request or response" but
+must treat it as a stream error of type `PROTOCOL_ERROR`.
+
+On the HTTP/2 to HTTP/2 path, `H2HolderCodec.handle_response_data/4`
+forwarded each `DATA` frame and released the stream on `END_STREAM`
+without counting, and `H2ConnectionHolder` never reads the header. An
+upstream that sent fewer or more bytes than it declared was relayed as is,
+and its row recorded a completed exchange. Unlike HTTP/1.1 this cannot
+desynchronise the connection, since every stream is framed by its own
+`END_STREAM`; the harm is forwarding what the RFC forbids forwarding, and
+recording a broken response as whole.
+
+The HTTP/1.1 to HTTP/2 bridge did count, in `H1ToH2Translator`
+(`verify_response_content_length/1` at the end, a running bound per
+`DATA` frame), and closed the client connection. But the terms it
+produced — `{:response_content_length_mismatch, _, _}` and
+`{:protocol_violation, _}` for an overflow, `DATA` before `HEADERS`,
+`DATA` on a bodyless response and a 1xx with `END_STREAM` — had no
+`Termination.classify/1` clause, so every one of those rows read
+`proxy_error / unclassified`.
+
+**Fixed 2026-09-29.** The codec counts an upstream stream's `DATA` against
+the length its final head declares (the answer to `HEAD`, a `204` and a
+`304` are not counted: they may declare a length they do not carry). The
+frame that breaks the count is withheld — bytes past the length, or an
+`END_STREAM` short of it on `DATA`, the head or the trailers — the client
+stream is reset with `PROTOCOL_ERROR`, an upstream stream still sending is
+reset too, and the row records `upstream_aborted / upstream_protocol_error`.
+The bridge's terms now classify to the same pair. Regression tests:
+`test/reactive_proxy/proxy/streaming/h2_holder_codec_content_length_test.exs`
+and the two content-length cases in
+`test/reactive_proxy/proxy/streaming/bridge/h1_to_h2_bridge_termination_test.exs`.
+
+**The request direction had the same hole.** Only `H2ToH1Translator`
+counted requests, so an HTTP/2 request bridged to HTTP/1.1 was refused
+(F16's `{:content_length_overflow, …}`) while the same request sent to an
+HTTP/2 upstream was forwarded. The h2spec `8.1.2.6` cases did not show it:
+in the run F16 measured, those requests went through `H2ToH1Translator`
+(its log names it), so they were counted.
+
+**Fixed 2026-09-29.** The codec now counts a client's request `DATA`
+against its `content-length` on every stream it keeps and does not bridge
+(forwarded to a holder, held for body inspection, answered by a mock),
+before the frame goes on. The frame that breaks the count is withheld,
+the client stream is reset with `PROTOCOL_ERROR`, the upstream half is
+cancelled, and the row records `proxy_refused / request_framing` in the
+`request_body` phase — the classification the bridge's terms already had.
+A head that ends the stream while declaring a body is refused before
+dispatch, like the other head-time refusals, without a row. Covered in the
+same test file.
 
 ---
 

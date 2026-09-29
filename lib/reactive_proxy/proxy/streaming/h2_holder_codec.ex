@@ -412,6 +412,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # than on the entries, which are built in four different places and only
       # one of which carried an `inbound_done?` key.
       inbound_done_sids: MapSet.new(),
+      # %{sid => {declared, received}}: request DATA counted against the
+      # client's `content-length` on streams the codec does not bridge (see
+      # `count_request_length/4`). Beside `state.streams` for the same reason
+      # as `inbound_done_sids`.
+      request_lengths: %{},
       # W8.10: set when the client sends GOAWAY. In-flight streams drain to
       # completion (the connection closes once `streams` empties); HEADERS
       # for NEW streams are refused with RST(REFUSED_STREAM).
@@ -2659,7 +2664,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       Map.has_key?(state.streams, sid) ->
         # HEADERS on an already-open stream are trailers (request-side trailers).
         state = mark_inbound_done(state, sid, end_stream?)
-        handle_inbound_trailers(state, sid, end_stream?, header_block)
+        handle_open_stream_headers(state, sid, end_stream?, header_block)
 
       idle_headers_stream?(state, sid) ->
         # RFC 9113 §5.1.1: client-initiated streams MUST use odd identifiers,
@@ -2700,7 +2705,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           do: mark_inbound_done(state, sid, end_stream?),
           else: state
 
-      dispatch_inbound_data(state, sid, end_stream?, payload)
+      case count_request_length(state, sid, byte_size(payload), end_stream?) do
+        {:ok, state} -> dispatch_inbound_data(state, sid, end_stream?, payload)
+        {:malformed, reason} -> refuse_malformed_request(state, sid, reason)
+      end
     end
   end
 
@@ -3435,6 +3443,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     close(state, {:protocol_error, {:idle_stream, frame_kind}})
   end
 
+  # Request trailers: the `content-length` count must be complete once they
+  # end the stream (see `count_request_length/4`).
+  defp handle_open_stream_headers(state, sid, end_stream?, header_block) do
+    case count_request_length(state, sid, 0, end_stream?) do
+      {:ok, state} ->
+        handle_inbound_trailers(state, sid, end_stream?, header_block)
+
+      {:malformed, reason} ->
+        # Decoded first so the shared HPACK table stays in step.
+        case H2HpackCodecPair.decode(state.hpack, header_block) do
+          {:ok, _decoded, hpack} ->
+            refuse_malformed_request(%{state | hpack: hpack}, sid, reason)
+
+          {:error, hpack_reason} ->
+            Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(hpack_reason)}")
+            send_inbound_goaway(state, @h2_compression_error)
+            close(state, {:hpack_error, hpack_reason})
+        end
+    end
+  end
+
   defp handle_headers_new_stream(state, sid, end_stream?, header_block) do
     case H2HpackCodecPair.decode(state.hpack, header_block) do
       {:ok, decoded, hpack} ->
@@ -3447,7 +3476,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           send_inbound_rst(state, sid, @h2_refused_stream)
           count_refusal(state, "client_goaway")
         else
-          dispatch_new_stream(state, sid, decoded, end_stream?)
+          case request_content_length(decoded) do
+            declared when end_stream? and is_integer(declared) and declared > 0 ->
+              refuse_bodiless_request(state, sid, declared)
+
+            declared ->
+              state
+              |> dispatch_new_stream(sid, decoded, end_stream?)
+              |> start_request_count(sid, declared, end_stream?)
+          end
         end
 
       {:error, reason} ->
@@ -5319,9 +5356,192 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp handle_holder_stream_event(state, ref, event) do
     case Map.fetch(state.stream_by_ref, ref) do
-      {:ok, sid} -> dispatch_to_inbound(state, sid, event)
-      :error -> state
+      {:ok, sid} ->
+        case track_response_length(state, sid, event) do
+          {:ok, state} ->
+            dispatch_to_inbound(state, sid, event)
+
+          {:malformed, state, reason, upstream_open?} ->
+            refuse_malformed_response(state, sid, reason, upstream_open?)
+        end
+
+      :error ->
+        state
     end
+  end
+
+  # RFC 9113 §8.1.1: a response whose DATA does not add up to its
+  # `content-length` is malformed, and an intermediary MUST NOT forward it
+  # but treat it as a stream error of type PROTOCOL_ERROR. The request
+  # direction is `count_request_length/4`. The count is of the upstream's own
+  # DATA against the upstream's own
+  # declaration, taken before any spy or transformation touches either.
+  #
+  # The frame that breaks the count is never forwarded: bytes past the
+  # declared length, or the END_STREAM that comes too early. What went
+  # before is already with the client, which the RFC allows ("intermediaries
+  # might forward incomplete messages before detecting errors"); the reset
+  # tells it the response is not whole.
+  #
+  # A response defined to have no content — to a HEAD request, a 204 or a
+  # 304 — may declare a length it does not carry, so it is not counted. A
+  # declaration that is not a plain number is left alone.
+  defp track_response_length(state, sid, event) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        case count_response_length(entry, Map.get(entry, :response_length), event) do
+          {:ok, ^entry} -> {:ok, state}
+          {:ok, entry} -> {:ok, %{state | streams: Map.put(state.streams, sid, entry)}}
+          {:malformed, reason, upstream_open?} -> {:malformed, state, reason, upstream_open?}
+        end
+
+      :error ->
+        {:ok, state}
+    end
+  end
+
+  # The final head: start counting against what it declares.
+  defp count_response_length(entry, nil, {:headers, decoded, end_stream?}) do
+    status = h2_header_value(decoded, ":status")
+
+    declared =
+      with false <- is_nil(status) or interim_response_head?(decoded),
+           false <- response_without_content?(entry, status),
+           {:ok, n} when n >= 0 <- content_length_for(decoded) do
+        n
+      else
+        _ -> nil
+      end
+
+    cond do
+      is_nil(declared) -> {:ok, entry}
+      end_stream? and declared > 0 -> {:malformed, length_mismatch(declared, 0), false}
+      true -> {:ok, Map.put(entry, :response_length, {declared, 0})}
+    end
+  end
+
+  defp count_response_length(entry, {declared, received}, {:data, bytes, end_stream?}) do
+    received = received + byte_size(bytes)
+
+    cond do
+      received > declared ->
+        {:malformed, length_mismatch(declared, received), not end_stream?}
+
+      end_stream? and received < declared ->
+        {:malformed, length_mismatch(declared, received), false}
+
+      true ->
+        {:ok, Map.put(entry, :response_length, {declared, received})}
+    end
+  end
+
+  # Trailers end the stream, as `{:trailers, _}` or an end-of-stream HEADERS:
+  # the count must be complete by then.
+  defp count_response_length(_entry, {declared, received}, {:trailers, _decoded})
+       when received < declared,
+       do: {:malformed, length_mismatch(declared, received), false}
+
+  defp count_response_length(_entry, {declared, received}, {:headers, _decoded, true})
+       when received < declared,
+       do: {:malformed, length_mismatch(declared, received), false}
+
+  defp count_response_length(entry, _count, _event), do: {:ok, entry}
+
+  defp length_mismatch(declared, received),
+    do: {:response_content_length_mismatch, declared, received}
+
+  defp response_without_content?(entry, status) do
+    status in ["204", "304"] or
+      h2_header_value(Map.get(entry, :original_decoded, []), ":method") == "HEAD"
+  end
+
+  # The request direction of the same rule (RFC 9113 §8.1.1): the client's
+  # DATA must add up to the `content-length` it declared. The HTTP/2 to
+  # HTTP/1.1 bridge counts in its translator (`{:content_length_overflow, _,
+  # _}` from `H2ToH1Translator`), so a bridged stream is left to it; every
+  # other stream the codec keeps — forwarded to a holder, held for body
+  # inspection, answered by a mock — is counted here, before its DATA goes
+  # anywhere. A head that ends the stream while declaring a body is refused
+  # before the stream is dispatched at all.
+  defp request_content_length(decoded) do
+    case content_length_for(decoded) do
+      {:ok, n} when n >= 0 -> n
+      _ -> nil
+    end
+  end
+
+  defp start_request_count(state, sid, declared, false = _end_stream?)
+       when is_integer(declared) do
+    if Map.has_key?(state.streams, sid) and not bridge_stream?(state, sid) do
+      %{state | request_lengths: Map.put(state.request_lengths, sid, {declared, 0})}
+    else
+      state
+    end
+  end
+
+  defp start_request_count(state, _sid, _declared, _end_stream?), do: state
+
+  defp count_request_length(state, sid, bytes, end_stream?) do
+    case Map.fetch(state.request_lengths, sid) do
+      {:ok, {declared, received}} ->
+        received = received + bytes
+
+        cond do
+          received > declared ->
+            {:malformed, {:content_length_overflow, declared, received}}
+
+          end_stream? and received < declared ->
+            {:malformed, {:content_length_underflow, declared, received}}
+
+          end_stream? ->
+            {:ok, %{state | request_lengths: Map.delete(state.request_lengths, sid)}}
+
+          true ->
+            {:ok,
+             %{state | request_lengths: Map.put(state.request_lengths, sid, {declared, received})}}
+        end
+
+      :error ->
+        {:ok, state}
+    end
+  end
+
+  defp refuse_bodiless_request(state, sid, declared) do
+    Logger.warning(
+      "[H2HolderCodec] request HEADERS on sid=#{sid} end the stream but declare " <>
+        "content-length #{declared}; refusing with PROTOCOL_ERROR (RFC 9113 §8.1.1)"
+    )
+
+    state = send_inbound_rst(state, sid, @h2_protocol_error)
+    count_refusal(state, "request_content_length")
+  end
+
+  # The upstream half is abandoned with CANCEL: the upstream did nothing wrong,
+  # it just never gets the rest of a request the proxy will not forward.
+  defp refuse_malformed_request(state, sid, {_, declared, received} = reason) do
+    Logger.warning(
+      "[H2HolderCodec] request on sid=#{sid} declared content-length #{declared} " <>
+        "but its DATA #{if received > declared, do: "exceeds", else: "ends at"} #{received} B; " <>
+        "resetting the stream with PROTOCOL_ERROR (RFC 9113 §8.1.1)"
+    )
+
+    state = abort_upstream_side(state, sid, h2_cancel())
+    state = send_inbound_rst(state, sid, @h2_protocol_error)
+    release_stream(state, sid, termination: reason, termination_phase: :request_body)
+  end
+
+  defp refuse_malformed_response(state, sid, {_, declared, received} = reason, upstream_open?) do
+    Logger.warning(
+      "[H2HolderCodec] upstream response on sid=#{sid} declared content-length #{declared} " <>
+        "but its DATA #{if received > declared, do: "exceeds", else: "ends at"} #{received} B; " <>
+        "resetting the stream with PROTOCOL_ERROR (RFC 9113 §8.1.1)"
+    )
+
+    state =
+      if upstream_open?, do: abort_upstream_side(state, sid, @h2_protocol_error), else: state
+
+    state = send_inbound_rst(state, sid, @h2_protocol_error)
+    release_stream(state, sid, termination: reason)
   end
 
   defp dispatch_to_inbound(state, sid, {:headers, decoded, end_stream?}) do
@@ -6329,6 +6549,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid),
             pending_trailers: Map.delete(state.pending_trailers, sid),
+            request_lengths: Map.delete(state.request_lengths, sid),
             bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid)
         }
 
