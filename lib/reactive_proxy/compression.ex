@@ -21,6 +21,8 @@ defmodule ReactiveProxy.Compression do
 
   require Logger
 
+  alias ReactiveProxy.Compression.ZstdFrames
+
   @type encoding :: String.t()
   @type compress_result :: {:ok, binary()} | {:error, term()}
   @type decompress_result :: {:ok, binary()} | {:error, term()}
@@ -362,6 +364,16 @@ defmodule ReactiveProxy.Compression do
   #{@capped_decompress_slice}-byte slices and aborts with
   `{:error, :decompressed_too_large}` once the output exceeds `max_bytes`.
   Peak memory ≈ `max_bytes` + one slice's inflation.
+
+  Input that stops before the end of its compressed stream — a truncated
+  body — is `{:error, :incomplete_stream}`, never the part that decoded:
+  the callers store, serve and replay the result as the whole body. An
+  empty input is `{:ok, ""}` for every coding, since a `HEAD`, `204` or
+  `304` response carries a `Content-Encoding` with no body to decode.
+
+  Bytes after the end of the stream are an error too, with one exception:
+  a gzip body followed only by zero bytes decodes as if the zeros were not
+  there, as GNU gzip reads it.
   """
   @spec decompress_capped(binary(), encoding(), pos_integer()) :: decompress_result()
   def decompress_capped(data, encoding, max_bytes)
@@ -370,24 +382,98 @@ defmodule ReactiveProxy.Compression do
       "identity" ->
         {:ok, data}
 
+      _normalized when data == <<>> ->
+        {:ok, <<>>}
+
       normalized ->
-        with {:ok, stream} <- streaming_decompress_init(normalized) do
-          case streaming_decompress_chunk_capped(stream, data, max_bytes) do
-            {:ok, decompressed, stream} ->
-              _ = streaming_decompress_finish(stream)
-              {:ok, decompressed}
-
-            {:capped, _prefix, stream} ->
-              _ = streaming_decompress_finish(stream)
-              {:error, :decompressed_too_large}
-
-            {:error, reason} ->
-              _ = streaming_decompress_finish(stream)
-              {:error, reason}
-          end
-        end
+        data
+        |> capped_decode(normalized, max_bytes)
+        |> retry_without_zero_padding(data, normalized, max_bytes)
+        |> report_unfinished(data, normalized)
     end
   end
+
+  # `{:unfinished, reason, decoded_bytes}` is a stream that failed at finish;
+  # `report_unfinished/3` logs it once, whatever the retries did.
+  defp capped_decode(data, encoding, max_bytes) do
+    with {:ok, stream} <- streaming_decompress_init(encoding) do
+      case streaming_decompress_chunk_capped(stream, data, max_bytes) do
+        {:ok, decompressed, stream} ->
+          case streaming_decompress_finish(stream) do
+            :ok -> {:ok, decompressed}
+            {:error, reason} -> {:unfinished, reason, byte_size(decompressed)}
+          end
+
+        {:capped, _prefix, stream} ->
+          _ = streaming_decompress_finish(stream)
+          {:error, :decompressed_too_large}
+
+        {:error, reason} ->
+          _ = streaming_decompress_finish(stream)
+          {:error, reason}
+      end
+    end
+  end
+
+  # Zero bytes after the last gzip member are padding, not data: tape
+  # writers and bsdtar writing to a pipe pad to a block size, and GNU gzip,
+  # Python and Node decode such a file. They carry no content, so dropping
+  # them loses nothing. The streaming decoder cannot tell them from garbage
+  # — OTP's zlib does not say how much input is left when a member ends —
+  # so a body that failed is retried here, whole, cut where its trailing
+  # zero run starts and at each of the next 8 bytes: the member's CRC32 and
+  # size trailer can end in zero bytes itself. zlib checks that trailer, so
+  # a cut succeeds only on complete members followed by nothing but zeros.
+  # Only failures pay for the retries, and each is capped like the first.
+  defp retry_without_zero_padding({:ok, _} = ok, _data, _encoding, _max_bytes), do: ok
+
+  defp retry_without_zero_padding({:error, :decompressed_too_large} = too_large, _, _, _),
+    do: too_large
+
+  defp retry_without_zero_padding(failure, data, encoding, max_bytes)
+       when encoding in ["gzip", "x-gzip"] do
+    run_start = byte_size(data) - trailing_zero_count(data, byte_size(data))
+
+    if run_start in [0, byte_size(data)] do
+      failure
+    else
+      Enum.find_value(run_start..min(run_start + 8, byte_size(data) - 1), failure, fn cut ->
+        case capped_decode(binary_part(data, 0, cut), encoding, max_bytes) do
+          {:ok, decompressed} ->
+            Logger.debug(
+              "[Compression] #{encoding} body of #{byte_size(data)} B ends in " <>
+                "#{byte_size(data) - cut} B of zero padding; decoded without it"
+            )
+
+            {:ok, decompressed}
+
+          {:error, :decompressed_too_large} = too_large ->
+            too_large
+
+          _failed ->
+            nil
+        end
+      end)
+    end
+  end
+
+  defp retry_without_zero_padding(failure, _data, _encoding, _max_bytes), do: failure
+
+  defp trailing_zero_count(data, size) when size > 0 and binary_part(data, size - 1, 1) == <<0>>,
+    do: trailing_zero_count(data, size - 1)
+
+  defp trailing_zero_count(data, size), do: byte_size(data) - size
+
+  defp report_unfinished({:unfinished, reason, decoded_bytes}, data, encoding) do
+    Logger.warning(
+      "[Compression] #{encoding} body of #{byte_size(data)} B does not finish its stream " <>
+        "(#{inspect(reason)}); discarding the #{decoded_bytes} B decoded before it ended"
+    )
+
+    {:error, reason}
+  end
+
+  defp report_unfinished(result, _data, _encoding), do: result
 
   defp safe_gunzip(data) do
     {:ok, :zlib.gunzip(data)}
@@ -551,16 +637,25 @@ defmodule ReactiveProxy.Compression do
     end
   end
 
+  # The third argument of `:zlib.inflateInit/3` says what follows the end of
+  # a stream; it is undocumented but it is how `:zlib.gunzip/1` reads a body.
+  # The default, `:cut`, silently drops everything after the first stream.
+  #
+  # gzip: `:reset` starts a new member there, since a gzip body may be
+  # several members (RFC 1952 §2.2). Bytes that do not start one raise
+  # `data_error`, and a member cut short fails `inflateEnd/1`.
   defp init_gzip_decompress_stream do
     z = :zlib.open()
     # windowBits = 31 enables gzip format (16 + 15)
-    :zlib.inflateInit(z, 31)
+    :zlib.inflateInit(z, 31, :reset)
     {:ok, {:gzip, z}}
   end
 
+  # deflate: a zlib stream is one stream (RFC 1950), so `:error` refuses any
+  # byte after it rather than drop it.
   defp init_deflate_decompress_stream do
     z = :zlib.open()
-    :zlib.inflateInit(z)
+    :zlib.inflateInit(z, 15, :error)
     {:ok, {:deflate, z}}
   end
 
@@ -571,7 +666,8 @@ defmodule ReactiveProxy.Compression do
   end
 
   defp init_zstd_decompress_stream do
-    {:ok, {:zstd, :ezstd.create_decompression_context(@zstd_decompress_buf_size)}}
+    ctx = :ezstd.create_decompression_context(@zstd_decompress_buf_size)
+    {:ok, {:zstd, %{ctx: ctx, frames: ZstdFrames.new()}}}
   rescue
     e -> {:error, {:zstd_context_error, e}}
   end
@@ -594,9 +690,8 @@ defmodule ReactiveProxy.Compression do
   end
 
   def streaming_decompress_chunk({:brotli, decoder}, data) do
-    case :brotli_decoder.stream(decoder, data) do
-      # :ok means done, :more means more input expected — both return partial output
-      {status, decompressed} when status in [:ok, :more] ->
+    case brotli_decompress(decoder, data) do
+      {:ok, decompressed} ->
         {:ok, IO.iodata_to_binary(decompressed), {:brotli, decoder}}
 
       {:error, reason} ->
@@ -609,21 +704,14 @@ defmodule ReactiveProxy.Compression do
       {:error, {:brotli_chunk_error, e}}
   end
 
-  def streaming_decompress_chunk({:zstd, ctx}, data) do
-    case :ezstd.decompress_streaming(ctx, data) do
+  def streaming_decompress_chunk({:zstd, %{ctx: ctx, frames: frames} = zstd}, data) do
+    with {:ok, segments, frames} <- ZstdFrames.split(frames, data),
+         {:ok, decompressed} <- zstd_decompress_frames(ctx, segments, []) do
+      {:ok, decompressed, {:zstd, %{zstd | frames: frames}}}
+    else
       {:error, reason} ->
         Logger.warning("[Compression] zstd decompress_chunk error: #{inspect(reason)}")
         {:error, {:zstd_error, reason}}
-
-      decompressed when is_list(decompressed) ->
-        {:ok, IO.iodata_to_binary(decompressed), {:zstd, ctx}}
-
-      decompressed when is_binary(decompressed) ->
-        {:ok, decompressed, {:zstd, ctx}}
-
-      other ->
-        Logger.warning("[Compression] zstd decompress_chunk unexpected result: #{inspect(other)}")
-        {:error, {:zstd_unexpected_result, other}}
     end
   rescue
     e ->
@@ -633,6 +721,52 @@ defmodule ReactiveProxy.Compression do
 
   def streaming_decompress_chunk(_, _data) do
     {:error, :invalid_stream_state}
+  end
+
+  # A brotli body is one stream (RFC 7932), and the NIF answers `:ok` when it
+  # ends without saying whether input was left over. The stream ends inside
+  # its final byte — the last meta-block is padded to a byte boundary — so
+  # each chunk's last byte goes in a call of its own: a stream that ends
+  # before it had bytes after its end. The price is one extra NIF call per
+  # chunk, paid deliberately.
+  defp brotli_decompress(_decoder, <<>>), do: {:ok, <<>>}
+
+  defp brotli_decompress(decoder, data) do
+    if :brotli_decoder.is_finished(decoder) do
+      {:error, :trailing_data}
+    else
+      head_size = byte_size(data) - 1
+      <<head::binary-size(^head_size), last::binary>> = data
+
+      with {:more, head_out} <- brotli_stream(decoder, head),
+           {_ok_or_more, last_out} <- brotli_stream(decoder, last) do
+        {:ok, [head_out | last_out]}
+      else
+        {:ok, _head_out} -> {:error, :trailing_data}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp brotli_stream(decoder, data) do
+    case :brotli_decoder.stream(decoder, data) do
+      {status, out} when status in [:ok, :more] -> {status, out}
+      :error -> {:error, :invalid_data}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # One call per frame segment from `ZstdFrames.split/2`: once libzstd
+  # finishes a frame, `:ezstd.decompress_streaming/2` returns and drops the
+  # rest of its input, so two frames in one call lose the second.
+  defp zstd_decompress_frames(_ctx, [], acc), do: {:ok, IO.iodata_to_binary(acc)}
+
+  defp zstd_decompress_frames(ctx, [segment | rest], acc) do
+    case :ezstd.decompress_streaming(ctx, segment) do
+      {:error, reason} -> {:error, reason}
+      out when is_list(out) or is_binary(out) -> zstd_decompress_frames(ctx, rest, [acc | out])
+      other -> {:error, {:unexpected_result, other}}
+    end
   end
 
   @doc """
@@ -679,24 +813,39 @@ defmodule ReactiveProxy.Compression do
   @doc """
   Finishes a streaming decompression context.
 
-  Returns `:ok` or `{:error, reason}`.
+  Returns `:ok` when the input fed so far reached the end of its compressed
+  stream, `{:error, :incomplete_stream}` when it stopped before that — a
+  truncated body, whose decoded output is only a prefix — or
+  `{:error, reason}` for any other failure. The context is released either
+  way.
   """
   @spec streaming_decompress_finish(term()) :: :ok | {:error, term()}
   def streaming_decompress_finish({:identity, nil}) do
     :ok
   end
 
+  # `inflateEnd/1` raises `data_error` when no end of stream was found.
   def streaming_decompress_finish({encoding, z}) when encoding in [:gzip, :deflate] do
     :zlib.inflateEnd(z)
-    :zlib.close(z)
     :ok
   rescue
-    e -> {:error, {:decompress_finish_error, e}}
+    e ->
+      case e do
+        %ErlangError{original: :data_error} -> {:error, :incomplete_stream}
+        _ -> {:error, {:decompress_finish_error, e}}
+      end
+  after
+    :zlib.close(z)
   end
 
   # NIF resources are garbage-collected when the reference is dropped
-  def streaming_decompress_finish({:brotli, _decoder}), do: :ok
-  def streaming_decompress_finish({:zstd, _ctx}), do: :ok
+  def streaming_decompress_finish({:brotli, decoder}) do
+    if :brotli_decoder.is_finished(decoder), do: :ok, else: {:error, :incomplete_stream}
+  end
+
+  def streaming_decompress_finish({:zstd, %{frames: frames}}) do
+    if ZstdFrames.complete?(frames), do: :ok, else: {:error, :incomplete_stream}
+  end
 
   def streaming_decompress_finish(_) do
     {:error, :invalid_stream_state}
