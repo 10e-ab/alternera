@@ -5373,9 +5373,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # RFC 9113 §8.1.1: a response whose DATA does not add up to its
   # `content-length` is malformed, and an intermediary MUST NOT forward it
   # but treat it as a stream error of type PROTOCOL_ERROR. The request
-  # direction is `count_request_length/4`. The count is of the upstream's own
-  # DATA against the upstream's own
-  # declaration, taken before any spy or transformation touches either.
+  # direction is `count_request_length/4`. The count is of the upstream's
+  # own DATA against the upstream's own declaration, taken before any spy or
+  # transformation touches either.
   #
   # The frame that breaks the count is never forwarded: bytes past the
   # declared length, or the END_STREAM that comes too early. What went
@@ -5518,24 +5518,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # The upstream half is abandoned with CANCEL: the upstream did nothing wrong,
   # it just never gets the rest of a request the proxy will not forward.
-  defp refuse_malformed_request(state, sid, {_, declared, received} = reason) do
-    Logger.warning(
-      "[H2HolderCodec] request on sid=#{sid} declared content-length #{declared} " <>
-        "but its DATA #{if received > declared, do: "exceeds", else: "ends at"} #{received} B; " <>
-        "resetting the stream with PROTOCOL_ERROR (RFC 9113 §8.1.1)"
-    )
+  defp refuse_malformed_request(state, sid, reason) do
+    warn_length_mismatch("request", sid, reason)
 
     state = abort_upstream_side(state, sid, h2_cancel())
     state = send_inbound_rst(state, sid, @h2_protocol_error)
     release_stream(state, sid, termination: reason, termination_phase: :request_body)
   end
 
-  defp refuse_malformed_response(state, sid, {_, declared, received} = reason, upstream_open?) do
+  defp warn_length_mismatch(message, sid, {_kind, declared, received}) do
     Logger.warning(
-      "[H2HolderCodec] upstream response on sid=#{sid} declared content-length #{declared} " <>
+      "[H2HolderCodec] #{message} on sid=#{sid} declared content-length #{declared} " <>
         "but its DATA #{if received > declared, do: "exceeds", else: "ends at"} #{received} B; " <>
         "resetting the stream with PROTOCOL_ERROR (RFC 9113 §8.1.1)"
     )
+  end
+
+  defp refuse_malformed_response(state, sid, reason, upstream_open?) do
+    warn_length_mismatch("upstream response", sid, reason)
 
     state =
       if upstream_open?, do: abort_upstream_side(state, sid, @h2_protocol_error), else: state
