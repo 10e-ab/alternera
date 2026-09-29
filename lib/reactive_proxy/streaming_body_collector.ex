@@ -69,7 +69,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           file_handle: File.io_device() | nil,
           temp_file_path: String.t() | nil,
           first_chunk_analyzed: boolean(),
-          z_stream: {:brotli, reference()} | {:zstd, reference()} | reference() | nil,
+          z_stream: {:brotli, reference()} | {:zstd, map()} | reference() | nil,
           was_decompressed: boolean(),
           requested_at: DateTime.t() | nil,
           max_body_size: non_neg_integer(),
