@@ -37,8 +37,6 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
     define :update
     define :read
     define :destroy
-    define :list_by_scenario, args: [:scenario_id]
-    define :list_recent, args: [:limit]
   end
 
   actions do
@@ -66,17 +64,6 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
         :steps_skipped,
         :failure_reason
       ]
-    end
-
-    read :list_by_scenario do
-      argument :scenario_id, :uuid, allow_nil?: false
-      filter expr(scenario_id == ^arg(:scenario_id))
-      prepare build(sort: [inserted_at: :desc])
-    end
-
-    read :list_recent do
-      argument :limit, :integer, default: 100
-      prepare build(sort: [inserted_at: :desc], limit: arg(:limit))
     end
 
     update :update do

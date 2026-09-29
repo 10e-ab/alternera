@@ -39,15 +39,12 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
     domain ReactiveProxy.Testing
     define :create
     define :read
-    define :by_tenant, args: [:tenant_id]
     define :by_tenant_and_version, args: [:tenant_id, :version]
     define :by_tenant_version_and_type, args: [:tenant_id, :version, :test_type]
-    define :latest_by_tenant, args: [:tenant_id]
     define :latest_by_tenant_and_type, args: [:tenant_id, :test_type]
     define :versions_by_tenant, args: [:tenant_id]
     define :versions_by_tenant_and_type, args: [:tenant_id, :test_type]
     define :destroy
-    define :load_module, args: [:tenant_id, :version]
   end
 
   actions do
@@ -89,12 +86,6 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
-    read :by_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [version: :desc])
-    end
-
     read :by_tenant_and_version do
       argument :tenant_id, :uuid, allow_nil?: false
       argument :version, :integer, allow_nil?: false
@@ -110,12 +101,6 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
                tenant_id == ^arg(:tenant_id) and version == ^arg(:version) and
                  test_type == ^arg(:test_type)
              )
-    end
-
-    read :latest_by_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [version: :desc], limit: 1)
     end
 
     read :latest_by_tenant_and_type do
@@ -142,60 +127,6 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
       primary? true
       require_atomic? false
     end
-
-    # Load and execute a compiled module
-    action :load_module do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :version, :integer, allow_nil?: false
-
-      run fn input, _context ->
-        tenant_id = input.arguments.tenant_id
-        version = input.arguments.version
-
-        case __MODULE__
-             |> Ash.Query.for_read(:by_tenant_and_version, %{
-               tenant_id: tenant_id,
-               version: version
-             })
-             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, [module]} ->
-            # Validate module name format before converting to atom
-            with :ok <-
-                   validate_test_module_name_format(
-                     module.module_name,
-                     tenant_id,
-                     version
-                   ) do
-              try do
-                # Load the BEAM bytecode into the VM
-                module_name = String.to_atom(module.module_name)
-
-                :code.load_binary(
-                  module_name,
-                  ~c"#{module.module_name}.beam",
-                  module.beam_bytecode
-                )
-
-                {:ok,
-                 %{
-                   module_name: module_name,
-                   version: module.version,
-                   loaded_at: DateTime.utc_now()
-                 }}
-              rescue
-                error ->
-                  {:error, "Failed to load module: #{inspect(error)}"}
-              end
-            end
-
-          {:ok, []} ->
-            {:error, "Module not found for tenant #{tenant_id} version #{version}"}
-
-          error ->
-            error
-        end
-      end
-    end
   end
 
   policies do
@@ -211,18 +142,6 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
 
     # Tenant admins and test admins can create/delete compiled modules
     policy action_type([:create, :destroy]) do
-      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
-
-      authorize_if expr(
-                     exists(
-                       tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
-                     )
-                   )
-    end
-
-    # Tenant admins and test admins can manage modules
-    policy action([:load_module]) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
 
       authorize_if expr(
@@ -339,27 +258,5 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
 
   identities do
     identity :unique_tenant_version_type, [:tenant_id, :version, :test_type]
-  end
-
-  # Validates module name format before converting to atom.
-  # This prevents atom table exhaustion from malicious database entries.
-  @spec validate_test_module_name_format(String.t(), Ecto.UUID.t(), integer()) ::
-          :ok | {:error, String.t()}
-  defp validate_test_module_name_format(module_name, tenant_id, version) do
-    # Normalize tenant_id to string without dashes
-    tenant_id_string =
-      case tenant_id do
-        <<_::binary-16>> -> Ecto.UUID.load!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    clean_tenant_id = String.replace(tenant_id_string, "-", "")
-    expected_name = "Elixir.ReactiveProxy.CompiledTests.Tenant#{clean_tenant_id}_v#{version}"
-
-    if module_name == expected_name do
-      :ok
-    else
-      {:error, "Invalid test module name format. Expected: #{expected_name}, got: #{module_name}"}
-    end
   end
 end

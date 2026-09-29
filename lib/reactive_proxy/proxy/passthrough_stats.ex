@@ -60,7 +60,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
     define :read
     define :update
     define :destroy
-    define :by_hosts, action: :by_hosts
   end
 
   actions do
@@ -131,58 +130,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
         :last_request_host
       ]
     end
-
-    read :by_hosts do
-      description "Aggregate host data across all time periods for a tenant"
-
-      argument :sort_by, :atom do
-        constraints one_of: [:last_request_at, :total_traffic, :host_name, :request_count]
-        default :last_request_at
-        description "Field to sort hosts by"
-      end
-
-      argument :sort_order, :atom do
-        constraints one_of: [:asc, :desc]
-        default :desc
-        description "Sort order (ascending or descending)"
-      end
-
-      pagination offset?: true,
-                 keyset?: false,
-                 required?: false,
-                 default_limit: 100,
-                 max_page_size: 250
-
-      prepare build(load: [:total_bytes_transferred])
-
-      prepare fn query, _context ->
-        # Apply sorting based on the sort_by argument
-        sort_by = Ash.Query.get_argument(query, :sort_by) || :last_request_at
-        sort_order = Ash.Query.get_argument(query, :sort_order) || :desc
-
-        case sort_by do
-          :last_request_at ->
-            Ash.Query.sort(query, [{sort_order, :last_request_at}])
-
-          :total_traffic ->
-            Ash.Query.sort(query, [{sort_order, :request_count}])
-
-          :host_name ->
-            Ash.Query.sort(query, [{sort_order, :last_request_host}])
-
-          :request_count ->
-            Ash.Query.sort(query, [{sort_order, :request_count}])
-
-          _ ->
-            query
-        end
-      end
-
-      # Filter to only include records that have host data
-      prepare build(filter: expr(not is_nil(host)))
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
   end
 
   policies do
@@ -203,11 +150,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
 
     # Users with any role in the tenant can read stats
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
-    end
-
-    # Users with any role in the tenant can read host aggregations
-    policy action(:by_hosts) do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
     end
 

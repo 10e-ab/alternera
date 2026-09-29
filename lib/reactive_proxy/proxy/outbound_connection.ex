@@ -71,8 +71,6 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
   code_interface do
     define :create
     define :read
-    define :close, args: [:disconnected_at, :close_reason]
-    define :for_tenant, args: [:tenant_id]
   end
 
   actions do
@@ -118,37 +116,6 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
         :initial_window_size,
         :server_cert_san
       ]
-    end
-
-    update :close do
-      accept [:total_request_count, :bytes_sent, :bytes_received, :connection_reuse_count]
-
-      argument :disconnected_at, :utc_datetime_usec do
-        allow_nil? false
-      end
-
-      # Free text, like the attribute: see its comment for why this is not an
-      # enum.
-      argument :close_reason, :string do
-        allow_nil? true
-      end
-
-      change set_attribute(:disconnected_at, arg(:disconnected_at))
-      change set_attribute(:close_reason, arg(:close_reason))
-    end
-
-    read :for_tenant do
-      argument :tenant_id, :uuid do
-        allow_nil? false
-      end
-
-      filter expr(tenant_id == ^arg(:tenant_id))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, id: :desc)
-      end
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
   end
 

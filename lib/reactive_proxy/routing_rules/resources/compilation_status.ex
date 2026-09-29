@@ -112,45 +112,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
              end)
     end
 
-    update :set_status do
-      accept [:status, :error_message]
-      require_atomic? false
-
-      validate one_of(:status, ["idle", "compiling", "compiled", "failed"])
-    end
-
-    update :record_compilation do
-      accept [
-        :status,
-        :compiled_at,
-        :compilation_time_us,
-        :rules_hash,
-        :module_version,
-        :available_versions
-      ]
-
-      require_atomic? false
-
-      change fn changeset, _context ->
-        changeset
-        |> Ash.Changeset.change_attribute(:status, "compiled")
-        |> Ash.Changeset.change_attribute(:compiled_at, DateTime.utc_now())
-        |> Ash.Changeset.change_attribute(:error_message, nil)
-      end
-
-      validate one_of(:status, ["compiled"])
-    end
-
-    update :record_failure do
-      accept [:error_message]
-      require_atomic? false
-
-      change fn changeset, _context ->
-        changeset
-        |> Ash.Changeset.change_attribute(:status, "failed")
-      end
-    end
-
     update :set_active_version do
       accept [:active_version]
       require_atomic? false
@@ -179,41 +140,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
                  {:error, error}
              end)
     end
-
-    # Action for starting compilation process
-    action :compile do
-      argument :force, :boolean, default: false
-
-      run fn input, context ->
-        tenant_id = context.actor.current_tenant_id
-
-        case __MODULE__.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, [status]} ->
-            if status.status == "compiling" && !input.arguments.force do
-              {:error, "Compilation already in progress"}
-            else
-              # Set status to compiling
-              case __MODULE__.set_status(status, %{status: "compiling"},
-                     actor: ReactiveProxy.SystemActor.new()
-                   ) do
-                {:ok, updated_status} ->
-                  # Trigger async compilation process here
-                  # This would typically be handled by a GenServer or background job
-                  {:ok, updated_status}
-
-                error ->
-                  error
-              end
-            end
-
-          {:ok, []} ->
-            {:error, "No compilation status found for tenant"}
-
-          error ->
-            error
-        end
-      end
-    end
   end
 
   policies do
@@ -229,15 +155,6 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
 
     # Only tenant admins can manage compilation
     policy action_type([:create, :update]) do
-      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-
-      authorize_if expr(
-                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
-                   )
-    end
-
-    # Only tenant admins can trigger compilation
-    policy action(:compile) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(

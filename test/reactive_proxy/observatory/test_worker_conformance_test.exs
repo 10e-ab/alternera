@@ -14,6 +14,8 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  require Ash.Query
+
   alias ReactiveProxy.Observatory.TestResult
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
@@ -159,7 +161,11 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
     assert result.counts == %{total: 3, passed: 1, failed: 1, skipped: 1}
     assert result.failure_summary == "1 failing case(s)"
 
-    {:ok, rows} = TestResult.by_run(run.id, actor: @actor)
+    {:ok, rows} =
+      TestResult
+      |> Ash.Query.filter(test_run_id == ^run.id)
+      |> Ash.read(actor: @actor)
+
     by_id = Map.new(rows, &{&1.test_file, &1})
 
     assert by_id["generic/1/1"].status == :pass

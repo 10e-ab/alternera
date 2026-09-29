@@ -162,8 +162,6 @@ defmodule ReactiveProxy.Observatory.TestRun do
     define :cancel
     define :mark_queued
     define :link_follow_on
-    define :by_type, args: [:type]
-    define :recent
   end
 
   actions do
@@ -189,25 +187,6 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
-    end
-
-    read :by_type do
-      argument :type, :atom,
-        allow_nil?: false,
-        constraints: [one_of: [:system, :load, :conformance, :download]]
-
-      filter expr(type == ^arg(:type))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, started_at: :desc)
-      end
-    end
-
-    read :recent do
-      prepare fn query, _context ->
-        Ash.Query.sort(query, inserted_at: :desc)
-        |> Ash.Query.limit(25)
-      end
     end
 
     update :start do

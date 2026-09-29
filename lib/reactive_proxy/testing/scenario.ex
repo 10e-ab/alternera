@@ -43,9 +43,6 @@ defmodule ReactiveProxy.Testing.Scenario do
     define :read
     define :update
     define :destroy
-    define :list_enabled
-    define :list_scheduled
-    define :find_by_webhook_token, args: [:token]
   end
 
   actions do
@@ -119,23 +116,6 @@ defmodule ReactiveProxy.Testing.Scenario do
             changeset
         end
       end
-    end
-
-    read :list_enabled do
-      prepare build(filter: expr(enabled == true), sort: [inserted_at: :desc])
-    end
-
-    read :list_scheduled do
-      prepare build(
-                filter:
-                  expr(enabled == true and schedule_enabled == true and not is_nil(cron_schedule)),
-                sort: [inserted_at: :desc]
-              )
-    end
-
-    read :find_by_webhook_token do
-      argument :token, :string, allow_nil?: false
-      filter expr(webhook_token == ^arg(:token) and webhook_enabled == true and enabled == true)
     end
   end
 

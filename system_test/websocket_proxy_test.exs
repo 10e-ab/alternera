@@ -99,6 +99,15 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     end
   end
 
+  # Sessions still connecting or connected, in the recent window the
+  # partition guard needs. Returns the raw `{:ok, sessions} | {:error, _}`.
+  defp get_active_sessions(tenant_id) do
+    WebSocketSession
+    |> Ash.Query.filter(tenant_id == ^tenant_id and status in ["connecting", "connected"])
+    |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+  end
+
   defp get_session_messages(session_id, tenant_id) do
     case WebSocketMessage
          |> Ash.Query.filter(session_id == ^session_id)
@@ -203,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     end
 
     test "can query active sessions", %{tenant: tenant} do
-      {:ok, sessions} = WebSocketSession.active_sessions(authorize?: false, tenant: tenant.id)
+      {:ok, sessions} = get_active_sessions(tenant.id)
       assert is_list(sessions)
     end
   end

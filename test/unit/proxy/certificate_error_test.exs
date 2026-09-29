@@ -503,10 +503,10 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       assert error.error_type == :proxy_client_cert_rejected
       assert error.error_direction == :client_handshake
 
-      # The read actions the monitor and JSON:API use must return it too.
+      # The primary read the monitor and JSON:API use must return it too.
       assert [^id] =
-               tenant.id
-               |> CertificateError.for_tenant!(authorize?: false, tenant: tenant.id)
+               CertificateError
+               |> Ash.read!(authorize?: false, tenant: tenant.id)
                |> Enum.map(& &1.id)
 
       error = Ash.load!(error, [:remediation_suggestion, :can_skip_verification])

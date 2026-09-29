@@ -112,26 +112,6 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
 
       prepare build(sort: [id: :desc], limit: 500)
     end
-
-    read :failed_executions do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id) and success == false)
-      prepare build(sort: [id: :desc])
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :execution_stats do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :routing_rule_id, :uuid, allow_nil?: true
-
-      filter expr(
-               tenant_id == ^arg(:tenant_id) and
-                 (is_nil(^arg(:routing_rule_id)) or routing_rule_id == ^arg(:routing_rule_id))
-             )
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
   end
 
   policies do

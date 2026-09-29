@@ -241,11 +241,6 @@ defmodule ReactiveProxy.Accounts.User do
       prepare AshAuthentication.Preparations.FilterBySubject
     end
 
-    read :by_id do
-      description "Get a user by ID"
-      get_by [:id]
-    end
-
     update :change_password do
       # Use this action to allow users to change their password by providing
       # their current password and a new password.
@@ -1235,35 +1230,6 @@ defmodule ReactiveProxy.Accounts.User do
       end
 
       pagination offset?: true, default_limit: 100, max_page_size: 1000
-
-      prepare fn query, _context ->
-        require Ash.Query
-
-        query = Ash.Query.sort(query, email: :asc)
-
-        query =
-          case Ash.Query.get_argument(query, :email) do
-            nil -> query
-            email -> Ash.Query.filter(query, contains(email, ^email))
-          end
-
-        case Ash.Query.get_argument(query, :name) do
-          nil -> query
-          name -> Ash.Query.filter(query, contains(name, ^name))
-        end
-      end
-    end
-
-    read :search_users do
-      description "Search users by email or name. Supports partial matching."
-
-      argument :email, :string do
-        description "Filter by email (partial match, case-insensitive)"
-      end
-
-      argument :name, :string do
-        description "Filter by name (partial match, case-insensitive)"
-      end
 
       prepare fn query, _context ->
         require Ash.Query

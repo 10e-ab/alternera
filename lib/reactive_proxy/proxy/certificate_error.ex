@@ -21,8 +21,6 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     primary_read_warning?: false,
     extensions: [AshJsonApi.Resource]
 
-  alias ReactiveProxy.Partition.UUIDv7
-
   postgres do
     table "certificate_errors"
     repo ReactiveProxy.Repo
@@ -122,9 +120,6 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     define :create
     define :read
     define :destroy
-    define :for_tenant, args: [:tenant_id]
-    define :for_host, args: [:tenant_id, :host]
-    define :recent_errors, args: [:tenant_id, {:optional, :hours}]
   end
 
   actions do
@@ -163,67 +158,6 @@ defmodule ReactiveProxy.Proxy.CertificateError do
         :server_certificate_chain,
         :occurred_at
       ]
-    end
-
-    read :for_tenant do
-      # Same 24h default + scan cap the primary read carries: this action is
-      # exposed to the monitor and JSON:API, and `certificate_errors` is
-      # partitioned. Callers wanting older rows pass date arguments.
-      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
-
-      argument :tenant_id, :uuid do
-        allow_nil? false
-      end
-
-      filter expr(tenant_id == ^arg(:tenant_id))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, id: :desc)
-      end
-    end
-
-    read :for_host do
-      # Same 24h default + scan cap the primary read carries: this action is
-      # exposed to the monitor and JSON:API, and `certificate_errors` is
-      # partitioned. Callers wanting older rows pass date arguments.
-      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
-
-      argument :tenant_id, :uuid do
-        allow_nil? false
-      end
-
-      argument :host, :string do
-        allow_nil? false
-      end
-
-      filter expr(tenant_id == ^arg(:tenant_id) and host == ^arg(:host))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, id: :desc)
-      end
-    end
-
-    read :recent_errors do
-      argument :tenant_id, :uuid do
-        allow_nil? false
-      end
-
-      argument :hours, :integer do
-        allow_nil? true
-        default 24
-      end
-
-      filter expr(tenant_id == ^arg(:tenant_id))
-
-      prepare fn query, _context ->
-        hours = Ash.Query.get_argument(query, :hours)
-        cutoff = DateTime.add(DateTime.utc_now(), -hours, :hour)
-        cutoff_id = UUIDv7.from_datetime(cutoff)
-
-        query
-        |> Ash.Query.do_filter(id: [greater_than_or_equal: cutoff_id])
-        |> Ash.Query.sort(id: :desc)
-      end
     end
   end
 

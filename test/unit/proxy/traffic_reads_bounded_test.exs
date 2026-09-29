@@ -7,8 +7,7 @@ defmodule ReactiveProxy.Proxy.TrafficReadsBoundedTest do
   not "scan slowly", it *raises*, on every call, for every caller, including
   its own generated code-interface function. Several shipped that way and were
   found one at a time: the passthrough-stats reads, the WebSocket stale-session
-  sweep, `WebSocketSession.active_sessions`, `TestExecution.api_read` (a live
-  JSON:API route).
+  sweep, `TestExecution.api_read` (a live JSON:API route).
 
   So this runs each action rather than inspecting it — a preparation that
   *looks* like it bounds the query is not evidence, and an action bounded by a

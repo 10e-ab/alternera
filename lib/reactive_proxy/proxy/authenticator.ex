@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   @moduledoc """
   Handles proxy authentication with caching for performance.
   Supports both HTTP Basic Authentication (RFC 7617) and IP-based authentication.
-  Now uses ProxyUser instead of ProxyCredential for multitenancy support.
+  Credentials live on `ProxyUser`, scoped to a tenant.
 
   ## Test Isolation
 
@@ -589,7 +589,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp verify_from_database(username, password) do
     require Ash.Query
 
-    # Mirrors the :by_username read, with two extra gates folded into the
+    # Looks the user up by username, with two extra gates folded into the
     # query: the user must be active and their tenant must not be disabled —
     # a disabled tenant's users cannot authenticate by any method.
     case ProxyUser

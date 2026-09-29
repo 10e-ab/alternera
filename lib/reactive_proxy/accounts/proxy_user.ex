@@ -2,7 +2,6 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
   @moduledoc """
   Proxy authentication credentials scoped to a tenant.
   Each tenant can have multiple proxy users with display names shown in logs.
-  Replaces the old ProxyCredential resource with tenant support.
   """
 
   use Ash.Resource,
@@ -78,7 +77,6 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
   code_interface do
     domain ReactiveProxy.Accounts
     define :create
-    define :by_username
     define :regenerate
     define :update
     define :read
@@ -291,11 +289,6 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
             end)
         end
       end
-    end
-
-    read :by_username do
-      argument :username, :string, allow_nil?: false
-      filter expr(username == ^arg(:username))
     end
   end
 

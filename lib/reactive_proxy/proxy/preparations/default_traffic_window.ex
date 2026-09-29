@@ -7,9 +7,9 @@ defmodule ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow do
   cannot prune partitions. For the search actions
   `ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange` already supplies the
   missing bound — but only when the query carries no filter of its own, which
-  is exactly what a *named* read like `active_sessions` or `by_upstream_host`
-  does carry. Those actions were therefore refused outright on every call, from
-  their own code-interface functions included.
+  is exactly what a *named* read that filters on its own arguments does carry.
+  Those actions were therefore refused outright on every call, from their own
+  code-interface functions included.
 
   Hence this: the same idea as `LimitDefaultDateRange`'s 24h fallback, but
   keyed off whether the query is *bounded*, not whether it is *filtered*. A

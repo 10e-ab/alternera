@@ -78,9 +78,6 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
   code_interface do
     define :create
     define :read
-    define :close, args: [:disconnected_at, :close_reason]
-    define :update_tls_info
-    define :for_tenant, args: [:tenant_id]
   end
 
   actions do
@@ -121,62 +118,6 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
         :client_cert_fingerprint,
         :tls_to_proxy
       ]
-    end
-
-    update :update_tls_info do
-      accept [
-        :tls_version,
-        :cipher_suite,
-        :alpn_protocol,
-        :sni_hostname,
-        :proxy_cert_fingerprint,
-        :proxy_cert_subject,
-        :proxy_cert_valid_until,
-        :handshake_duration_us,
-        :connection_type,
-        :server_cert_fingerprint,
-        :server_cert_subject,
-        :server_cert_issuer,
-        :client_cert_fingerprint,
-        :tls_to_proxy
-      ]
-    end
-
-    update :close do
-      accept [
-        :total_request_count,
-        :bytes_sent,
-        :bytes_received,
-        :streams_refused_count,
-        :streams_refused_reasons
-      ]
-
-      argument :disconnected_at, :utc_datetime_usec do
-        allow_nil? false
-      end
-
-      # Free text, like the attribute: see its comment for why this is not an
-      # enum.
-      argument :close_reason, :string do
-        allow_nil? true
-      end
-
-      change set_attribute(:disconnected_at, arg(:disconnected_at))
-      change set_attribute(:close_reason, arg(:close_reason))
-    end
-
-    read :for_tenant do
-      argument :tenant_id, :uuid do
-        allow_nil? false
-      end
-
-      filter expr(tenant_id == ^arg(:tenant_id))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, id: :desc)
-      end
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
   end
 

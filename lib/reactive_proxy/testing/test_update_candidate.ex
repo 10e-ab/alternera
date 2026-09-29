@@ -25,8 +25,6 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     define :read
     define :update
     define :destroy
-    define :list_for_test
-    define :list_pending
     define :apply_update
     define :dismiss_update
   end
@@ -89,20 +87,6 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
           DateTime.utc_now()
         )
       end
-    end
-
-    read :list_for_test do
-      argument :test_id, :uuid do
-        allow_nil? false
-      end
-
-      filter expr(test_id == ^arg(:test_id))
-      prepare build(sort: [similarity_score: :desc, detected_at: :desc])
-    end
-
-    read :list_pending do
-      filter expr(is_nil(applied_at) and is_nil(dismissed_at))
-      prepare build(sort: [similarity_score: :desc, detected_at: :desc])
     end
   end
 

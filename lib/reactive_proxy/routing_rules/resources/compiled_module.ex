@@ -73,12 +73,6 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
-    read :by_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [version: :desc])
-    end
-
     read :by_tenant_and_version do
       argument :tenant_id, :uuid, allow_nil?: false
       argument :version, :integer, allow_nil?: false
@@ -101,47 +95,6 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
       primary? true
       require_atomic? false
     end
-
-    # Load and execute a compiled module
-    action :load_module do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :version, :integer, allow_nil?: false
-
-      run fn input, _context ->
-        tenant_id = input.arguments.tenant_id
-        version = input.arguments.version
-
-        case __MODULE__.by_tenant_and_version(tenant_id, version,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, [module]} ->
-            try do
-              # Validate module name format before atom conversion
-              # Expected format: ReactiveProxy.CompiledRules.Tenant<uuid>_v<version>
-              with :ok <- validate_module_name_format(module.module_name, tenant_id, version),
-                   module_name <- String.to_atom(module.module_name) do
-                :code.load_binary(module_name, "", module.beam_bytecode)
-
-                {:ok,
-                 %{
-                   module_name: module_name,
-                   version: module.version,
-                   loaded_at: DateTime.utc_now()
-                 }}
-              end
-            rescue
-              error ->
-                {:error, "Failed to load module: #{inspect(error)}"}
-            end
-
-          {:ok, []} ->
-            {:error, "Module not found for tenant #{tenant_id} version #{version}"}
-
-          error ->
-            error
-        end
-      end
-    end
   end
 
   policies do
@@ -157,15 +110,6 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
     # Only tenant admins can create/delete compiled modules
     policy action_type([:create, :destroy]) do
-      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-
-      authorize_if expr(
-                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
-                   )
-    end
-
-    # Only tenant admins can manage modules
-    policy action([:load_module]) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
@@ -263,27 +207,5 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
   identities do
     identity :unique_tenant_version, [:tenant_id, :version]
-  end
-
-  # Validates that a module name matches the expected format before atom conversion
-  # This prevents atom table exhaustion from malicious database entries
-  @spec validate_module_name_format(String.t(), Ecto.UUID.t(), integer()) ::
-          :ok | {:error, String.t()}
-  defp validate_module_name_format(module_name, tenant_id, version) do
-    # Normalize tenant_id to string without dashes
-    tenant_id_string =
-      case tenant_id do
-        <<_::binary-16>> -> Ecto.UUID.load!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    clean_tenant_id = String.replace(tenant_id_string, "-", "")
-    expected_name = "Elixir.ReactiveProxy.CompiledRules.Tenant#{clean_tenant_id}_v#{version}"
-
-    if module_name == expected_name do
-      :ok
-    else
-      {:error, "Invalid module name format. Expected: #{expected_name}, got: #{module_name}"}
-    end
   end
 end
