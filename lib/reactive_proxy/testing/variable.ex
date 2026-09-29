@@ -33,6 +33,10 @@ defmodule ReactiveProxy.Testing.Variable do
 
   @masked_value "••••••••"
 
+  @doc "What a secret variable's value is shown and recorded as."
+  @spec masked_value() :: String.t()
+  def masked_value, do: @masked_value
+
   postgres do
     table "variables"
     repo ReactiveProxy.Repo

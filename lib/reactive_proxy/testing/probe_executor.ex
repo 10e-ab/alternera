@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestExecutor
+  alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Distinct failure marker for host-auth token acquisition failures so the
@@ -51,10 +52,11 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     timeout = test.timeout_ms || @default_timeout
 
     # Load variables for the specified environment (or global only if nil)
-    variables = VariableSubstitutor.load_variables(tenant_id, environment_id)
+    {variables, secret_keys} =
+      VariableSubstitutor.load_variables_with_secrets(tenant_id, environment_id)
 
     # Substitute variables in test configuration
-    case substitute_test_config(test, variables) do
+    case substitute_test_config(test, variables, secret_keys) do
       {:ok, substituted_test, variables_used} ->
         execute_with_substituted_config(
           test,
@@ -404,7 +406,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   defp body_size(_), do: 0
 
   # Substitute variables in test configuration (url, headers, body)
-  defp substitute_test_config(test, variables) do
+  defp substitute_test_config(test, variables, secret_keys) do
     all_placeholders = collect_all_placeholders(test)
 
     case find_missing_variable(all_placeholders, variables) do
@@ -413,7 +415,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
       :ok ->
         substituted_test = apply_substitutions(test, variables)
-        variables_used = build_variables_used_map(all_placeholders, variables)
+        variables_used = build_variables_used_map(all_placeholders, variables, secret_keys)
         {:ok, substituted_test, variables_used}
     end
   end
@@ -447,19 +449,19 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     }
   end
 
-  defp build_variables_used_map(placeholders, variables) do
+  # Records what each placeholder resolved to, for the execution record. A
+  # secret records the mask the Variables tab shows, never its value. A key is
+  # secret when any scope defines it as secret, so a plain environment value
+  # overriding a secret global is masked too. Every placeholder is present:
+  # find_missing_variable/2 ran first.
+  defp build_variables_used_map(placeholders, variables, secret_keys) do
     placeholders
     |> Enum.uniq()
-    |> Enum.map(&mask_variable_value(&1, variables))
-    |> Map.new()
-  end
-
-  defp mask_variable_value(var, variables) do
-    case Map.get(variables, var) do
-      %{value: _value, is_secret: true} -> {var, "••••••••"}
-      %{value: value} -> {var, value}
-      _ -> {var, nil}
-    end
+    |> Map.new(fn var ->
+      if var in secret_keys,
+        do: {var, Variable.masked_value()},
+        else: {var, Map.fetch!(variables, var)}
+    end)
   end
 
   # Extract variable placeholders from map values
