@@ -39,7 +39,7 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
 
       conn =
         if tenant_id do
-          if session_id do
+          if session_id && reads_session_tenant?(api_key) do
             SessionStore.set_tenant(session_id, tenant_id)
           end
 
@@ -86,7 +86,7 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
           refuse_unreachable_key_tenant(actor, api_key.tenant_id)
 
         # Super admin key: session → default_tenant_id → first membership
-        api_key && api_key.role == :super_admin ->
+        reads_session_tenant?(api_key) ->
           (session_id && session_tenant(session_id)) ||
             api_key.default_tenant_id ||
             actor_tenant_fallback(actor)
@@ -97,6 +97,14 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
       end
 
     {tenant_id, api_key}
+  end
+
+  # Only an unpinned super-admin key reads its session's tenant back (and only
+  # it may `switch_tenant`), so only it writes one: an entry written for any
+  # other key would never be read, yet would hold one of the store's capped
+  # slots for its four-hour lifetime.
+  defp reads_session_tenant?(api_key) do
+    api_key != nil and is_nil(api_key.tenant_id) and api_key.role == :super_admin
   end
 
   defp refuse_unreachable_key_tenant(actor, tenant_id) do

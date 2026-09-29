@@ -187,8 +187,10 @@ descriptive string errors verbatim, since `ash_ai` would otherwise mask
 every one of them behind a generic message.
 
 Sessions are per `MCP-Session-ID` header in `Mcp.SessionStore`, an ETS
-table holding the session's tenant and last activity. `McpSessionTenant`
-writes the entry on every request that resolves a tenant, and an entry
+table holding the session's tenant and last activity. Only an unpinned
+`super_admin` key reads its session's tenant back (and only it may call
+`switch_tenant`), so `McpSessionTenant` writes the entry on every request
+from such a key that resolves a tenant, and for no other key. An entry
 idle for 4 hours is expired. The header value is client-controlled, so
 the table is capped at 10,000 entries, and the cap applies to new session
 ids only: a session already in the table is always refreshed, so the cap
@@ -197,7 +199,11 @@ table first sweeps every expired entry, and is refused (logged as a
 warning, and reported by `switch_tenant`) only when the table is still
 full of live sessions. An expired entry is otherwise dropped when its
 id is read again, and `DELETE /mcp` removes the entry once AshAi accepts
-the termination (`McpNormalizeInput`). There is no periodic sweep: the
+the termination (`McpNormalizeInput`). Entries are not bound to the key
+that wrote them: any authenticated key that sends another session's id
+reaches that session's entry, and can end it with `DELETE`. Session ids
+are UUIDv7 values AshAi generates at `initialize`, so this needs the id
+itself. There is no periodic sweep: the
 cap bounds the table, and dead entries give their slots up to the next
 new session. The store is node-local; behind a load balancer an MCP
 session must stick to one node.
