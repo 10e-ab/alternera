@@ -20,15 +20,11 @@ defmodule ReactiveProxy.Proxy do
     resource ReactiveProxy.Proxy.ReverseSiteHostname
     resource ReactiveProxy.Testing.Test
 
-    resource ReactiveProxy.Proxy.PassthroughStats do
-    end
+    resource ReactiveProxy.Proxy.PassthroughStats
 
-    resource ReactiveProxy.Proxy.WebSocketSession do
-      define :get_by_session_id, action: :read, get_by: [:session_id]
-    end
+    resource ReactiveProxy.Proxy.WebSocketSession
 
-    resource ReactiveProxy.Proxy.WebSocketMessage do
-    end
+    resource ReactiveProxy.Proxy.WebSocketMessage
   end
 
   authorization do

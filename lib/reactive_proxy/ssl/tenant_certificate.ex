@@ -56,8 +56,6 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
   code_interface do
     domain ReactiveProxy.SSL
     define :create
-    define :read
-    define :update
     define :destroy
     define :get_by_id
     define :get_active_for_tenant

@@ -40,11 +40,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
     define :by_tenant, args: [:tenant_id]
-    define :update
-    define :set_compiled_enabled, args: [:compiled_enabled]
   end
 
   actions do

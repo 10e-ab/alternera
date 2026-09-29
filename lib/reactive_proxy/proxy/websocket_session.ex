@@ -71,12 +71,6 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
 
   code_interface do
     domain ReactiveProxy.Proxy
-    define :create
-    define :read
-    define :update
-    define :destroy
-    define :connect
-    define :close_session
     define :get_by_session_id, action: :read, get_by: [:session_id]
   end
 

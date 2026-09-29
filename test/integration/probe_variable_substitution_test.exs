@@ -170,10 +170,12 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
       # Activate the Production environment
       {:ok, _prod_env} =
-        Environment.set_active(prod_env.id,
+        Environment
+        |> Ash.ActionInput.for_action(:set_active, %{id: prod_env.id},
           tenant: tenant.id,
           authorize?: false
         )
+        |> Ash.run_action()
 
       # Global variable
       {:ok, _global} =

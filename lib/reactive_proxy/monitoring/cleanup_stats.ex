@@ -17,12 +17,6 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
     repo ReactiveProxy.Repo
   end
 
-  code_interface do
-    domain ReactiveProxy.Monitoring
-    define :create
-    define :read
-  end
-
   actions do
     defaults [:read]
 

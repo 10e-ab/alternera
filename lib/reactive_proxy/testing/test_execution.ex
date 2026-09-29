@@ -30,13 +30,6 @@ defmodule ReactiveProxy.Testing.TestExecution do
     end
   end
 
-  code_interface do
-    domain ReactiveProxy.Testing
-    define :create
-    define :update
-    define :read
-  end
-
   actions do
     defaults [:read, :destroy]
 

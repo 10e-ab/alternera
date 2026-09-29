@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
   alias ReactiveProxy.Partition.{Manager, Naming}
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.RuleExecution
 
   describe "port routing transformation" do
     setup do
@@ -175,10 +176,12 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
       # Verify execution was logged (async, so use assert_eventually)
       assert_eventually(fn ->
         {:ok, executions} =
-          RoutingRules.list_executions_by_tenant(tenant_id,
+          RuleExecution
+          |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id},
             actor: %{system: true},
             tenant: tenant_id
           )
+          |> Ash.read()
 
         # assert_eventually only retries on a raised assertion — a bare
         # boolean returns on the first poll and passes vacuously.

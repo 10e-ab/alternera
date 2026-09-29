@@ -117,8 +117,6 @@ defmodule ReactiveProxy.Proxy.CertificateError do
   end
 
   code_interface do
-    define :create
-    define :read
     define :destroy
   end
 

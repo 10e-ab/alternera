@@ -155,7 +155,6 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
   code_interface do
     define :create
-    define :read
     define :start
     define :complete
     define :fail_stuck

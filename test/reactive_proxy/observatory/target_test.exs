@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Observatory.TargetTest do
       {:ok, disabled} =
         create_target(%{name: "off-#{System.unique_integer([:positive])}", enabled: false})
 
-      {:ok, active} = Target.active(actor: @actor)
+      {:ok, active} = Target |> Ash.Query.for_read(:active, %{}, actor: @actor) |> Ash.read()
       ids = Enum.map(active, & &1.id)
 
       assert enabled.id in ids

@@ -57,9 +57,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
   code_interface do
     domain ReactiveProxy.Proxy
     define :create
-    define :read
     define :update
-    define :destroy
   end
 
   actions do

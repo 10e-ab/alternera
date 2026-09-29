@@ -107,7 +107,11 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
   end
 
   defp read_tests(tenant) do
-    {:ok, tests} = Test.read(authorize?: false, tenant: tenant.id)
+    {:ok, tests} =
+      Test
+      |> Ash.Query.for_read(:read, %{}, authorize?: false, tenant: tenant.id)
+      |> Ash.read()
+
     tests
   end
 

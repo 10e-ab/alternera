@@ -74,12 +74,7 @@ defmodule ReactiveProxy.Testing.Variable do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
-    define :update
-    define :destroy
     define :by_tenant, args: [:tenant_id]
-    define :list_global
     define :list_by_environment, args: [:environment_id]
   end
 

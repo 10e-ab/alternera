@@ -22,9 +22,7 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
   code_interface do
     domain ReactiveProxy.Testing
     define :create
-    define :read
     define :update
-    define :destroy
     define :apply_update
     define :dismiss_update
   end

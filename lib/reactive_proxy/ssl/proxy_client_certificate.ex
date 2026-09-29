@@ -96,13 +96,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
   end
 
   code_interface do
-    define :create
-    define :generate
-    define :read
     define :update
-    define :destroy
-    define :activate
-    define :deactivate
   end
 
   actions do

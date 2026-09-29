@@ -53,13 +53,6 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     ]
   end
 
-  code_interface do
-    domain ReactiveProxy.Proxy
-    define :create
-    define :read
-    define :destroy
-  end
-
   actions do
     defaults [:destroy]
 

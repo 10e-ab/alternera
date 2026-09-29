@@ -68,11 +68,6 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     ]
   end
 
-  code_interface do
-    define :create
-    define :read
-  end
-
   actions do
     read :read do
       primary? true

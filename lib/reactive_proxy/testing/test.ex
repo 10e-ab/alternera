@@ -149,12 +149,7 @@ defmodule ReactiveProxy.Testing.Test do
   code_interface do
     domain ReactiveProxy.Testing
     define :create
-    define :read
     define :update
-    define :destroy
-    define :list_by_priority
-    define :list_enabled
-    define :create_from_exchange, args: [:exchange_id, :type]
     define :record_staleness_state
   end
 

@@ -291,9 +291,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
   code_interface do
     domain ReactiveProxy.Accounts
     define :create
-    define :read
     define :update
-    define :destroy
     define :get_by_id
   end
 

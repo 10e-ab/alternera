@@ -81,7 +81,11 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   end
 
   defp created_test(tenant) do
-    {:ok, tests} = Test.read(authorize?: false, tenant: tenant.id)
+    {:ok, tests} =
+      Test
+      |> Ash.Query.for_read(:read, %{}, authorize?: false, tenant: tenant.id)
+      |> Ash.read()
+
     List.first(tests)
   end
 

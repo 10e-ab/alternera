@@ -89,16 +89,6 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     ]
   end
 
-  code_interface do
-    domain ReactiveProxy.Proxy
-    define :create
-    define :read
-    define :update
-    define :destroy
-    define :enable
-    define :disable
-  end
-
   actions do
     defaults [:read]
 

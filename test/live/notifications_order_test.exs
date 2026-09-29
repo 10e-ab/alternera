@@ -42,7 +42,14 @@ defmodule ReactiveProxyWeb.NotificationsOrderTest do
 
     create_notification(tenant, "old_error", :error)
     acknowledged = create_notification(tenant, "acked_error", :error)
-    Notification.acknowledge!(acknowledged, admin.id, actor: system(), tenant: tenant.id)
+
+    acknowledged
+    |> Ash.Changeset.for_update(:acknowledge, %{acknowledged_by_id: admin.id},
+      actor: system(),
+      tenant: tenant.id
+    )
+    |> Ash.update!()
+
     create_notification(tenant, "new_info", :info)
 
     {:ok, _view, html} =

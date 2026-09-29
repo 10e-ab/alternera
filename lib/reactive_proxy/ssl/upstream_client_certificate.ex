@@ -81,15 +81,6 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificate do
     ]
   end
 
-  code_interface do
-    define :create
-    define :read
-    define :update
-    define :destroy
-    define :activate
-    define :deactivate
-  end
-
   actions do
     defaults [:read]
 

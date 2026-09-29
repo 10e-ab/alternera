@@ -85,13 +85,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     ]
   end
 
-  code_interface do
-    domain ReactiveProxy.Proxy
-    define :create
-    define :read
-    define :destroy
-  end
-
   actions do
     defaults [:read, :destroy]
 

@@ -19,10 +19,7 @@ defmodule ReactiveProxy.Search.SavedSearch do
   code_interface do
     define :create
     define :update
-    define :read
     define :destroy
-    define :by_id, action: :read, get_by: [:id]
-    define :for_tenant, action: :read, args: [:tenant_id]
   end
 
   actions do

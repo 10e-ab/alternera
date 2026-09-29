@@ -47,7 +47,6 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
 
   code_interface do
     domain ReactiveProxy.Accounts
-    define :read
     define :set_license_key, args: [:license_key]
     define :clear_license_key
     define :set_email_settings

@@ -37,14 +37,6 @@ defmodule ReactiveProxy.Testing.Scenario do
     end
   end
 
-  code_interface do
-    domain ReactiveProxy.Testing
-    define :create
-    define :read
-    define :update
-    define :destroy
-  end
-
   actions do
     defaults [:read, :destroy]
 

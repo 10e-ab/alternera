@@ -263,7 +263,12 @@ defmodule ReactiveProxy.Mcp.TenantCertificateToolsTest do
   # (see `ReactiveProxy.SSL.CaNotifications`).
   defp no_active_ca_notifications(tenant_id) do
     {:ok, notifications} =
-      Notification.pending_for_tenant(tenant_id, actor: system(), tenant: tenant_id)
+      Notification
+      |> Ash.Query.for_read(:pending_for_tenant, %{tenant_id: tenant_id},
+        actor: system(),
+        tenant: tenant_id
+      )
+      |> Ash.read()
 
     Enum.filter(notifications, &(&1.reference_id == "no_active_ca"))
   end

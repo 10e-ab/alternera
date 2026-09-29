@@ -48,12 +48,7 @@ defmodule ReactiveProxy.Testing.Environment do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
-    define :update
-    define :destroy
     define :by_tenant, args: [:tenant_id]
-    define :set_active, args: [:id]
   end
 
   actions do

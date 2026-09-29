@@ -30,7 +30,6 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
   code_interface do
     domain ReactiveProxy.Accounts
     define :create
-    define :read
     define :update
     define :destroy
   end

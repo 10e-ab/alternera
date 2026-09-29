@@ -31,7 +31,6 @@ defmodule ReactiveProxy.Monitoring.InstanceRegistry do
   code_interface do
     domain ReactiveProxy.Monitoring
     define :heartbeat
-    define :read
   end
 
   actions do

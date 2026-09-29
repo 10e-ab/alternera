@@ -49,11 +49,8 @@ defmodule ReactiveProxy.SSL.EndpointCertificate do
   code_interface do
     domain ReactiveProxy.SSL
     define :create
-    define :read
-    define :destroy
     define :get_active
     define :activate
-    define :deactivate
   end
 
   actions do

@@ -37,14 +37,9 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
-    define :by_tenant_and_version, args: [:tenant_id, :version]
     define :by_tenant_version_and_type, args: [:tenant_id, :version, :test_type]
     define :latest_by_tenant_and_type, args: [:tenant_id, :test_type]
-    define :versions_by_tenant, args: [:tenant_id]
     define :versions_by_tenant_and_type, args: [:tenant_id, :test_type]
-    define :destroy
   end
 
   actions do

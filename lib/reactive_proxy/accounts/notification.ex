@@ -50,14 +50,6 @@ defmodule ReactiveProxy.Accounts.Notification do
     ]
   end
 
-  code_interface do
-    define :create
-    define :pending_for_tenant, args: [:tenant_id]
-    define :acknowledge, args: [:acknowledged_by_id]
-    define :resolve
-    define :revive
-  end
-
   actions do
     defaults [:read, :destroy]
 
