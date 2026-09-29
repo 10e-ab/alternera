@@ -320,6 +320,73 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest do
     assert row.termination_reason == "upstream_reset"
   end
 
+  # An H2 upstream whose DATA total disagrees with its own content-length has
+  # framed its response wrongly (RFC 9113 §8.1.1). Both directions used to
+  # fall through `Termination.classify/1` to `proxy_error / unclassified`.
+  for {name, content_length, body} <- [
+        {"short of", 10, "abcdef"},
+        {"past", 4, "abcdefgh"}
+      ] do
+    test "DATA #{name} the upstream's content-length ⇒ upstream_aborted, upstream_protocol_error",
+         %{tenant: tenant} do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+      parent = self()
+
+      upstream =
+        spawn_link(fn ->
+          scripted_misframing_upstream(listener, parent, unquote(content_length), unquote(body))
+        end)
+
+      on_exit(fn -> Process.exit(upstream, :kill) end)
+
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      :ok = :gen_tcp.send(client, get_request(upstream_port, "/misframed"))
+
+      assert_receive :upstream_sent_response, 5_000
+      # The client gets the head, then a closed connection: its framing
+      # cannot be completed honestly either way.
+      received = drain(client)
+      assert received =~ "HTTP/1.1 200"
+      assert received =~ "content-length: #{unquote(content_length)}"
+
+      row = fetch_row(tenant.id)
+      Task.shutdown(task, :brutal_kill)
+
+      assert row.upstream_protocol == "HTTP/2"
+      assert row.status_code == 200
+      assert row.termination == "upstream_aborted"
+      assert row.termination_reason == "upstream_protocol_error"
+      assert row.termination_phase == "response_body"
+    end
+  end
+
+  # Serves a head declaring `content_length`, then one DATA frame carrying
+  # `body` WITH END_STREAM.
+  defp scripted_misframing_upstream(listener, parent, content_length, body) do
+    {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+    ps = h2_server_handshake(sock)
+    {{:headers, sid, _es?, _eh?, _block}, _ps} = server_recv_frame_of_type(sock, ps, :headers)
+
+    {:ok, header_block, _hpack} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":status", "200"},
+        {"content-type", "text/plain"},
+        {"content-length", Integer.to_string(content_length)}
+      ])
+
+    # HEADERS (END_HEADERS), then DATA (END_STREAM).
+    :ok = :gen_tcp.send(sock, encode_frame(0x1, 0x4, sid, header_block))
+    :ok = :gen_tcp.send(sock, encode_frame(0x0, 0x1, sid, body))
+    send(parent, :upstream_sent_response)
+
+    # Hold the socket open so a holder `{:closed, _}` cannot stand in for the
+    # framing error.
+    receive do
+      :never -> :ok
+    end
+  end
+
   # ── scripted resetting upstream (fake h2c server) ────────────────────────
   #
   # Serves a chunked-shaped response head plus one DATA frame WITHOUT

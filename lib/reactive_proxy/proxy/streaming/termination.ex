@@ -194,6 +194,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   def classify({:upstream_framing, _}), do: {:upstream_aborted, :upstream_protocol_error}
   def classify(:invalid_chunk_size), do: {:upstream_aborted, :upstream_protocol_error}
 
+  # The H1->H2 translator's response-framing refusals, every one the
+  # upstream's: an END_STREAM short of or past the declared content-length
+  # (past it is caught before the extra bytes are sent), DATA before HEADERS
+  # or on a bodyless response, a 1xx HEADERS with END_STREAM. One reason for
+  # all of them, as for a bad H1 chunk; the translator logs which it was and
+  # the row keeps the advertised and delivered byte counts.
+  def classify({:response_content_length_mismatch, _expected, _actual}),
+    do: {:upstream_aborted, :upstream_protocol_error}
+
+  def classify({:protocol_violation, {:response_content_length_overflow, _expected, _total}}),
+    do: {:upstream_aborted, :upstream_protocol_error}
+
+  def classify({:protocol_violation, violation})
+      when violation in [
+             :data_before_headers,
+             :data_on_no_body_stream,
+             :interim_response_with_end_stream
+           ],
+      do: {:upstream_aborted, :upstream_protocol_error}
+
   # An H2 RST_STREAM the UPSTREAM sent. Deliberately a different term from
   # `{:rst_stream, _}` above, which always means the client cancelled: on the
   # H1->H2 bridge the client speaks HTTP/1.1 and cannot reset a stream at all,

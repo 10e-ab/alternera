@@ -198,6 +198,16 @@ defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
       {{:goaway_refused, 0x7}, {:upstream_aborted, :upstream_goaway}},
       {{:upstream_framing, :bad_chunk}, {:upstream_aborted, :upstream_protocol_error}},
       {:invalid_chunk_size, {:upstream_aborted, :upstream_protocol_error}},
+      # The H1->H2 translator's response-framing refusals.
+      {{:response_content_length_mismatch, 10, 9}, {:upstream_aborted, :upstream_protocol_error}},
+      {{:protocol_violation, {:response_content_length_overflow, 10, 11}},
+       {:upstream_aborted, :upstream_protocol_error}},
+      {{:protocol_violation, :data_before_headers},
+       {:upstream_aborted, :upstream_protocol_error}},
+      {{:protocol_violation, :data_on_no_body_stream},
+       {:upstream_aborted, :upstream_protocol_error}},
+      {{:protocol_violation, :interim_response_with_end_stream},
+       {:upstream_aborted, :upstream_protocol_error}},
       # An H2 RST_STREAM the UPSTREAM sent. Distinct term from `{:rst_stream,
       # _}` (which is always the client): on the H1->H2 bridge the client
       # speaks HTTP/1.1 and cannot reset a stream at all.
