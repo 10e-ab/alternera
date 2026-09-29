@@ -61,6 +61,13 @@ export function initKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
     // Never steal keys when modifier keys are held.
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Escape leaves the field, so G shortcuts work again without the mouse.
+    // Not stopped: a window-level Escape (closing a modal) still sees it. A
+    // field that used Escape itself (variable autocomplete) keeps focus.
+    if (e.key === "Escape" && !e.defaultPrevented && isInputActive()) {
+      document.activeElement.blur();
+      return;
+    }
     // Never steal keys while the user is typing in a field.
     if (isInputActive()) return;
 
