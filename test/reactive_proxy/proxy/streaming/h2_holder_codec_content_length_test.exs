@@ -18,6 +18,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
   upstream — Bandit will not send, or accept, a message that contradicts its
   own `content-length`.
   """
+  # async: false — setup stops every holder in the global `H2HolderRegistry`,
+  # which would tear down the upstream connections of any module running
+  # alongside this one.
   use ExUnit.Case, async: false
 
   import Bitwise
