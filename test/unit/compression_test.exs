@@ -300,13 +300,16 @@ defmodule ReactiveProxy.CompressionTest do
     # A body is decoded whole or not at all: bytes that are not another gzip
     # member or zstd frame would otherwise vanish from the stored body
     # without a trace. deflate and br are one stream each, so anything after
-    # it is refused, a second stream included.
+    # it is refused, a second stream included. Zero padding after gzip is the
+    # one exception, and only `decompress_capped/3` makes it.
     test "are an error for every encoding, whole or in a chunk of their own" do
       for encoding <- @codings, trailer <- ["garbage!", <<0, 0, 0, 0>>, <<0>>] do
         {:ok, body} = Compression.compress("hello", encoding)
 
-        assert {:error, _} = Compression.decompress_capped(body <> trailer, encoding, 1_000),
-               "#{encoding} + #{inspect(trailer)}"
+        unless encoding == "gzip" and trailer != "garbage!" do
+          assert {:error, _} = Compression.decompress_capped(body <> trailer, encoding, 1_000),
+                 "#{encoding} + #{inspect(trailer)}"
+        end
 
         assert {:error, _} = stream_decode_chunks([body, trailer], encoding),
                "#{encoding} + #{inspect(trailer)} in its own chunk"
@@ -317,6 +320,63 @@ defmodule ReactiveProxy.CompressionTest do
       for encoding <- ["deflate", "br"] do
         body = compress_parts(["hello ", "world"], encoding)
         assert {:error, _} = Compression.decompress_capped(body, encoding, 1_000), encoding
+      end
+    end
+  end
+
+  describe "decompress_capped/3 and zero padding after gzip" do
+    test "the zeros are dropped, whatever their length" do
+      # A trailer under 16 MiB of content ends in zero bytes itself, so every
+      # case here needs a cut past the start of the zero run.
+      for encoding <- ["gzip", "x-gzip"], padding <- [1, 2, 4, 9, 512, 9813] do
+        {:ok, body} = Compression.compress("hello padded world", "gzip")
+
+        assert {:ok, "hello padded world"} =
+                 Compression.decompress_capped(
+                   body <> :binary.copy(<<0>>, padding),
+                   encoding,
+                   1_000
+                 ),
+               "#{encoding} + #{padding} zero bytes"
+      end
+    end
+
+    test "after several members, and after content that ends in zeros" do
+      body = compress_parts(["hello ", "world"], "gzip") <> :binary.copy(<<0>>, 100)
+      assert {:ok, "hello world"} = Compression.decompress_capped(body, "gzip", 1_000)
+
+      zeros = :binary.copy(<<0>>, 5000)
+      {:ok, body} = Compression.compress(zeros, "gzip")
+      assert {:ok, ^zeros} = Compression.decompress_capped(body <> <<0, 0, 0>>, "gzip", 10_000)
+    end
+
+    test "garbage, truncation and bodies of zeros alone are still errors" do
+      {:ok, body} = Compression.compress("hello", "gzip")
+
+      for bad <- [
+            body <> "garbage!" <> <<0, 0>>,
+            body <> <<0, 0>> <> "garbage!",
+            binary_part(body, 0, byte_size(body) - 5) <> <<0, 0, 0, 0>>,
+            <<0, 0, 0, 0>>
+          ] do
+        assert {:error, _} = Compression.decompress_capped(bad, "gzip", 1_000), inspect(bad)
+      end
+    end
+
+    test "the ceiling still holds" do
+      {:ok, bomb} = Compression.compress(:binary.copy(<<0>>, 1024 * 1024), "gzip")
+
+      assert {:error, :decompressed_too_large} =
+               Compression.decompress_capped(bomb <> <<0, 0, 0, 0>>, "gzip", 64 * 1024)
+    end
+
+    test "only gzip gets the exception" do
+      for encoding <- ["deflate", "br", "zstd"] do
+        {:ok, body} = Compression.compress("hello", encoding)
+
+        assert {:error, _} =
+                 Compression.decompress_capped(body <> <<0, 0, 0, 0>>, encoding, 1_000),
+               encoding
       end
     end
   end

@@ -370,6 +370,10 @@ defmodule ReactiveProxy.Compression do
   the callers store, serve and replay the result as the whole body. An
   empty input is `{:ok, ""}` for every coding, since a `HEAD`, `204` or
   `304` response carries a `Content-Encoding` with no body to decode.
+
+  Bytes after the end of the stream are an error too, with one exception:
+  a gzip body followed only by zero bytes decodes as if the zeros were not
+  there, as GNU gzip reads it.
   """
   @spec decompress_capped(binary(), encoding(), pos_integer()) :: decompress_result()
   def decompress_capped(data, encoding, max_bytes)
@@ -382,37 +386,94 @@ defmodule ReactiveProxy.Compression do
         {:ok, <<>>}
 
       normalized ->
-        with {:ok, stream} <- streaming_decompress_init(normalized) do
-          case streaming_decompress_chunk_capped(stream, data, max_bytes) do
-            {:ok, decompressed, stream} ->
-              finish_capped(stream, normalized, data, decompressed)
+        data
+        |> capped_decode(normalized, max_bytes)
+        |> retry_without_zero_padding(data, normalized, max_bytes)
+        |> report_unfinished(data, normalized)
+    end
+  end
 
-            {:capped, _prefix, stream} ->
-              _ = streaming_decompress_finish(stream)
-              {:error, :decompressed_too_large}
-
-            {:error, reason} ->
-              _ = streaming_decompress_finish(stream)
-              {:error, reason}
+  # `{:unfinished, reason, decoded_bytes}` is a stream that failed at finish;
+  # `report_unfinished/3` logs it once, whatever the retries did.
+  defp capped_decode(data, encoding, max_bytes) do
+    with {:ok, stream} <- streaming_decompress_init(encoding) do
+      case streaming_decompress_chunk_capped(stream, data, max_bytes) do
+        {:ok, decompressed, stream} ->
+          case streaming_decompress_finish(stream) do
+            :ok -> {:ok, decompressed}
+            {:error, reason} -> {:unfinished, reason, byte_size(decompressed)}
           end
+
+        {:capped, _prefix, stream} ->
+          _ = streaming_decompress_finish(stream)
+          {:error, :decompressed_too_large}
+
+        {:error, reason} ->
+          _ = streaming_decompress_finish(stream)
+          {:error, reason}
+      end
+    end
+  end
+
+  # Zero bytes after the last gzip member are padding, not data: tape
+  # writers and bsdtar writing to a pipe pad to a block size, and GNU gzip,
+  # Python and Node decode such a file. They carry no content, so dropping
+  # them loses nothing. The streaming decoder cannot tell them from garbage
+  # — OTP's zlib does not say how much input is left when a member ends —
+  # so a body that failed is retried here, whole, cut where its trailing
+  # zero run starts and at each of the next 8 bytes: the member's CRC32 and
+  # size trailer can end in zero bytes itself. zlib checks that trailer, so
+  # a cut succeeds only on complete members followed by nothing but zeros.
+  # Only failures pay for the retries, and each is capped like the first.
+  defp retry_without_zero_padding({:ok, _} = ok, _data, _encoding, _max_bytes), do: ok
+
+  defp retry_without_zero_padding({:error, :decompressed_too_large} = too_large, _, _, _),
+    do: too_large
+
+  defp retry_without_zero_padding(failure, data, encoding, max_bytes)
+       when encoding in ["gzip", "x-gzip"] do
+    run_start = byte_size(data) - trailing_zero_count(data, byte_size(data))
+
+    if run_start in [0, byte_size(data)] do
+      failure
+    else
+      Enum.find_value(run_start..min(run_start + 8, byte_size(data) - 1), failure, fn cut ->
+        case capped_decode(binary_part(data, 0, cut), encoding, max_bytes) do
+          {:ok, decompressed} ->
+            Logger.debug(
+              "[Compression] #{encoding} body of #{byte_size(data)} B ends in " <>
+                "#{byte_size(data) - cut} B of zero padding; decoded without it"
+            )
+
+            {:ok, decompressed}
+
+          {:error, :decompressed_too_large} = too_large ->
+            too_large
+
+          _failed ->
+            nil
         end
+      end)
     end
   end
 
-  defp finish_capped(stream, encoding, data, decompressed) do
-    case streaming_decompress_finish(stream) do
-      :ok ->
-        {:ok, decompressed}
+  defp retry_without_zero_padding(failure, _data, _encoding, _max_bytes), do: failure
 
-      {:error, reason} ->
-        Logger.warning(
-          "[Compression] #{encoding} body of #{byte_size(data)} B does not finish its stream " <>
-            "(#{inspect(reason)}); discarding the #{byte_size(decompressed)} B decoded before it ended"
-        )
+  defp trailing_zero_count(data, size) when size > 0 and binary_part(data, size - 1, 1) == <<0>>,
+    do: trailing_zero_count(data, size - 1)
 
-        {:error, reason}
-    end
+  defp trailing_zero_count(data, size), do: byte_size(data) - size
+
+  defp report_unfinished({:unfinished, reason, decoded_bytes}, data, encoding) do
+    Logger.warning(
+      "[Compression] #{encoding} body of #{byte_size(data)} B does not finish its stream " <>
+        "(#{inspect(reason)}); discarding the #{decoded_bytes} B decoded before it ended"
+    )
+
+    {:error, reason}
   end
+
+  defp report_unfinished(result, _data, _encoding), do: result
 
   defp safe_gunzip(data) do
     {:ok, :zlib.gunzip(data)}
