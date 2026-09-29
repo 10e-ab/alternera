@@ -203,6 +203,13 @@ defmodule ReactiveProxy.Mcp.SessionTools do
   end
 
   defp switch_tenant_super_admin(session_id, tenant_id, actor) do
+    with :ok <- verify_membership(actor, tenant_id),
+         {:ok, tenant} <- load_enabled_tenant(tenant_id) do
+      record_session_tenant(session_id, tenant_id, tenant)
+    end
+  end
+
+  defp verify_membership(actor, tenant_id) do
     import Ash.Query
 
     membership_query =
@@ -214,43 +221,47 @@ defmodule ReactiveProxy.Mcp.SessionTools do
         {:error, "You are not a member of tenant #{tenant_id}"}
 
       {:ok, _membership} ->
-        case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, %{disabled: true}} ->
-            {:error, "Tenant #{tenant_id} is disabled"}
-
-          {:ok, tenant} ->
-            # A refusal is logged by the store; report it rather than
-            # claiming a switch the next request would not see.
-            case SessionStore.set_tenant(session_id, tenant_id) do
-              :ok ->
-                {:ok,
-                 %{
-                   tenant_id: tenant_id,
-                   tenant_name: tenant.name,
-                   role: :super_admin,
-                   message: "Switched to tenant #{tenant.name}"
-                 }}
-
-              {:error, :at_capacity} ->
-                {:error,
-                 "Could not switch tenant: the MCP session store is full. " <>
-                   "Retry later, or end unused MCP sessions."}
-            end
-
-          {:error, error} ->
-            Logger.error(
-              "Failed to load tenant #{tenant_id} for switch_tenant: #{inspect(error)}"
-            )
-
-            {:error, "Tenant #{tenant_id} not found"}
-        end
+        :ok
 
       {:error, error} ->
         Logger.error("Failed to verify membership for switch_tenant: #{inspect(error)}")
 
         {:error, "Could not verify tenant membership"}
+    end
+  end
+
+  defp load_enabled_tenant(tenant_id) do
+    case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, %{disabled: true}} ->
+        {:error, "Tenant #{tenant_id} is disabled"}
+
+      {:ok, tenant} ->
+        {:ok, tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id} for switch_tenant: #{inspect(error)}")
+
+        {:error, "Tenant #{tenant_id} not found"}
+    end
+  end
+
+  # A refusal is logged by the store; report it rather than claiming a switch
+  # the next request would not see.
+  defp record_session_tenant(session_id, tenant_id, tenant) do
+    case SessionStore.set_tenant(session_id, tenant_id) do
+      :ok ->
+        {:ok,
+         %{
+           tenant_id: tenant_id,
+           tenant_name: tenant.name,
+           role: :super_admin,
+           message: "Switched to tenant #{tenant.name}"
+         }}
+
+      {:error, :at_capacity} ->
+        {:error,
+         "Could not switch tenant: the MCP session store is full. " <>
+           "Retry later, or end unused MCP sessions."}
     end
   end
 
