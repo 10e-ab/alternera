@@ -40,6 +40,8 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
       conn =
         if tenant_id do
           if session_id && reads_session_tenant?(api_key) do
+            # A refusal at capacity is logged by the store; this request still
+            # runs in the tenant it resolved, only the next one re-resolves.
             SessionStore.set_tenant(session_id, tenant_id)
           end
 
