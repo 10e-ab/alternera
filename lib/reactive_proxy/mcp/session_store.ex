@@ -3,16 +3,23 @@ defmodule ReactiveProxy.Mcp.SessionStore do
   @ttl_hours 4
   @ttl_seconds @ttl_hours * 3_600
 
-  # Reject new sessions once the table reaches this size
+  # Refuse new sessions once the table reaches this size
   @max_sessions 10_000
 
   @moduledoc """
   ETS-backed store for MCP session state.
   Tracks the active tenant per session across multiple HTTP requests.
 
-  Sessions expire after #{@ttl_hours} hours of inactivity (lazy eviction on read).
-  The table is bounded to #{@max_sessions} entries to prevent unbounded growth
-  from arbitrary client-controlled MCP-Session-ID header values.
+  Every MCP request that resolves a tenant writes its session again, so an
+  entry's timestamp is its last activity. Sessions expire after #{@ttl_hours}
+  hours of inactivity. An expired entry is dropped when its session id is
+  read again, when a new session arrives at a full table (every expired entry
+  is swept before the new one is refused), and a session the client ends with
+  `DELETE /mcp` is removed at once (`ReactiveProxyWeb.Plugs.McpNormalizeInput`).
+
+  The table is bounded to #{@max_sessions} entries because the
+  `MCP-Session-ID` header value is client-controlled. The bound applies to
+  new session ids only: a session already in the table is always refreshed.
   """
 
   require Logger
@@ -25,14 +32,23 @@ defmodule ReactiveProxy.Mcp.SessionStore do
     :ok
   end
 
-  @doc "Get the active tenant for a session. Returns {:ok, tenant_id} or {:error, :not_found}."
-  def get_tenant(nil), do: {:error, :not_found}
+  @doc "The entry cap."
+  def max_sessions, do: @max_sessions
 
-  def get_tenant(session_id) do
-    case :ets.lookup(@table, session_id) do
+  @doc "Seconds of inactivity after which a session expires."
+  def ttl_seconds, do: @ttl_seconds
+
+  @doc "Get the active tenant for a session. Returns {:ok, tenant_id} or {:error, :not_found}."
+  def get_tenant(session_id), do: get_tenant(@table, session_id)
+
+  @doc false
+  def get_tenant(_table, nil), do: {:error, :not_found}
+
+  def get_tenant(table, session_id) do
+    case :ets.lookup(table, session_id) do
       [{^session_id, tenant_id, inserted_at}] ->
-        if System.monotonic_time(:second) - inserted_at > @ttl_seconds do
-          :ets.delete(@table, session_id)
+        if expired?(inserted_at, now()) do
+          :ets.delete(table, session_id)
           {:error, :not_found}
         else
           {:ok, tenant_id}
@@ -43,26 +59,58 @@ defmodule ReactiveProxy.Mcp.SessionStore do
     end
   end
 
-  @doc "Set the active tenant for a session."
-  def set_tenant(nil, _tenant_id), do: :ok
+  @doc """
+  Set the active tenant for a session and refresh its activity timestamp.
 
-  def set_tenant(session_id, tenant_id) do
-    if :ets.info(@table, :size) >= @max_sessions do
-      Logger.warning(
-        "MCP SessionStore at capacity (#{@max_sessions} sessions) — rejecting session #{inspect(session_id)}"
-      )
+  Returns `{:error, :at_capacity}` (and logs a warning) when the session is new
+  and the table is full of unexpired sessions.
+  """
+  def set_tenant(session_id, tenant_id), do: set_tenant(@table, session_id, tenant_id)
+
+  @doc false
+  def set_tenant(_table, nil, _tenant_id), do: :ok
+
+  def set_tenant(table, session_id, tenant_id) do
+    if :ets.member(table, session_id) or has_room?(table) do
+      :ets.insert(table, {session_id, tenant_id, now()})
+      :ok
     else
-      :ets.insert(@table, {session_id, tenant_id, System.monotonic_time(:second)})
-    end
+      Logger.warning(
+        "MCP SessionStore at capacity (#{@max_sessions} unexpired sessions) — " <>
+          "refusing new session #{inspect(session_id)}"
+      )
 
-    :ok
+      {:error, :at_capacity}
+    end
+  end
+
+  # The size check and the insert are not atomic, so concurrent new sessions
+  # can overshoot the cap by a few entries; it bounds growth, not an exact
+  # count. The sweep scans the whole table, but only a NEW session id arriving
+  # at a full table pays for it (~10k rows, well under a millisecond).
+  defp has_room?(table) do
+    :ets.info(table, :size) < @max_sessions or
+      (sweep_expired(table) > 0 and :ets.info(table, :size) < @max_sessions)
+  end
+
+  @doc "Delete every expired session. Returns the number deleted."
+  def sweep_expired(table \\ @table) do
+    cutoff = now() - @ttl_seconds
+    :ets.select_delete(table, [{{:_, :_, :"$1"}, [{:<, :"$1", cutoff}], [true]}])
   end
 
   @doc "Delete a session entry."
-  def delete(nil), do: :ok
+  def delete(session_id), do: delete(@table, session_id)
 
-  def delete(session_id) do
-    :ets.delete(@table, session_id)
+  @doc false
+  def delete(_table, nil), do: :ok
+
+  def delete(table, session_id) do
+    :ets.delete(table, session_id)
     :ok
   end
+
+  defp expired?(inserted_at, now), do: now - inserted_at > @ttl_seconds
+
+  defp now, do: System.monotonic_time(:second)
 end

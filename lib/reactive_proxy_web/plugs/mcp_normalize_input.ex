@@ -12,6 +12,9 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   `tools/list` and `tools/call` through that list, so a flagged-off tool is
   neither advertised nor callable. The flag is read at request time, not
   compile time.
+
+  `DELETE /mcp` ends a session: its entry in `ReactiveProxy.Mcp.SessionStore`
+  is removed once AshAi accepts the termination.
   """
 
   require Logger
@@ -19,6 +22,7 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   use Plug.Router, copy_opts_to_assign: :router_opts
 
   alias AshAi.Mcp.Server
+  alias ReactiveProxy.Mcp.SessionStore
 
   plug(Plug.Parsers,
     parsers: [:json],
@@ -44,7 +48,13 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
 
   delete "/" do
     session_id = get_mcp_session_id(conn)
-    Server.handle_delete(conn, session_id)
+    conn = Server.handle_delete(conn, session_id)
+
+    # AshAi answers 200 when it ends a session, and keeps no session state of
+    # its own; the tenant this session had switched to is ours to forget.
+    if conn.status == 200, do: SessionStore.delete(session_id)
+
+    conn
   end
 
   match _ do

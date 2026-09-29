@@ -221,15 +221,23 @@ defmodule ReactiveProxy.Mcp.SessionTools do
             {:error, "Tenant #{tenant_id} is disabled"}
 
           {:ok, tenant} ->
-            SessionStore.set_tenant(session_id, tenant_id)
+            # A refusal is logged by the store; report it rather than
+            # claiming a switch the next request would not see.
+            case SessionStore.set_tenant(session_id, tenant_id) do
+              :ok ->
+                {:ok,
+                 %{
+                   tenant_id: tenant_id,
+                   tenant_name: tenant.name,
+                   role: :super_admin,
+                   message: "Switched to tenant #{tenant.name}"
+                 }}
 
-            {:ok,
-             %{
-               tenant_id: tenant_id,
-               tenant_name: tenant.name,
-               role: :super_admin,
-               message: "Switched to tenant #{tenant.name}"
-             }}
+              {:error, :at_capacity} ->
+                {:error,
+                 "Could not switch tenant: the MCP session store is full. " <>
+                   "Retry later, or end unused MCP sessions."}
+            end
 
           {:error, error} ->
             Logger.error(

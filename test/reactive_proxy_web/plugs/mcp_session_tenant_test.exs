@@ -62,4 +62,63 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenantTest do
     conn = call_plug(user)
     assert Ash.PlugHelpers.get_tenant(conn) == enabled.id
   end
+
+  describe "session store writes" do
+    alias ReactiveProxy.Accounts.ApiKey
+    alias ReactiveProxy.Mcp.SessionStore
+
+    defp with_key(user, attrs) do
+      api_key =
+        ApiKey
+        |> Ash.Changeset.for_create(
+          :create,
+          Map.merge(
+            %{
+              user_id: user.id,
+              name: "test key #{System.unique_integer([:positive])}",
+              expires_at: DateTime.add(DateTime.utc_now(), 365, :day)
+            },
+            attrs
+          ),
+          authorize?: false
+        )
+        |> Ash.create!()
+
+      %{user | __metadata__: Map.put(user.__metadata__ || %{}, :api_key, api_key)}
+    end
+
+    defp call_plug(actor, session_id) do
+      conn(:post, "/mcp")
+      |> Plug.Conn.put_req_header("mcp-session-id", session_id)
+      |> Ash.PlugHelpers.set_actor(actor)
+      |> McpSessionTenant.call(McpSessionTenant.init([]))
+    end
+
+    # Only an unpinned super-admin key ever reads its session's tenant back,
+    # so no other key may spend one of the store's capped slots.
+    test "a tenant-pinned key writes no session entry" do
+      tenant = TestHelpers.create_tenant()
+      user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+      actor = with_key(user, %{tenant_id: tenant.id, role: :tenant_admin})
+      session_id = Ecto.UUID.generate()
+
+      conn = call_plug(actor, session_id)
+
+      assert Ash.PlugHelpers.get_tenant(conn) == tenant.id
+      assert {:error, :not_found} = SessionStore.get_tenant(session_id)
+    end
+
+    test "an unpinned super-admin key records its session's tenant" do
+      tenant = TestHelpers.create_tenant()
+      user = TestHelpers.create_user(%{is_super_admin: true, current_tenant_id: tenant.id})
+      actor = with_key(user, %{role: :super_admin})
+      session_id = Ecto.UUID.generate()
+
+      conn = call_plug(actor, session_id)
+
+      assert Ash.PlugHelpers.get_tenant(conn) == tenant.id
+      assert {:ok, tenant_id} = SessionStore.get_tenant(session_id)
+      assert tenant_id == tenant.id
+    end
+  end
 end

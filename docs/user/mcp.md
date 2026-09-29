@@ -85,7 +85,10 @@ The session tools **`list_my_tenants`**, **`get_current_tenant`** and
 **`switch_tenant`** let a super-admin key move between tenants
 (`switch_tenant` is gated by `multi_tenant` and refused without it with
 "Tenant switching requires a license"); the choice is remembered per MCP session (the `mcp-session-id` header the client
-sends). Set **Default Tenant** when
+sends) until the client ends the session or it has been idle for four
+hours. An instance remembers up to 10,000 live sessions; past that,
+`switch_tenant` on a new session fails with "the MCP session store is
+full". Set **Default Tenant** when
 [generating the key](app:/settings?settings_tab=api) so the assistant
 starts in the right place.
 
