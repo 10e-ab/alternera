@@ -19,7 +19,6 @@ defmodule ReactiveProxy.Proxy do
     resource ReactiveProxy.Proxy.CertificateError
     resource ReactiveProxy.Proxy.ReverseSite
     resource ReactiveProxy.Proxy.ReverseSiteHostname
-    resource ReactiveProxy.RateLimiting.RateLimitEvent
     resource ReactiveProxy.Testing.Test
 
     resource ReactiveProxy.Proxy.PassthroughStats do

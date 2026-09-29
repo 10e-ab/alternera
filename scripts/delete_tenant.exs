@@ -71,7 +71,6 @@ defmodule TenantDeleter do
     "proxy_ip_addresses",
     "proxy_users",
     "rate_limit_counters",
-    "rate_limit_events",
     "routing_rules",
     "rule_compilation_status",
     "saved_searches",
