@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.Search.ResultCache
   alias ReactiveProxyWeb.Search.Targets
+  alias ReactiveProxyWeb.TestWriteAccess
   alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
@@ -255,6 +256,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
       |> assign(:probes_enabled, ReactiveProxy.Features.probes_enabled?())
+      |> assign_test_write_access(current_user, tenant_id)
       |> assign(:query_structure, query_structure)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
@@ -1259,19 +1261,19 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Handle create_mock - opens the editor for a test with type :mock
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
-    {:noreply, open_test_editor(socket, request_id, :mock)}
+    {:noreply, open_test_editor(socket, "create_mock", request_id, :mock)}
   end
 
   # Handle create_spy - opens the editor for a test with type :spy
   def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
-    {:noreply, open_test_editor(socket, request_id, :spy)}
+    {:noreply, open_test_editor(socket, "create_assertion", request_id, :spy)}
   end
 
   # Handle create_probe - opens the editor for a test with type :probe
   # The button is hidden with probes off; refuse a crafted event too.
   def handle_event("create_probe", %{"request_id" => request_id}, socket) do
     if ReactiveProxy.Features.probes_enabled?() do
-      {:noreply, open_test_editor(socket, request_id, :probe)}
+      {:noreply, open_test_editor(socket, "create_probe", request_id, :probe)}
     else
       Logger.warning("[SearchLive] Refused create_probe: probes feature is disabled")
       {:noreply, notify_error(socket, "Probes are not enabled")}
@@ -2966,11 +2968,36 @@ defmodule ReactiveProxyWeb.SearchLive do
   # The row menu opens the test editor on a test seeded from this exchange, and
   # creates nothing — the same route the monitor's HTTP tab takes, so a click
   # here and a click there land on the same screen with the same seed.
-  defp open_test_editor(socket, request_id, test_type) do
-    return_to = socket.assigns[:current_uri] || ~p"/search"
+  #
+  # Creating a test needs the tenant admin or test admin role. The role is read
+  # again here rather than taken from the assigns: the menu leaves the items
+  # out for everyone else, and that stops nobody from pushing the event.
+  defp open_test_editor(socket, event, request_id, test_type) do
+    %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
 
-    push_navigate(socket,
-      to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        return_to = socket.assigns[:current_uri] || ~p"/search"
+
+        push_navigate(socket,
+          to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+        )
+
+      access ->
+        TestWriteAccess.log_refusal("SearchLive #{event}", user, tenant_id, access)
+
+        socket
+        |> assign(:can_create_test, false)
+        |> notify_error(TestWriteAccess.refusal_message(access, "create tests"))
+    end
+  end
+
+  # Computed at mount and on a tenant change, never per render.
+  defp assign_test_write_access(socket, user, tenant_id) do
+    assign(
+      socket,
+      :can_create_test,
+      TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
     )
   end
 
@@ -5222,6 +5249,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             # The permission is the viewer's in this tenant, and nothing
             # peeked at carries over to another tenant's data.
             |> MaskingReveal.assign_masking(user, tenant.id)
+            |> assign_test_write_access(user, tenant.id)
             |> assign(:recording_mode, recording_mode)
             |> assign(
               :result_cache_key,
@@ -6079,6 +6107,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   attr :tenant_id, :string, default: nil
   attr :recording_mode, :atom, default: :record_all
   attr :probes_enabled, :boolean, default: false
+  attr :can_create_test, :boolean, default: false
   attr :search_mode, :string, default: "simple"
 
   def search_tree_nodes(assigns) do
@@ -6148,6 +6177,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               tenant_id={@tenant_id}
               recording_mode={@recording_mode}
               probes_enabled={@probes_enabled}
+              can_create_test={@can_create_test}
               search_mode={@search_mode}
             />
           </div>
@@ -6198,6 +6228,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                 tenant_id={@tenant_id}
                 recording_mode={@recording_mode}
                 probes_enabled={@probes_enabled}
+                can_create_test={@can_create_test}
                 return_to={return_to}
               />
             </div>

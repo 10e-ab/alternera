@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Search.TreeLevel do
         tenant_id={@tenant_id}
         recording_mode={@recording_mode}
         probes_enabled={@probes_enabled}
+        can_create_test={@can_create_test}
         search_mode={@search_mode}
       />
     </div>

@@ -150,18 +150,13 @@ defmodule ReactiveProxy.Testing.Scenario do
     end
 
     # Scenarios are an unfinished feature behind `Features.scenarios_enabled?/0`.
-    # Ahead of the tenant (MCP) and super-admin bypasses so no user-facing actor
-    # reaches scenarios over JSON:API, MCP or the UI while the flag is off: reads
-    # come back empty, writes are forbidden. The system actor above stays exempt
+    # Ahead of the super-admin bypass so no user-facing actor reaches scenarios
+    # over JSON:API, MCP or the UI while the flag is off: reads come back
+    # empty, writes are forbidden. The system actor above stays exempt
     # (executor, scheduler), and tenant deletion counts rows in SQL.
     policy always() do
       forbid_unless {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :scenarios_enabled}
       authorize_if always()
-    end
-
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
     end
 
     bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do

@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
+  alias ReactiveProxyWeb.TestWriteAccess
 
   # Note: @page_size removed - tests loading is handled by TestsListTab component
   # Base tabs - filtered at runtime based on feature flags
@@ -133,6 +134,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Read here and when the tenant changes; what needs it to be current
       # (the compiled source download) reads it again.
       |> assign(:masking_permitted, MaskingAccess.unmasked?(current_user, tenant_id))
+      |> assign_test_write_access()
       # Filter state - used for URL param handling, passed to TestsListTab
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
@@ -424,7 +426,37 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
+  # Creating a test needs the tenant admin or test admin role. The editor is
+  # refused before it opens, so nobody fills in a form the save then refuses.
+  # The role is read here rather than taken from the assigns: the monitor and
+  # the search page navigate to this route, and a role can change while a
+  # page is open.
   defp apply_action(socket, :new, params) do
+    socket = assign_test_write_access(socket)
+
+    case socket.assigns.test_write_access do
+      :granted ->
+        open_new_test(socket, params)
+
+      access ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        TestWriteAccess.log_refusal("TestsLive /tests/new", user, tenant_id, access)
+
+        socket
+        |> put_flash(:error, TestWriteAccess.refusal_message(access, "create tests"))
+        |> push_navigate(to: ~p"/tests")
+    end
+  end
+
+  defp apply_action(socket, :index, _params) do
+    socket
+    |> assign(:page_title, "Tests")
+    |> assign(:selected_test, nil)
+    |> assign(:show_editor, false)
+    |> assign(:return_to, nil)
+  end
+
+  defp open_new_test(socket, params) do
     case parse_test_type(params["type"]) do
       :probe ->
         if ReactiveProxy.Features.probes_enabled?() do
@@ -442,14 +474,6 @@ defmodule ReactiveProxyWeb.TestsLive do
       test_type ->
         open_new_test_editor(socket, params, test_type)
     end
-  end
-
-  defp apply_action(socket, :index, _params) do
-    socket
-    |> assign(:page_title, "Tests")
-    |> assign(:selected_test, nil)
-    |> assign(:show_editor, false)
-    |> assign(:return_to, nil)
   end
 
   defp open_new_test_editor(socket, params, test_type) do
@@ -1298,39 +1322,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     selected_test = socket.assigns.selected_test
     updating? = selected_test && Map.has_key?(selected_test, :id)
 
-    # Prepare test params
-    test_params = prepare_test_params(test_params)
+    # A create is refused here whatever the page rendered: hiding a control
+    # stops nobody from pushing its event.
+    access = if updating?, do: :granted, else: TestWriteAccess.check(current_user, tenant_id)
 
-    result =
-      if updating? do
-        # For update, don't include tenant_id in params
-        Test.update(selected_test.id, test_params, actor: current_user, tenant: tenant_id)
-      else
-        # For create, include tenant_id in params
-        Test.create(Map.put(test_params, :tenant_id, tenant_id),
-          actor: current_user,
-          tenant: tenant_id
-        )
-      end
-
-    case result do
-      {:ok, _test} ->
-        return_path = get_return_path(socket)
-
-        socket =
-          socket
-          |> notify_success(if(updating?, do: "Test updated", else: "Test created"))
-          |> assign(:show_editor, false)
-          |> assign(:selected_test, nil)
-          |> load_tests()
-          |> push_navigate(to: return_path)
-
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to save test: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to save test: #{format_ash_error(error)}")
-        {:noreply, socket}
+    if access == :granted do
+      save_test(socket, selected_test, updating?, prepare_test_params(test_params))
+    else
+      {:noreply, refuse_test_create(socket, "save_test", access)}
     end
   end
 
@@ -2138,10 +2137,18 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Handle TestsListTab navigation
   def handle_info({:tests_list_tab_navigate, :new, test_type}, socket) do
-    url_params = socket.assigns.url_params || %{}
-    # Include current params (tab, filters) so we can return to the same state
-    params = Map.put(url_params, "type", to_string(test_type))
-    {:noreply, push_navigate(socket, to: ~p"/tests/new?#{params}")}
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        url_params = socket.assigns.url_params || %{}
+        # Include current params (tab, filters) so we can return to the same state
+        params = Map.put(url_params, "type", to_string(test_type))
+        {:noreply, push_navigate(socket, to: ~p"/tests/new?#{params}")}
+
+      access ->
+        {:noreply, refuse_test_create(socket, "new_test", access)}
+    end
   end
 
   def handle_info({:tests_list_tab_navigate, {:edit, test_id}}, socket) do
@@ -3391,11 +3398,79 @@ defmodule ReactiveProxyWeb.TestsLive do
               %{user | current_tenant: tenant, current_tenant_id: tenant.id}
             )
             |> assign(:masking_permitted, MaskingAccess.unmasked?(user, tenant.id))
+            |> assign_test_write_access()
             |> load_compilation_status()
 
           {:error, _reason} ->
             socket
         end
+    end
+  end
+
+  # Computed at mount and on a tenant change, never per render. `:unknown`
+  # (the membership read failed) renders like `:denied`; the two differ only
+  # in what a refused event tells the user.
+  defp assign_test_write_access(socket) do
+    access = TestWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+
+    socket
+    |> assign(:test_write_access, access)
+    |> assign(:can_create_test, TestWriteAccess.granted?(access))
+  end
+
+  defp refuse_test_create(socket, event, access) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    TestWriteAccess.log_refusal("TestsLive #{event}", user, tenant_id, access)
+
+    socket
+    |> assign(:test_write_access, access)
+    |> assign(:can_create_test, false)
+    |> notify_error(TestWriteAccess.refusal_message(access, "create tests"))
+  end
+
+  defp save_test(socket, selected_test, updating?, test_params) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    result =
+      if updating? do
+        # For update, don't include tenant_id in params
+        Test.update(selected_test.id, test_params, actor: current_user, tenant: tenant_id)
+      else
+        # For create, include tenant_id in params
+        Test.create(Map.put(test_params, :tenant_id, tenant_id),
+          actor: current_user,
+          tenant: tenant_id
+        )
+      end
+
+    case result do
+      {:ok, _test} ->
+        return_path = get_return_path(socket)
+
+        socket =
+          socket
+          |> notify_success(if(updating?, do: "Test updated", else: "Test created"))
+          |> assign(:show_editor, false)
+          |> assign(:selected_test, nil)
+          |> load_tests()
+          |> push_navigate(to: return_path)
+
+        {:noreply, socket}
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "[TestsLive] save_test refused by policy for user #{current_user.id} in tenant " <>
+            "#{inspect(tenant_id)}: #{inspect(error)}"
+        )
+
+        action = if updating?, do: "change this test", else: "create tests"
+        {:noreply, notify_error(socket, TestWriteAccess.refusal_message(:denied, action))}
+
+      {:error, error} ->
+        Logger.error("Failed to save test: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to save test: #{format_ash_error(error)}")
+        {:noreply, socket}
     end
   end
 

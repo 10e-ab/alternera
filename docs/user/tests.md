@@ -117,10 +117,11 @@ only takes effect after a recompile, and the toggle says so. Deleting
 asks "Are you sure you want to delete this test?", releases a
 file-backed body, keeps the test's past
 [executions](#executions) under its recorded name and leaves a deletion
-entry in [History](#history) that cannot be restored. Any member may
-create a test; changing and deleting one needs the `test_admin` or
-`tenant_admin` role, and a Log Viewer gets "Failed to toggle test" or
-"Failed to delete test".
+entry in [History](#history) that cannot be restored. Creating, changing
+and deleting a test all need the `test_admin` or `tenant_admin` role. A
+Log Viewer is not offered the controls that create one
+([who may create a test](#who-may-create-a-test)), and gets "Failed to
+toggle test" or "Failed to delete test".
 
 ### Which test wins
 
@@ -156,6 +157,25 @@ an active version the matcher evaluates conditions one by one; the
 shows which path answered.
 Toggling a test while a static version is active warns that the toggle
 does not affect compiled matching until you recompile.
+
+## Who may create a test
+
+Creating a test needs the `test_admin` or `tenant_admin` role in the
+tenant, in the web application, over the JSON:API and through the MCP
+tools; an API key needs the role itself, as its owner does. A mock
+answers the tenant's live traffic, and one made from an exchange serves
+the response as it was recorded, including values a Log Viewer sees
+[masked](recording.md#masking).
+
+For everyone else the web application leaves the controls out: **New**
+and the empty list's **New Test** on the Tests page, and **Create Mock**
+and **Create Spy** in an exchange's **Actions** menu on the monitor and
+in Search. Opening `/tests/new` by its address leads back to the Tests
+page. A refused attempt says "You don't have permission to create
+tests", or "Your permissions could not be checked. Please try again."
+when the role could not be read. The JSON:API answers 403.
+[Tests a client creates with headers](#creating-tests-with-headers)
+are made by the proxy, not by an account, and need no role.
 
 ## Creating a test from an exchange
 

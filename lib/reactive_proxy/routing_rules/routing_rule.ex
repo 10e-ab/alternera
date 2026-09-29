@@ -95,7 +95,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         existing_tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
         if is_nil(existing_tenant_id) do
-          # Use Map.get to safely access current_tenant_id (handles both User actors and Tenant actors)
+          # Use Map.get to safely access current_tenant_id in case the actor doesn't have it
           current_tenant_id = context.actor && Map.get(context.actor, :current_tenant_id)
 
           if current_tenant_id do
@@ -235,33 +235,16 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       authorize_if always()
     end
 
-    # Tenant actors: read access for any role
-    bypass [
-      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant),
-      action_type(:read)
-    ] do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
-    # Tenant actors: write access only for tenant_admin role
-    bypass [
-      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant),
-      action_type([:create, :update, :destroy])
-    ] do
-      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
-    end
-
     # Users can only access rules in their tenants
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
 
-    # For create: API key actors are handled by the bypass above.
-    # Session actors need an enabled tenant_admin membership in the target
-    # tenant. (relates_to_actor_via doesn't work for create — record doesn't
-    # exist yet)
+    # API-key actors need an effective tenant_admin role
+    # (ApiKeyInsufficientRole); session actors need an enabled tenant_admin
+    # membership in the target tenant. (relates_to_actor_via doesn't work for
+    # create — record doesn't exist yet)
     policy action_type(:create) do
-      forbid_if actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant)
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if {ReactiveProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end

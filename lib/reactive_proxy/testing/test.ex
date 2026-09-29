@@ -510,9 +510,9 @@ defmodule ReactiveProxy.Testing.Test do
     end
 
     # Probes are an unfinished feature behind `Features.probes_enabled?/0`.
-    # Ahead of the super-admin and tenant (MCP) bypasses so no user-facing
-    # actor — JSON:API, MCP, the editor — can create a probe, or turn a test
-    # into one, while the flag is off. The system actor above stays exempt.
+    # Ahead of the super-admin bypass so no user-facing actor — JSON:API,
+    # MCP, the editor — can create a probe, or turn a test into one, while
+    # the flag is off. The system actor above stays exempt.
     policy [action_type([:create, :update]), {ReactiveProxy.Policies.WritesProbeType, []}] do
       forbid_unless {ReactiveProxy.Policies.FeatureFlagEnabled, flag: :probes_enabled}
       authorize_if always()
@@ -524,19 +524,21 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
-    # For create actions, we can't use expr() with relationships as the record doesn't exist yet
-    # Multitenancy ensures tests are created in the correct tenant
-    # Super admin bypass above handles admin users
+    # Every create action (`:create`, `:create_from_exchange`) needs the role
+    # update and destroy need. A mock serves its stored response unmasked and
+    # answers the tenant's live traffic, so a role that reads recorded traffic
+    # masked must not be able to make one. An API-key actor needs that
+    # effective role, a session actor an enabled membership with it; the
+    # membership is read by a check because the record, and so
+    # `tenant.memberships`, does not exist on create.
     policy action_type(:create) do
-      authorize_if actor_present()
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin]}
     end
 
-    # Tenant admins and mock admins can update/destroy tests in their tenant
+    # Tenant admins and test admins can update/destroy tests in their tenant
     policy action_type([:update, :destroy]) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
 
