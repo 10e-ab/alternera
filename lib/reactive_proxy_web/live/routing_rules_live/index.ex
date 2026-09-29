@@ -37,8 +37,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.Overrides
   alias ReactiveProxy.StreamTypes
@@ -892,15 +890,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       end
 
       # Start compilation with options and track the task
-      parent = self()
-
       task =
         Task.async(fn ->
-          # In test environment, allow the task to access the database sandbox
-          if Application.get_env(:reactive_proxy, :sql_sandbox) do
-            Sandbox.allow(Repo, parent, self())
-          end
-
           # Pass the options to the compilation supervisor
           # IMPORTANT: load_after_compile is set to false to prevent automatic activation
           result =

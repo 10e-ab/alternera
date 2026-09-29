@@ -149,9 +149,6 @@ config :reactive_proxy,
     ssl_certs_dir: "priv/ssl/certs",
     # CA certificate file
     ca_cert_file: "priv/ssl/ca-cert.pem",
-    # Base directory for tenant CA certificates (per-tenant trust store)
-    # Individual tenant CA certs stored at: priv/ssl/tenants/{tenant_id}/ca_certs/
-    ca_cert_base_dir: "priv/ssl",
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage",
     # Root for MCP `save_to_file` exports. Client-supplied export paths are
@@ -223,10 +220,6 @@ config :reactive_proxy,
     inbound_initial_request_timeout_ms: 30_000,
     inbound_headers_timeout_ms: 10_000,
     inbound_body_timeout_ms: 60_000,
-    # NOT an idle timeout despite the name: this is the `send_timeout` the
-    # CONNECT/MITM establishment path puts on the client socket. Idle
-    # connections are reaped by `monitoring.connection_idle_timeout_s`.
-    inbound_idle_timeout_ms: 600_000,
     inbound_tunnel_idle_timeout_ms: 600_000,
     # Bound on ONE blocking write to a client, for every inbound door (H1
     # forwarder, H2 codec, CONNECT establishment). A client that stops reading
@@ -237,9 +230,6 @@ config :reactive_proxy,
     # actually written is unknown and the socket must not be reused.
     inbound_send_timeout_ms: 30_000,
     inbound_http2_max_concurrent_streams: 128,
-    # Conservative initial limit for all HTTP/2 connections. The proxy starts low
-    # and dynamically increases via SETTINGS update once upstream capacity is discovered.
-    inbound_http2_initial_max_concurrent_streams: 10,
 
     # Outbound HTTP/1.1 (proxy -> upstream). The streaming pool's worker count
     # per upstream key is `H1ConnectionPool.default_size/0` (16), overridden
@@ -340,31 +330,12 @@ config :reactive_proxy,
     # Maximum body size to store (request or response). Larger bodies are truncated.
     body_max_size_bytes: 104_857_600,
 
-    # HTTP/2 handler internal limits (performance tuning)
-    # NOTE: These are config-file-only — no env var overrides are provided.
-    # Changing them requires a redeploy.
-    # Max messages processed in a single GenServer receive pass
-    http2_handler_active_message_count: 100,
-    # Max HTTP/2 frames parsed before yielding to process other messages
-    http2_handler_max_frames_per_yield: 8,
-    # Max streams queued while waiting for capacity
-    http2_handler_max_pending_streams: 100,
-    # Timeout for pending streams before they are rejected (ms)
-    http2_handler_pending_stream_timeout_ms: 5_000,
-    # Stream writer completions drained per GenServer pass
-    http2_handler_max_drain_per_pass: 64,
-
     # WebSocket storage limits
     websocket_max_body_size_bytes: 104_857_600,
     # NOTE: Config-file-only — no env var override. Changing requires a redeploy.
     websocket_max_in_memory_sessions: 10_000,
 
-    # NOTE: The following are config-file-only — no env var overrides are provided.
-    # Changing them requires a redeploy.
-
-    # Timeout for streaming body chunks through HTTP/2 pool (ms).
-    # Needs to be high (5 min) for very large payloads (1MB+).
-    body_chunk_call_timeout_ms: 300_000,
+    # NOTE: Config-file-only — no env var override. Changing requires a redeploy.
     # Bytes included in body preview for real-time monitoring.
     # Full body is loaded on demand when a row is expanded.
     body_preview_size: 1024
@@ -448,21 +419,10 @@ config :reactive_proxy,
   ],
   # Pool internal tuning - rarely changed, but available for production tuning
   pool_internals: [
-    # Pool lock contention handling
-    lock_max_retries: 15,
-    lock_base_backoff_ms: 10,
-    lock_ttl_ms: 5_000,
-    # Idle pool sweeping (PoolSweeper)
-    idle_sweep_interval_ms: 120_000,
-    http1_idle_threshold_ms: 300_000,
-    # HTTP/2 queue polling
-    http2_queue_poll_interval_ms: 20,
     # Pool recreation drain (PoolManager): how long retired pools may stay
     # busy before they are terminated, and how often idle ones are collected
     drain_timeout_ms: 30_000,
     drain_poll_interval_ms: 100,
-    # Flow control retry interval (H2StreamWriter)
-    flow_control_poll_ms: 200,
     # Memory pressure check interval
     memory_pressure_poll_ms: 5_000
   ],
@@ -863,7 +823,6 @@ config :reactive_proxy, Oban,
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],
   queues: [
-    default: 10,
     maintenance: 1,
     probes: 5,
     scenarios: 3,

@@ -594,7 +594,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # Budget healthy (at/above initial). Push each connection its fair
               # share `min(ceiling, budget ÷ connections)` so a low-fanout tenant
               # GROWS from the conservative initial floor
-              # (`inbound_http2_initial_max_concurrent_streams`) toward the ceiling,
+              # (`:inbound` `http2_initial_max_concurrent_streams`) toward the ceiling,
               # while a high-fanout tenant settles near `budget ÷ connections` and
               # the aggregate stays within budget. Gated on a connection-count
               # change so we don't re-broadcast every tick. This is safe from the

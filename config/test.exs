@@ -20,9 +20,6 @@ config :reactive_proxy,
   # auth behavior (with the flags off they 404 before auth runs)
   live_dashboard_enabled: true,
   oban_dashboard_enabled: true,
-  # Run ConnectionRecorder writes inline so they participate in the SQL
-  # sandbox transaction (production uses Task.start for non-blocking writes).
-  sync_connection_recorder: true,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,

@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   | `:websocket_message_buffer`          | WebSocket message buffer settings                    |
   | `:websocket_session_buffer`          | WebSocket session buffer settings                    |
   | `:monitoring`                        | Socket thresholds, idle timeouts, stats flush        |
-  | `:pool_internals`                    | Pool sweep, lock backoff, HTTP/2 queue polling       |
+  | `:pool_internals`                    | Pool drain timing, memory-pressure polling           |
   | `:retention`                         | Partition-based data retention (days/weeks/months)               |
   | `:liveview_hibernate_delay_ms`       | LiveView tab-switch hibernation delay                |
 

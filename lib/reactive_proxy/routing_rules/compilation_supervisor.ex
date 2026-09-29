@@ -32,9 +32,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   use GenServer
   require Logger
 
-  alias Ecto.Adapters.SQL.Sandbox
   alias PubSub
-  alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
 
@@ -265,15 +263,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
       # :DOWN handler would misrecord as a failed compilation. The task never
       # sends the {ref, result} reply (it exits instead of returning), so the
       # only message this GenServer gets is the :DOWN.
-      parent = self()
-
       task =
         Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
-          # In test environment, allow the spawned process to access the database sandbox
-          if Application.get_env(:reactive_proxy, :sql_sandbox) do
-            Sandbox.allow(Repo, parent, self())
-          end
-
           case do_compile_tenant(tenant_id, load_after_compile, compiler_options) do
             :ok ->
               exit(:normal)
@@ -416,15 +407,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   end
 
   defp compile_rules_with_timeout(tenant_id, rules, version, compiler_options) do
-    parent = self()
-
     task =
       Task.async(fn ->
-        # In test environment, allow the task to access the database sandbox
-        if Application.get_env(:reactive_proxy, :sql_sandbox) do
-          Sandbox.allow(Repo, parent, self())
-        end
-
         # Include compiler options in the compilation
         options =
           [version: version, include_source: true, optimize: true]
