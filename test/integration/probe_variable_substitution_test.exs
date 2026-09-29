@@ -7,7 +7,12 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  require Ash.Query
+
   alias ReactiveProxy.Testing.Environment
+  alias ReactiveProxy.Testing.ProbeExecutor
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Testing.VariableSubstitutor
 
@@ -125,53 +130,62 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
     end
   end
 
-  describe "secret values masked in execution logs" do
+  describe "variables_used on a probe execution" do
     setup do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
 
-      {:ok, _var} =
+      for {key, value, secret?} <- [
+            {"PROBE_HOST", "127.0.0.1:9", false},
+            {"PROBE_TOKEN", "super-secret-key-abc123", true}
+          ] do
         Variable
         |> Ash.Changeset.for_create(
           :create,
-          %{key: "API_KEY", value: "super-secret-key-abc123", is_secret: true, is_global: true},
+          %{key: key, value: value, is_secret: secret?, is_global: true},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id, authorize?: false)
+        |> Ash.create!(tenant: tenant.id, authorize?: false)
+      end
 
-      {:ok, _var2} =
-        Variable
+      probe =
+        Test
         |> Ash.Changeset.for_create(
           :create,
-          %{key: "BASE_URL", value: "https://api.example.com", is_secret: false, is_global: true},
-          tenant: tenant.id
+          %{
+            tenant_id: tenant.id,
+            name: "Variables probe #{System.unique_integer([:positive])}",
+            type: :probe,
+            enabled: true,
+            status_code: 200,
+            target_url: "http://{{PROBE_HOST}}/health",
+            request_headers: %{"authorization" => "Bearer {{PROBE_TOKEN}}"},
+            timeout_ms: 1_000,
+            conditions: %{}
+          },
+          authorize?: false
         )
-        |> Ash.create(tenant: tenant.id, authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-      {:ok, tenant_id: tenant.id}
+      {:ok, tenant_id: tenant.id, probe: probe}
     end
 
-    test "masks secret values in log output", %{tenant_id: tenant_id} do
-      {variables, secret_keys} = VariableSubstitutor.load_variables_with_secrets(tenant_id, nil)
+    test "records a plain variable's value and a secret's mask", %{
+      tenant_id: tenant_id,
+      probe: probe
+    } do
+      expected = %{"PROBE_HOST" => "127.0.0.1:9", "PROBE_TOKEN" => Variable.masked_value()}
 
-      # Simulate request with substituted values
-      executed_request = "GET https://api.example.com/api?key=super-secret-key-abc123"
+      assert {:ok, execution} = ProbeExecutor.execute(probe, tenant_id, environment_id: nil)
+      assert execution.variables_used == expected
 
-      masked_output = VariableSubstitutor.mask_secrets(executed_request, variables, secret_keys)
+      # And as read back from the jsonb column. Executions live in a partitioned
+      # table that refuses an unbounded read.
+      since = DateTime.add(DateTime.utc_now(), -60, :second)
 
-      # Secret should be masked
-      assert masked_output == "GET https://api.example.com/api?key={{API_KEY}}"
-      refute String.contains?(masked_output, "super-secret-key-abc123")
-    end
-
-    test "does not mask non-secret values", %{tenant_id: tenant_id} do
-      {variables, secret_keys} = VariableSubstitutor.load_variables_with_secrets(tenant_id, nil)
-
-      executed_request = "GET https://api.example.com/health"
-
-      masked_output = VariableSubstitutor.mask_secrets(executed_request, variables, secret_keys)
-
-      # Non-secret URL should remain visible
-      assert String.contains?(masked_output, "https://api.example.com")
+      assert [%{variables_used: ^expected}] =
+               TestExecution
+               |> Ash.Query.filter(id == ^execution.id and inserted_at >= ^since)
+               |> Ash.read!(authorize?: false, tenant: tenant_id)
     end
   end
 

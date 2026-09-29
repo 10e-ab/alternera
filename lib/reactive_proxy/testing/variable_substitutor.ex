@@ -157,31 +157,6 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
   defp substitute_value(value, _variables), do: value
 
   @doc """
-  Masks secret values in a string, replacing them with their variable patterns.
-
-  This is used for logging and displaying executed requests without exposing secrets.
-
-  ## Examples
-
-      iex> mask_secrets("Bearer secret-key-123", %{"API_KEY" => "secret-key-123"}, ["API_KEY"])
-      "Bearer {{API_KEY}}"
-  """
-  @spec mask_secrets(String.t() | nil, map(), [String.t()]) :: String.t() | nil
-  def mask_secrets(nil, _variables, _secret_keys), do: nil
-  def mask_secrets("", _variables, _secret_keys), do: ""
-  def mask_secrets(string, _variables, []), do: string
-
-  def mask_secrets(string, variables, secret_keys) when is_binary(string) do
-    Enum.reduce(secret_keys, string, fn key, acc ->
-      case Map.get(variables, key) do
-        nil -> acc
-        "" -> acc
-        value -> String.replace(acc, value, "{{#{key}}}")
-      end
-    end)
-  end
-
-  @doc """
   Loads all variables for a tenant, optionally filtered by environment.
 
   Returns a map of variable names to their values (secrets are decrypted).
@@ -204,7 +179,9 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
   @doc """
   Loads variables and returns both the variable map and the list of secret keys.
 
-  This is useful when you need to mask secrets after substitution.
+  `ProbeExecutor` uses the secret keys to mask secret values in the
+  `variables_used` it records. A key is listed when any scope defines it as
+  secret, even if a plain variable in another scope supplies the value.
 
   ## Returns
 
