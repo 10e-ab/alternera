@@ -111,7 +111,9 @@ defmodule ReactiveProxy.Testing.TestExecutorTest do
                  TestExecutor.execute_mock(mock, request_accepting(encoding), tenant.id)
 
         assert response.headers["content-encoding"] == encoding
-        assert {:ok, @plain} = ReactiveProxy.Compression.decompress(response.body, encoding)
+
+        assert {:ok, @plain} =
+                 ReactiveProxy.Compression.decompress_capped(response.body, encoding, 1_000_000)
       end
     end
 
@@ -170,13 +172,17 @@ defmodule ReactiveProxy.Testing.TestExecutorTest do
                TestExecutor.execute_mock(mock, request_accepting("br"), tenant.id)
 
       assert response.headers["content-encoding"] == "br"
-      assert {:ok, @plain} = ReactiveProxy.Compression.decompress(response.body, "br")
+
+      assert {:ok, @plain} =
+               ReactiveProxy.Compression.decompress_capped(response.body, "br", 1_000_000)
 
       assert {:ok, response} =
                TestExecutor.execute_mock(mock, request_accepting("gzip;q=0.5, zstd"), tenant.id)
 
       assert response.headers["content-encoding"] == "zstd"
-      assert {:ok, @plain} = ReactiveProxy.Compression.decompress(response.body, "zstd")
+
+      assert {:ok, @plain} =
+               ReactiveProxy.Compression.decompress_capped(response.body, "zstd", 1_000_000)
     end
 
     test "negotiate ties go to gzip, and no acceptable coding means identity", %{tenant: tenant} do

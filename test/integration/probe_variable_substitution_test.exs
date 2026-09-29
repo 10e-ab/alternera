@@ -93,43 +93,6 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
     end
   end
 
-  describe "missing variable causes execution failure" do
-    setup do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
-      {:ok, tenant_id: tenant.id}
-    end
-
-    test "returns error when variable is missing", %{tenant_id: tenant_id} do
-      url_with_missing_var = "{{BASE_URL}}/api/{{MISSING_VAR}}"
-
-      variables = VariableSubstitutor.load_variables(tenant_id, nil)
-
-      result = VariableSubstitutor.validate_all_variables_present(url_with_missing_var, variables)
-
-      assert {:error, {:missing_variables, missing}} = result
-      assert "BASE_URL" in missing
-      assert "MISSING_VAR" in missing
-    end
-
-    test "error message includes missing variable name", %{tenant_id: tenant_id} do
-      {:ok, _var} =
-        Variable
-        |> Ash.Changeset.for_create(
-          :create,
-          %{key: "BASE_URL", value: "https://example.com", is_global: true},
-          tenant: tenant_id
-        )
-        |> Ash.create(tenant: tenant_id, authorize?: false)
-
-      url_with_missing_var = "{{BASE_URL}}/{{MISSING_SECRET}}"
-      variables = VariableSubstitutor.load_variables(tenant_id, nil)
-
-      result = VariableSubstitutor.validate_all_variables_present(url_with_missing_var, variables)
-
-      assert {:error, {:missing_variables, ["MISSING_SECRET"]}} = result
-    end
-  end
-
   describe "variables_used on a probe execution" do
     setup do
       tenant = ReactiveProxy.TestHelpers.create_tenant()

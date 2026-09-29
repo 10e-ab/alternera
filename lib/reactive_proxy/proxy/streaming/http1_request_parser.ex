@@ -138,11 +138,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
     end
   end
 
-  @spec body_framing(parsed_request) :: {:length, non_neg_integer} | :chunked | :no_body
-  def body_framing(%{transfer_encoding: :chunked}), do: :chunked
-  def body_framing(%{content_length: n}) when is_integer(n) and n > 0, do: {:length, n}
-  def body_framing(_), do: :no_body
-
   # --- helpers ---
 
   defp build_parsed(%__MODULE__{} = parser) do

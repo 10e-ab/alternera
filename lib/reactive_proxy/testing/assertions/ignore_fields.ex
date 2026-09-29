@@ -41,8 +41,8 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
   path from both sides fixes either.
 
   A path is only suggested if the assertion's remover can actually apply it —
-  `removable?/1` is the gate, and it mirrors `parse_path/1` + `remove_path/2`
-  so the two cannot drift. `remove_path/2` reaches an array through its map
+  the suggestion gate is built on `parse_path/1`, the parser `remove_path/2`
+  consumes, so the two cannot drift. `remove_path/2` reaches an array through its map
   key (`items[*]`), which rules out two shapes:
 
     * the ROOT (`$`) — it parses to a single empty segment that matches no
@@ -185,27 +185,6 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
     |> Enum.reduce(json, &remove_path(&2, &1))
   end
 
-  @doc """
-  Whether `strip/2` can actually delete this path.
-
-  The suggestion engine gates on this so a chip never offers a path that would
-  silently do nothing; it is also the check to reach for when validating a
-  hand-typed `ignore_fields` value.
-
-  Removable means every segment is non-empty AND the last one is a plain key.
-  A trailing `[*]` is not: `remove_path/2` rewrites each element of the array
-  with `remove_path(element, [])`, which returns it unchanged.
-  """
-  @spec removable?(term()) :: boolean()
-  def removable?(path) when is_binary(path) do
-    case parse_path(path) do
-      [] -> false
-      segments -> Enum.all?(segments, &segment_present?/1) and plain_key?(List.last(segments))
-    end
-  end
-
-  def removable?(_), do: false
-
   # The path itself when it is removable, the closest removable ancestor when
   # it is not, or nil when there is none (the root). A terminal `[*]` has an
   # ancestor — the map key the array hangs off — so `$.rows[*]` becomes
@@ -252,8 +231,8 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
       not String.contains?(key, [".", "[", "]", "'", "\""]) -> key
       not String.contains?(key, "\"") -> ~s([") <> key <> ~s("])
       not String.contains?(key, "'") -> "['" <> key <> "']"
-      # Both quote styles inside one key: not expressible, and `removable?/1`
-      # says so rather than emitting a path that would not round-trip.
+      # Both quote styles inside one key: not expressible, and the suggestion
+      # gate refuses it rather than emitting a path that would not round-trip.
       true -> key
     end
   end

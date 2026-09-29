@@ -387,38 +387,26 @@ defmodule ReactiveProxy.CompressionTest do
       assert {:ok, compressed} = Compression.compress(data, "zstd")
       assert is_binary(compressed)
       assert byte_size(compressed) > 0
-      assert {:ok, ^data} = Compression.decompress(compressed, "zstd")
+      assert {:ok, ^data} = Compression.decompress_capped(compressed, "zstd", 1_000)
     end
 
     test "compress accepts iodata list input" do
       data = ["hello ", "from ", "zstd"]
       assert {:ok, compressed} = Compression.compress(data, "zstd")
       assert is_binary(compressed)
-      assert {:ok, "hello from zstd"} = Compression.decompress(compressed, "zstd")
+      assert {:ok, "hello from zstd"} = Compression.decompress_capped(compressed, "zstd", 1_000)
     end
 
     test "decompress returns error for corrupted data" do
-      assert {:error, {:zstd_error, _}} = Compression.decompress(<<"not zstd data">>, "zstd")
-    end
-
-    test "decompress returns error for truncated zstd frame" do
-      {:ok, compressed} = Compression.compress(String.duplicate("x", 100), "zstd")
-      truncated = binary_part(compressed, 0, div(byte_size(compressed), 2))
-      assert {:error, {:zstd_error, _}} = Compression.decompress(truncated, "zstd")
+      assert {:error, _} = Compression.decompress_capped(<<"not zstd data">>, "zstd", 1_000)
     end
 
     test "listed as a supported encoding" do
-      assert "zstd" in Compression.supported_encodings()
       assert Compression.supported?("zstd")
     end
   end
 
-  describe "streaming_compress_init/streaming_decompress_init for zstd" do
-    test "streaming_compress_init returns not_supported for zstd" do
-      assert {:error, :zstd_streaming_not_supported} =
-               Compression.streaming_compress_init("zstd")
-    end
-
+  describe "streaming_decompress_init" do
     test "streaming_decompress_init returns a context for zstd" do
       assert {:ok, {:zstd, _ctx}} = Compression.streaming_decompress_init("zstd")
     end

@@ -63,25 +63,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
     %{tenant: tenant}
   end
 
-  describe "certificate validation" do
-    test "validate_certificates returns success for valid certificates" do
-      result = CertificateManager.validate_certificates()
-
-      case result do
-        {:ok, message} ->
-          assert message =~ "valid"
-          Logger.info("Certificate validation: #{message}")
-
-        {:error, issues} when is_list(issues) ->
-          # Log any issues found (might be expected in test environment)
-          Logger.warning("Certificate validation issues: #{inspect(issues)}")
-          # Don't fail - just verify the function works
-          assert is_list(issues)
-      end
-    end
-
-  end
-
   describe "TLS version negotiation" do
     setup do
       {:ok, https_instance} = TestServer.start(scheme: :https)
@@ -125,30 +106,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
       versions = Keyword.get(server_opts, :versions, [])
       assert :"tlsv1.2" in versions or :"tlsv1.3" in versions
       Logger.info("Server TLS versions: #{inspect(versions)}")
-    end
-
-    test "TLS configuration provides correct client options" do
-      client_opts = TLSConfig.get_client_ssl_options("example.com")
-
-      assert is_list(client_opts)
-      versions = Keyword.get(client_opts, :versions, [])
-      sni = Keyword.get(client_opts, :server_name_indication)
-
-      assert :"tlsv1.2" in versions or :"tlsv1.3" in versions
-      assert sni == ~c"example.com"
-      Logger.info("Client TLS versions: #{inspect(versions)}, SNI: #{inspect(sni)}")
-    end
-
-    test "TLS configuration includes session resumption options" do
-      server_opts = TLSConfig.get_server_ssl_options("test-cert.pem", "test-key.pem")
-      client_opts = TLSConfig.get_client_ssl_options("example.com")
-
-      # Server should have reuse_sessions enabled
-      assert Keyword.get(server_opts, :reuse_sessions) == true
-
-      # Client should have session tickets configured
-      session_tickets = Keyword.get(client_opts, :session_tickets)
-      assert session_tickets in [:auto, :manual, :stateful, :stateless, :disabled]
     end
   end
 
@@ -352,21 +309,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
     test "handles hyphenated domains" do
       result = CertificateManager.get_cert_name_for_host("my-api.my-example.com")
       assert result == "wildcard.my-example.com"
-    end
-  end
-
-  describe "TLS error handling" do
-    test "handle_tls_error logs appropriate messages" do
-      # Test that TLS error handling functions exist and work
-      # We can't trigger real TLS errors easily, but we can verify the handler works
-
-      # These are pure function tests - they shouldn't crash
-      TLSConfig.handle_tls_error({:tls_alert, {:fatal, :decrypt_error}}, "test.example.com")
-      TLSConfig.handle_tls_error({:tls_alert, {:warning, :close_notify}}, "test.example.com")
-      TLSConfig.handle_tls_error(:timeout, "test.example.com")
-
-      # If we get here without crashing, the error handlers work
-      assert true
     end
   end
 

@@ -136,10 +136,6 @@ defmodule ReactiveProxyWeb.UserDocs do
   @spec all() :: [Page.t()]
   def all, do: @pages
 
-  @doc "The sections of the guide in reading order; see `sections/0`."
-  @spec section_names() :: [String.t()]
-  def section_names, do: Builder.section_names()
-
   @doc """
   Pages grouped by section, in reading order (empty sections omitted). With
   an `edition`, only the pages that edition shows.

@@ -708,35 +708,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     {:noreply, state}
   end
 
-  # Removed load_and_cache_certificate function - no longer caching certificate data
-
-  @doc """
-  Validate all existing certificates and check for issues.
-
-  (No system-CA validation: there is no installation-wide CA anymore — H5.)
-  """
-  def validate_certificates do
-    issues = []
-
-    # Check all domain certificates
-    cert_files =
-      Path.wildcard(Path.join(certs_dir(), "*.pem"))
-      |> Enum.reject(&String.contains?(&1, "-key.pem"))
-
-    cert_issues = Enum.flat_map(cert_files, &validate_domain_certificate/1)
-    issues = issues ++ cert_issues
-
-    # Check for serial number conflicts
-    serial_issues = check_serial_conflicts(cert_files)
-    issues = issues ++ serial_issues
-
-    if issues == [] do
-      {:ok, "All certificates valid"}
-    else
-      {:error, issues}
-    end
-  end
-
   # Private functions
 
   # Sanitize a string to be safe for use as a filename
@@ -752,79 +723,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     |> String.replace("<", "_")
     |> String.replace(">", "_")
     |> String.replace("|", "_")
-  end
-
-  defp validate_domain_certificate(cert_file) do
-    cert_name = Path.basename(cert_file, ".pem")
-    key_file = Path.join(certs_dir(), "#{cert_name}-key.pem")
-    issues = []
-
-    # Check if key file exists
-    issues =
-      if File.exists?(key_file) do
-        issues
-      else
-        ["Missing key for #{cert_name}" | issues]
-      end
-
-    # Validate certificate
-    case validate_certificate_file(cert_file) do
-      {:error, msg} -> ["#{cert_name}: #{msg}" | issues]
-      _ -> issues
-    end
-
-    issues
-  end
-
-  defp validate_certificate_file(cert_file) do
-    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-checkend", "0"],
-           stderr_to_stdout: true
-         ) do
-      {_, 0} ->
-        :ok
-
-      {output, _} ->
-        if String.contains?(output, "expired") do
-          {:error, "Certificate expired"}
-        else
-          {:error, "Certificate invalid: #{output}"}
-        end
-    end
-  end
-
-  defp check_serial_conflicts(cert_files) do
-    serials =
-      cert_files
-      |> Enum.map(fn file -> {file, get_certificate_serial(file)} end)
-      |> Enum.reject(fn {_, serial} -> is_nil(serial) end)
-
-    # Group by serial to find duplicates
-    grouped = Enum.group_by(serials, fn {_, serial} -> serial end, fn {file, _} -> file end)
-
-    conflicts =
-      grouped
-      |> Enum.filter(fn {_, files} -> length(files) > 1 end)
-      |> Enum.map(fn {serial, files} ->
-        "Serial conflict #{serial}: #{Enum.join(files, ", ")}"
-      end)
-
-    conflicts
-  end
-
-  defp get_certificate_serial(cert_file) do
-    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-serial"],
-           stderr_to_stdout: true
-         ) do
-      {output, 0} ->
-        # Extract serial from output like "serial=3B11FF..."
-        case Regex.run(~r/serial=([0-9A-Fa-f]+)/, output) do
-          [_, serial] -> serial
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
   end
 
   @doc """

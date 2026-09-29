@@ -33,7 +33,6 @@ defmodule ReactiveProxy.Settings do
   defdelegate refresh(), to: ReactiveProxy.SettingsCache
   defdelegate refresh_sync(), to: ReactiveProxy.SettingsCache
   defdelegate update_tenant_settings(tenant_id, tenant), to: ReactiveProxy.SettingsCache
-  defdelegate update_tenant_settings_sync(tenant_id, tenant), to: ReactiveProxy.SettingsCache
 
   # Constants - Default values
   @default_mask_value "**********"
@@ -520,18 +519,6 @@ defmodule ReactiveProxy.Settings do
       nil -> Map.get(defaults, key)
       value -> value
     end
-  end
-
-  @doc """
-  Check if a tenant has any custom pool settings.
-  Returns true if at least one pool setting is non-nil.
-  """
-  def has_custom_pool_settings?(tenant_id) do
-    tenant_settings = get_settings(tenant_id)
-
-    Enum.any?(@pool_setting_keys, fn key ->
-      Map.get(tenant_settings, key) != nil
-    end)
   end
 
   @doc """

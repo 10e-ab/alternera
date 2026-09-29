@@ -10,7 +10,7 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
   Coverage follows `specs/024-streaming-bridging/contracts/bridge-policy.md`:
   4 policy modes × 8 bridge_key cells, both error tuples, and the small
   helpers (`bridge_key/2`, `inbound_protocol_version/1`,
-  `outbound_protocol_version/1`, `outbound_protocol_atom/2`).
+  `outbound_protocol_version/1`).
   """
 
   use ExUnit.Case, async: true
@@ -44,15 +44,6 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
       ],
       overrides
     )
-  end
-
-  describe "outbound_protocol_atom/2" do
-    test "maps scheme + version to outbound atom" do
-      assert BridgePolicy.outbound_protocol_atom(:http, :http1) == :http1
-      assert BridgePolicy.outbound_protocol_atom(:https, :http1) == :https1
-      assert BridgePolicy.outbound_protocol_atom(:http, :http2) == :h2c
-      assert BridgePolicy.outbound_protocol_atom(:https, :http2) == :h2
-    end
   end
 
   describe "inbound_protocol_version/1" do

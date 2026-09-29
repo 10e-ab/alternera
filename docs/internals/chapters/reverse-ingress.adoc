@@ -322,8 +322,8 @@ and a trailing dot stripped, and an empty or absent name never matches),
 then tries the exact row. Only on a miss does it walk wildcards, dropping
 one leading label at a time, so the first hit is the longest suffix and the
 most specific pattern wins; the apex is never tried, so `*.example.com`
-does not serve `example.com` itself. `SiteCache.Matcher` holds the same
-algorithm free of ETS so it can be tested directly.
+does not serve `example.com` itself. The normalisation step is
+`SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI.
 
 === Self-loop protection
 

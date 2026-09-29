@@ -431,16 +431,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   @doc """
-  Count one message the frame recorder skipped (oversized) on the session
-  row (`messages_recording_skipped`). Gap visibility — L1.2,
-  docs/WS_RECORDER_DROP_RETHINK.md: a skipped message must never look like
-  "no traffic".
-  """
-  def record_recording_skip(session_ref) do
-    GenServer.cast(__MODULE__, {:recording_gap, session_ref, :skip, nil})
-  end
-
-  @doc """
   Stamp `recording_stopped_reason` on the session row when the frame
   recorder stops for the rest of the session (malformed stream, PMD inflate
   failure/bomb). Gap visibility — L1.2, docs/WS_RECORDER_DROP_RETHINK.md.
@@ -949,8 +939,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     )
   end
 
-  # Gap visibility (L1.2): bump the skip counter / stamp the stop reason on
-  # the session row. Raw SQL — works for both Ash-tracked and buffered
+  # Gap visibility (L1.2): stamp the stop reason on the session row. Raw SQL — works for both Ash-tracked and buffered
   # sessions; retries once through a buffer flush when the session INSERT
   # hasn't landed yet (same pattern as update_session_connected_raw/2).
   defp update_recording_gap_raw(session, kind, reason) do
@@ -1064,18 +1053,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       )
 
       {:error, :buffer_flush_timeout}
-  end
-
-  defp do_recording_gap_update(session, :skip, _reason) do
-    TrafficRepo.query(
-      """
-      UPDATE websocket_sessions
-      SET messages_recording_skipped = COALESCE(messages_recording_skipped, 0) + 1,
-          updated_at = $1
-      WHERE id = $2
-      """,
-      [DateTime.utc_now(), Ecto.UUID.dump!(session.id)]
-    )
   end
 
   defp do_recording_gap_update(session, :stopped, reason) do

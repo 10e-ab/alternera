@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   The budget therefore spans both protocols — a tenant can't sidestep its H2
   stream cap by switching to H1.
 
-  The AIMD adaptation below (SETTINGS broadcast, timeout/pressure reports) is
+  The AIMD adaptation below (SETTINGS broadcast, outbound-pressure reports) is
   HTTP/2-only: it informs H2 clients of a reduced `max_concurrent_streams` via
   Registry dispatch. H1 connections consume and release slots against the shared
   budget but do not participate in AIMD feedback (there is no equivalent
@@ -22,7 +22,8 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     of the remaining deficit (floored at the configured step, up to initial) —
     TCP-style: growth is gated on the absence of a loss signal, never on low
     utilization, so a saturated tenant can still recover
-  - **Multiplicative decrease**: On timeout report, halve the budget (floor at min)
+  - **Decrease**: On an outbound-pressure report, cut the budget by a fifth
+    (floor at min)
 
   When the budget changes, proactively sends SETTINGS frames to all HTTP/2
   connections for the tenant via Registry dispatch, reducing their
@@ -176,7 +177,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     # all increment, overshooting the limit. If we exceed the budget after incrementing
     # we roll back immediately.
     #
-    # Note: there is a separate, smaller budget TOCTOU — if AIMD halves the budget
+    # Note: there is a separate, smaller budget TOCTOU — if AIMD lowers the budget
     # between this read and the increment below, this claim may be approved against
     # the old (pre-decrease) limit. This one-generation lag is acceptable; the next
     # claim enforces the updated budget.
@@ -248,34 +249,14 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   @doc """
-  Report that a stream timed out for a tenant.
-  Triggers AIMD multiplicative decrease (halves the budget).
-
-  Debounced with a full tick period cooldown (`tick_ms`, default 2s).
-  Uses an independent debounce map from `report_outbound_pressure/1`,
-  so both can fire within the same tick window under simultaneous
-  timeout + capacity exhaustion. This is intentional — the timeout
-  halving (50%) dominates the pressure nudge (20%).
-  """
-  @spec report_timeout(String.t() | nil) :: :ok
-  def report_timeout(nil), do: :ok
-
-  def report_timeout(tenant_id) when is_binary(tenant_id) do
-    GenServer.cast(__MODULE__, {:report_timeout, tenant_id})
-  catch
-    :exit, _ -> :ok
-  end
-
-  @doc """
   Report that an outbound pool is approaching capacity (≥80% utilization).
 
-  Triggers a gentle proactive decrease (20%) rather than the aggressive AIMD
-  halving used for timeouts. This fires *before* the pool is overwhelmed so
-  clients receive a SETTINGS update and naturally reduce their concurrency,
-  preventing pool saturation rather than reacting to it.
+  Triggers a gentle proactive decrease (20%) rather than halving the budget.
+  This fires *before* the pool is overwhelmed so clients receive a SETTINGS
+  update and naturally reduce their concurrency, preventing pool saturation
+  rather than reacting to it.
 
   Debounced with a half-tick cooldown (`tick_ms / 2`, default 1s).
-  Uses an independent debounce map from `report_timeout/1`.
   """
   @spec report_outbound_pressure(String.t() | nil) :: :ok
   def report_outbound_pressure(nil), do: :ok
@@ -284,44 +265,6 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     GenServer.cast(__MODULE__, {:report_outbound_pressure, tenant_id})
   catch
     :exit, _ -> :ok
-  end
-
-  @doc """
-  Returns an effective timeout based on current budget utilization and budget
-  reduction ratio.
-
-  Two axes drive timeout reduction:
-  - **Utilization** (active/budget): high stream count relative to budget limit
-  - **Budget ratio** (current/initial): AIMD has reduced budget due to recent
-    pressure (e.g. pool_recreation_failed fallbacks), even when active count is low
-
-  The budget ratio axis catches the common case where outbound is saturated
-  (triggering AIMD decreases) but few streams are concurrently active because
-  most are queued or have already timed out.
-  """
-  @spec get_effective_timeout(String.t() | nil, non_neg_integer()) :: non_neg_integer()
-  def get_effective_timeout(nil, base_timeout), do: base_timeout
-
-  def get_effective_timeout(tenant_id, base_timeout) when is_binary(tenant_id) do
-    {active, budget} = get_budget(tenant_id)
-    utilization = if budget > 0, do: active / budget, else: 0.0
-    initial = :persistent_term.get(@initial_term_key, @default_initial)
-    budget_ratio = if initial > 0, do: budget / initial, else: 1.0
-
-    # Capped timeouts use min(base_timeout, cap) so they never *increase* the
-    # caller's timeout — only shorten it when the system is under pressure.
-    # A 5s cap under severe pressure is aggressive but intentional: failing fast
-    # frees budget slots for new streams and avoids cascading queue build-up.
-    # If this causes excessive false timeouts, raise the cap or tune AIMD recovery.
-    cond do
-      utilization >= 0.9 -> min(base_timeout, 5_000)
-      utilization >= 0.7 -> min(base_timeout, 10_000)
-      # Budget has been halved to ≤20% of initial (3+ halvings) — severe pressure
-      budget_ratio <= 0.2 -> min(base_timeout, 5_000)
-      # Budget has been halved to ≤50% of initial (1+ halvings) — moderate pressure
-      budget_ratio <= 0.5 -> min(base_timeout, 10_000)
-      true -> base_timeout
-    end
   end
 
   @doc """
@@ -437,7 +380,6 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
      %{
        config: config,
        timer_ref: timer_ref,
-       last_decrease: %{},
        last_pressure: %{},
        # Tracks last broadcast connection count per tenant to skip redundant
        # steady-state broadcasts when nothing has changed.
@@ -478,67 +420,14 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   @impl true
-  def handle_cast({:report_timeout, tenant_id}, state) do
-    config = state.config
-    now = System.monotonic_time(:millisecond)
-
-    # Debounce: skip if we already decreased this tenant within one tick period.
-    # Default to (now - cooldown - 1) so the first call for a new tenant always
-    # passes — System.monotonic_time/1 can be negative, making a default of 0
-    # incorrectly trigger the cooldown guard on the very first report.
-    cooldown_ms = config.tick_ms
-    last_time = Map.get(state.last_decrease, tenant_id, now - cooldown_ms - 1)
-
-    if now - last_time < cooldown_ms do
-      {:noreply, state}
-    else
-      current_budget = get_budget_limit(tenant_id)
-
-      # Multiplicative decrease: halve the budget (floor at min)
-      new_budget = max(config.min, div(current_budget, 2))
-
-      if new_budget != current_budget do
-        set_budget_limit(tenant_id, new_budget)
-        open_grace_window(tenant_id, current_budget, config.tick_ms)
-
-        Logger.warning(
-          "[StreamBudget] Timeout for tenant #{String.slice(tenant_id, 0, 8)}..., " <>
-            "budget decreased: #{current_budget} -> #{new_budget}"
-        )
-
-        :telemetry.execute(
-          [:reactive_proxy, :stream_budget, :decrease],
-          %{old_budget: current_budget, new_budget: new_budget},
-          %{tenant_id: tenant_id, reason: :timeout}
-        )
-
-        broadcast_budget_update(tenant_id, new_budget, config.min_per_connection)
-      end
-
-      # Record the wall ONLY when an actual decrease happened: recording
-      # no-op "decreases" (budget already at min, or already at the capped
-      # level) would ratchet the recovery ceiling monotonically toward min
-      # for a never-idle tenant — one transient blip per recovery cycle and
-      # the tenant ends up pinned at min until it goes fully idle.
-      state =
-        if new_budget != current_budget do
-          remember_unsustainable_budget(state, tenant_id, current_budget)
-        else
-          state
-        end
-
-      {:noreply, %{state | last_decrease: Map.put(state.last_decrease, tenant_id, now)}}
-    end
-  end
-
-  @impl true
   def handle_cast({:report_outbound_pressure, tenant_id}, state) do
     config = state.config
     now = System.monotonic_time(:millisecond)
 
-    # Separate debounce from the timeout decrease — pressure fires more frequently
-    # (every request at 80%+ utilization) so use half the tick period as cooldown.
-    # Default to (now - cooldown - 1) so first call always passes (see report_timeout).
+    # Pressure fires often (every request at 80%+ utilization), so the cooldown
+    # is half the tick period. Default to (now - cooldown - 1) so the first call
+    # for a new tenant always passes — System.monotonic_time/1 can be negative,
+    # making a default of 0 trip the cooldown guard on the very first report.
     cooldown_ms = div(config.tick_ms, 2)
     last_time = Map.get(state.last_pressure, tenant_id, now - cooldown_ms - 1)
 
@@ -572,8 +461,11 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
         broadcast_budget_update(tenant_id, new_budget, config.min_per_connection)
       end
 
-      # Only record real decreases — see the matching guard in the timeout
-      # handler above for the ratchet-to-min failure this prevents.
+      # Record the wall ONLY when an actual decrease happened: recording
+      # no-op "decreases" (budget already at min, or already at the capped
+      # level) would ratchet the recovery ceiling monotonically toward min
+      # for a never-idle tenant — one transient blip per recovery cycle and
+      # the tenant ends up pinned at min until it goes fully idle.
       state =
         if new_budget != current_budget do
           remember_unsustainable_budget(state, tenant_id, current_budget)
@@ -586,8 +478,8 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   # Memory of where the last decrease fired (the analog of TCP's slow-start
-  # threshold, "ssthresh"): `level` is the budget at which pressure/timeout
-  # hit, i.e. a level that just proved
+  # threshold, "ssthresh"): `level` is the budget at which outbound
+  # pressure hit, i.e. a level that just proved
   # UNSUSTAINABLE. Recovery probes fast only up to 75% of this and linearly
   # above it (see the tick's additive-increase branch) — without it, recovery
   # snapped straight back toward `initial`, re-opened the admission floodgate,
@@ -621,15 +513,15 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
     # For each tenant with an active budget, try additive increase.
     # Use reduce to collect idle tenant_ids so we can prune them from the
-    # debounce maps (last_decrease / last_pressure) — otherwise those maps
+    # pressure debounce map (last_pressure) — otherwise that map
     # grow unboundedly in multi-tenant deployments with tenant churn.
-    {last_decrease, last_pressure, last_conn_counts, last_unsustainable_budget} =
+    {last_pressure, last_conn_counts, last_unsustainable_budget} =
       if table_exists?(@stream_config_table) do
         :ets.tab2list(@stream_config_table)
         |> Enum.reduce(
-          {state.last_decrease, state.last_pressure, state.last_connection_counts,
+          {state.last_pressure, state.last_connection_counts,
            Map.get(state, :last_unsustainable_budget, %{})},
-          fn {tenant_id, current_budget}, {ld, lp, lcc, unsustainable} ->
+          fn {tenant_id, current_budget}, {lp, lcc, unsustainable} ->
             active = get_active_count(tenant_id)
 
             # Grace maintenance: while demand is still above the (decreased)
@@ -655,12 +547,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
                   tenant_id,
                   current_budget,
                   config,
-                  {ld, lp, lcc, unsustainable}
+                  {lp, lcc, unsustainable}
                 )
 
               # Additive increase: probe back toward initial after an AIMD
-              # decrease, TCP-style — grow whenever the wall (timeout /
-              # pool_full) hasn't been hit recently, NOT when utilization is
+              # decrease, TCP-style — grow whenever the wall (pool_full /
+              # outbound pressure) hasn't been hit recently, NOT when utilization is
               # low. Sustained demand instantly fills any budget, so a
               # low-utilization gate could never pass and the budget stayed
               # pinned at its decayed value for the rest of the burst
@@ -690,13 +582,13 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # pool_full 503 burst → decrease → repeat (2026-07-09 nightly
               # sawtooth on the H2→H1 bridge scenarios).
               current_budget < config.initial and
-                  not decreased_recently?(ld, lp, tenant_id, config.tick_ms) ->
+                  not decreased_recently?(lp, tenant_id, config.tick_ms) ->
                 recover_tenant_budget(
                   tenant_id,
                   current_budget,
                   active,
                   config,
-                  {ld, lp, lcc, unsustainable}
+                  {lp, lcc, unsustainable}
                 )
 
               # Budget healthy (at/above initial). Push each connection its fair
@@ -710,24 +602,22 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # and this only moves them toward their fair share — it never drops a
               # connection down from a high initial mid-burst.
               current_budget >= config.initial ->
-                {ld, lp, maintain_fair_share(tenant_id, current_budget, config, lcc),
-                 unsustainable}
+                {lp, maintain_fair_share(tenant_id, current_budget, config, lcc), unsustainable}
 
               true ->
-                {ld, lp, lcc, unsustainable}
+                {lp, lcc, unsustainable}
             end
           end
         )
       else
-        {state.last_decrease, state.last_pressure, state.last_connection_counts,
+        {state.last_pressure, state.last_connection_counts,
          Map.get(state, :last_unsustainable_budget, %{})}
       end
 
     {:noreply,
      %{
        state
-       | last_decrease: last_decrease,
-         last_pressure: last_pressure,
+       | last_pressure: last_pressure,
          last_connection_counts: last_conn_counts
      }
      |> Map.put(:last_unsustainable_budget, last_unsustainable_budget)}
@@ -884,8 +774,8 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   # Idle tenant (no active streams): reset budget to `initial` for burst
   # protection so an AIMD-grown ceiling isn't carried into the next burst, and
   # prune the tenant's debounce/count entries. Returns the pruned
-  # {last_decrease, last_pressure, last_connection_counts, unsustainable} tuple.
-  defp reset_idle_tenant_budget(tenant_id, current_budget, config, {ld, lp, lcc, unsustainable}) do
+  # {last_pressure, last_connection_counts, unsustainable} tuple.
+  defp reset_idle_tenant_budget(tenant_id, current_budget, config, {lp, lcc, unsustainable}) do
     # Only broadcast if the budget was reduced by AIMD — if it's still at
     # initial, connections already have the correct max_concurrent_streams.
     if current_budget < config.initial do
@@ -897,8 +787,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     :ets.delete(@stream_grace_table, tenant_id)
     :ets.delete(@conn_peak_table, tenant_id)
 
-    {Map.delete(ld, tenant_id), Map.delete(lp, tenant_id), Map.delete(lcc, tenant_id),
-     Map.delete(unsustainable, tenant_id)}
+    {Map.delete(lp, tenant_id), Map.delete(lcc, tenant_id), Map.delete(unsustainable, tenant_id)}
   end
 
   # Additive-increase probe back toward `initial` after an AIMD decrease, gated
@@ -909,7 +798,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
          current_budget,
          active,
          config,
-         {ld, lp, lcc, unsustainable}
+         {lp, lcc, unsustainable}
        ) do
     {recovery_target, recovery_ceiling} =
       case Map.get(unsustainable, tenant_id) do
@@ -963,7 +852,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       broadcast_budget_update(tenant_id, current_budget, config.min_per_connection)
     end
 
-    {ld, lp, lcc, unsustainable}
+    {lp, lcc, unsustainable}
   end
 
   # last_connection_counts entry: {last_seen_count, last_broadcast_count}.
@@ -1055,21 +944,14 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       :ok
   end
 
-  # True if either decrease lever (timeout halving or outbound-pressure nudge)
-  # fired for this tenant within the last two tick periods. Gates the additive
-  # increase so the sawtooth backs off before probing upward again.
-  defp decreased_recently?(last_decrease, last_pressure, tenant_id, tick_ms) do
-    now = System.monotonic_time(:millisecond)
-    cooldown = tick_ms * 2
-
-    recent = fn map ->
-      case Map.fetch(map, tenant_id) do
-        {:ok, ts} -> now - ts < cooldown
-        :error -> false
-      end
+  # True if an outbound-pressure decrease fired for this tenant within the
+  # last two tick periods. Gates the additive increase so the sawtooth backs
+  # off before probing upward again.
+  defp decreased_recently?(last_pressure, tenant_id, tick_ms) do
+    case Map.fetch(last_pressure, tenant_id) do
+      {:ok, ts} -> System.monotonic_time(:millisecond) - ts < tick_ms * 2
+      :error -> false
     end
-
-    recent.(last_decrease) or recent.(last_pressure)
   end
 
   defp get_active_count(tenant_id) do

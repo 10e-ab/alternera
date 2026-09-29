@@ -4,8 +4,6 @@ defmodule ReactiveProxy.SSL.TLSConfig do
   Provides robust cipher suite and protocol configuration for compatibility.
   """
 
-  require Logger
-
   # Get TLS config from application config
   defp tls_config do
     Application.get_env(:reactive_proxy, :tls, [])
@@ -192,59 +190,5 @@ defmodule ReactiveProxy.SSL.TLSConfig do
 
     # For now, don't add hostname-specific options to avoid complications
     base_opts
-  end
-
-  @doc """
-  Get SSL options for client-side TLS (connecting to upstream servers)
-  """
-  def get_client_ssl_options(hostname) do
-    [
-      # Support both TLS 1.2 and 1.3 for upstream
-      versions: [:"tlsv1.3", :"tlsv1.2"],
-
-      # Don't specify ciphers - use defaults
-
-      # Don't verify certificates (MITM proxy behavior)
-      verify: :verify_none,
-
-      # SNI
-      server_name_indication: String.to_charlist(hostname),
-
-      # Performance: Session resumption
-      reuse_sessions: true,
-      # TLS 1.3: Use session tickets for faster reconnects
-      session_tickets: :auto,
-
-      # Mode
-      mode: :binary,
-      active: false,
-
-      # Logging options - configured via :reactive_proxy, :tls config
-      log_level: tls_log_level(),
-      log_alert: tls_log_alert()
-    ]
-  end
-
-  @doc """
-  Handle TLS alerts and errors
-  """
-  def handle_tls_error({:tls_alert, {:fatal, :decrypt_error}}, hostname) do
-    Logger.error("""
-    TLS Decrypt Error for #{hostname}!
-    This usually means:
-    1. Certificate validation failed
-    2. Cipher suite mismatch
-    3. Protocol version incompatibility
-
-    Try: Clearing browser cache and restarting
-    """)
-  end
-
-  def handle_tls_error({:tls_alert, {level, description}}, hostname) do
-    Logger.warning("TLS Alert for #{hostname}: #{level} - #{description}")
-  end
-
-  def handle_tls_error(error, hostname) do
-    Logger.error("TLS Error for #{hostname}: #{inspect(error)}")
   end
 end

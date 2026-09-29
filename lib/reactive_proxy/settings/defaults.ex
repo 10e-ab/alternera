@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   ## Usage
 
       # Type-safe accessor (preferred)
-      Defaults.streaming_h1_pool_size()
+      Defaults.http1_idle_timeout_ms()
 
       # Section-based bulk load
       Defaults.section(:pool_tuning)
@@ -92,12 +92,6 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default SSL skip verification hostnames list"
   def ssl_skip_verification_hostnames, do: get(:ssl_skip_verification_hostnames) || []
-
-  @doc "Get default recording mode"
-  def recording_mode, do: get(:recording_mode) || :record_all
-
-  @doc "Get default outbound protocol preference for HTTP connections to backend servers"
-  def outbound_protocol_preference, do: get(:outbound_protocol_preference) || :http1
 
   @doc "Get default cleanup interval in hours"
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
@@ -418,48 +412,16 @@ defmodule ReactiveProxy.Settings.Defaults do
     }
   end
 
-  # Convenience wrappers for individual pool settings.
-  #
-  # ⚠ PERFORMANCE NOTE: Each wrapper calls pool_defaults/0, which rebuilds the
-  # full 13-key map (~2 Application.get_env reads + map construction) on every call.
-  #
-  # - For ONE setting at init/startup time: these wrappers are fine.
-  # - For MULTIPLE settings: call pool_defaults/0 once and destructure.
-  # - For hot paths (per-request/per-frame): cache in GenServer state or persistent_term.
-  #
-  # Currently all callers are in pool init/startup code (not hot paths).
-
-  @doc "Get default streaming HTTP/1.1 pool size (workers per upstream key)"
-  def streaming_h1_pool_size, do: pool_defaults().streaming_h1_pool_size
-
-  @doc "Get default HTTP/1.1 pool checkout timeout in ms"
-  def http1_pool_timeout_ms, do: pool_defaults().http1_pool_timeout_ms
-
   @doc "Get default HTTP/1.1 connection idle timeout in ms"
   def http1_idle_timeout_ms, do: pool_defaults().http1_idle_timeout_ms
-
-  @doc "Get default max HTTP/2 connections per host"
-  def http2_max_connections_per_host, do: pool_defaults().http2_max_connections_per_host
-
-  @doc "Get default HTTP/2 busy threshold (0.0-1.0)"
-  def http2_busy_threshold, do: pool_defaults().http2_busy_threshold
-
-  @doc "Get default read timeout in ms"
-  def read_timeout_ms, do: pool_defaults().read_timeout_ms
 
   @doc "Get default inbound request-body rate floor in bytes per second (0 = disabled)"
   def inbound_body_min_rate_bytes_per_sec,
     do: pool_defaults().inbound_body_min_rate_bytes_per_sec
 
-  @doc "Get default upstream HTTP/2 connection idle close in ms"
-  def http2_idle_timeout_ms, do: pool_defaults().http2_idle_timeout_ms
-
   @doc "Get default inbound HTTP/2 max concurrent streams"
   def inbound_http2_max_concurrent_streams,
     do: pool_defaults().inbound_http2_max_concurrent_streams
-
-  @doc "Get default upstream connect (TCP/TLS/H2 handshake) timeout in ms"
-  def upstream_connect_timeout_ms, do: pool_defaults().upstream_connect_timeout_ms
 
   # Monitor defaults
 

@@ -561,15 +561,6 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
   end
 
   describe "the defaults the modal prefills with" do
-    test "default_name/1 is the name params/4 would have used" do
-      exchange = full_exchange()
-
-      assert TestFromExchange.default_name(exchange) ==
-               TestFromExchange.params(exchange, :mock, "tenant-1").name
-
-      assert TestFromExchange.default_name(exchange) == "GET https://api.example.com/users/123"
-    end
-
     test "default_priority/0 is the priority params/4 would have used" do
       assert TestFromExchange.default_priority() ==
                TestFromExchange.params(full_exchange(), :mock, "tenant-1").priority

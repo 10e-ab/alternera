@@ -21,23 +21,7 @@ defmodule ReactiveProxy.SettingsCacheInvalidateTenantTest do
     %{tenant: tenant}
   end
 
-  describe "invalidate_tenant/1" do
-    test "removes cached settings for tenant", %{tenant: tenant} do
-      # Verify settings are cached
-      settings = SettingsCache.get_settings(tenant.id)
-      assert settings[:ignored_hosts] == ["example.com"]
-
-      # Invalidate (async)
-      SettingsCache.invalidate_tenant(tenant.id)
-
-      # Synchronize - wait for cast to complete
-      :sys.get_state(SettingsCache.server_name())
-
-      # Settings should be empty after invalidation
-      settings_after = SettingsCache.get_settings(tenant.id)
-      assert settings_after == %{}
-    end
-
+  describe "invalidating one tenant" do
     test "does not affect other tenants", %{tenant: tenant} do
       # Create another tenant
       {:ok, other_tenant} =
@@ -52,8 +36,7 @@ defmodule ReactiveProxy.SettingsCacheInvalidateTenantTest do
       SettingsCache.update_tenant_settings_sync(other_tenant.id, other_tenant)
 
       # Invalidate first tenant
-      SettingsCache.invalidate_tenant(tenant.id)
-      :sys.get_state(SettingsCache.server_name())
+      :ok = SettingsCache.invalidate_tenant_sync(tenant.id)
 
       # Other tenant should still have settings
       other_settings = SettingsCache.get_settings(other_tenant.id)

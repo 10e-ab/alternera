@@ -153,16 +153,4 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindowTest do
       assert FrozenWindow.id_ceiling(nil) == nil
     end
   end
-
-  describe "extend_minutes/2" do
-    test "adds the time elapsed since the freeze so the window keeps its floor" do
-      five_minutes_ago = DateTime.add(DateTime.utc_now(), -5, :minute)
-
-      assert FrozenWindow.extend_minutes(60, five_minutes_ago) in 65..66
-    end
-
-    test "leaves a live lookback alone" do
-      assert FrozenWindow.extend_minutes(60, nil) == 60
-    end
-  end
 end

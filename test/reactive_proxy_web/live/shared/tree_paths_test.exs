@@ -46,20 +46,6 @@ defmodule ReactiveProxyWeb.Live.Shared.TreePathsTest do
     end
   end
 
-  describe "descendants/2" do
-    test "returns the root plus everything under it, and nothing else" do
-      set = MapSet.new(["0", "0.1", "0.1.0", "0.10", "0.1.0.t3", "1", "1.0"])
-
-      assert TreePaths.descendants(set, "0.1") ==
-               MapSet.new(["0.1", "0.1.0", "0.1.0.t3"])
-    end
-
-    test "a root that is not in the set still yields its present descendants" do
-      set = MapSet.new(["0.1.0", "0.1.1"])
-      assert TreePaths.descendants(set, "0.1") == MapSet.new(["0.1.0", "0.1.1"])
-    end
-  end
-
   describe "parent/1" do
     test "drops the last segment" do
       assert TreePaths.parent("0.3.t12") == "0.3"
@@ -100,35 +86,10 @@ defmodule ReactiveProxyWeb.Live.Shared.TreePathsTest do
       assert TreePaths.collapse_children(MapSet.new(["0.1.0"]), "0.1") == MapSet.new()
     end
 
-    test "differs from collapse_subtree/2 only by the root" do
+    test "keeps the root itself" do
       set = MapSet.new(["0", "0.1", "0.1.0"])
 
       assert TreePaths.collapse_children(set, "0") == MapSet.new(["0"])
-      assert TreePaths.collapse_subtree(set, "0") == MapSet.new()
-    end
-  end
-
-  describe "collapse_subtree/2" do
-    test "removes the root and its descendants, keeping ancestors and siblings" do
-      set = MapSet.new(["0", "0.1", "0.1.0", "0.10", "0.2", "1"])
-
-      assert TreePaths.collapse_subtree(set, "0.1") ==
-               MapSet.new(["0", "0.10", "0.2", "1"])
-    end
-
-    test "collapsing the root of the tree empties everything beneath it" do
-      set = MapSet.new(["0", "0.1", "0.1.0"])
-      assert TreePaths.collapse_subtree(set, "0") == MapSet.new()
-    end
-
-    test "a path with nothing under it is a plain delete" do
-      set = MapSet.new(["0", "0.1"])
-      assert TreePaths.collapse_subtree(set, "0.1") == MapSet.new(["0"])
-    end
-
-    test "an unknown path leaves the set alone" do
-      set = MapSet.new(["0", "0.1"])
-      assert TreePaths.collapse_subtree(set, "7.7") == set
     end
   end
 end

@@ -31,25 +31,24 @@ defmodule ReactiveProxy.Proxy.Http1RequestParserTest do
   end
 
   describe "feed/2 — body framing" do
-    test "Content-Length body is detected via body_framing/1" do
+    test "Content-Length body is detected" do
       raw = "POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n"
       assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
       assert parsed.content_length == 5
       assert parsed.transfer_encoding == :identity
-      assert Http1RequestParser.body_framing(parsed) == {:length, 5}
     end
 
     test "Transfer-Encoding: chunked is detected" do
       raw = "POST /x HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
       assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
       assert parsed.transfer_encoding == :chunked
-      assert Http1RequestParser.body_framing(parsed) == :chunked
     end
 
     test "no body for GET with no Content-Length" do
       raw = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
       assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
-      assert Http1RequestParser.body_framing(parsed) == :no_body
+      assert parsed.content_length == nil
+      assert parsed.transfer_encoding == :identity
     end
   end
 

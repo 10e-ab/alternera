@@ -304,37 +304,6 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   @doc """
-  Deletes stored body content, cleaning up disk files if necessary.
-  """
-  @spec delete_body(storage_result()) :: :ok | {:error, term()}
-  def delete_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
-    if within_storage_root?(file_path) do
-      remove_stored_file(file_path)
-    else
-      Logger.error("Refusing to delete body file outside storage root: #{file_path}")
-      {:error, :path_outside_storage_root}
-    end
-  end
-
-  # Nothing to delete for inline storage
-  def delete_body(_), do: :ok
-
-  defp remove_stored_file(file_path) do
-    case File.rm(file_path) do
-      :ok ->
-        :ok
-
-      # File already gone
-      {:error, :enoent} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error("Failed to delete body file #{file_path}: #{inspect(reason)}")
-        {:error, reason}
-    end
-  end
-
-  @doc """
   Checks if content appears to be binary based on content type and byte inspection.
   """
   @spec is_binary_content?(binary(), String.t()) :: boolean()

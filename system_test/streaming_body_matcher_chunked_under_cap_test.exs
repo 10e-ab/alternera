@@ -16,7 +16,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
        the chunk-encoded bytes verbatim and feeding decoded body bytes
        to the inspection buffer.
     2. Under-cap: hands the *decoded* view (via
-       `InspectionBuffer.peek_decoded/1`) to the matcher engine — the
+       `InspectionBuffer.complete/1`) to the matcher engine — the
        byte-faithful body carries chunk framing matchers can't parse —
        and either fires the mock or forwards the byte-faithful body
        verbatim to upstream.

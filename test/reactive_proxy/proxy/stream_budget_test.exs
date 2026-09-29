@@ -258,114 +258,6 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
     end
   end
 
-  describe "report_timeout/1 (AIMD decrease)" do
-    test "nil returns :ok" do
-      assert :ok = StreamBudget.report_timeout(nil)
-    end
-
-    test "halves budget on timeout" do
-      tenant_id = unique_tenant_id()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      # Initialize the tenant by claiming (sets budget to initial)
-      StreamBudget.claim_stream(tenant_id)
-      {_active, initial_budget} = StreamBudget.get_budget(tenant_id)
-
-      # Report timeout — cast is async, so use assert_eventually
-      StreamBudget.report_timeout(tenant_id)
-
-      assert_eventually(
-        fn ->
-          {_active, budget} = StreamBudget.get_budget(tenant_id)
-          assert budget == div(initial_budget, 2)
-        end,
-        timeout: 200
-      )
-    end
-
-    test "floors at configured min" do
-      tenant_id = unique_tenant_id()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      config = StreamBudget.get_config()
-      min_budget = config.min
-
-      # Set budget to just above min so halving will hit the floor. The
-      # nonzero active count keeps the tick's idle-tenant sweep from deleting
-      # (and thereby re-initializing) the budget mid-assertion.
-      :ets.insert(@stream_config_table, {tenant_id, min_budget + 10})
-      :ets.insert(@stream_counts_table, {tenant_id, 1})
-
-      StreamBudget.report_timeout(tenant_id)
-
-      assert_eventually(
-        fn ->
-          {_active, budget} = StreamBudget.get_budget(tenant_id)
-          assert budget == min_budget
-        end,
-        timeout: 200
-      )
-    end
-
-    test "debounces within tick period" do
-      tenant_id = unique_tenant_id()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      # Set initial budget to 1000. The nonzero active count keeps the tick's
-      # idle-tenant sweep from deleting the budget mid-test.
-      :ets.insert(@stream_config_table, {tenant_id, 1000})
-      :ets.insert(@stream_counts_table, {tenant_id, 1})
-
-      # First timeout should halve to 500
-      StreamBudget.report_timeout(tenant_id)
-
-      assert_eventually(
-        fn ->
-          {_active, budget} = StreamBudget.get_budget(tenant_id)
-          assert budget == 500
-        end,
-        timeout: 200
-      )
-
-      # Second timeout within same tick should be debounced (stays at 500)
-      StreamBudget.report_timeout(tenant_id)
-      # :sys.get_state/1 flushes the global StreamBudget mailbox — all casts queued
-      # before this call are processed before it returns. StreamBudget is a global
-      # singleton (no per-test isolation), so casts from other concurrent tests may
-      # also be flushed. That is fine: the ETS read below is scoped to this test's
-      # unique tenant_id, so other tests' state cannot affect the assertion.
-      :sys.get_state(StreamBudget)
-
-      {_active, budget} = StreamBudget.get_budget(tenant_id)
-      assert budget == 500
-    end
-
-    test "emits telemetry on decrease" do
-      tenant_id = unique_tenant_id()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      ref =
-        :telemetry_test.attach_event_handlers(self(), [
-          [:reactive_proxy, :stream_budget, :decrease]
-        ])
-
-      :ets.insert(@stream_config_table, {tenant_id, 800})
-
-      StreamBudget.report_timeout(tenant_id)
-
-      assert_receive {[:reactive_proxy, :stream_budget, :decrease], ^ref,
-                      %{old_budget: 800, new_budget: 400},
-                      %{tenant_id: ^tenant_id, reason: :timeout}},
-                     200
-
-      :telemetry.detach({[:reactive_proxy, :stream_budget, :decrease], ref})
-    end
-  end
-
   describe "report_outbound_pressure/1 (gentle decrease)" do
     test "nil returns :ok" do
       assert :ok = StreamBudget.report_outbound_pressure(nil)
@@ -418,119 +310,60 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       :telemetry.detach({[:reactive_proxy, :stream_budget, :decrease], ref})
     end
 
-    test "independent debounce from timeout (both can fire in same window)" do
+    test "floors at configured min" do
       tenant_id = unique_tenant_id()
 
       on_exit(fn -> cleanup_tenant(tenant_id) end)
 
-      :ets.insert(@stream_config_table, {tenant_id, 1000})
-      # Keep utilization >= the AIMD threshold (0.8 at budget 1000) across both
-      # assertion windows — otherwise a :tick landing mid-test deletes the
-      # zero-active tenant's entry (budget re-initializes to config.initial) or
-      # additively grows it, and the exact 500/400 assertions can never hold.
-      :ets.insert(@stream_counts_table, {tenant_id, 800})
+      min_budget = StreamBudget.get_config().min
 
-      # Fire timeout first — halves to 500
-      StreamBudget.report_timeout(tenant_id)
+      # One above min, so a fifth off would land below it. The nonzero active
+      # count keeps the tick's idle-tenant sweep from deleting (and thereby
+      # re-initializing) the budget mid-assertion.
+      :ets.insert(@stream_config_table, {tenant_id, min_budget + 1})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
 
-      assert_eventually(
-        fn ->
-          {_active, budget} = StreamBudget.get_budget(tenant_id)
-          assert budget == 500
-        end,
-        timeout: 200
-      )
-
-      # Fire pressure — should also fire (independent debounce), 500 - div(500,5) = 400
       StreamBudget.report_outbound_pressure(tenant_id)
 
       assert_eventually(
         fn ->
           {_active, budget} = StreamBudget.get_budget(tenant_id)
-          assert budget == 400
+          assert budget == min_budget
         end,
         timeout: 200
       )
     end
-  end
 
-  describe "get_effective_timeout/2" do
-    test "nil tenant returns base_timeout unchanged" do
-      assert StreamBudget.get_effective_timeout(nil, 30_000) == 30_000
-    end
-
-    test "no pressure returns base_timeout" do
+    test "debounces within half a tick period" do
       tenant_id = unique_tenant_id()
 
       on_exit(fn -> cleanup_tenant(tenant_id) end)
 
-      # Budget at initial, 0 active — no pressure
-      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 30_000
-    end
+      :ets.insert(@stream_config_table, {tenant_id, 1000})
+      # Keep utilization >= the AIMD threshold so a :tick landing mid-test
+      # neither deletes the tenant's entry nor grows the budget.
+      :ets.insert(@stream_counts_table, {tenant_id, 800})
 
-    test ">=90% utilization caps at 5s" do
-      tenant_id = unique_tenant_id()
+      StreamBudget.report_outbound_pressure(tenant_id)
 
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == 800
+        end,
+        timeout: 200
+      )
 
-      # Set budget to 10, claim 9 streams (90% utilization)
-      :ets.insert(@stream_config_table, {tenant_id, 10})
-      :ets.insert(@stream_counts_table, {tenant_id, 9})
+      # A second report inside the cooldown is dropped (stays at 800).
+      StreamBudget.report_outbound_pressure(tenant_id)
+      # :sys.get_state/1 flushes the global StreamBudget mailbox — all casts queued
+      # before this call are processed before it returns. The ETS read below is
+      # scoped to this test's unique tenant_id, so other tests' casts cannot
+      # affect the assertion.
+      :sys.get_state(StreamBudget)
 
-      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 5_000
-    end
-
-    test ">=70% utilization caps at 10s" do
-      tenant_id = unique_tenant_id()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      # Set budget to 10, claim 7 streams (70% utilization)
-      :ets.insert(@stream_config_table, {tenant_id, 10})
-      :ets.insert(@stream_counts_table, {tenant_id, 7})
-
-      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 10_000
-    end
-
-    test "budget_ratio <=20% caps at 5s" do
-      tenant_id = unique_tenant_id()
-      initial = StreamBudget.initial_budget()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      # Budget reduced to 20% of initial, but low utilization
-      reduced_budget = div(initial, 5)
-      :ets.insert(@stream_config_table, {tenant_id, reduced_budget})
-      :ets.insert(@stream_counts_table, {tenant_id, 1})
-
-      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 5_000
-    end
-
-    test "budget_ratio <=50% caps at 10s" do
-      tenant_id = unique_tenant_id()
-      initial = StreamBudget.initial_budget()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      # Budget reduced to 40% of initial (between 20% and 50%), low utilization
-      reduced_budget = div(initial * 4, 10)
-      :ets.insert(@stream_config_table, {tenant_id, reduced_budget})
-      :ets.insert(@stream_counts_table, {tenant_id, 1})
-
-      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 10_000
-    end
-
-    test "never increases timeout above base" do
-      tenant_id = unique_tenant_id()
-
-      on_exit(fn -> cleanup_tenant(tenant_id) end)
-
-      # Even with a small base_timeout, pressure should never increase it
-      :ets.insert(@stream_config_table, {tenant_id, 10})
-      :ets.insert(@stream_counts_table, {tenant_id, 9})
-
-      # Base is 3s, cap is 5s — should return min(3000, 5000) = 3000
-      assert StreamBudget.get_effective_timeout(tenant_id, 3_000) == 3_000
+      {_active, budget} = StreamBudget.get_budget(tenant_id)
+      assert budget == 800
     end
   end
 
@@ -812,7 +645,7 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
   describe "recovery gating (last unsustainable budget)" do
     # Surgical state edit on the shared singleton: touch only this test's
     # tenant key so concurrent tests' cooldown stamps stay intact. Clearing
-    # the tenant from last_decrease/last_pressure skips the 2-tick cooldown
+    # the tenant from last_pressure skips the 2-tick cooldown
     # without sleeping through it.
     defp seed_recovery_memory(tenant_id, level) do
       :sys.replace_state(StreamBudget, fn state ->
@@ -820,7 +653,6 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
 
         state
         |> Map.put(:last_unsustainable_budget, Map.put(levels, tenant_id, level))
-        |> Map.update!(:last_decrease, &Map.delete(&1, tenant_id))
         |> Map.update!(:last_pressure, &Map.delete(&1, tenant_id))
       end)
     end

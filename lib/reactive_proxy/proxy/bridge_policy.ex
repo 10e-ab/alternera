@@ -33,13 +33,6 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
 
   @type policy_mode :: :any | :same_only | :upgrade_only | :explicit
 
-  @doc "Map scheme + protocol version to outbound protocol atom."
-  @spec outbound_protocol_atom(:http | :https, :http1 | :http2) :: outbound_protocol()
-  def outbound_protocol_atom(:http, :http1), do: :http1
-  def outbound_protocol_atom(:https, :http1), do: :https1
-  def outbound_protocol_atom(:http, :http2), do: :h2c
-  def outbound_protocol_atom(:https, :http2), do: :h2
-
   @doc """
   Check outbound protocol against the tenant's allowed set, then evaluate
   the bridge policy.

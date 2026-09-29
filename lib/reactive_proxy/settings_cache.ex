@@ -300,16 +300,6 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
-  Invalidate cached settings for a specific tenant.
-  The next request for this tenant will reload settings from database.
-  Uses async cast for performance.
-  """
-  @spec invalidate_tenant(String.t()) :: :ok
-  def invalidate_tenant(tenant_id) do
-    GenServer.cast(server_name(), {:invalidate_tenant, tenant_id})
-  end
-
-  @doc """
   Synchronous version of invalidate_tenant.
   Blocks until the ETS cache entry is deleted. Use in tests where immediate consistency is needed.
   """
@@ -422,14 +412,6 @@ defmodule ReactiveProxy.SettingsCache do
       "Updated ETS cache for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
     )
 
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_cast({:invalidate_tenant, tenant_id}, %{table: table} = state) do
-    normalized_id = normalize_tenant_id(tenant_id)
-    :ets.delete(table, {:settings, normalized_id})
-    Logger.info("Invalidated settings cache for tenant #{normalized_id}")
     {:noreply, state}
   end
 

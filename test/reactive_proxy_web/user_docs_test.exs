@@ -527,7 +527,7 @@ defmodule ReactiveProxyWeb.UserDocsTest do
 
     test "sections/0 follows the fixed section order" do
       names = Enum.map(UserDocs.sections(), &elem(&1, 0))
-      assert names == Enum.filter(UserDocs.section_names(), &(&1 in names))
+      assert names == Enum.filter(Builder.section_names(), &(&1 in names))
       assert "Basics" == hd(names)
     end
 

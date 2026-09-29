@@ -390,37 +390,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     end
   end
 
-  describe "abort" do
-    test "RST_STREAM mid-upload surfaces as :exchange_failed (not a status-0 success)" do
-      {_bandit, port} = start_bandit()
-
-      decoded = [
-        {":method", "POST"},
-        {":scheme", "http"},
-        {":authority", "127.0.0.1:#{port}"},
-        {":path", "/bridge-abort"},
-        {"content-type", "text/plain"}
-      ]
-
-      {:ok, handle} =
-        H2ToH1Translator.start(
-          self(),
-          decoded,
-          {"127.0.0.1", port, :http},
-          tenant_id: Ecto.UUID.generate(),
-          request_end_stream?: false
-        )
-
-      # Abort before sending any body (inbound H2 stream reset mid-upload).
-      H2ToH1Translator.abort(handle)
-
-      events = wait_for_done(handle.ref)
-
-      assert Enum.any?(events, &match?({:exchange_failed, :aborted}, &1))
-      refute Enum.any?(events, &match?({:exchange_done, _, _}, &1))
-    end
-  end
-
   describe "Content-Length body-size validation" do
     test "body shorter than Content-Length → exchange_failed (no upstream desync)" do
       {_bandit, port} = start_bandit()

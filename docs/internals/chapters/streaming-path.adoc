@@ -642,7 +642,10 @@ our advertised size would fail to decode — a spurious
 When the inbound and outbound protocols differ, the codec delegates the
 exchange to a translator process. `Bridge.H2ToH1Translator` holds an H1
 pool checkout open for the length of one exchange and is driven by the H2
-codec with body chunks, trailers and aborts; `Bridge.H1ToH2Translator` is
+codec with body chunks and trailers. An inbound `RST_STREAM` is not sent
+to it: the codec kills the translator, because one blocked in an upstream
+read would see a message only once that read returned, and the pool then
+drops the worker and closes its socket. `Bridge.H1ToH2Translator` is
 its inverse: it acquires a holder, opens a stream, writes the body as
 `DATA` frames and writes the response to the inbound H1 socket. It does
 not own that socket. The forwarder keeps ownership, goes on reading the
@@ -751,11 +754,15 @@ Adaptation is AIMD and HTTP/2 only. Every quiet tick probes upward by a
 tenth of the remaining deficit, gated on the absence of a decrease signal
 rather than on low utilisation so a saturated tenant can still recover;
 once a decrease has fired, recovery is ceilinged at 85% of the level that
-proved unsustainable rather than climbing back to the initial budget. Two
-signals decrease it: a timeout report halves it, and an outbound-pressure
-report, raised when every `H2ConnectionHolder` for an upstream key is at
-the tenant's busy threshold of its stream capacity (default 80%), nudges
-it down a fifth.
+proved unsustainable rather than climbing back to the initial budget. One
+signal decreases it, an outbound-pressure report, which nudges it down a
+fifth. It is raised when every `H2ConnectionHolder` for an upstream key is
+at the tenant's busy threshold of its stream capacity (default 80%) or the
+tenant has no HTTP/2 connection left to open, and when the HTTP/2 to
+HTTP/1.1 bridge times out checking out a pool connection or is shed by the
+TLS connect gate. The step is a fifth rather than a half because slow TLS
+checkouts hit the checkout timeout often enough that halving on each one
+would collapse the budget into mass `REFUSED_STREAM`.
 
 What is pushed to H2 connections is not the budget but a per-connection
 fair share: 70% of the budget divided by the recent peak connection count,

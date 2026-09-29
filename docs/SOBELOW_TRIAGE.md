@@ -65,7 +65,7 @@ absolute.
 
 **Fix**: body file paths must resolve inside the configured body storage root.
 - `BodyStorage.within_storage_root?/1` + `storage_root/0` (new)
-- `BodyStorage.retrieve_body/1` and `delete_body/1` refuse and log otherwise
+- `BodyStorage.retrieve_body/1` refuses and logs otherwise
 - `Testing.Test` rejects out-of-root paths at write time on create and update
 - `TestExecutor` re-checks before streaming (rows predating the validation)
 - `ProbeExecutor` and `ResponseDiffer` read through `BodyStorage` instead of

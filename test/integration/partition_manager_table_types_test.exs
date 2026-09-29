@@ -31,12 +31,12 @@ defmodule ReactiveProxy.Integration.PartitionManagerTableTypesTest do
 
       assert :ok = Manager.create_tenant_partition(type, tenant_id)
       assert :ok = Manager.create_tenant_partition(type, tenant_id)
-      assert Manager.partition_exists?(Naming.tenant_partition_name(type, tenant_id))
+      assert relation_exists?(Naming.tenant_partition_name(type, tenant_id))
 
       week_partition = Naming.week_partition_name(type, tenant_id, year, week)
       assert :ok = Manager.create_week_partition(type, tenant_id, year, week)
       assert :ok = Manager.create_week_partition(type, tenant_id, year, week)
-      assert Manager.partition_exists?(week_partition)
+      assert relation_exists?(week_partition)
 
       assert {:ok, partitions} = Manager.list_partitions(type, tenant_id)
       assert Enum.any?(partitions, &(&1.year == year and &1.week == week))
@@ -51,8 +51,13 @@ defmodule ReactiveProxy.Integration.PartitionManagerTableTypesTest do
       refute Enum.any?(expired, &(&1.year == year and &1.week == week))
 
       assert :ok = Manager.drop_partition(type, tenant_id, year, week)
-      refute Manager.partition_exists?(week_partition)
+      refute relation_exists?(week_partition)
       assert :ok = Manager.drop_partition(type, tenant_id, year, week)
     end
+  end
+
+  defp relation_exists?(name) do
+    %{rows: [[oid]]} = ReactiveProxy.Repo.query!("SELECT to_regclass($1)", [name])
+    oid != nil
   end
 end

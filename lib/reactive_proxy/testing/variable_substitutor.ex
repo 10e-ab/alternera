@@ -314,31 +314,4 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
         []
     end
   end
-
-  @doc """
-  Validates that all variables referenced in a string are present in the variables map.
-
-  ## Returns
-
-  - `:ok` if all variables are present
-  - `{:error, {:missing_variables, list}}` if some variables are missing
-  """
-  @spec validate_all_variables_present(String.t() | nil, map()) ::
-          :ok | {:error, {:missing_variables, [String.t()]}}
-  def validate_all_variables_present(nil, _variables), do: :ok
-  def validate_all_variables_present("", _variables), do: :ok
-
-  def validate_all_variables_present(string, variables) when is_binary(string) do
-    required = extract_variables(string)
-
-    missing =
-      required
-      |> Enum.reject(&Map.has_key?(variables, &1))
-
-    if missing == [] do
-      :ok
-    else
-      {:error, {:missing_variables, missing}}
-    end
-  end
 end

@@ -109,7 +109,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   @doc """
   Attributes for a test of `type` built from `exchange`.
 
-  Accepts `:name` (defaults to `default_name/1`), `:enabled` (default `true`)
+  Accepts `:name` (defaults to the method and URL), `:enabled` (default `true`)
   and `:priority` (default `#{@default_priority}`); a nil or blank option falls
   back to its default. These three are what the create-from-exchange modal lets
   an operator set, and they are the only options that change the result — every
@@ -264,17 +264,6 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       _ -> nil
     end
   end
-
-  @doc """
-  The name a test built from `exchange` carries unless the caller chooses one:
-  the method and the URL without its query string.
-
-  Public so the create-from-exchange modal can prefill its name field with the
-  value `params/4` would have used, rather than keeping a second copy of the
-  rule that would drift from it.
-  """
-  @spec default_name(struct() | map()) :: String.t()
-  def default_name(exchange), do: name(exchange, nil)
 
   @doc "The priority a test built from an exchange carries unless the caller chooses one."
   @spec default_priority() :: pos_integer()

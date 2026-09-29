@@ -106,17 +106,6 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp table_exists?(table), do: :ets.info(table, :size) != :undefined
 
   @doc """
-  Check if a request requires authentication (doesn't have valid auth header).
-  Returns true if authentication is required (missing or invalid).
-  """
-  def requires_auth?(headers) do
-    case get_proxy_authorization(headers) do
-      nil -> true
-      _auth -> false
-    end
-  end
-
-  @doc """
   Authenticate a request using either IP address or Proxy-Authorization header.
   Returns {:ok, proxy_user_id, auth_info} if authenticated, {:error, reason} otherwise.
   auth_info is a map with :method ("ip", "basic", or "both"), :ip (if IP auth was used),

@@ -134,18 +134,6 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   end
 
   @doc """
-  Why a section of a diff was not compared, in words fit for the review modal.
-  """
-  @spec skip_reason(map()) :: binary() | nil
-  def skip_reason(%{skipped_comparison: :status_mismatch}),
-    do: "the status codes differ"
-
-  def skip_reason(%{skipped_comparison: :content_type_mismatch}),
-    do: "the content type changed"
-
-  def skip_reason(_diff_result), do: nil
-
-  @doc """
   Whether a diff result carries anything reviewable at all.
 
   A diff with no body, header or status change needs no decision from anyone,
@@ -165,18 +153,6 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     headers_changed? = headers not in [nil, %{}]
 
     body_changed? or headers_changed? or Map.get(diff_result, :status_code_changed) == true
-  end
-
-  @doc """
-  Diffs two response bodies, automatically detecting the content type.
-
-  Supports:
-  - JSON: structural diff showing added/removed/changed fields
-  - Text: line-by-line diff
-  - Binary: hash comparison with size change
-  """
-  def diff_responses(test, exchange) do
-    diff_responses(test, exchange, get_response_body(test), get_response_body(exchange))
   end
 
   # Bodies can be file-backed, so `generate_diff/3` reads each one once and
@@ -207,20 +183,6 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
       true ->
         diff_binary(test_body, exchange_body)
     end
-  end
-
-  @doc """
-  Generates a diff summary with counts of changes.
-
-  Returns a map with:
-  - `fields_added`: number of new fields (JSON) or new lines (text)
-  - `fields_changed`: number of modified fields/lines
-  - `fields_removed`: number of deleted fields/lines
-  - `total_changes`: sum of all changes
-  - `size_change_bytes`: change in response body size
-  """
-  def generate_summary(test, exchange) do
-    generate_summary(test, exchange, get_response_body(test), get_response_body(exchange))
   end
 
   defp generate_summary(test, exchange, test_body, exchange_body) do

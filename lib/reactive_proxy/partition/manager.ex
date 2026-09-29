@@ -842,19 +842,6 @@ defmodule ReactiveProxy.Partition.Manager do
     parent_table_exists?(@default_table_type)
   end
 
-  @doc """
-  Checks if a specific partition exists.
-  """
-  @spec partition_exists?(String.t()) :: boolean()
-  def partition_exists?(partition_name) when is_binary(partition_name) do
-    sql = "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)"
-
-    case Repo.query(sql, [partition_name]) do
-      {:ok, %{rows: [[true]]}} -> true
-      _ -> false
-    end
-  end
-
   # ============================================================================
   # Tenant Deletion
   # ============================================================================

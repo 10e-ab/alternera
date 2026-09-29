@@ -135,29 +135,6 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   end
 
   @doc """
-  Lists all versions available for a tenant.
-
-  ## Returns
-  - `{:ok, [version]}` - List of version numbers
-  - `{:error, reason}` - Query failed
-  """
-  @spec list_versions(binary()) :: {:ok, [integer()]} | {:error, term()}
-  def list_versions(tenant_id) do
-    case ReactiveProxy.RoutingRules.list_module_versions(tenant_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, modules} ->
-        versions = Enum.map(modules, & &1.version)
-        {:ok, versions}
-
-      {:error, error} ->
-        Logger.error("Failed to list versions for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
-  @doc """
   Maps every compiled version of a tenant to its operator-supplied version
   name (versions compiled without a name are omitted).
 

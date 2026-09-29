@@ -192,49 +192,6 @@ defmodule ReactiveProxy.Contract.TestSnapshotsTest do
     end
   end
 
-  describe "to_exchange_data/1" do
-    test "converts snapshot map to exchange data format" do
-      snapshot = %{
-        "method" => "POST",
-        "url" => "https://example.com/api",
-        "request_headers" => %{"content-type" => "application/json"},
-        "response_headers" => %{"x-request-id" => "123"},
-        "query_params" => %{"page" => "1"},
-        "request_text_body" => ~s({"key": "value"}),
-        "response_text_body" => ~s({"result": "ok"}),
-        "status_code" => 200,
-        "response_time_us" => 50,
-        "client_ip" => "127.0.0.1",
-        "requested_at" => "2025-01-01T12:00:00Z"
-      }
-
-      data = ExchangeSnapshot.to_exchange_data(snapshot)
-
-      assert data.method == "POST"
-      assert data.url == "https://example.com/api"
-      assert data.request_headers == %{"content-type" => "application/json"}
-      assert data.response_headers == %{"x-request-id" => "123"}
-      assert data.query_params == %{"page" => "1"}
-      assert data.status_code == 200
-    end
-
-    test "returns empty data for nil snapshot" do
-      data = ExchangeSnapshot.to_exchange_data(nil)
-
-      assert data.method == nil
-      assert data.url == nil
-      assert data.request_headers == %{}
-      assert data.response_headers == %{}
-    end
-
-    test "returns empty data for non-map input" do
-      data = ExchangeSnapshot.to_exchange_data("invalid")
-
-      assert data.method == nil
-      assert data.url == nil
-    end
-  end
-
   # Helper functions
 
   defp build_test_exchange(overrides \\ []) do

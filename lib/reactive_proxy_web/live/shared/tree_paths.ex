@@ -11,8 +11,8 @@ defmodule ReactiveProxyWeb.Live.Shared.TreePaths do
     * search (`SearchLive`) — hashed group segments `"g<base36>"`, leaves are
       exchange UUIDs
 
-  Expansion state is a `MapSet` of those strings, so "collapse this node and
-  everything beneath it" is a prefix operation over the set. This module is
+  Expansion state is a `MapSet` of those strings, so "collapse everything
+  beneath this node" is a prefix operation over the set. This module is
   where that prefix rule is written down once.
 
   ## The trailing dot
@@ -50,16 +50,6 @@ defmodule ReactiveProxyWeb.Live.Shared.TreePaths do
   def overlap?(a, b), do: subtree?(a, b) or subtree?(b, a)
 
   @doc """
-  The members of `set` inside `root`'s subtree, `root` included when present.
-  """
-  @spec descendants(MapSet.t(String.t()), String.t()) :: MapSet.t(String.t())
-  def descendants(set, root) do
-    set
-    |> Enum.filter(&subtree?(&1, root))
-    |> MapSet.new()
-  end
-
-  @doc """
   The path of `path`'s parent, or `nil` when it is already at the top level.
 
   A LEAF has no subtree of its own, so a recursive click on one acts on its
@@ -94,27 +84,12 @@ defmodule ReactiveProxyWeb.Live.Shared.TreePaths do
   The collapse half of a recursive click. The node stays as it was — open
   nodes stay open — so the branch is tidied in place rather than folded away:
   you keep looking at the level you were working on, with the rows under it
-  closed. `collapse_subtree/2` is the variant that takes the node too.
+  closed.
   """
   @spec collapse_children(MapSet.t(String.t()), String.t()) :: MapSet.t(String.t())
   def collapse_children(set, root) do
     set
     |> Enum.reject(&(&1 != root and subtree?(&1, root)))
-    |> MapSet.new()
-  end
-
-  @doc """
-  `set` with `root`'s whole subtree removed, `root` included.
-
-  Removing the descendants and not just `root` is the point: the tests and
-  rules trees do not prune their expansion param to what is visible, so paths
-  left behind ride along in the URL and spring back open the moment the parent
-  is expanded again.
-  """
-  @spec collapse_subtree(MapSet.t(String.t()), String.t()) :: MapSet.t(String.t())
-  def collapse_subtree(set, root) do
-    set
-    |> Enum.reject(&subtree?(&1, root))
     |> MapSet.new()
   end
 end

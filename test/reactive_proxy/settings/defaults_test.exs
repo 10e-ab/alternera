@@ -112,14 +112,12 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert hosts != []
     end
 
-    test "recording_mode/0 returns atom (default :record_all)" do
-      mode = Defaults.recording_mode()
-      assert mode == :record_all
+    test "recording_mode is configured as :record_all" do
+      assert Defaults.get(:recording_mode) == :record_all
     end
 
-    test "outbound_protocol_preference/0 returns atom (default :http1)" do
-      pref = Defaults.outbound_protocol_preference()
-      assert pref == :http1
+    test "outbound_protocol_preference is configured as :http1" do
+      assert Defaults.get(:outbound_protocol_preference) == :http1
     end
 
     test "retention_default/0 returns integer (default 4)" do

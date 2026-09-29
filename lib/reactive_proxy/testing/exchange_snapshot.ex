@@ -65,33 +65,6 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
   defp fetch(exchange, key) when is_map(exchange), do: Map.get(exchange, key)
 
   @doc """
-  Converts a snapshot map back to the format expected by the test editor.
-
-  This is used when the original exchange has been deleted but the
-  snapshot is available.
-  """
-  @spec to_exchange_data(map()) :: map()
-  def to_exchange_data(snapshot) when is_map(snapshot) do
-    %{
-      method: snapshot["method"],
-      url: snapshot["url"],
-      request_headers: snapshot["request_headers"] || %{},
-      response_headers: snapshot["response_headers"] || %{},
-      query_params: snapshot["query_params"] || %{},
-      request_text_body: snapshot["request_text_body"],
-      response_text_body: snapshot["response_text_body"],
-      status_code: snapshot["status_code"],
-      response_time_us: snapshot["response_time_us"],
-      client_ip: snapshot["client_ip"],
-      proxy_user_id: snapshot["proxy_user_id"],
-      requested_at: parse_datetime(snapshot["requested_at"])
-    }
-  end
-
-  def to_exchange_data(nil), do: empty_exchange_data()
-  def to_exchange_data(_), do: empty_exchange_data()
-
-  @doc """
   Returns an empty exchange data structure.
   """
   @spec empty_exchange_data() :: map()
@@ -136,15 +109,4 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
     |> DateTime.from_naive!("Etc/UTC")
     |> DateTime.to_iso8601()
   end
-
-  defp parse_datetime(nil), do: nil
-
-  defp parse_datetime(str) when is_binary(str) do
-    case DateTime.from_iso8601(str) do
-      {:ok, dt, _offset} -> dt
-      _ -> nil
-    end
-  end
-
-  defp parse_datetime(_), do: nil
 end

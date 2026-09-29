@@ -44,32 +44,6 @@ defmodule ReactiveProxy.Testing.BodyPathsTest do
     end
   end
 
-  describe "merge_samples/1" do
-    test "counts path presence per sample" do
-      samples = [
-        %{"a" => 1, "b" => 2},
-        %{"a" => 1},
-        %{"a" => 1, "b" => 5}
-      ]
-
-      freq = BodyPaths.merge_samples(samples)
-
-      assert freq["$.a"] == 3
-      assert freq["$.b"] == 2
-    end
-
-    test "a path appearing several times inside one sample counts once" do
-      samples = [%{"items" => [%{"sku" => 1}, %{"sku" => 2}]}]
-
-      freq = BodyPaths.merge_samples(samples)
-      assert freq["$.items[].sku"] == 1
-    end
-
-    test "empty sample list merges to an empty map" do
-      assert BodyPaths.merge_samples([]) == %{}
-    end
-  end
-
   describe "drifted_paths/2 — added rule (>= 3 samples AND >= 20%)" do
     test "a path present in 3 of 10 samples is added" do
       mock = %{"name" => "x"}

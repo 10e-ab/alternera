@@ -124,31 +124,6 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFieldsTest do
     end
   end
 
-  describe "removable?/1" do
-    test "a plain key path is removable" do
-      assert IgnoreFields.removable?("$.a")
-      assert IgnoreFields.removable?("$.meta.updated_at")
-      assert IgnoreFields.removable?("$.items[*].id")
-      assert IgnoreFields.removable?("a")
-    end
-
-    test "the root is not removable" do
-      refute IgnoreFields.removable?("$")
-      refute IgnoreFields.removable?("$.")
-      refute IgnoreFields.removable?("")
-    end
-
-    test "a terminal array wildcard is not removable" do
-      refute IgnoreFields.removable?("$.rows[*]")
-      refute IgnoreFields.removable?("$.a[*].b[*]")
-    end
-
-    test "non-binaries are not removable" do
-      refute IgnoreFields.removable?(nil)
-      refute IgnoreFields.removable?(:a)
-    end
-  end
-
   describe "every suggestion is actually applicable" do
     # The contract the module promises. Each suggestion must be removable AND
     # applying the whole set must make the two sides compare equal — otherwise
@@ -166,7 +141,6 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFieldsTest do
         suggestions = IgnoreFields.suggest(unquote(expected), unquote(actual))
 
         assert suggestions != []
-        assert Enum.all?(suggestions, &IgnoreFields.removable?/1)
 
         joined = Enum.join(suggestions, ", ")
         {:ok, e} = Jason.decode(unquote(expected))
@@ -274,8 +248,6 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFieldsTest do
           ] do
         assert IgnoreFields.strip(@body, path) == %{"PartNo" => "300011133"},
                "#{path} should have removed the dotted key"
-
-        assert IgnoreFields.removable?(path)
       end
     end
 
@@ -312,10 +284,6 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFieldsTest do
 
     test "a comma inside a quoted key survives the list split" do
       assert IgnoreFields.parse(~s($.["a,b"], $.c)) == [~s($.["a,b"]), "$.c"]
-    end
-
-    test "a key carrying both quote styles is not offered" do
-      refute IgnoreFields.removable?(~s($.["it's \"odd\""]))
     end
 
     test "flatten_path/1 resolves quotes for string comparers" do
