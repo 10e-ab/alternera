@@ -31,8 +31,6 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
 
   code_interface do
     define :create
-    define :by_run, args: [:test_run_id]
-    define :trend, args: [:metric_name, :scenario_number]
   end
 
   actions do
@@ -53,29 +51,6 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
-    end
-
-    read :by_run do
-      argument :test_run_id, :uuid, allow_nil?: false
-
-      filter expr(test_run_id == ^arg(:test_run_id))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, [:scenario_number, :metric_name])
-      end
-    end
-
-    read :trend do
-      argument :metric_name, :string, allow_nil?: false
-      argument :scenario_number, :integer, allow_nil?: false
-
-      filter expr(metric_name == ^arg(:metric_name) and scenario_number == ^arg(:scenario_number))
-
-      prepare fn query, _context ->
-        query
-        |> Ash.Query.load(:test_run)
-        |> Ash.Query.sort(inserted_at: :asc)
-      end
     end
   end
 

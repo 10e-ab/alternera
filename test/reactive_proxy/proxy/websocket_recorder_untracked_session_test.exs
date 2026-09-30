@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
     assert stats.bytes_sent == byte_size("two")
   end
 
-  test "recording gaps are stamped on the session row (L1.2)" do
+  test "a recording stop is stamped on the session row (L1.2)" do
     tenant = create_tenant(%{})
     {db_id, session_id} = insert_session!(tenant.id)
 
@@ -116,8 +116,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
       upstream_url: "ws://upstream.test/sock"
     }
 
-    WebSocketRecorder.record_recording_skip(ctx)
-    WebSocketRecorder.record_recording_skip(ctx)
     WebSocketRecorder.record_recording_stopped(ctx, "pmd_inflate_error:server_to_client")
 
     assert_eventually(
@@ -126,14 +124,11 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
           TrafficRepo.one(
             from(s in "websocket_sessions",
               where: s.id == type(^db_id, :binary_id),
-              select: %{
-                skipped: s.messages_recording_skipped,
-                stopped: s.recording_stopped_reason
-              }
+              select: s.recording_stopped_reason
             )
           )
 
-        row.skipped == 2 and row.stopped == "pmd_inflate_error:server_to_client"
+        row == "pmd_inflate_error:server_to_client"
       end,
       timeout: 5_000
     )

@@ -68,7 +68,6 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 | `REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS` | 30000 | Wait for client to send first bytes |
 | `REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS` | 10000 | Wait for client to send all headers |
 | `REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS` | 60000 | Wait for client to send full body |
-| `REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS` | 600000 | Idle connection timeout (10 min) |
 | `REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS` | 600000 | CONNECT tunnel idle timeout |
 
 ### Outbound Settings (Proxy → Backend)

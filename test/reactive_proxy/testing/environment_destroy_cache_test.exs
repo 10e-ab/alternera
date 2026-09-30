@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Testing.EnvironmentDestroyCacheTest do
     assert %{"ONLY_HERE" => "v"} = VariableSubstitutor.load_variables(tenant.id, env.id)
     assert [_] = :ets.lookup(:variable_substitutor_cache, {tenant.id, env.id})
 
-    :ok = Environment.destroy(env, tenant: tenant.id, authorize?: false)
+    :ok = Ash.destroy(env, action: :destroy, tenant: tenant.id, authorize?: false)
 
     assert :ets.lookup(:variable_substitutor_cache, {tenant.id, env.id}) == []
     assert VariableSubstitutor.load_variables(tenant.id, env.id) == %{}

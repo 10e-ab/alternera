@@ -508,7 +508,6 @@ if secure_ingress_overrides != [],
 # REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS: Wait for client to send first bytes
 # REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS: Wait for client to send all headers
 # REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS: Wait for client to send full body
-# REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS: Idle connection timeout
 # REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout
 # REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams
 # REACTIVE_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC: Request-body rate floor (0 disables)
@@ -522,9 +521,6 @@ inbound_overrides =
     ),
     if(val = env_int.("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS"),
       do: {:body_timeout_ms, val}
-    ),
-    if(val = env_int.("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS"),
-      do: {:idle_timeout_ms, val}
     ),
     if(val = env_int.("REACTIVE_PROXY_INBOUND_SEND_TIMEOUT_MS"),
       do: {:send_timeout_ms, val}

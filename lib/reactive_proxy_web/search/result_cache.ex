@@ -263,15 +263,6 @@ defmodule ReactiveProxyWeb.Search.ResultCache do
     ArgumentError -> :ok
   end
 
-  @doc "Empty the cache."
-  @spec invalidate() :: :ok
-  def invalidate do
-    :ets.delete_all_objects(@cache_table)
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
   # `{key, rows, touched}` for one user's results, or for everyone's. Charts
   # and the last-type marker are not counted: they carry no rows, and go with
   # the results they belong to.

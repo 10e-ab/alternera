@@ -42,9 +42,19 @@ defmodule ReactiveProxyWeb.NotificationsPendingCountTest do
     admin = create_user(%{current_tenant_id: tenant.id})
     create_notification(tenant.id, 1)
     acknowledged = create_notification(tenant.id, 2)
-    Notification.acknowledge!(acknowledged, admin.id, actor: system(), tenant: tenant.id)
+
+    acknowledged
+    |> Ash.Changeset.for_update(:acknowledge, %{acknowledged_by_id: admin.id},
+      actor: system(),
+      tenant: tenant.id
+    )
+    |> Ash.update!()
+
     recovered = create_notification(tenant.id, 3)
-    Notification.resolve!(recovered, actor: system(), tenant: tenant.id)
+
+    recovered
+    |> Ash.Changeset.for_update(:resolve, %{}, actor: system(), tenant: tenant.id)
+    |> Ash.update!()
 
     {:ok, view, _html} =
       live(log_in_user(conn, admin), "/tenants/#{tenant.id}?tenants_tab=notifications")
@@ -63,7 +73,12 @@ defmodule ReactiveProxyWeb.NotificationsPendingCountTest do
     super_admin = create_user(%{is_super_admin: true, current_tenant_id: home.id})
     create_notification(nil, "inst_1")
     acknowledged = create_notification(nil, "inst_2")
-    Notification.acknowledge!(acknowledged, super_admin.id, actor: system())
+
+    acknowledged
+    |> Ash.Changeset.for_update(:acknowledge, %{acknowledged_by_id: super_admin.id},
+      actor: system()
+    )
+    |> Ash.update!()
 
     {:ok, view, _html} = live(log_in_user(conn, super_admin), "/admin?admin_tab=notifications")
 

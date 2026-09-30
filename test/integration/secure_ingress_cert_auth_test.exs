@@ -96,11 +96,14 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
         })
 
       generated =
-        ProxyClientCertificate.generate!(
+        ProxyClientCertificate
+        |> Ash.Changeset.for_create(
+          :generate,
           %{name: "e2e-generated", proxy_user_id: gen_user.id, validity_days: 30},
           authorize?: false,
           tenant: ctx.tenant.id
         )
+        |> Ash.create!()
 
       key_pem = generated.__metadata__[:private_key_pem]
       assert is_binary(key_pem) and key_pem =~ "PRIVATE KEY"

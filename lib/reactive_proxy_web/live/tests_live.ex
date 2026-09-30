@@ -3128,50 +3128,6 @@ defmodule ReactiveProxyWeb.TestsLive do
     """
   end
 
-  # Private functions
-
-  @doc """
-  Renders a diff with syntax highlighting.
-  Added lines (+ ) are green, removed lines (- ) are red, unchanged lines (  ) are gray.
-  """
-  attr :diff, :string, required: true
-  attr :class, :string, default: ""
-
-  def colorized_diff(assigns) do
-    lines =
-      (assigns.diff || "")
-      |> String.split("\n")
-      |> Enum.map(fn line ->
-        cond do
-          String.starts_with?(line, "+ ") ->
-            {:added, line}
-
-          String.starts_with?(line, "- ") ->
-            {:removed, line}
-
-          true ->
-            {:unchanged, line}
-        end
-      end)
-
-    assigns = assign(assigns, :lines, lines)
-
-    ~H"""
-    <pre
-      tabindex="0"
-      role="region"
-      aria-label="Diff"
-      class={["p-4 text-xs font-mono overflow-x-auto whitespace-pre", @class]}
-    ><code><%= for {type, line} <- @lines do %><span class={line_class(type)}>{line}
-    </span><% end %></code></pre>
-    """
-  end
-
-  defp line_class(:added), do: "text-blue-400 bg-blue-900/20"
-  defp line_class(:removed), do: "text-red-400 bg-red-900/20"
-  defp line_class(:separator), do: "text-gray-600"
-  defp line_class(_), do: "text-gray-400"
-
   defp update_test_update_available_flag(test_id, current_user, tenant_id) do
     import Ecto.Query
 
@@ -3519,43 +3475,6 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp decode_json(value), do: value
 
-  # Helper function to format condition for display
-  def format_condition(condition) when is_map(condition) do
-    format_condition_by_type(condition["type"], condition)
-  end
-
-  def format_condition(_), do: "Invalid condition"
-
-  defp format_condition_by_type("header", c) do
-    "Header: #{c["field"]} #{c["operator"]} #{c["value"]}"
-  end
-
-  defp format_condition_by_type("path", c) do
-    "Path #{c["operator"] || "matches"} #{c["pattern"]}"
-  end
-
-  defp format_condition_by_type("method", c), do: "Method = #{c["value"]}"
-  defp format_condition_by_type("protocol", c), do: "Protocol = #{c["value"]}"
-
-  defp format_condition_by_type("query", c) do
-    "Query: #{c["field"]} #{c["operator"]} #{c["value"]}"
-  end
-
-  defp format_condition_by_type("port", c) do
-    "Port #{c["operator"] || "="} #{c["value"]}"
-  end
-
-  defp format_condition_by_type(type, c) do
-    "#{type || "unknown"}: #{c["value"] || c["pattern"] || ""}"
-  end
-
-  @doc """
-  Formats match type for display.
-  """
-  def format_match_type(:header), do: "Header Match"
-  def format_match_type(:conditions), do: "Conditions Match"
-  def format_match_type(_), do: "Unknown"
-
   @doc """
   Prettifies body content for display based on content type.
   """
@@ -3669,54 +3588,6 @@ defmodule ReactiveProxyWeb.TestsLive do
         assign(socket, :test_executions, test_executions)
     end
   end
-
-  # Helper function to format assertion values for display
-  def format_assertion_value(assertion) do
-    type = assertion["type"]
-    format_assertion_by_type(type, assertion)
-  end
-
-  defp format_assertion_by_type("status_code", assertion) do
-    operator = assertion["operator"] || "equals"
-    "#{operator} #{assertion["value"]}"
-  end
-
-  defp format_assertion_by_type("response_time", assertion) do
-    operator = assertion["operator"] || "less_than"
-    "#{operator} #{assertion["value"]}ms"
-  end
-
-  defp format_assertion_by_type("response_header", assertion) do
-    header = assertion["header_name"] || "unknown"
-    operator = assertion["operator"] || "equals"
-    "#{header} #{operator} #{assertion["value"]}"
-  end
-
-  defp format_assertion_by_type("response_body", assertion) do
-    format_body_assertion(assertion)
-  end
-
-  defp format_assertion_by_type("request_body", assertion) do
-    format_body_assertion(assertion)
-  end
-
-  defp format_assertion_by_type(_, assertion) do
-    assertion["value"] || assertion["expected"] || ""
-  end
-
-  defp format_body_assertion(assertion) do
-    operator = assertion["operator"] || "contains"
-    value = assertion["value"] || ""
-    value_str = if is_binary(value), do: value, else: inspect(value)
-    truncated = truncate_value(value_str, 100)
-    "#{operator} #{truncated}"
-  end
-
-  defp truncate_value(str, max_len) when byte_size(str) > max_len do
-    String.slice(str, 0, max_len) <> "..."
-  end
-
-  defp truncate_value(str, _max_len), do: str
 
   @doc """
   Formats a datetime as a relative time string (e.g., "2 minutes ago").

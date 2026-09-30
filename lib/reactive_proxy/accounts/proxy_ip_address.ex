@@ -30,10 +30,8 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
   code_interface do
     domain ReactiveProxy.Accounts
     define :create
-    define :read
     define :update
     define :destroy
-    define :toggle_active
   end
 
   actions do
@@ -76,16 +74,6 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
     update :update do
       primary? true
       accept [:description, :active]
-    end
-
-    # Action to toggle active status
-    update :toggle_active do
-      require_atomic? false
-
-      change fn changeset, _context ->
-        current = Ash.Changeset.get_attribute(changeset, :active)
-        Ash.Changeset.change_attribute(changeset, :active, !current)
-      end
     end
   end
 

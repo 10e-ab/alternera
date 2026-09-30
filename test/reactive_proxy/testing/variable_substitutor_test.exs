@@ -318,32 +318,4 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
       refute "BASE_URL" in secret_keys
     end
   end
-
-  describe "validate_all_variables_present/2" do
-    test "returns :ok when all variables are present" do
-      string = "{{BASE_URL}}/{{VERSION}}"
-      variables = %{"BASE_URL" => "https://example.com", "VERSION" => "v1"}
-
-      assert :ok = VariableSubstitutor.validate_all_variables_present(string, variables)
-    end
-
-    test "returns error with missing variables" do
-      string = "{{BASE_URL}}/{{VERSION}}/{{MISSING}}"
-      variables = %{"BASE_URL" => "https://example.com"}
-
-      assert {:error, {:missing_variables, missing}} =
-               VariableSubstitutor.validate_all_variables_present(string, variables)
-
-      assert "VERSION" in missing
-      assert "MISSING" in missing
-    end
-
-    test "returns :ok for string without variables" do
-      assert :ok =
-               VariableSubstitutor.validate_all_variables_present(
-                 "no variables",
-                 %{}
-               )
-    end
-  end
 end

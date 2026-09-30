@@ -156,29 +156,6 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
-  Create test settings (global, not tenant-specific).
-  Note: Settings appear to be global configuration, not per-tenant.
-  """
-  def create_settings(_tenant \\ nil, attrs \\ %{}) do
-    default_attrs = %{
-      redaction_enabled: false,
-      redact_headers: [],
-      redact_query_params: [],
-      redact_body_patterns: [],
-      mask_headers: [],
-      mask_query_params: [],
-      mask_body_patterns: []
-    }
-
-    attrs = Map.merge(default_attrs, attrs)
-
-    # Use Ash.create! directly with the Settings resource
-    ReactiveProxy.Proxy.Settings
-    |> Ash.Changeset.for_create(:create, attrs)
-    |> Ash.create!(authorize?: false)
-  end
-
-  @doc """
   Create a test user using the register_with_password action.
   """
   def create_user(attrs \\ %{}) do

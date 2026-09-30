@@ -55,15 +55,6 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
     ]
   end
 
-  code_interface do
-    domain ReactiveProxy.SSL
-    define :create
-    define :generate_from_tenant_ca
-    define :read
-    define :update
-    define :destroy
-  end
-
   actions do
     defaults [:read]
 

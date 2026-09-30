@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   A row in the table carries `base_fields/0` plus `session_row_fields/0` on
   the session, nothing more: the table is the monitor's highest-volume
   stream, and every field selected here travels with every inserted row.
-  Expanding a row loads `expand_fields/0` and `session_expand_fields/0` on
+  Expanding a row loads `@expand_fields` and `@session_expand_fields` on
   demand. Keep the two pairs aligned with what the components read:
   `ReactiveProxyWeb.Components.WebSocketMessageComponents` renders rows from
   the first pair and the details panel from the union.
@@ -44,8 +44,8 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   by the tenant.
   Masking happens here and never in storage: the recorder redacts, the
   pages mask (docs/internals/chapters/recording.adoc, "Masking").
-  `payload_binary` is left alone, as `DataMasker.mask_record_body/1` leaves
-  HTTP binary bodies alone.
+  `payload_binary` is left alone, as `DataMasker.get_displayable_body_content/3`
+  leaves HTTP binary bodies alone.
 
   ## Errors
 
@@ -97,14 +97,6 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   @doc "The session attributes a table row renders, loaded through `:session`."
   @spec session_row_fields() :: [atom()]
   def session_row_fields, do: @session_row_fields
-
-  @doc "The message attributes loaded when a row is expanded."
-  @spec expand_fields() :: [atom()]
-  def expand_fields, do: @expand_fields
-
-  @doc "The session attributes loaded when a row is expanded."
-  @spec session_expand_fields() :: [atom()]
-  def session_expand_fields, do: @session_expand_fields
 
   @doc """
   Everything a row needs before it is rendered: the session URL cached on
@@ -159,8 +151,8 @@ defmodule ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader do
   @doc """
   Loads a message with everything the expanded details panel renders.
 
-  Fetches the row by primary key, loads `expand_fields/0` and the session's
-  `session_expand_fields/0`, prepares the row (`prepare_row/2`) and marks
+  Fetches the row by primary key, loads `@expand_fields` and the session's
+  `@session_expand_fields`, prepares the row (`prepare_row/2`) and marks
   the message `expanded: true`. Returns `{:error, :not_found}` for a row that is not in
   the database, `{:error, :invalid_id}` for an id that is not a UUID, and
   `{:error, reason}` for any other failure.

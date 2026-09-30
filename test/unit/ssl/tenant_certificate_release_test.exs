@@ -241,7 +241,12 @@ defmodule ReactiveProxy.SSL.TenantCertificateReleaseTest do
 
   defp ca_notification?(tenant_id) do
     {:ok, notifications} =
-      Notification.pending_for_tenant(tenant_id, actor: SystemActor.new(), tenant: tenant_id)
+      Notification
+      |> Ash.Query.for_read(:pending_for_tenant, %{tenant_id: tenant_id},
+        actor: SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.read()
 
     Enum.any?(notifications, &(&1.reference_id == @no_active_ca_ref))
   end

@@ -164,17 +164,6 @@ defmodule ReactiveProxy.DataRedactor do
   def redact_headers_with_list(headers, _), do: headers
 
   @doc """
-  Redact query parameters with specific list of parameter names.
-  Useful for testing or custom redaction logic.
-  """
-  def redact_query_params_with_list(query_params, redact_keys)
-      when is_map(query_params) and is_list(redact_keys) do
-    redact_map_values(query_params, redact_keys)
-  end
-
-  def redact_query_params_with_list(query_params, _), do: query_params
-
-  @doc """
   Redact body with specific list of regex patterns.
   Useful for testing or custom redaction logic.
   """

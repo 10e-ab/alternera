@@ -59,26 +59,6 @@ defmodule ReactiveProxy.DataMasker do
 
   def mask_query_params(query_params, _tenant_id), do: query_params
 
-  @doc """
-  Mask headers in a specific map based on provided mask field list.
-  This is useful when you want to use custom settings instead of the global ones.
-  """
-  def mask_headers_with_list(headers, mask_headers) when is_map(headers) do
-    mask_map_values(headers, mask_headers)
-  end
-
-  def mask_headers_with_list(headers, _mask_headers), do: headers
-
-  @doc """
-  Mask query parameters in a specific map based on provided mask field list.
-  This is useful when you want to use custom settings instead of the global ones.
-  """
-  def mask_query_params_with_list(query_params, mask_params) when is_map(query_params) do
-    mask_map_values(query_params, mask_params)
-  end
-
-  def mask_query_params_with_list(query_params, _mask_params), do: query_params
-
   # Private helper functions
 
   defp mask_map_values(data_map, mask_keys) when is_map(data_map) and is_list(mask_keys) do
@@ -319,25 +299,6 @@ defmodule ReactiveProxy.DataMasker do
       value
     end
   end
-
-  @doc """
-  Mask body content for records with new body storage structure.
-  Only masks text_body - ignores binary_body and file-stored bodies.
-  """
-  def mask_record_body(record) when is_map(record) do
-    case record.storage_type do
-      :inline_text when is_binary(record.text_body) ->
-        mask_patterns = Settings.get_mask_body_patterns()
-        masked_body = mask_body_with_patterns(record.text_body, mask_patterns)
-        %{record | text_body: masked_body}
-
-      _ ->
-        # Don't mask binary bodies or file-stored bodies
-        record
-    end
-  end
-
-  def mask_record_body(record), do: record
 
   @doc """
   `url` with the value of every query param the tenant masks replaced by
@@ -620,23 +581,6 @@ defmodule ReactiveProxy.DataMasker do
   end
 
   @doc """
-  Check if body content contains masked data for the new storage structure.
-  Only checks text_body content - binary and file storage are not checked for performance.
-  """
-  def record_body_contains_masked_data?(record) when is_map(record) do
-    case record.storage_type do
-      :inline_text when is_binary(record.text_body) ->
-        body_contains_masked_data?(record.text_body)
-
-      _ ->
-        # Don't check binary bodies or file-stored bodies for masked data
-        false
-    end
-  end
-
-  def record_body_contains_masked_data?(_), do: false
-
-  @doc """
   Get body content for search filtering with the new storage structure.
   For performance, file-stored bodies are limited to first 64KB for search.
   """
@@ -738,26 +682,4 @@ defmodule ReactiveProxy.DataMasker do
   end
 
   defp text_content_type?(_), do: false
-
-  @doc """
-  Helper to check if a record has any body content.
-  """
-  def record_has_body?(record) when is_map(record) do
-    case Map.get(record, :storage_type) do
-      :inline_text ->
-        is_binary(Map.get(record, :text_body)) and byte_size(Map.get(record, :text_body, "")) > 0
-
-      :inline_binary ->
-        is_binary(Map.get(record, :binary_body)) and
-          byte_size(Map.get(record, :binary_body, "")) > 0
-
-      :file ->
-        is_binary(Map.get(record, :body_file_path)) and (Map.get(record, :body_size, 0) || 0) > 0
-
-      _ ->
-        false
-    end
-  end
-
-  def record_has_body?(_), do: false
 end

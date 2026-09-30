@@ -1057,7 +1057,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   end
 
   defdelegate format_timestamp(ts, tz), to: FormatHelpers
-  defdelegate get_timezone_abbreviation(tz), to: FormatHelpers
 
   # Update assertion value helpers
 

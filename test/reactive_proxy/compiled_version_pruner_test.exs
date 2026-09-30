@@ -45,8 +45,8 @@ defmodule ReactiveProxy.CompiledVersionPrunerTest do
   end
 
   defp rule_versions(tenant_id) do
-    {:ok, versions} = RulesStorage.list_versions(tenant_id)
-    Enum.sort(versions)
+    {:ok, names} = RulesStorage.list_version_names(tenant_id)
+    names |> Map.keys() |> Enum.sort()
   end
 
   defp test_versions(tenant_id, type) do

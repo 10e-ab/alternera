@@ -11,7 +11,6 @@ defmodule ReactiveProxy.Testing.Test do
   require Ash.Query
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
-  alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsRuntime
@@ -150,13 +149,7 @@ defmodule ReactiveProxy.Testing.Test do
   code_interface do
     domain ReactiveProxy.Testing
     define :create
-    define :read
     define :update
-    define :destroy
-    define :list_by_priority
-    define :list_enabled
-    define :create_from_exchange, args: [:exchange_id, :type]
-    define :update_from_exchange, args: [:exchange_id]
     define :record_staleness_state
   end
 
@@ -329,12 +322,6 @@ defmodule ReactiveProxy.Testing.Test do
       prepare ReactiveProxy.Testing.Preparations.MaskApiResults
     end
 
-    read :by_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [priority: :asc, inserted_at: :asc])
-    end
-
     create :create_from_exchange do
       description "Create a test from an existing HTTP exchange"
 
@@ -421,56 +408,6 @@ defmodule ReactiveProxy.Testing.Test do
 
                _changeset, {:error, error}, _context ->
                  {:error, error}
-             end)
-    end
-
-    update :update_from_exchange do
-      description "Update a test's snapshot from an existing HTTP exchange"
-      require_atomic? false
-
-      argument :exchange_id, :uuid do
-        allow_nil? false
-        description "UUID of the HTTP exchange to update snapshot from"
-      end
-
-      change fn changeset, context ->
-        exchange_id = Ash.Changeset.get_argument(changeset, :exchange_id)
-        tenant_id = context.tenant
-
-        case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
-               actor: ReactiveProxy.SystemActor.new(),
-               tenant: tenant_id
-             ) do
-          {:ok, nil} ->
-            Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
-
-          {:ok, exchange} ->
-            changeset
-            |> Ash.Changeset.change_attribute(
-              :source_exchange_snapshot,
-              ExchangeSnapshot.build_snapshot(exchange)
-            )
-            |> Ash.Changeset.change_attribute(:source_exchange_snapshot_at, DateTime.utc_now())
-            |> Ash.Changeset.change_attribute(:last_updated_from_exchange_id, exchange.id)
-
-          {:error, _} ->
-            Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
-        end
-      end
-
-      # Invalidate test matcher caches after update (after_transaction to avoid
-      # race where a concurrent reader repopulates the cache before the commit)
-      change after_transaction(fn
-               changeset, {:ok, record}, _context ->
-                 refresh_matcher_after_write(changeset, record)
-                 {:ok, record}
-
-               _changeset, {:error, error}, _context ->
-                 {:error, error}
-             end)
-
-      change after_transaction(fn changeset, result, _context ->
-               release_superseded_body_file(changeset, result)
              end)
     end
 

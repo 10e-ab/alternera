@@ -48,10 +48,9 @@ defmodule ReactiveProxyWeb.SearchSaveTest do
 
       # Verify search was created in the database with correct tenant
       {:ok, searches} =
-        SavedSearch.read(
-          authorize?: false,
-          tenant: tenant.id
-        )
+        SavedSearch
+        |> Ash.Query.for_read(:read, %{}, authorize?: false, tenant: tenant.id)
+        |> Ash.read()
 
       matching = Enum.find(searches, fn s -> s.name == "My Test Search" end)
       assert matching, "Expected to find saved search 'My Test Search'"

@@ -70,9 +70,7 @@ defmodule ReactiveProxy.MixProject do
       # raising stub instead and fails `mix precommit` on its first step.
       {:sourceror, "~> 1.8", only: [:dev, :test]},
       {:open_api_spex, "~> 3.0"},
-      {:ash_cloak, "~> 0.1"},
       {:cloak, "~> 1.0"},
-      {:cloak_ecto, "~> 1.3"},
       {:ash_ai, "~> 1.0"},
       {:tidewave, "~> 0.9", only: [:dev]},
       {:live_debugger, "~> 1.0", only: [:dev], runtime: false},
@@ -150,7 +148,6 @@ defmodule ReactiveProxy.MixProject do
 
       # Test dependencies
       {:ex_machina, "~> 2.7", only: :test},
-      {:mox, "~> 1.0", only: :test},
       # Upstream 0.1.21 plus one patch: the instance's dispatch call gets a
       # two-minute timeout instead of GenServer's five-second default, which a
       # handler reading a multi-MB body at flow-controlled pace exceeds. Hex

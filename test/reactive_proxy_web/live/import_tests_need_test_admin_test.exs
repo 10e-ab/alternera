@@ -49,7 +49,11 @@ defmodule ReactiveProxyWeb.ImportTestsNeedTestAdminTest do
   end
 
   defp test_names(tenant) do
-    {:ok, tests} = Test.read(authorize?: false, tenant: tenant.id)
+    {:ok, tests} =
+      Test
+      |> Ash.Query.for_read(:read, %{}, authorize?: false, tenant: tenant.id)
+      |> Ash.read()
+
     Enum.map(tests, & &1.name)
   end
 

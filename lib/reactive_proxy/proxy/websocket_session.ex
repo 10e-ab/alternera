@@ -11,8 +11,6 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     primary_read_warning?: false,
     extensions: [AshJsonApi.Resource]
 
-  alias ReactiveProxy.Partition.UUIDv7
-
   postgres do
     table "websocket_sessions"
     repo ReactiveProxy.Repo
@@ -73,18 +71,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
 
   code_interface do
     domain ReactiveProxy.Proxy
-    define :create
-    define :read
-    define :update
-    define :destroy
-    define :connect
-    define :update_stats
-    define :close_session
     define :get_by_session_id, action: :read, get_by: [:session_id]
-    define :active_sessions
-    define :by_tenant, args: [:tenant_id]
-    define :by_upstream_host, args: [:upstream_host]
-    define :recent_sessions, args: [{:optional, :hours_ago}]
   end
 
   actions do
@@ -123,39 +110,6 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       # call with no filter.
       prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
       prepare ReactiveProxy.Proxy.Preparations.MaskApiResults
-    end
-
-    read :active_sessions do
-      filter expr(status in ["connecting", "connected"])
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :by_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id))
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :by_upstream_host do
-      argument :upstream_host, :string, allow_nil?: false
-      filter expr(upstream_host == ^arg(:upstream_host))
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :recent_sessions do
-      argument :hours_ago, :integer, default: 24
-
-      prepare fn query, _context ->
-        hours = Ash.Query.get_argument(query, :hours_ago)
-        cutoff = DateTime.add(DateTime.utc_now(), -hours, :hour)
-        cutoff_id = UUIDv7.from_datetime(cutoff)
-        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
-      end
-
-      prepare build(sort: [id: :desc])
     end
 
     create :create do
@@ -209,10 +163,6 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       accept [:headers, :metadata]
       change set_attribute(:status, "connected")
       change set_attribute(:connected_at, &DateTime.utc_now/0)
-    end
-
-    update :update_stats do
-      accept [:bytes_sent, :bytes_received, :messages_sent, :messages_received]
     end
 
     update :close_session do

@@ -20,7 +20,6 @@ defmodule ReactiveProxy.Accounts.ApiKey do
   code_interface do
     domain ReactiveProxy.Accounts
     define :create
-    define :read
     define :update
     define :destroy
   end

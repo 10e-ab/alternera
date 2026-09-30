@@ -24,46 +24,28 @@ defmodule ReactiveProxy.RoutingRules do
 
   resources do
     resource ReactiveProxy.RoutingRules.RoutingRule do
-      define :create_rule, action: :create, args: [:tenant_id, :name, :host_pattern]
       define :update_rule, action: :update
       define :delete_rule, action: :destroy
       define :get_rule, action: :read, get_by: [:id]
-      define :list_rules_by_tenant, action: :by_tenant, args: [:tenant_id]
       define :list_enabled_rules_by_tenant, action: :enabled_by_tenant, args: [:tenant_id]
-      define :find_rules_by_host, action: :by_host_pattern, args: [:tenant_id, :host]
     end
 
     resource ReactiveProxy.RoutingRules.RuleExecution do
-      define :create_execution, action: :create
       define :get_execution, action: :read, get_by: [:id]
-      define :list_executions_by_rule, action: :by_rule, args: [:routing_rule_id]
-      define :list_executions_by_tenant, action: :by_tenant, args: [:tenant_id]
       define :list_recent_executions, action: :recent_executions, args: [:tenant_id]
-      define :list_failed_executions, action: :failed_executions, args: [:tenant_id]
-      define :get_execution_stats, action: :execution_stats, args: [:tenant_id]
     end
 
     resource ReactiveProxy.RoutingRules.CompilationStatus do
-      define :get_compilation_status, action: :by_tenant, args: [:tenant_id]
       define :get_compilation_status_by_tenant, action: :by_tenant, args: [:tenant_id]
       define :create_compilation_status, action: :create
       define :update_compilation_status, action: :update
-      define :set_compilation_status, action: :set_status
-      define :record_compilation_success, action: :record_compilation
-      define :record_compilation_failure, action: :record_failure
-      define :set_active_version, action: :set_active_version
-      define :compile_rules, action: :compile
     end
 
     resource ReactiveProxy.RoutingRules.CompiledModule do
       define :create_compiled_module, action: :create
-      define :get_compiled_module, action: :read, get_by: [:id]
-      define :list_compiled_modules, action: :by_tenant, args: [:tenant_id]
       define :get_module_by_version, action: :by_tenant_and_version, args: [:tenant_id, :version]
       define :get_latest_module, action: :latest_by_tenant, args: [:tenant_id]
-      define :list_module_versions, action: :versions_by_tenant, args: [:tenant_id]
       define :delete_compiled_module, action: :destroy
-      define :load_compiled_module, action: :load_module
     end
   end
 
@@ -87,11 +69,6 @@ defmodule ReactiveProxy.RoutingRules do
   Clears the rules cache for a specific tenant or all tenants.
   """
   def clear_cache(tenant_id \\ :all), do: Cache.clear(tenant_id)
-
-  @doc """
-  Caches routing rules for a tenant.
-  """
-  def cache_rules(tenant_id, rules), do: Cache.put(tenant_id, rules)
 
   @doc """
   Gets cached routing rules for a tenant, or fetches and caches them if not present.
@@ -143,13 +120,6 @@ defmodule ReactiveProxy.RoutingRules do
   """
   def apply_transformations(data, transformations, type \\ :request) do
     Transformer.apply(data, transformations, type)
-  end
-
-  @doc """
-  Records the execution of a routing rule.
-  """
-  def record_execution(attrs) do
-    create_execution(attrs)
   end
 
   @doc """

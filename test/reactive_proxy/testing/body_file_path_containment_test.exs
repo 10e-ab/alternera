@@ -182,17 +182,6 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       assert File.read!(outside) == "secret"
     end
 
-    test "delete_body refuses a file outside the storage root" do
-      outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
-      File.write!(outside, "secret")
-      on_exit(fn -> File.rm(outside) end)
-
-      assert {:error, :path_outside_storage_root} =
-               BodyStorage.delete_body(%{storage_type: :file, file_path: outside})
-
-      assert File.exists?(outside)
-    end
-
     test "search body extraction refuses a file outside the storage root", %{tenant: tenant} do
       outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
       File.write!(outside, "secret")

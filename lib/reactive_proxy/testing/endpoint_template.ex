@@ -75,16 +75,6 @@ defmodule ReactiveProxy.Testing.EndpointTemplate do
 
   def derive(_), do: nil
 
-  @doc "Whether the template promoted at least one segment (or key) to a variable."
-  @spec has_variables?(t()) :: boolean()
-  def has_variables?(%__MODULE__{segments: segments}) do
-    Enum.any?(segments, fn
-      :var -> true
-      {:keyed, _} -> true
-      {:literal, _} -> false
-    end)
-  end
-
   @doc """
   Whether a URL matches the template: scheme, host and normalized port must be
   equal, segment counts must be equal, literal segments must be equal, a

@@ -38,8 +38,6 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
   code_interface do
     domain ReactiveProxy.Telemetry
     define :create
-    define :read
-    define :destroy
     define :in_range, action: :in_range
   end
 

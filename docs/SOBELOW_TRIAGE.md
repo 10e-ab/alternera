@@ -65,7 +65,7 @@ absolute.
 
 **Fix**: body file paths must resolve inside the configured body storage root.
 - `BodyStorage.within_storage_root?/1` + `storage_root/0` (new)
-- `BodyStorage.retrieve_body/1` and `delete_body/1` refuse and log otherwise
+- `BodyStorage.retrieve_body/1` refuses and logs otherwise
 - `Testing.Test` rejects out-of-root paths at write time on create and update
 - `TestExecutor` re-checks before streaming (rows predating the validation)
 - `ProbeExecutor` and `ResponseDiffer` read through `BodyStorage` instead of
@@ -138,8 +138,8 @@ table names. In every case the interpolated value is a module attribute, a name
 from `Partition.Naming` (built from the compile-time `@table_configs` map — an
 unknown table type raises — plus an 8-hex short tenant id and a digits-only
 period suffix), an integer, or a generated `$N` placeholder list. Every data
-value is bound; `partition/migration.ex` and `partition_maintenance_worker.ex`
-additionally `Ecto.UUID.dump/1` their ids, which raises on a non-UUID. The
+value is bound; `partition_maintenance_worker.ex` additionally
+`Ecto.UUID.dump/1`s its ids, which raises on a non-UUID. The
 LiveView findings (`observatory_live.ex`, `tenant_show_live.ex`,
 `proxy_users_tab.ex`) interpolate nothing user-supplied; browser params reach
 these queries only as bound parameters or after allowlist validation.

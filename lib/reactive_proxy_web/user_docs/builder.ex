@@ -54,10 +54,6 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   @spec section_names() :: [String.t()]
   def section_names, do: @section_names
 
-  @doc "Diagram types a ```` ```mermaid ```` block may open with."
-  @spec mermaid_keywords() :: [String.t()]
-  def mermaid_keywords, do: @mermaid_keywords
-
   @doc "The placeholder an `app:` link carries for the current tenant's id."
   @spec tenant_placeholder() :: String.t()
   def tenant_placeholder, do: @tenant_placeholder

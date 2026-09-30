@@ -9,7 +9,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.{CertificateManager, TenantCaProvisioner, TenantCertificate}
 
   # Helper function to update recorded hosts and refresh the cache (synchronously)
@@ -21,7 +21,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
           |> Ash.Changeset.for_update(:update, %{recorded_hosts: hosts})
           |> Ash.update(authorize?: false)
 
-        Settings.update_tenant_settings_sync(tenant.id, tenant)
+        SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
         :ok
 
       {:error, _} ->
@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
     # Give the tenant its own active CA — there is no shared system CA anymore,
     # so leaf signing (domain bundle / domain cert) needs the tenant's CA.
     {:ok, _ca} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
-    Settings.update_tenant_settings_sync(tenant.id, tenant)
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     # Create membership to associate user with tenant
     _membership = create_membership(user, tenant, "tenant_admin")
@@ -230,7 +230,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
     setup %{user: user, tenant: tenant} do
       second = create_tenant()
       {:ok, _ca} = TenantCaProvisioner.provision_default_ca(second.id, second.name)
-      Settings.update_tenant_settings_sync(second.id, second)
+      SettingsCache.update_tenant_settings_sync(second.id, second)
       _membership = create_membership(user, second, "tenant_admin")
 
       # The user's default stays on the first tenant: that is the whole point.

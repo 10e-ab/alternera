@@ -96,11 +96,6 @@ defmodule ReactiveProxy.Testing.EndpointTemplateTest do
       assert segments("https://api.example.com/odata/Orders(1)/Items(2)") ==
                [{:literal, "odata"}, {:keyed, "Orders"}, {:keyed, "Items"}]
     end
-
-    test "a keyed template reports having variables" do
-      template = EndpointTemplate.derive("https://api.example.com/odata/Orders(1)")
-      assert EndpointTemplate.has_variables?(template)
-    end
   end
 
   describe "match?/2 — keyed segments" do
@@ -226,12 +221,6 @@ defmodule ReactiveProxy.Testing.EndpointTemplateTest do
       template = EndpointTemplate.derive("https://api.example.com/health/status")
 
       assert template.segments == [{:literal, "health"}, {:literal, "status"}]
-      refute EndpointTemplate.has_variables?(template)
-    end
-
-    test "a template with a variable reports having variables" do
-      template = EndpointTemplate.derive("https://api.example.com/person/123")
-      assert EndpointTemplate.has_variables?(template)
     end
 
     test "scheme, host and normalized port are captured" do

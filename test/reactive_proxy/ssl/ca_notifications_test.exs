@@ -20,7 +20,12 @@ defmodule ReactiveProxy.SSL.CaNotificationsTest do
 
   defp no_active_ca_notifications(tenant_id) do
     {:ok, notifications} =
-      Notification.pending_for_tenant(tenant_id, actor: system(), tenant: tenant_id)
+      Notification
+      |> Ash.Query.for_read(:pending_for_tenant, %{tenant_id: tenant_id},
+        actor: system(),
+        tenant: tenant_id
+      )
+      |> Ash.read()
 
     Enum.filter(notifications, &(&1.reference_id == @ref))
   end
@@ -69,7 +74,13 @@ defmodule ReactiveProxy.SSL.CaNotificationsTest do
 
     assert :ok = CaNotifications.reconcile(tenant.id)
     assert [notification] = no_active_ca_notifications(tenant.id)
-    Notification.acknowledge!(notification, nil, actor: system(), tenant: tenant.id)
+
+    notification
+    |> Ash.Changeset.for_update(:acknowledge, %{acknowledged_by_id: nil},
+      actor: system(),
+      tenant: tenant.id
+    )
+    |> Ash.update!()
 
     assert :ok = CaNotifications.reconcile(tenant.id)
     assert [] = no_active_ca_notifications(tenant.id)

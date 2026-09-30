@@ -1011,51 +1011,6 @@ const BodyDisplay = {
   }
 };
 
-// Hook to handle row expansion in Applied Rules view
-const RuleRowExpander = {
-  mounted() {
-    // Handle click events on rows
-    this.el.addEventListener("click", (e) => {
-      // Ignore clicks on elements with data-no-expand attribute
-      if (e.target.closest("[data-no-expand]")) {
-        return;
-      }
-
-      // Check if we clicked on the main row content
-      const mainRowContent = e.target.closest(".main-row-content");
-      if (!mainRowContent) return;
-
-      // Find the parent tr
-      const tr = mainRowContent.closest("tr");
-      if (!tr) return;
-
-      const rowId = tr.getAttribute("data-row-id");
-      if (!rowId) return;
-
-      // Find the details div within this row
-      const detailsDiv = tr.querySelector(".row-details");
-      if (!detailsDiv) return;
-
-      // Toggle visibility
-      if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
-        detailsDiv.style.display = "block";
-        tr.classList.add("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-l-2", "border-gray-300", "dark:border-gray-600");
-        tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
-
-        // Notify server that we expanded a row
-        this.pushEvent("client_expanded_rule", {id: rowId});
-      } else {
-        detailsDiv.style.display = "none";
-        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-l-2", "border-gray-300", "dark:border-gray-600");
-        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-l-2", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
-
-        // Notify server that we collapsed a row
-        this.pushEvent("client_collapsed_rule", {id: rowId});
-      }
-    });
-  }
-};
-
 // Hook to handle row expansion in the monitoring view
 // Works with both table-based (tr) and div-based row structures
 // The client-side half of server-controlled row expansion, delegated from the
@@ -1735,42 +1690,6 @@ const OverflowTabs = {
   }
 };
 
-// Dropdown Hook to handle toggle menus
-const Dropdown = {
-  mounted() {
-    this.toggle = this.el.querySelector('[data-dropdown-toggle]');
-    this.menu = this.el.querySelector('[data-dropdown-menu]');
-
-    if (this.toggle && this.menu) {
-      this.toggle.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.menu.classList.toggle('hidden');
-      });
-
-      // Close on click outside
-      this.closeHandler = (e) => {
-        if (!this.el.contains(e.target)) {
-          this.menu.classList.add('hidden');
-        }
-      };
-      document.addEventListener('click', this.closeHandler);
-
-      // Close when clicking a menu item (after the click event fires)
-      this.menu.addEventListener('click', () => {
-        // Small delay to allow phx-click to fire first
-        setTimeout(() => this.menu.classList.add('hidden'), 50);
-      });
-    }
-  },
-
-  destroyed() {
-    if (this.closeHandler) {
-      document.removeEventListener('click', this.closeHandler);
-    }
-  }
-};
-
-// Modal Hook to handle reactive show/hide
 // Returns an action <select> to its placeholder after it fires.
 //
 // A picker like "Add condition..." is a verb, not a field: the server assign
@@ -1884,90 +1803,6 @@ const ModalFocus = {
       restore();
       requestAnimationFrame(restore);
     });
-  }
-};
-
-const ModalHook = {
-  mounted() {
-    this.handleUpdated();
-  },
-  
-  updated() {
-    this.handleUpdated();
-  },
-  
-  handleUpdated() {
-    const show = this.el.dataset.show === "true";
-    const isHidden = this.el.classList.contains("hidden");
-    
-    if (show && isHidden) {
-      // Show the modal
-      this.showModal();
-    } else if (!show && !isHidden) {
-      // Hide the modal
-      this.hideModal();
-    }
-  },
-  
-  showModal() {
-    const id = this.el.id;
-    const bgEl = document.getElementById(`${id}-bg`);
-    const containerEl = document.getElementById(`${id}-container`);
-    
-    // Show modal
-    this.el.classList.remove("hidden");
-    
-    // Animate background
-    if (bgEl) {
-      bgEl.classList.add("opacity-100");
-      bgEl.classList.remove("opacity-0");
-    }
-    
-    // Animate container
-    if (containerEl) {
-      setTimeout(() => {
-        containerEl.classList.remove("opacity-0", "translate-y-4", "sm:translate-y-0", "sm:scale-95");
-        containerEl.classList.add("opacity-100", "translate-y-0", "sm:scale-100");
-      }, 50);
-    }
-    
-    // Add overflow hidden to body
-    document.body.classList.add("overflow-hidden");
-    
-    // Focus first focusable element
-    const contentEl = document.getElementById(`${id}-content`);
-    if (contentEl) {
-      const focusable = contentEl.querySelector('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
-      if (focusable) {
-        focusable.focus();
-      }
-    }
-  },
-  
-  hideModal() {
-    const id = this.el.id;
-    const bgEl = document.getElementById(`${id}-bg`);
-    const containerEl = document.getElementById(`${id}-container`);
-    
-    // Animate container
-    if (containerEl) {
-      containerEl.classList.add("opacity-0", "translate-y-4", "sm:translate-y-0", "sm:scale-95");
-      containerEl.classList.remove("opacity-100", "translate-y-0", "sm:scale-100");
-    }
-    
-    // Animate background
-    if (bgEl) {
-      bgEl.classList.remove("opacity-100");
-      bgEl.classList.add("opacity-0");
-    }
-    
-    // Hide modal after animation
-    setTimeout(() => {
-      this.el.classList.add("hidden");
-    }, 300);
-    
-    // Remove overflow hidden from body
-    document.body.classList.remove("overflow-hidden");
   }
 };
 
@@ -2396,14 +2231,11 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Download: DownloadHook,
     RowExpander: RowExpander,
     ServerRowExpander: ServerRowExpander,
-    RuleRowExpander: RuleRowExpander,
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
     CopyContent: CopyContent,
-    Modal: ModalHook,
     ModalFocus: ModalFocus,
     ResetSelect: ResetSelect,
-    Dropdown: Dropdown,
     SortableConditions: SortableConditions,
     SortableGroupBy: SortableGroupBy,
     AddLabel: AddLabel,

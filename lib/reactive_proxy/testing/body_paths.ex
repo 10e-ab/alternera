@@ -44,17 +44,6 @@ defmodule ReactiveProxy.Testing.BodyPaths do
   end
 
   @doc """
-  Merges samples into a `%{path => count}` presence-frequency map. A path
-  counts once per sample, however often it repeats inside one document.
-  """
-  @spec merge_samples([term()]) :: %{String.t() => pos_integer()}
-  def merge_samples(samples) do
-    samples
-    |> Enum.map(&extract_paths/1)
-    |> merge_path_sets()
-  end
-
-  @doc """
   The drift verdict for a mock's recorded body against sampled live bodies.
 
   Returns `%{added: %{path => count}, removed: %{path => count},

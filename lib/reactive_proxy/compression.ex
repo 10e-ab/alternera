@@ -197,12 +197,6 @@ defmodule ReactiveProxy.Compression do
   end
 
   @doc """
-  Returns list of supported compression encodings.
-  """
-  @spec supported_encodings() :: [String.t()]
-  def supported_encodings, do: @supported_encodings
-
-  @doc """
   The codings a mock's body can be re-compressed with at serve time, in the
   order `negotiate/2` should be offered them (see `@serve_time_encodings`).
 
@@ -323,42 +317,16 @@ defmodule ReactiveProxy.Compression do
       {:error, {:zstd_nif_crash, e}}
   end
 
-  # =============================================================================
-  # Decompression
-  # =============================================================================
-
-  @doc """
-  Decompresses a binary using the specified encoding.
-
-  ## Examples
-
-      iex> compressed = :zlib.gzip("hello world")
-      iex> ReactiveProxy.Compression.decompress(compressed, "gzip")
-      {:ok, "hello world"}
-  """
-  @spec decompress(binary(), encoding()) :: decompress_result()
-  def decompress(data, encoding) when is_binary(data) do
-    do_decompress(data, normalize_encoding(encoding))
-  end
-
-  defp do_decompress(data, "gzip"), do: safe_gunzip(data)
-  defp do_decompress(data, "x-gzip"), do: safe_gunzip(data)
-  defp do_decompress(data, "deflate"), do: decompress_deflate(data)
-  defp do_decompress(data, "br"), do: decompress_brotli(data)
-  defp do_decompress(data, "zstd"), do: decompress_zstd(data)
-  defp do_decompress(data, "identity"), do: {:ok, data}
-  defp do_decompress(_data, _encoding), do: {:error, :unsupported_encoding}
-
   # Input slice size for capped decompression. Small slices keep the
   # per-call transient output bounded (worst case ≈ slice × max deflate
   # ratio) — same trade the InspectionBuffer's incremental decode makes.
   @capped_decompress_slice 16 * 1024
 
   @doc """
-  Decompress with an output-size ceiling — the bomb-safe variant of
-  `decompress/2` for the storage/recording path
+  Decompress with an output-size ceiling, for the storage/recording path
   (docs/WS_RECORDER_DROP_RETHINK.md audit): a 64 KB gzip bomb can legally
-  inflate to gigabytes, and `decompress/2` would materialize all of it.
+  inflate to gigabytes, and decompressing it in one call would materialize
+  all of it.
 
   Feeds the input through the streaming decompressor in
   #{@capped_decompress_slice}-byte slices and aborts with
@@ -474,146 +442,6 @@ defmodule ReactiveProxy.Compression do
   end
 
   defp report_unfinished(result, _data, _encoding), do: result
-
-  defp safe_gunzip(data) do
-    {:ok, :zlib.gunzip(data)}
-  rescue
-    e -> {:error, {:gunzip_error, e}}
-  end
-
-  defp decompress_deflate(data) do
-    z = :zlib.open()
-
-    try do
-      :zlib.inflateInit(z)
-      decompressed = :zlib.inflate(z, data)
-      :zlib.inflateEnd(z)
-      {:ok, IO.iodata_to_binary(decompressed)}
-    rescue
-      e -> {:error, {:inflate_error, e}}
-    after
-      :zlib.close(z)
-    end
-  end
-
-  defp decompress_brotli(data) do
-    case :brotli.decode(data) do
-      {:ok, decompressed} -> {:ok, IO.iodata_to_binary(decompressed)}
-      :error -> {:error, :brotli_decompression_failed}
-      {:error, reason} -> {:error, {:brotli_error, reason}}
-    end
-  end
-
-  defp decompress_zstd(data) do
-    # ezstd.decompress/1 returns binary on success or {:error, reason} on failure
-    # (e.g. {:error, "invalid ZSTD frame"} for corrupt data). It does NOT raise.
-    # Note: ezstd.decompress_streaming/2 (used in StreamingBodyCollector) also
-    # returns {:error, binary()} on failure — both are consistent.
-    case :ezstd.decompress(data) do
-      decompressed when is_binary(decompressed) ->
-        {:ok, decompressed}
-
-      {:error, reason} ->
-        Logger.warning("[Compression] zstd decompress error: #{inspect(reason)}")
-        {:error, {:zstd_error, reason}}
-
-      # Defensive catch-all — not reachable in unit tests without NIF mocking
-      other ->
-        Logger.warning("[Compression] zstd decompress unexpected result: #{inspect(other)}")
-        {:error, {:zstd_unexpected_result, other}}
-    end
-  rescue
-    e ->
-      Logger.error("[Compression] zstd decompress error: #{inspect(e)}")
-      {:error, {:zstd_nif_crash, e}}
-  end
-
-  # =============================================================================
-  # Streaming Compression
-  # =============================================================================
-
-  @doc """
-  Initializes a streaming compression context for the given encoding.
-
-  Returns `{:ok, stream_state}` or `{:error, reason}`.
-
-  ## Example
-
-      {:ok, stream} = ReactiveProxy.Compression.streaming_compress_init("gzip")
-      {:ok, chunk1, stream} = ReactiveProxy.Compression.streaming_compress_chunk(stream, "hello ")
-      {:ok, chunk2, stream} = ReactiveProxy.Compression.streaming_compress_chunk(stream, "world")
-      {:ok, final_chunk} = ReactiveProxy.Compression.streaming_compress_finish(stream)
-  """
-  @spec streaming_compress_init(encoding()) :: {:ok, term()} | {:error, term()}
-  def streaming_compress_init(encoding) do
-    case normalize_encoding(encoding) do
-      "gzip" -> init_gzip_compress_stream()
-      "x-gzip" -> init_gzip_compress_stream()
-      "deflate" -> init_deflate_compress_stream()
-      "br" -> {:error, :brotli_streaming_not_supported}
-      "zstd" -> {:error, :zstd_streaming_not_supported}
-      "identity" -> {:ok, {:identity, nil}}
-      _ -> {:error, :unsupported_encoding}
-    end
-  end
-
-  defp init_gzip_compress_stream do
-    z = :zlib.open()
-    # windowBits = 31 enables gzip format (16 + 15)
-    :zlib.deflateInit(z, :default, :deflated, 31, 8, :default)
-    {:ok, {:gzip, z}}
-  end
-
-  defp init_deflate_compress_stream do
-    z = :zlib.open()
-    :zlib.deflateInit(z)
-    {:ok, {:deflate, z}}
-  end
-
-  @doc """
-  Compresses a chunk of data in a streaming context.
-
-  Returns `{:ok, compressed_chunk, updated_stream}` or `{:error, reason}`.
-  The compressed_chunk may be empty if zlib is buffering data.
-  """
-  @spec streaming_compress_chunk(term(), binary()) :: {:ok, binary(), term()} | {:error, term()}
-  def streaming_compress_chunk({:identity, nil}, data) do
-    {:ok, data, {:identity, nil}}
-  end
-
-  def streaming_compress_chunk({encoding, z}, data) when encoding in [:gzip, :deflate] do
-    compressed = :zlib.deflate(z, data, :sync)
-    {:ok, IO.iodata_to_binary(compressed), {encoding, z}}
-  rescue
-    e -> {:error, {:compress_chunk_error, e}}
-  end
-
-  def streaming_compress_chunk(_, _data) do
-    {:error, :invalid_stream_state}
-  end
-
-  @doc """
-  Finishes a streaming compression context and returns any remaining compressed data.
-
-  Returns `{:ok, final_chunk}` or `{:error, reason}`.
-  """
-  @spec streaming_compress_finish(term()) :: {:ok, binary()} | {:error, term()}
-  def streaming_compress_finish({:identity, nil}) do
-    {:ok, <<>>}
-  end
-
-  def streaming_compress_finish({encoding, z}) when encoding in [:gzip, :deflate] do
-    final = :zlib.deflate(z, <<>>, :finish)
-    :zlib.deflateEnd(z)
-    :zlib.close(z)
-    {:ok, IO.iodata_to_binary(final)}
-  rescue
-    e -> {:error, {:compress_finish_error, e}}
-  end
-
-  def streaming_compress_finish(_) do
-    {:error, :invalid_stream_state}
-  end
 
   # =============================================================================
   # Streaming Decompression
@@ -868,29 +696,4 @@ defmodule ReactiveProxy.Compression do
     |> String.trim()
     |> String.downcase()
   end
-
-  @doc """
-  Extracts the Content-Encoding value from headers.
-  Headers can be a list of tuples or a map.
-  """
-  @spec get_content_encoding(list() | map()) :: String.t() | nil
-  def get_content_encoding(headers) when is_list(headers) do
-    headers
-    |> Enum.find_value(fn
-      {key, value} when is_binary(key) ->
-        if String.downcase(key) == "content-encoding", do: value
-
-      _ ->
-        nil
-    end)
-  end
-
-  def get_content_encoding(headers) when is_map(headers) do
-    headers
-    |> Enum.find_value(fn {key, value} ->
-      if String.downcase(to_string(key)) == "content-encoding", do: value
-    end)
-  end
-
-  def get_content_encoding(_), do: nil
 end

@@ -34,10 +34,6 @@ defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMasking do
   @spec scope(term(), String.t() | nil) :: DataMasker.scope()
   def scope(user, tenant_id), do: MaskingAccess.scope(user, tenant_id)
 
-  @doc "The mask token."
-  @spec mask_value() :: String.t()
-  def mask_value, do: @mask_value
-
   @doc "A test (or the attributes of one not saved yet) masked for display."
   @spec test(map() | nil, DataMasker.scope()) :: map() | nil
   def test(nil, _scope), do: nil
@@ -60,17 +56,6 @@ defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMasking do
   @spec body(term(), DataMasker.scope()) :: term()
   def body(text, scope) when is_binary(text), do: DataMasker.mask_body(text, scope)
   def body(other, _scope), do: other
-
-  @doc "Whether masking `text` under `scope` hides any of it."
-  @spec body_masked?(term(), DataMasker.scope()) :: boolean()
-  def body_masked?(_text, :unmasked), do: false
-  def body_masked?(text, scope) when is_binary(text), do: body(text, scope) != text
-  def body_masked?(_text, _scope), do: false
-
-  @doc "A header map masked for display."
-  @spec headers(term(), DataMasker.scope()) :: term()
-  def headers(%{} = headers, scope), do: DataMasker.mask_headers(headers, scope)
-  def headers(other, _scope), do: other
 
   @doc """
   The data the test editor keeps of the exchange a test is linked to (its

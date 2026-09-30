@@ -45,13 +45,8 @@ defmodule ReactiveProxy.Testing.AuthProfile do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
-    define :update
-    define :destroy
     define :by_tenant, args: [:tenant_id]
     define :enabled_for_tenant, args: [:tenant_id]
-    define :set_static_token
   end
 
   actions do

@@ -105,6 +105,15 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
     end
   end
 
+  # Sessions still connecting or connected, in the recent window the
+  # partition guard needs. Returns the raw `{:ok, sessions} | {:error, _}`.
+  defp get_active_sessions(tenant_id) do
+    WebSocketSession
+    |> Ash.Query.filter(tenant_id == ^tenant_id and status in ["connecting", "connected"])
+    |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+  end
+
   defp get_session_messages(session_id, tenant_id) do
     case WebSocketMessage
          |> Ash.Query.filter(session_id == ^session_id)
@@ -1099,7 +1108,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
     test "can query only active sessions", %{ws_port: ws_port, tenant: tenant} do
       # Get initial active session count
       {:ok, initial_active} =
-        WebSocketSession.active_sessions(authorize?: false, tenant: tenant.id)
+        get_active_sessions(tenant.id)
 
       initial_active_count = length(initial_active)
 
@@ -1117,7 +1126,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
           Process.sleep(500)
 
           {:ok, active_during} =
-            WebSocketSession.active_sessions(authorize?: false, tenant: tenant.id)
+            get_active_sessions(tenant.id)
 
           # Close connection
           WebSocketClient.close(conn)
@@ -1125,7 +1134,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
 
           # After disconnect, active count should decrease (or stay same if status update is slow)
           {:ok, active_after} =
-            WebSocketSession.active_sessions(authorize?: false, tenant: tenant.id)
+            get_active_sessions(tenant.id)
 
           # Active sessions after disconnect should be <= active sessions during connection
           assert length(active_after) <= length(active_during) or

@@ -224,14 +224,4 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
 
   defp preface_recv(socket, :ssl, bytes_needed),
     do: :ssl.recv(socket, bytes_needed, 5000)
-
-  @doc """
-  Checks if the given binary data looks like an HTTP/2 frame.
-  HTTP/2 frames start with a 9-byte header.
-  """
-  def looks_like_http2_frame?(<<_length::24, _type::8, _flags::8, _stream_id::32, _rest::binary>>) do
-    true
-  end
-
-  def looks_like_http2_frame?(_), do: false
 end

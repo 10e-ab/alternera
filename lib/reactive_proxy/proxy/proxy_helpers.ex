@@ -30,17 +30,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
     Keyword.get(inbound_config, key, Keyword.get(proxy_defaults, defaults_key, default))
   end
 
-  # Helper to get outbound timeout configuration (proxy -> upstream)
-  # Precedence: :outbound (env var overrides) -> :proxy_defaults (config.exs)
-  def get_outbound_timeout(key, default) do
-    outbound_config = Application.get_env(:reactive_proxy, :outbound, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    # Map outbound keys to proxy_defaults keys (prefixed with outbound_)
-    defaults_key = :"outbound_#{key}"
-
-    Keyword.get(outbound_config, key, Keyword.get(proxy_defaults, defaults_key, default))
-  end
-
   def send_to_socket(socket, data) when is_port(socket) do
     :gen_tcp.send(socket, data)
   end

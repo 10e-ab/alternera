@@ -8,9 +8,10 @@ defmodule ReactiveProxy.Monitoring.InstanceRegistry do
   DEAD when its `last_heartbeat_at` is older than a staleness window
   (roughly 60-90 seconds).
 
-  A cluster-wide orphan sweeper reads this table (via the `:dead` read
-  action) to find dead instances whose connection/session rows need
-  closing.
+  `ReactiveProxy.Workers.OrphanSweepWorker` reads this table with a plain
+  query (not through this resource) to find dead instances whose
+  connection/session rows need closing, and reaps the rows of instances
+  that have been dead for a long time.
 
   This is a GLOBAL infrastructure table — it is not scoped to a tenant
   and has no `multitenancy` block.
@@ -30,8 +31,6 @@ defmodule ReactiveProxy.Monitoring.InstanceRegistry do
   code_interface do
     domain ReactiveProxy.Monitoring
     define :heartbeat
-    define :read
-    define :dead, args: [:before]
   end
 
   actions do
@@ -44,14 +43,6 @@ defmodule ReactiveProxy.Monitoring.InstanceRegistry do
       upsert_fields [:node_name, :last_heartbeat_at]
 
       accept [:instance_id, :node_name, :started_at, :last_heartbeat_at]
-    end
-
-    read :dead do
-      argument :before, :utc_datetime_usec do
-        allow_nil? false
-      end
-
-      filter expr(last_heartbeat_at < ^arg(:before))
     end
   end
 

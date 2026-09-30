@@ -969,7 +969,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       with_feature_disabled(:variables, fn ->
-        assert :ok = Variable.destroy(var, actor: admin, tenant: tenant.id)
+        assert :ok = Ash.destroy(var, action: :destroy, actor: admin, tenant: tenant.id)
       end)
     end
 
@@ -1050,7 +1050,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       with_feature_disabled(:variables, fn ->
-        assert :ok = Environment.destroy(env, actor: user, tenant: tenant.id)
+        assert :ok = Ash.destroy(env, action: :destroy, actor: user, tenant: tenant.id)
       end)
     end
 
@@ -1096,7 +1096,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       with_feature_disabled(:auth_profiles, fn ->
-        assert :ok = AuthProfile.destroy(profile, actor: admin, tenant: tenant.id)
+        assert :ok = Ash.destroy(profile, action: :destroy, actor: admin, tenant: tenant.id)
       end)
     end
 
@@ -1184,7 +1184,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       with_feature_disabled(:reverse_proxy, fn ->
-        assert :ok = ReverseSite.destroy(site, actor: admin, tenant: tenant.id)
+        assert :ok = Ash.destroy(site, action: :destroy, actor: admin, tenant: tenant.id)
       end)
     end
 
@@ -1217,7 +1217,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
       with_feature_disabled(:reverse_proxy, fn ->
-        assert :ok = ServerCertificate.destroy(cert, actor: admin, tenant: tenant.id)
+        assert :ok = Ash.destroy(cert, action: :destroy, actor: admin, tenant: tenant.id)
       end)
     end
 

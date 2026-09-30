@@ -37,7 +37,6 @@ defmodule ReactiveProxy.Download do
   checked before a run touches any tenant setting.
   """
 
-  alias ReactiveProxy.Download.Verifier
   alias ReactiveProxy.Observatory.TestRun
 
   @protocols ["http1", "http2"]
@@ -78,10 +77,6 @@ defmodule ReactiveProxy.Download do
   @spec artifact_set() :: String.t()
   def artifact_set, do: @artifact_set
 
-  @doc "Where the suite lives under `project_root`."
-  @spec suite_dir(Path.t()) :: Path.t()
-  def suite_dir(project_root), do: Path.join(project_root, @suite_dir)
-
   @doc "Where reports are written and where the worker looks for them."
   @spec reports_dir(Path.t()) :: Path.t()
   def reports_dir(project_root), do: Path.join([project_root, @suite_dir, "reports"])
@@ -101,10 +96,6 @@ defmodule ReactiveProxy.Download do
   def report_filename(protocol, %DateTime{} = at) do
     report_prefix(protocol) <> Calendar.strftime(at, "%Y%m%d_%H%M%S") <> ".json"
   end
-
-  @doc "Excluded Maven bookkeeping files, for docs and the report."
-  @spec excluded_patterns() :: [String.t()]
-  def excluded_patterns, do: Verifier.excluded_patterns()
 
   @doc "True when this deployment has a `docker` CLI to run the sidecar with."
   @spec docker_available?() :: boolean()

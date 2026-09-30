@@ -14,7 +14,6 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
-  alias ReactiveProxy.Proxy.TrafficQuery
 
   @tenant_name "Load Test"
   @proxy_user_display_name "Load Test User"
@@ -48,9 +47,6 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     recording_mode: :record_all,
     recorded_hosts: []
   }
-
-  def tenant_name, do: @tenant_name
-  def load_test_ip, do: @load_test_ip
 
   @doc """
   Ensures the load test tenant, proxy user, and IP authorization exist.
@@ -177,20 +173,6 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
       {:error, reason} ->
         {:error, reason}
     end
-  end
-
-  @doc """
-  Configures the proxy's inbound HTTP/2 max_concurrent_streams setting.
-  This affects all new HTTP/2 connections (existing connections keep their settings).
-  """
-  def configure_http2_max_streams(max_streams) when is_integer(max_streams) and max_streams > 0 do
-    Logger.info("Setting inbound HTTP/2 max_concurrent_streams to #{max_streams}")
-
-    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
-    updated_config = Keyword.put(inbound_config, :http2_max_concurrent_streams, max_streams)
-    Application.put_env(:reactive_proxy, :inbound, updated_config)
-
-    :ok
   end
 
   @doc """
@@ -415,44 +397,6 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     has_h2 = :h2 in allowed_inbound or :h2c in allowed_inbound
 
     if has_h2, do: :http2, else: :http1
-  end
-
-  @doc """
-  Cleans up load test data (HTTP exchanges) but keeps tenant/user.
-  """
-  def cleanup_exchanges do
-    case get_tenant() do
-      {:ok, tenant} when not is_nil(tenant) ->
-        Logger.info("Cleaning up load test HTTP exchanges...")
-
-        case ReactiveProxy.Proxy.HttpExchange
-             |> TrafficQuery.all_history(
-               "load-test teardown: deletes this tenant's exchanges regardless of age"
-             )
-             |> Ash.Query.filter(tenant_id == ^tenant.id)
-             |> Ash.bulk_destroy(:destroy, %{},
-               authorize?: false,
-               tenant: tenant.id,
-               return_errors?: false
-             ) do
-          # `Ash.bulk_destroy/4` answers with an `%Ash.BulkResult{}`, never an
-          # ok/error tuple — the previous clauses matched neither, so every
-          # call fell through to a CaseClauseError. No count is reported: a
-          # BulkResult carries one only with `return_records?: true`, which
-          # would materialise every row being deleted.
-          %Ash.BulkResult{status: :success} ->
-            Logger.info("Deleted load test exchanges")
-            :ok
-
-          %Ash.BulkResult{errors: errors} ->
-            Logger.error("Failed to cleanup exchanges: #{inspect(errors)}")
-            {:error, errors}
-        end
-
-      _ ->
-        Logger.info("No load test tenant found, nothing to clean")
-        :ok
-    end
   end
 
   # Private functions

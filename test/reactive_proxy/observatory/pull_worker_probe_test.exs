@@ -18,6 +18,8 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
 
   import ExUnit.CaptureLog
 
+  require Ash.Query
+
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Target
@@ -26,6 +28,14 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
   alias ReactiveProxy.ScopedEnv
 
   @actor ReactiveProxy.SystemActor.new()
+
+  # The runs of one type, newest first — what the Observatory pages read.
+  defp runs_of_type(type) do
+    TestRun
+    |> Ash.Query.filter(type == ^type)
+    |> Ash.Query.sort(started_at: :desc)
+    |> Ash.read(actor: @actor)
+  end
 
   setup do
     features = Application.get_env(:reactive_proxy, :features, %{})
@@ -117,7 +127,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
 
       assert log =~ "skipping self-update"
 
-      {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+      {:ok, [run]} = runs_of_type(:system)
       assert run.self_update_ran == false
       assert run.target_id == target.id
       assert is_map(run.config) and is_map(run.config["target_snapshot"])
@@ -140,7 +150,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "payloads" => ["small"]
                  })
 
-        {:ok, [run]} = TestRun.by_type(:load, actor: @actor)
+        {:ok, [run]} = runs_of_type(:load)
         assert run.config["protocols"] == ["http", "https"]
         assert run.config["payloads"] == ["small"]
       end)
@@ -158,7 +168,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "test_files" => ["system_test/proxy_flow_test.exs"]
                  })
 
-        {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+        {:ok, [run]} = runs_of_type(:system)
         assert run.config["test_files"] == ["system_test/proxy_flow_test.exs"]
       end)
     end
@@ -174,7 +184,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "target_id" => target.id
                  })
 
-        {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+        {:ok, [run]} = runs_of_type(:system)
         refute Map.has_key?(run.config, "test_files")
       end)
     end
@@ -196,7 +206,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "protocol" => "http2"
                  })
 
-        {:ok, [run]} = TestRun.by_type(:download, actor: @actor)
+        {:ok, [run]} = runs_of_type(:download)
         assert run.type == :download
         assert run.protocol == "http2"
         assert run.config["protocol"] == "http2"
@@ -222,7 +232,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "protocol" => "both"
                  })
 
-        {:ok, [run]} = TestRun.by_type(:download, actor: @actor)
+        {:ok, [run]} = runs_of_type(:download)
         # The row never says "both": that is a request, not a result. The
         # second leg is TestWorker's follow-on run.
         assert run.protocol == "http1"
@@ -242,7 +252,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "protocol" => "gopher"
                  })
 
-        assert {:ok, []} = TestRun.by_type(:download, actor: @actor)
+        assert {:ok, []} = runs_of_type(:download)
       end)
     end
 
@@ -257,7 +267,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "target_id" => target.id
                  })
 
-        {:ok, [run]} = TestRun.by_type(:download, actor: @actor)
+        {:ok, [run]} = runs_of_type(:download)
         assert run.protocol == "http1"
       end)
     end
@@ -277,7 +287,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "suites" => ["h2spec-reverse", "testssl-reverse", "h2spec-reverse"]
                  })
 
-        {:ok, [run]} = TestRun.by_type(:conformance, actor: @actor)
+        {:ok, [run]} = runs_of_type(:conformance)
         assert run.protocol == "h2spec-reverse"
         assert run.config["suite"] == "h2spec-reverse"
         assert run.config["suites"] == ["h2spec-reverse", "testssl-reverse"]
@@ -308,7 +318,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                  })
       end)
 
-      {:ok, [run]} = TestRun.by_type(:conformance, actor: @actor)
+      {:ok, [run]} = runs_of_type(:conformance)
       assert run.protocol == "testssl-reverse"
       assert run.config["suite"] == "testssl-reverse"
       refute Map.has_key?(run.config, "suites")
@@ -329,7 +339,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
         refute_enqueued(worker: TestWorker, args: %{"suites" => ["h2spec-reverse", "nope"]})
       end)
 
-      assert {:ok, []} = TestRun.by_type(:conformance, actor: @actor)
+      assert {:ok, []} = runs_of_type(:conformance)
     end
   end
 
@@ -348,7 +358,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
         assert_enqueued(worker: TestWorker)
       end)
 
-      {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+      {:ok, [run]} = runs_of_type(:system)
       assert run.self_update_ran == true
       assert run.target_id == target.id
     end
@@ -380,7 +390,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                  })
       end)
 
-      {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+      {:ok, [run]} = runs_of_type(:system)
       assert run.target_id == local.id
     end
   end

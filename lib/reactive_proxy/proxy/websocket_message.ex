@@ -11,8 +11,6 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     primary_read_warning?: false,
     extensions: [AshJsonApi.Resource]
 
-  alias ReactiveProxy.Partition.UUIDv7
-
   postgres do
     table "websocket_messages"
     repo ReactiveProxy.Repo
@@ -55,24 +53,6 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     ]
   end
 
-  code_interface do
-    domain ReactiveProxy.Proxy
-    define :create
-    define :read
-    define :destroy
-    define :create_text_message
-    define :create_binary_message
-    define :create_close_message
-    define :create_ping_message
-    define :create_pong_message
-    define :by_session, args: [:session_id]
-    define :by_direction, args: [:direction]
-    define :by_message_type, args: [:message_type]
-    define :recent_messages, args: [{:optional, :minutes_ago}]
-    define :control_frames
-    define :data_frames
-  end
-
   actions do
     defaults [:destroy]
 
@@ -112,58 +92,6 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       prepare ReactiveProxy.Proxy.Preparations.MaskApiResults
     end
 
-    read :by_session do
-      argument :session_id, :uuid, allow_nil?: false
-      filter expr(session_id == ^arg(:session_id))
-      prepare build(sort: [sequence_number: :asc])
-
-      prepare {ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow,
-               anchor_argument: :session_id}
-    end
-
-    read :by_direction do
-      argument :direction, :string, allow_nil?: false
-      filter expr(direction == ^arg(:direction))
-      prepare build(sort: [id: :desc])
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :by_message_type do
-      argument :message_type, :string, allow_nil?: false
-      filter expr(message_type == ^arg(:message_type))
-      prepare build(sort: [id: :desc])
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :recent_messages do
-      argument :minutes_ago, :integer, default: 60
-
-      prepare fn query, _context ->
-        minutes = Ash.Query.get_argument(query, :minutes_ago)
-        cutoff = DateTime.add(DateTime.utc_now(), -minutes, :minute)
-        cutoff_id = UUIDv7.from_datetime(cutoff)
-        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
-      end
-
-      prepare build(sort: [id: :desc])
-    end
-
-    read :control_frames do
-      filter expr(message_type in ["close", "ping", "pong"])
-      prepare build(sort: [id: :desc])
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
-    read :data_frames do
-      filter expr(message_type in ["text", "binary", "continuation"])
-      prepare build(sort: [id: :desc])
-
-      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
-    end
-
     create :create do
       primary? true
 
@@ -186,137 +114,6 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :metadata,
         :timestamp
       ]
-
-      change fn changeset, _context ->
-        case Ash.Changeset.get_attribute(changeset, :timestamp) do
-          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
-          _ -> changeset
-        end
-      end
-    end
-
-    create :create_text_message do
-      accept [
-        :session_id,
-        :direction,
-        :payload_size,
-        :payload_preview,
-        :payload_text,
-        :payload_storage_type,
-        :payload_file_path,
-        :is_truncated,
-        :is_masked,
-        :is_compressed,
-        :is_fragmented,
-        :sequence_number,
-        :metadata
-      ]
-
-      change set_attribute(:message_type, "text")
-      change set_attribute(:opcode, 1)
-
-      change fn changeset, _context ->
-        case Ash.Changeset.get_attribute(changeset, :timestamp) do
-          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
-          _ -> changeset
-        end
-      end
-    end
-
-    create :create_binary_message do
-      accept [
-        :session_id,
-        :direction,
-        :payload_size,
-        :payload_preview,
-        :payload_binary,
-        :payload_storage_type,
-        :payload_file_path,
-        :is_truncated,
-        :is_masked,
-        :is_compressed,
-        :is_fragmented,
-        :sequence_number,
-        :metadata
-      ]
-
-      change set_attribute(:message_type, "binary")
-      change set_attribute(:opcode, 2)
-
-      change fn changeset, _context ->
-        case Ash.Changeset.get_attribute(changeset, :timestamp) do
-          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
-          _ -> changeset
-        end
-      end
-    end
-
-    create :create_close_message do
-      accept [
-        :session_id,
-        :direction,
-        :payload_size,
-        :payload_preview,
-        :payload_text,
-        :payload_storage_type,
-        :is_truncated,
-        :is_masked,
-        :sequence_number,
-        :metadata
-      ]
-
-      change set_attribute(:message_type, "close")
-      change set_attribute(:opcode, 8)
-
-      change fn changeset, _context ->
-        case Ash.Changeset.get_attribute(changeset, :timestamp) do
-          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
-          _ -> changeset
-        end
-      end
-    end
-
-    create :create_ping_message do
-      accept [
-        :session_id,
-        :direction,
-        :payload_size,
-        :payload_preview,
-        :payload_text,
-        :payload_storage_type,
-        :is_truncated,
-        :is_masked,
-        :sequence_number,
-        :metadata
-      ]
-
-      change set_attribute(:message_type, "ping")
-      change set_attribute(:opcode, 9)
-
-      change fn changeset, _context ->
-        case Ash.Changeset.get_attribute(changeset, :timestamp) do
-          nil -> Ash.Changeset.change_attribute(changeset, :timestamp, DateTime.utc_now())
-          _ -> changeset
-        end
-      end
-    end
-
-    create :create_pong_message do
-      accept [
-        :session_id,
-        :direction,
-        :payload_size,
-        :payload_preview,
-        :payload_text,
-        :payload_storage_type,
-        :is_truncated,
-        :is_masked,
-        :sequence_number,
-        :metadata
-      ]
-
-      change set_attribute(:message_type, "pong")
-      change set_attribute(:opcode, 10)
 
       change fn changeset, _context ->
         case Ash.Changeset.get_attribute(changeset, :timestamp) do

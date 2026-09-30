@@ -41,7 +41,6 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
   code_interface do
     domain ReactiveProxy.Accounts
     define :create
-    define :read
     define :update
     define :destroy
     define :by_user_and_tenant, args: [:user_id, :tenant_id]

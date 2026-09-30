@@ -2,8 +2,7 @@ defmodule ReactiveProxy.Monitoring.InstanceRegistryTest do
   @moduledoc """
   Verifies the heartbeat upsert semantics that the orphan sweeper relies on:
   a repeat heartbeat updates `last_heartbeat_at` (and `node_name`) but PRESERVES
-  the original `started_at`, and the `:dead` read action selects instances by
-  staleness.
+  the original `started_at`.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -44,32 +43,5 @@ defmodule ReactiveProxy.Monitoring.InstanceRegistryTest do
     assert second.id == first.id, "upsert must update the same row, not insert a new one"
     assert DateTime.compare(second.started_at, boot) == :eq, "started_at must be preserved"
     assert DateTime.compare(second.last_heartbeat_at, later) == :eq, "heartbeat must advance"
-  end
-
-  test ":dead selects instances whose heartbeat is older than the cutoff" do
-    stale_id = "stale-#{System.unique_integer([:positive])}"
-    fresh_id = "fresh-#{System.unique_integer([:positive])}"
-
-    old = DateTime.add(DateTime.utc_now(), -300, :second)
-    now = DateTime.utc_now()
-
-    {:ok, _} =
-      InstanceRegistry.heartbeat(
-        %{instance_id: stale_id, node_name: "n", started_at: old, last_heartbeat_at: old},
-        actor: system()
-      )
-
-    {:ok, _} =
-      InstanceRegistry.heartbeat(
-        %{instance_id: fresh_id, node_name: "n", started_at: now, last_heartbeat_at: now},
-        actor: system()
-      )
-
-    cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-    {:ok, dead} = InstanceRegistry.dead(cutoff, actor: system())
-    dead_ids = Enum.map(dead, & &1.instance_id)
-
-    assert stale_id in dead_ids
-    refute fresh_id in dead_ids
   end
 end

@@ -13,7 +13,6 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Partition.Naming, as: PartitionNaming
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Proxy.Settings, as: ProxySettings
   alias ReactiveProxy.SystemTest.RequestHeaders
   alias ReactiveProxy.SystemTest.TestIdentity
   alias ReactiveProxy.SystemTest.TrafficBound
@@ -871,48 +870,6 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       proxy_user_id: proxy_user_id,
       tenant_id: tenant_id
     )
-  end
-
-  @doc """
-  Update tenant settings for testing masking and redaction.
-  """
-  def update_test_tenant_settings(tenant, settings) do
-    # Get existing settings or create new ones
-    case ProxySettings
-         |> Ash.Query.filter(tenant_id == ^tenant.id)
-         |> Ash.read(authorize?: false, tenant: tenant.id) do
-      {:ok, [existing_settings]} ->
-        {:ok, updated} =
-          ProxySettings.update(
-            existing_settings,
-            settings,
-            authorize?: false,
-            tenant: tenant.id
-          )
-
-        # Clear settings cache to ensure changes take effect
-        ReactiveProxy.SettingsCache.refresh()
-
-        Logger.info("Updated settings for tenant #{tenant.id}")
-        updated
-
-      _ ->
-        # Create new settings
-        settings_with_tenant = Map.put(settings, :tenant_id, tenant.id)
-
-        {:ok, created} =
-          ProxySettings.create(
-            settings_with_tenant,
-            authorize?: false,
-            tenant: tenant.id
-          )
-
-        # Clear settings cache to ensure changes take effect
-        ReactiveProxy.SettingsCache.refresh()
-
-        Logger.info("Created settings for tenant #{tenant.id}")
-        created
-    end
   end
 
   @doc """
@@ -1930,17 +1887,28 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       {:ok, conn, responses} ->
         {result, done?} =
           Enum.reduce(responses, {result, false}, fn
-            {:status, ^ref, status}, {r, _} -> {%{r | status: status}, false}
-            {:headers, ^ref, hdrs}, {r, _} -> {%{r | headers: r.headers ++ hdrs}, false}
-            {:data, ^ref, data}, {r, _} -> {%{r | body: [data | r.body]}, false}
-            {:done, ^ref}, {r, _} -> {r, true}
+            {:status, ^ref, status}, {r, _} ->
+              {%{r | status: status}, false}
+
+            {:headers, ^ref, hdrs}, {r, _} ->
+              {%{r | headers: r.headers ++ hdrs}, false}
+
+            {:data, ^ref, data}, {r, _} ->
+              {%{r | body: [data | r.body]}, false}
+
+            {:done, ^ref}, {r, _} ->
+              {r, true}
+
             # A per-stream error (e.g. the proxy answering with H2
             # RST_STREAM, surfaced by Mint as {:error, ref, ...}) is
             # terminal for this request. Without this clause it fell into
             # the catch-all and the loop blocked in recv for the full 180s
             # even though the request had already failed.
-            {:error, ^ref, reason}, _acc -> raise "Stream error receiving response: #{inspect(reason)}"
-            _, acc -> acc
+            {:error, ^ref, reason}, _acc ->
+              raise "Stream error receiving response: #{inspect(reason)}"
+
+            _, acc ->
+              acc
           end)
 
         if done? do
@@ -2863,7 +2831,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     phoenix_port = String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
 
     proxy_running =
-      case :gen_tcp.connect(String.to_charlist(@proxy_host), proxy_port, [:binary, active: false], 1000) do
+      case :gen_tcp.connect(
+             String.to_charlist(@proxy_host),
+             proxy_port,
+             [:binary, active: false],
+             1000
+           ) do
         {:ok, socket} ->
           :gen_tcp.close(socket)
           true

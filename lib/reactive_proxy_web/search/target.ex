@@ -13,9 +13,9 @@ defmodule ReactiveProxyWeb.Search.Target do
   sortable columns, the tree dimensions and the timeline graphs.
 
   Adding a traffic type is one module implementing this behaviour, one
-  entry in `ReactiveProxyWeb.Search.Targets.all/0` and one `<:tab>` in the
-  page's type strip (a literal, because the user-guide coverage test reads
-  the template). `id/0` is the value of the `search_type` URL parameter.
+  entry in the `@targets` list of `ReactiveProxyWeb.Search.Targets` and one
+  `<:tab>` in the page's type strip (a literal, because the user-guide
+  coverage test reads the template). `id/0` is the value of the `search_type` URL parameter.
 
   The four rendering callbacks are function components. Their templates
   live next to the target module and are rendered through

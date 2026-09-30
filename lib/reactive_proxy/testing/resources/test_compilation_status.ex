@@ -40,15 +40,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
     define :by_tenant, args: [:tenant_id]
-    define :update
-    define :set_status, args: [:status, :error_message]
-    define :record_compilation
-    define :record_failure, args: [:error_message]
-    define :set_compiled_enabled, args: [:compiled_enabled]
-    define :get_or_create_for_tenant, args: [:tenant_id]
   end
 
   actions do
@@ -108,47 +100,6 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
       require_atomic? false
     end
 
-    update :set_status do
-      accept [:status, :error_message]
-      require_atomic? false
-
-      validate one_of(:status, ["idle", "compiling", "compiled", "failed"])
-    end
-
-    update :record_compilation do
-      accept [
-        :compiled_at,
-        :compilation_time_us,
-        :tests_hash,
-        :module_version,
-        :available_versions
-      ]
-
-      require_atomic? false
-
-      change fn changeset, _context ->
-        changeset
-        |> Ash.Changeset.change_attribute(:status, "compiled")
-        |> Ash.Changeset.change_attribute(:compiled_at, DateTime.utc_now())
-        |> Ash.Changeset.change_attribute(:error_message, nil)
-      end
-    end
-
-    update :record_failure do
-      argument :error_message, :string, allow_nil?: false
-      require_atomic? false
-
-      change fn changeset, _context ->
-        error_message = Ash.Changeset.get_argument(changeset, :error_message)
-
-        changeset
-        |> Ash.Changeset.change_attribute(:status, "failed")
-        |> Ash.Changeset.change_attribute(:error_message, error_message)
-        |> Ash.Changeset.change_attribute(:compiled_at, nil)
-        |> Ash.Changeset.change_attribute(:compilation_time_us, nil)
-      end
-    end
-
     update :set_compiled_enabled do
       argument :compiled_enabled, :boolean, allow_nil?: false
       require_atomic? false
@@ -156,72 +107,6 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
       change fn changeset, _context ->
         compiled_enabled = Ash.Changeset.get_argument(changeset, :compiled_enabled)
         Ash.Changeset.change_attribute(changeset, :compiled_enabled, compiled_enabled)
-      end
-    end
-
-    # Get or create compilation status for a tenant
-    action :get_or_create_for_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-
-      run fn input, _context ->
-        tenant_id = input.arguments.tenant_id
-
-        case __MODULE__
-             |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
-             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, [status]} ->
-            {:ok, status}
-
-          {:ok, []} ->
-            # Create new status record
-            __MODULE__
-            |> Ash.Changeset.for_create(:create, %{tenant_id: tenant_id})
-            |> Ash.create(actor: ReactiveProxy.SystemActor.new())
-
-          {:error, error} ->
-            {:error, error}
-        end
-      end
-    end
-
-    # Action for starting compilation process
-    action :compile do
-      argument :force, :boolean, default: false
-
-      run fn input, context ->
-        tenant_id =
-          if context.actor && context.actor.current_tenant_id do
-            context.actor.current_tenant_id
-          else
-            nil
-          end
-
-        if is_nil(tenant_id) do
-          {:error, "No tenant context available"}
-        else
-          case __MODULE__
-               |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
-               |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-            {:ok, [status]} ->
-              if status.status == "compiling" && !input.arguments.force do
-                {:error, "Compilation already in progress"}
-              else
-                # Set status to compiling
-                status
-                |> Ash.Changeset.for_update(:set_status, %{
-                  status: "compiling",
-                  error_message: nil
-                })
-                |> Ash.update(actor: ReactiveProxy.SystemActor.new())
-              end
-
-            {:ok, []} ->
-              {:error, "No compilation status found for tenant"}
-
-            error ->
-              error
-          end
-        end
       end
     end
   end
@@ -239,18 +124,6 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
     # Tenant admins and test admins can manage compilation
     policy action_type([:create, :update]) do
-      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
-
-      authorize_if expr(
-                     exists(
-                       tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
-                     )
-                   )
-    end
-
-    # Tenant admins and test admins can trigger compilation
-    policy action(:compile) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
 
       authorize_if expr(

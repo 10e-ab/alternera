@@ -66,11 +66,11 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     ReactiveProxy.Proxy.ReverseSiteHostname
   ]
 
-  # Note: rate-limiting resources (e.g. RateLimitEvent) live under the
-  # `ReactiveProxy.Proxy` domain — there is no separate `ReactiveProxy.RateLimiting`
-  # domain module, so it is intentionally absent from this list. The second test
-  # below cross-checks @domains against `Application.spec(:modules)` to catch new
-  # domains that get added without being listed here.
+  # Note: there is no `ReactiveProxy.RateLimiting` domain module (rate limiting
+  # has no Ash resources of its own), so it is intentionally absent from this
+  # list. The second test below cross-checks @domains against
+  # `Application.spec(:modules)` to catch new domains that get added without
+  # being listed here.
   @domains [
     ReactiveProxy.Monitoring,
     ReactiveProxy.Proxy,

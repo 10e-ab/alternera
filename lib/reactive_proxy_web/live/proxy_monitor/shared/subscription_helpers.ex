@@ -8,11 +8,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers do
   alias ReactiveProxy.StreamTypes
 
   @doc """
-  Returns the base stream types for a given tab.
-  """
-  defdelegate base_streams_for_tab(tab), to: StreamTypes
-
-  @doc """
   Converts base stream types to tenant-specific stream atoms.
   """
   def tenant_streams(base_streams, tenant_id) do

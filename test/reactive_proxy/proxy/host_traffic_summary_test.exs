@@ -18,8 +18,13 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummaryTest do
     {:ok, tenant: create_tenant()}
   end
 
+  # `UUIDv7.now/0`, not `DateTime.utc_now/0`: the window's end becomes an id
+  # bound, and the fixtures' ids are minted from Erlang system time, which
+  # runs ahead of the OS clock while the OS slews it. An OS-clock end then
+  # falls below the id of the row created a moment earlier and drops it.
+  # The pages pass the same clock (`FrozenWindow`).
   defp window(minutes \\ 60) do
-    now = DateTime.utc_now()
+    now = UUIDv7.now()
     {DateTime.add(now, -minutes, :minute), now}
   end
 

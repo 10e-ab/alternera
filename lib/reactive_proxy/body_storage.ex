@@ -304,37 +304,6 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   @doc """
-  Deletes stored body content, cleaning up disk files if necessary.
-  """
-  @spec delete_body(storage_result()) :: :ok | {:error, term()}
-  def delete_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
-    if within_storage_root?(file_path) do
-      remove_stored_file(file_path)
-    else
-      Logger.error("Refusing to delete body file outside storage root: #{file_path}")
-      {:error, :path_outside_storage_root}
-    end
-  end
-
-  # Nothing to delete for inline storage
-  def delete_body(_), do: :ok
-
-  defp remove_stored_file(file_path) do
-    case File.rm(file_path) do
-      :ok ->
-        :ok
-
-      # File already gone
-      {:error, :enoent} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error("Failed to delete body file #{file_path}: #{inspect(reason)}")
-        {:error, reason}
-    end
-  end
-
-  @doc """
   Checks if content appears to be binary based on content type and byte inspection.
   """
   @spec is_binary_content?(binary(), String.t()) :: boolean()
@@ -382,42 +351,6 @@ defmodule ReactiveProxy.BodyStorage do
   @spec ensure_storage_dir() :: :ok | {:error, term()}
   def ensure_storage_dir do
     File.mkdir_p(storage_dir())
-  end
-
-  @doc """
-  Cleanup orphaned files that don't have corresponding database records.
-  This should be called periodically as a maintenance task.
-  """
-  @spec cleanup_orphaned_files([String.t()]) :: {:ok, non_neg_integer()} | {:error, term()}
-  def cleanup_orphaned_files(valid_file_paths) when is_list(valid_file_paths) do
-    case File.ls(storage_dir()) do
-      {:ok, files} ->
-        valid_files = MapSet.new(valid_file_paths, &Path.basename/1)
-
-        orphaned_count =
-          files
-          |> Enum.reject(&MapSet.member?(valid_files, &1))
-          |> Enum.map(&Path.join(storage_dir(), &1))
-          |> Enum.map(fn path ->
-            case File.rm(path) do
-              :ok ->
-                :ok
-
-              {:error, reason} ->
-                Logger.warning(
-                  "[BodyStorage] Failed to delete orphaned file #{path}: #{inspect(reason)}"
-                )
-
-                {:error, reason}
-            end
-          end)
-          |> Enum.count(&match?(:ok, &1))
-
-        {:ok, orphaned_count}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
   end
 
   @doc """

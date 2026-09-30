@@ -116,12 +116,6 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
   end
 
   @doc """
-  Get the default configuration (ignoring application overrides).
-  """
-  @spec defaults() :: map()
-  def defaults, do: @defaults
-
-  @doc """
   Get the current adaptive inbound window size.
 
   Reads the value written by `ReactiveProxy.Proxy.MemoryPressure` via `:persistent_term`.
@@ -134,51 +128,5 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
       MemoryPressure.term_key(),
       get(:max_inbound_window_bytes)
     )
-  end
-
-  @doc """
-  Check if connection buffer is alarmed (exceeded limit).
-
-  Returns true when buffer_size >= max_connection_buffer_size_bytes,
-  which should trigger pausing of WINDOW_UPDATE acknowledgments.
-  """
-  @spec connection_alarmed?(non_neg_integer()) :: boolean()
-  def connection_alarmed?(buffer_size) when is_integer(buffer_size) do
-    buffer_size >= get(:max_connection_buffer_size_bytes)
-  end
-
-  @doc """
-  Check if stream buffer is alarmed (exceeded limit).
-  """
-  @spec stream_alarmed?(non_neg_integer()) :: boolean()
-  def stream_alarmed?(buffer_size) when is_integer(buffer_size) do
-    buffer_size >= get(:max_stream_buffer_size_bytes)
-  end
-
-  @doc """
-  Check if pending bytes exceed the stream WINDOW_UPDATE threshold.
-  """
-  @spec should_acknowledge_stream?(non_neg_integer()) :: boolean()
-  def should_acknowledge_stream?(pending_bytes) when is_integer(pending_bytes) do
-    pending_bytes >= get(:stream_window_update_threshold_bytes)
-  end
-
-  @doc """
-  Check if pending bytes exceed the connection WINDOW_UPDATE threshold.
-  """
-  @spec should_acknowledge_connection?(non_neg_integer()) :: boolean()
-  def should_acknowledge_connection?(pending_bytes) when is_integer(pending_bytes) do
-    pending_bytes >= get(:connection_window_update_threshold_bytes)
-  end
-
-  @doc """
-  Calculate the alarm clear threshold (75% of max).
-
-  Buffer alarm is cleared when buffer drops below this level,
-  providing hysteresis to prevent oscillation.
-  """
-  @spec alarm_clear_threshold() :: non_neg_integer()
-  def alarm_clear_threshold do
-    trunc(get(:max_connection_buffer_size_bytes) * 0.75)
   end
 end

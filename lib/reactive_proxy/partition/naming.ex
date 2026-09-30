@@ -49,61 +49,51 @@ defmodule ReactiveProxy.Partition.Naming do
     http_exchanges: %{
       parent_table: "http_exchanges",
       prefix: "http_exchanges",
-      timestamp_column: :requested_at,
       storage_subdir: "http"
     },
     websocket_sessions: %{
       parent_table: "websocket_sessions",
       prefix: "ws_sessions",
-      timestamp_column: :connected_at,
       storage_subdir: nil
     },
     websocket_messages: %{
       parent_table: "websocket_messages",
       prefix: "ws_messages",
-      timestamp_column: :timestamp,
       storage_subdir: "websocket"
     },
     rule_executions: %{
       parent_table: "rule_executions",
       prefix: "rule_exec",
-      timestamp_column: :inserted_at,
       storage_subdir: nil
     },
     test_executions: %{
       parent_table: "test_executions",
       prefix: "test_exec",
-      timestamp_column: :inserted_at,
       storage_subdir: nil
     },
     passthrough_stats: %{
       parent_table: "passthrough_stats",
       prefix: "pass_stats",
-      timestamp_column: :period_start,
       storage_subdir: nil
     },
     certificate_errors: %{
       parent_table: "certificate_errors",
       prefix: "cert_errors",
-      timestamp_column: :occurred_at,
       storage_subdir: nil
     },
     performance_metrics: %{
       parent_table: "performance_metric_snapshots",
       prefix: "perf_metrics",
-      timestamp_column: :snapshot_at,
       storage_subdir: nil
     },
     inbound_connections: %{
       parent_table: "inbound_connections",
       prefix: "inbound_conn",
-      timestamp_column: :connected_at,
       storage_subdir: nil
     },
     outbound_connections: %{
       parent_table: "outbound_connections",
       prefix: "outbound_conn",
-      timestamp_column: :connected_at,
       storage_subdir: nil
     }
   }
@@ -176,33 +166,6 @@ defmodule ReactiveProxy.Partition.Naming do
   @spec table_prefix(table_type()) :: String.t()
   def table_prefix(table_type) when is_atom(table_type) do
     get_config(table_type, :prefix)
-  end
-
-  @doc """
-  Returns the primary timestamp column for a given table type.
-
-  Note: This is the display/filter timestamp, NOT the partition key.
-  Since the UUIDv7 migration, partitioning uses `id` (which encodes
-  millisecond timestamps). This column is retained for display in the
-  UI and for domain-specific filtering (e.g. `period_start` for stats).
-
-  ## Examples
-
-      iex> Naming.timestamp_column(:http_exchanges)
-      :requested_at
-
-      iex> Naming.timestamp_column(:websocket_sessions)
-      :connected_at
-
-      iex> Naming.timestamp_column(:websocket_messages)
-      :timestamp
-
-      iex> Naming.timestamp_column(:rule_executions)
-      :inserted_at
-  """
-  @spec timestamp_column(table_type()) :: atom()
-  def timestamp_column(table_type) when is_atom(table_type) do
-    get_config(table_type, :timestamp_column)
   end
 
   @doc """
@@ -481,14 +444,6 @@ defmodule ReactiveProxy.Partition.Naming do
     day_of_week = Date.day_of_week(jan4)
     week1_monday = Date.add(jan4, 1 - day_of_week)
     Date.add(week1_monday, (week - 1) * 7)
-  end
-
-  @doc """
-  Returns the week end date (Sunday) for a given ISO year and week.
-  """
-  @spec week_end_date(integer(), integer()) :: Date.t()
-  def week_end_date(year, week) when is_integer(year) and is_integer(week) do
-    Date.add(week_start_date(year, week), 6)
   end
 
   @doc """

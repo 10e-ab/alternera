@@ -21,6 +21,14 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
   # Helper to build an exchange-like struct
   defp build_exchange(attrs), do: build_test(attrs)
 
+  # The body diff and summary are only reachable through `generate_diff/3`.
+  # Both fixtures default to status 200 and one content type, so the
+  # comparison always reaches the body.
+  defp body_diff(test, exchange), do: ResponseDiffer.generate_diff(test, exchange).response_diff
+
+  defp diff_summary(test, exchange),
+    do: ResponseDiffer.generate_diff(test, exchange).diff_summary
+
   describe "line alignment (Myers)" do
     test "a removed line does not shift the remainder into false changes" do
       # The classic regression: index-based comparison reported every line after
@@ -29,7 +37,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       new = ~s({"data":{"languages":[{"language":"ab"},{"language":"ace"}]}})
 
       diff =
-        ResponseDiffer.diff_responses(
+        body_diff(
           build_test(%{response_text_body: old}),
           build_exchange(%{response_text_body: new})
         )
@@ -45,7 +53,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       new = "alpha\nbeta\nINSERTED\ngamma\ndelta"
 
       diff =
-        ResponseDiffer.diff_responses(
+        body_diff(
           build_test(%{response_text_body: old, response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
         )
@@ -55,7 +63,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
 
     test "emits removals before insertions for a changed line" do
       diff =
-        ResponseDiffer.diff_responses(
+        body_diff(
           build_test(%{response_text_body: "a\nb\nc", response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: "a\nB\nc", response_content_type: "text/plain"})
         )
@@ -67,7 +75,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       body = "alpha\nbeta\ngamma"
 
       diff =
-        ResponseDiffer.diff_responses(
+        body_diff(
           build_test(%{response_text_body: body, response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: body, response_content_type: "text/plain"})
         )
@@ -80,7 +88,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       new = "alpha\nbeta\nINSERTED\ngamma\ndelta"
 
       summary =
-        ResponseDiffer.generate_summary(
+        diff_summary(
           build_test(%{response_text_body: old, response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
         )
@@ -96,7 +104,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       new = "header\ndup\ndup\ndup"
 
       summary =
-        ResponseDiffer.generate_summary(
+        diff_summary(
           build_test(%{response_text_body: old, response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
         )
@@ -111,7 +119,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       new = Enum.map_join(1..6000, "\n", &"new line #{&1}")
 
       diff =
-        ResponseDiffer.diff_responses(
+        body_diff(
           build_test(%{response_text_body: old, response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
         )
@@ -131,7 +139,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       test = build_test(%{response_text_body: body, response_content_type: "text/plain"})
 
       diff =
-        ResponseDiffer.diff_responses(
+        body_diff(
           test,
           build_exchange(%{response_text_body: body, response_content_type: "text/plain"})
         )
@@ -139,7 +147,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       assert changed_lines(diff) == []
 
       summary =
-        ResponseDiffer.generate_summary(
+        diff_summary(
           test,
           build_exchange(%{
             response_text_body: body,
@@ -155,7 +163,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       new = Enum.map_join(1..6001, "\n", &"new #{&1}")
 
       summary =
-        ResponseDiffer.generate_summary(
+        diff_summary(
           build_test(%{response_text_body: old, response_content_type: "text/plain"}),
           build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
         )
@@ -206,7 +214,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
     end
   end
 
-  describe "diff_responses/2 - JSON" do
+  describe "body diff - JSON" do
     test "diffs two JSON bodies showing changes" do
       test =
         build_test(%{
@@ -220,7 +228,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
 
       assert is_binary(diff)
       # Should show the name change
@@ -234,7 +242,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       exchange =
         build_exchange(%{response_text_body: body, response_content_type: "application/json"})
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
 
       # No added/removed lines
       refute String.contains?(diff, "\n+ ")
@@ -254,7 +262,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert is_binary(diff)
     end
 
@@ -271,7 +279,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert String.contains?(diff, "b")
     end
 
@@ -288,12 +296,12 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert String.contains?(diff, "b")
     end
   end
 
-  describe "diff_responses/2 - text" do
+  describe "body diff - text" do
     test "diffs two text bodies" do
       test =
         build_test(%{
@@ -307,7 +315,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "text/plain"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert String.contains?(diff, "line two") or String.contains?(diff, "line three")
     end
 
@@ -317,12 +325,12 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       exchange =
         build_exchange(%{response_text_body: "new content", response_content_type: "text/plain"})
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert is_binary(diff)
     end
   end
 
-  describe "diff_responses/2 - binary" do
+  describe "body diff - binary" do
     test "detects unchanged binary content" do
       body = <<0, 1, 2, 3, 4, 5>>
 
@@ -338,7 +346,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/octet-stream"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert String.contains?(diff, "unchanged")
     end
 
@@ -355,13 +363,13 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/octet-stream"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert String.contains?(diff, "changed")
       assert String.contains?(diff, "SHA256")
     end
   end
 
-  describe "generate_summary/2 - JSON" do
+  describe "diff summary - JSON" do
     test "counts added, changed, and removed fields" do
       test =
         build_test(%{
@@ -375,7 +383,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
 
       assert summary.content_type == "json"
       assert summary.fields_added == 1
@@ -397,7 +405,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
 
       assert summary.content_type == "json"
       assert summary.array_items_added > 0
@@ -416,7 +424,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
 
       assert summary.size_change_bytes > 0
     end
@@ -434,7 +442,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
 
       # Falls back to zero counts when JSON parsing fails
       assert summary.content_type == "json"
@@ -442,21 +450,21 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
     end
   end
 
-  describe "generate_summary/2 - text" do
+  describe "diff summary - text" do
     test "returns text content type" do
       test = build_test(%{response_text_body: "a\nb", response_content_type: "text/plain"})
 
       exchange =
         build_exchange(%{response_text_body: "a\nc", response_content_type: "text/plain"})
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
 
       assert summary.content_type == "text"
       assert summary.total_changes > 0
     end
   end
 
-  describe "generate_summary/2 - binary" do
+  describe "diff summary - binary" do
     test "returns binary content type with size change" do
       test =
         build_test(%{
@@ -470,7 +478,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/octet-stream"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
 
       assert summary.content_type == "binary"
       assert summary.size_change_bytes == 2
@@ -610,7 +618,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "text/html"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
       assert summary.content_type == "text"
     end
 
@@ -627,7 +635,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/xml"
         })
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
       assert summary.content_type == "xml"
     end
 
@@ -635,7 +643,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       test = build_test(%{response_text_body: "data", response_content_type: nil})
       exchange = build_exchange(%{response_text_body: "data2", response_content_type: nil})
 
-      summary = ResponseDiffer.generate_summary(test, exchange)
+      summary = diff_summary(test, exchange)
       assert summary.content_type == "binary"
     end
 
@@ -657,7 +665,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "text/plain"
         })
 
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert String.contains?(diff, "file content") or String.contains?(diff, "different")
 
       File.rm(path)
@@ -675,7 +683,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
         build_exchange(%{response_text_body: "content", response_content_type: "text/plain"})
 
       # Should not crash
-      diff = ResponseDiffer.diff_responses(test, exchange)
+      diff = body_diff(test, exchange)
       assert is_binary(diff)
     end
   end

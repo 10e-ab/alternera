@@ -73,13 +73,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   @doc """
-  Cleans up old entries from ETS.
-  """
-  def cleanup_old_entries do
-    GenServer.call(__MODULE__, :cleanup)
-  end
-
-  @doc """
   Gets all hosts with passthrough traffic for a tenant.
   Combines current ETS data with historical database data.
 

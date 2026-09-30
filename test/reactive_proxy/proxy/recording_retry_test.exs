@@ -57,11 +57,10 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     end
 
     test "an Ash writer's rejected data is poison, not a retriable unknown" do
-      # RateLimitEventLogger creates through Ash, which returns an error class
-      # struct instead of raising — so none of the shapes above are what the
-      # classifier actually sees on that path. Before this it fell to the
-      # catch-all and a validation failure burned the whole ladder before
-      # being logged, exactly the case its comment claims is fixed.
+      # A writer that creates through Ash gets an error class struct back
+      # instead of a raise, so none of the shapes above are what the
+      # classifier sees on that path. Falling to the catch-all would burn the
+      # whole ladder on a validation failure before logging it.
       invalid =
         Ash.Error.to_error_class(
           InvalidAttribute.exception(field: :tenant_id, message: "is required")
@@ -206,8 +205,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
 
   describe "run_with_retry/2" do
     # The thunk-shaped sibling of insert_with_retry/3, for the direct writers
-    # whose work is not one insert_all: ConnectionRecorder's UPDATEs and
-    # RateLimitEventLogger's Ash create.
+    # whose work is not one insert_all, such as ConnectionRecorder's UPDATEs.
 
     test "a returned value is success and is handed back untouched" do
       assert {:ok, {1, nil}} = RecordingRetry.run_with_retry(fn -> {1, nil} end)
@@ -259,8 +257,8 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     end
 
     test "an {:error, reason} return is a failure, not a value" do
-      # RateLimitEventLogger's Ash create reports failure this way rather than
-      # raising, so the runner has to treat it as one or it would "succeed".
+      # An Ash create reports failure this way rather than raising, so the
+      # runner has to treat it as one or it would "succeed".
       attempts = :counters.new(1, [])
 
       fun = fn ->

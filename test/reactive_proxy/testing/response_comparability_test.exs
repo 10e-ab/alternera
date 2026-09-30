@@ -162,14 +162,5 @@ defmodule ReactiveProxy.Testing.ResponseComparabilityTest do
       assert ResponseDiffer.generate_diff(response(%{}), exchange).diff_summary ==
                ResponseDiffer.generate_diff(response(%{}), other).diff_summary
     end
-
-    test "skip_reason/1 explains what was not compared" do
-      assert ResponseDiffer.skip_reason(%{skipped_comparison: :status_mismatch}) =~ "status"
-
-      assert ResponseDiffer.skip_reason(%{skipped_comparison: :content_type_mismatch}) =~
-               "content"
-
-      assert ResponseDiffer.skip_reason(%{skipped_comparison: nil}) == nil
-    end
   end
 end

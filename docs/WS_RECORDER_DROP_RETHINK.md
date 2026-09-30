@@ -77,9 +77,8 @@ fixed; the numbers are the labels the code uses.
   `Streaming.Recording` never reroutes such a map through the recorder
   pipeline.
 - **L1.6 Low-volume writers retry.** `ConnectionRecorder` retries every
-  transient error class, not only connection errors;
-  `RateLimitEventLogger` retries with backoff instead of a fire-and-forget
-  task; the direct exchange insert and `CertificateErrorRecorder` retry too.
+  transient error class, not only connection errors; the direct exchange
+  insert and `CertificateErrorRecorder` retry too.
 
 A companion trap found during this work: `H2HolderCodec.send_inbound/2`
 swallows inbound socket send errors with a warning and continues. That is

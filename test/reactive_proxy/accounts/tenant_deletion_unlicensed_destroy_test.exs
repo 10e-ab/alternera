@@ -40,17 +40,25 @@ defmodule ReactiveProxy.Accounts.TenantDeletionUnlicensedDestroyTest do
       |> Ash.create(tenant: tenant.id, actor: admin)
 
     {:ok, env} =
-      Environment.create(%{name: "E2E environment"}, actor: admin, tenant: tenant.id)
-
-    {:ok, var} =
-      Variable.create(
-        %{key: "E2E_VAR", value: "v", is_global: true},
+      Environment
+      |> Ash.Changeset.for_create(:create, %{name: "E2E environment"},
         actor: admin,
         tenant: tenant.id
       )
+      |> Ash.create()
+
+    {:ok, var} =
+      Variable
+      |> Ash.Changeset.for_create(:create, %{key: "E2E_VAR", value: "v", is_global: true},
+        actor: admin,
+        tenant: tenant.id
+      )
+      |> Ash.create()
 
     {:ok, profile} =
-      AuthProfile.create(
+      AuthProfile
+      |> Ash.Changeset.for_create(
+        :create,
         %{
           name: "E2E profile",
           host_pattern: "e2e-#{System.unique_integer([:positive])}.example.com",
@@ -60,6 +68,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletionUnlicensedDestroyTest do
         actor: admin,
         tenant: tenant.id
       )
+      |> Ash.create()
 
     # The tenant must also be disabled to be deletable at all.
     tenant = Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
@@ -79,16 +88,16 @@ defmodule ReactiveProxy.Accounts.TenantDeletionUnlicensedDestroyTest do
     })
 
     # Every destroy still succeeds unlicensed.
-    assert :ok = ReverseSite.destroy(site, actor: admin, tenant: tenant.id)
-    assert :ok = ServerCertificate.destroy(cert, actor: admin, tenant: tenant.id)
-    assert :ok = Variable.destroy(var, actor: admin, tenant: tenant.id)
-    assert :ok = Environment.destroy(env, actor: admin, tenant: tenant.id)
-    assert :ok = AuthProfile.destroy(profile, actor: admin, tenant: tenant.id)
+    assert :ok = Ash.destroy(site, action: :destroy, actor: admin, tenant: tenant.id)
+    assert :ok = Ash.destroy(cert, action: :destroy, actor: admin, tenant: tenant.id)
+    assert :ok = Ash.destroy(var, action: :destroy, actor: admin, tenant: tenant.id)
+    assert :ok = Ash.destroy(env, action: :destroy, actor: admin, tenant: tenant.id)
+    assert :ok = Ash.destroy(profile, action: :destroy, actor: admin, tenant: tenant.id)
 
     assert TenantDeletion.blockers(tenant, actor: admin) == []
 
     # And the tenant itself is deletable unlicensed.
-    assert :ok = Tenant.destroy(tenant, actor: admin, tenant: tenant.id)
+    assert :ok = Ash.destroy(tenant, action: :destroy, actor: admin, tenant: tenant.id)
     assert {:error, _} = Ash.get(Tenant, tenant.id, authorize?: false)
   end
 

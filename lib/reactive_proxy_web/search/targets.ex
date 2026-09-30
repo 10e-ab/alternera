@@ -26,17 +26,9 @@ defmodule ReactiveProxyWeb.Search.Targets do
     SslErrors
   ]
 
-  @doc "Every target, in the order the type strip shows them."
-  @spec all() :: [module()]
-  def all, do: @targets
-
   @doc "The target a URL without `search_type` searches."
   @spec default() :: module()
   def default, do: hd(@targets)
-
-  @doc "The `search_type` values, in strip order."
-  @spec ids() :: [String.t()]
-  def ids, do: Enum.map(@targets, & &1.id())
 
   @doc "Looks a target up by its `search_type` value."
   @spec fetch(String.t() | nil) :: {:ok, module()} | :error

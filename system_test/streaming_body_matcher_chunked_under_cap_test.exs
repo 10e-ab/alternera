@@ -16,7 +16,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
        the chunk-encoded bytes verbatim and feeding decoded body bytes
        to the inspection buffer.
     2. Under-cap: hands the *decoded* view (via
-       `InspectionBuffer.peek_decoded/1`) to the matcher engine — the
+       `InspectionBuffer.complete/1`) to the matcher engine — the
        byte-faithful body carries chunk framing matchers can't parse —
        and either fires the mock or forwards the byte-faithful body
        verbatim to upstream.
@@ -49,7 +49,19 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
 
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_tests(@tenant_id, api_key)
-    on_exit(fn -> cleanup_all_tests(@tenant_id, api_key) end)
+
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: true,
+        body_match_max_bytes: 65_536
+      })
+
+    on_exit(fn ->
+      cleanup_all_tests(@tenant_id, api_key)
+      # The tenant is shared with every other system test file.
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{body_matching_enabled: false})
+    end)
+
     {:ok, api_key: api_key}
   end
 

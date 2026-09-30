@@ -48,13 +48,7 @@ defmodule ReactiveProxy.Testing.Environment do
 
   code_interface do
     domain ReactiveProxy.Testing
-    define :create
-    define :read
-    define :update
-    define :destroy
     define :by_tenant, args: [:tenant_id]
-    define :get_active
-    define :set_active, args: [:id]
   end
 
   actions do
@@ -182,12 +176,6 @@ defmodule ReactiveProxy.Testing.Environment do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [inserted_at: :asc])
-    end
-
-    read :get_active do
-      description "Get the currently active environment for a tenant"
-      get? true
-      filter expr(is_active == true)
     end
   end
 

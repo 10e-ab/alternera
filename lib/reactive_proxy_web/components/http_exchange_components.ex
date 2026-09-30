@@ -1577,7 +1577,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <span class="text-xs text-gray-600 dark:text-gray-300">→</span>
         <div class="flex items-center gap-2">
           <span class="text-xs text-gray-500 dark:text-gray-300">Upstream</span>
-          <.badge :if={@websocket?} color="green" variant="solid" class="text-xs">
+          <.badge :if={@websocket?} variant="solid" class="text-xs">
             WebSocket (upgraded)
           </.badge>
           <.protocol_badge :if={@show_upstream_badge?} protocol={@upstream} />
@@ -1585,7 +1585,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             — (no upstream)
           </span>
         </div>
-        <.badge :if={@bridge?} color="blue" variant="solid" class="text-xs">
+        <.badge :if={@bridge?} variant="solid" class="text-xs">
           bridge
         </.badge>
       </div>

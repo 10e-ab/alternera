@@ -132,10 +132,6 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummary do
     end
   end
 
-  @doc "Protocol chips in render order."
-  @spec protocol_order() :: [protocol()]
-  def protocol_order, do: @protocol_order
-
   defp window_params(tenant_id, from, to) do
     [
       Ecto.UUID.dump!(to_string(tenant_id)),

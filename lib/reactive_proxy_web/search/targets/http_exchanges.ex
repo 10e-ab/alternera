@@ -621,7 +621,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     <%= if @row.status_code do %>
       <.status_badge status_code={@row.status_code} />
     <% else %>
-      <.badge color="gray" variant="solid" class="text-xs">Pending</.badge>
+      <.badge variant="solid" class="text-xs">Pending</.badge>
     <% end %>
     <span class="font-mono text-xs text-gray-700 dark:text-gray-300 truncate flex-1 min-w-0">
       {tree_display_url(@row.url)}

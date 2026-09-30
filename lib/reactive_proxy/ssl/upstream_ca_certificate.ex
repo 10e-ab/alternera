@@ -47,9 +47,7 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
 
   code_interface do
     define :create
-    define :update
     define :destroy
-    define :read
   end
 
   actions do

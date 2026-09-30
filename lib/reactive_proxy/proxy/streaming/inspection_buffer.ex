@@ -259,27 +259,6 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   end
 
   @doc """
-  Return the current decoded view as a binary without firing telemetry,
-  finalizing the buffer, or releasing the decompressor.
-
-  Used by Phase B when matchers need the decoded body for evaluation
-  before the buffer's lifecycle ends — e.g. for chunked transfer-encoded
-  requests, the byte-faithful captured bytes carry chunk framing, but
-  matchers need the body content. Returns `{:skip, terminal}` if the
-  buffer is in any non-success terminal state.
-  """
-  @spec peek_decoded(t()) :: {:ok, binary()} | {:skip, atom()}
-  def peek_decoded(%__MODULE__{state: :buffering} = buf),
-    do: {:ok, IO.iodata_to_binary(buf.decoded)}
-
-  def peek_decoded(%__MODULE__{state: :complete} = buf),
-    do: {:ok, IO.iodata_to_binary(buf.decoded)}
-
-  def peek_decoded(%__MODULE__{state: terminal})
-      when terminal in [:over_cap, :over_time, :encoding_unsupported, :released],
-      do: {:skip, terminal}
-
-  @doc """
   Release any underlying decompressor resources and discard the decoded
   buffer. After `release/1`, `feed/2` returns an error tuple — never
   `{:ok, _}`.

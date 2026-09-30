@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
         |> Ash.Changeset.for_create(:create, %{name: "Test Tenant"})
         |> Ash.create(authorize?: false)
 
-      assert tenant.recording_mode == Defaults.recording_mode()
+      assert tenant.recording_mode == Defaults.get(:recording_mode)
       assert tenant.recording_mode == :record_all
     end
 
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
         |> Ash.Changeset.for_create(:create, %{name: "Test Tenant"})
         |> Ash.create(authorize?: false)
 
-      assert tenant.outbound_protocol_preference == Defaults.outbound_protocol_preference()
+      assert tenant.outbound_protocol_preference == Defaults.get(:outbound_protocol_preference)
       assert tenant.outbound_protocol_preference == :http1
     end
 

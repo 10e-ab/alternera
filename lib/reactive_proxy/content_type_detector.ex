@@ -39,38 +39,6 @@ defmodule ReactiveProxy.ContentTypeDetector do
   end
 
   @doc """
-  Checks if a content type represents binary content.
-  """
-  @spec binary_type?(String.t()) :: boolean()
-  def binary_type?(content_type) when is_binary(content_type) do
-    content_type = String.downcase(content_type)
-
-    # Check for known text types first (to handle application/x-www-form-urlencoded)
-    if text_type?(content_type) do
-      false
-    else
-      Enum.any?(
-        [
-          "application/octet-stream",
-          "image/",
-          "video/",
-          "audio/",
-          "application/pdf",
-          "application/zip",
-          "application/gzip",
-          "application/x-",
-          "multipart/form-data",
-          "application/vnd.",
-          "font/"
-        ],
-        &String.contains?(content_type, &1)
-      )
-    end
-  end
-
-  def binary_type?(_), do: false
-
-  @doc """
   Checks if a content type represents text content.
   """
   @spec text_type?(String.t()) :: boolean()
@@ -93,20 +61,6 @@ defmodule ReactiveProxy.ContentTypeDetector do
   end
 
   def text_type?(_), do: false
-
-  @doc """
-  Gets the main content type without parameters (e.g., "application/json" from "application/json; charset=utf-8").
-  """
-  @spec get_main_type(String.t()) :: String.t()
-  def get_main_type(content_type) when is_binary(content_type) do
-    content_type
-    |> String.split(";")
-    |> List.first()
-    |> String.trim()
-    |> String.downcase()
-  end
-
-  def get_main_type(_), do: "application/octet-stream"
 
   @doc """
   Checks if content has characteristics of binary data.

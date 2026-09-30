@@ -37,8 +37,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
   code_interface do
     domain ReactiveProxy.Telemetry
     define :create
-    define :read
-    define :destroy
     define :for_tenant_in_range, action: :for_tenant_in_range
   end
 

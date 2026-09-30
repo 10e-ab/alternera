@@ -31,7 +31,6 @@ defmodule ReactiveProxy.Observatory.TestResult do
 
   code_interface do
     define :create
-    define :by_run, args: [:test_run_id]
     define :failures_by_run, args: [:test_run_id]
   end
 
@@ -54,16 +53,6 @@ defmodule ReactiveProxy.Observatory.TestResult do
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
-    end
-
-    read :by_run do
-      argument :test_run_id, :uuid, allow_nil?: false
-
-      filter expr(test_run_id == ^arg(:test_run_id))
-
-      prepare fn query, _context ->
-        Ash.Query.sort(query, [:status, :test_file])
-      end
     end
 
     read :failures_by_run do

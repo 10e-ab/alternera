@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
 
     test "streaming_h1_pool_size defaults to the pool module's constant" do
       assert Defaults.pool_defaults().streaming_h1_pool_size == H1ConnectionPool.default_size()
-      assert Defaults.streaming_h1_pool_size() == 16
+      assert Defaults.pool_defaults().streaming_h1_pool_size == 16
     end
 
     test "inbound_body_min_rate_bytes_per_sec defaults to 500 B/s (Apache MinRate-style floor)" do
@@ -57,7 +57,6 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
     test "upstream_connect_timeout_ms has sensible default (10000)" do
       defaults = Defaults.pool_defaults()
       assert defaults.upstream_connect_timeout_ms == 10_000
-      assert Defaults.upstream_connect_timeout_ms() == 10_000
     end
 
     test "http1_pool_timeout_ms has sensible default (30000)" do
@@ -86,7 +85,6 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
 
     test "http2_idle_timeout_ms matches the holder's own 30 s idle close" do
       assert Defaults.pool_defaults().http2_idle_timeout_ms == 30_000
-      assert Defaults.http2_idle_timeout_ms() == 30_000
     end
 
     test "read_timeout_ms has sensible default (60000)" do
@@ -105,24 +103,8 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "individual pool default accessors" do
-    test "http1_pool_timeout_ms/0 returns default value" do
-      assert Defaults.http1_pool_timeout_ms() == 30_000
-    end
-
     test "http1_idle_timeout_ms/0 returns default value" do
       assert Defaults.http1_idle_timeout_ms() == 10_000
-    end
-
-    test "http2_max_connections_per_host/0 returns default value" do
-      assert Defaults.http2_max_connections_per_host() == 20
-    end
-
-    test "http2_busy_threshold/0 returns default value" do
-      assert Defaults.http2_busy_threshold() == 0.8
-    end
-
-    test "read_timeout_ms/0 returns default value" do
-      assert Defaults.read_timeout_ms() == 60_000
     end
   end
 
@@ -162,13 +144,6 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
     test "a nil tenant gets the defaults too" do
       assert Settings.get_pool_setting(nil, :http2_max_connections_per_host) == 20
       assert Settings.get_pool_setting(nil, :http2_fallback_to_http1) == true
-    end
-  end
-
-  describe "has_custom_pool_settings?/1" do
-    test "returns false when tenant has no custom settings" do
-      result = Settings.has_custom_pool_settings?("non-existent-tenant")
-      assert result == false
     end
   end
 

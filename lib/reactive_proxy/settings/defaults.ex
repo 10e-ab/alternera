@@ -21,14 +21,14 @@ defmodule ReactiveProxy.Settings.Defaults do
   | `:websocket_message_buffer`          | WebSocket message buffer settings                    |
   | `:websocket_session_buffer`          | WebSocket session buffer settings                    |
   | `:monitoring`                        | Socket thresholds, idle timeouts, stats flush        |
-  | `:pool_internals`                    | Pool sweep, lock backoff, HTTP/2 queue polling       |
+  | `:pool_internals`                    | Pool drain timing, memory-pressure polling           |
   | `:retention`                         | Partition-based data retention (days/weeks/months)               |
   | `:liveview_hibernate_delay_ms`       | LiveView tab-switch hibernation delay                |
 
   ## Usage
 
       # Type-safe accessor (preferred)
-      Defaults.streaming_h1_pool_size()
+      Defaults.http1_idle_timeout_ms()
 
       # Section-based bulk load
       Defaults.section(:pool_tuning)
@@ -92,12 +92,6 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default SSL skip verification hostnames list"
   def ssl_skip_verification_hostnames, do: get(:ssl_skip_verification_hostnames) || []
-
-  @doc "Get default recording mode"
-  def recording_mode, do: get(:recording_mode) || :record_all
-
-  @doc "Get default outbound protocol preference for HTTP connections to backend servers"
-  def outbound_protocol_preference, do: get(:outbound_protocol_preference) || :http1
 
   @doc "Get default cleanup interval in hours"
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
@@ -418,51 +412,16 @@ defmodule ReactiveProxy.Settings.Defaults do
     }
   end
 
-  # Convenience wrappers for individual pool settings.
-  #
-  # ⚠ PERFORMANCE NOTE: Each wrapper calls pool_defaults/0, which rebuilds the
-  # full 13-key map (~2 Application.get_env reads + map construction) on every call.
-  #
-  # - For ONE setting at init/startup time: these wrappers are fine.
-  # - For MULTIPLE settings: call pool_defaults/0 once and destructure.
-  # - For hot paths (per-request/per-frame): cache in GenServer state or persistent_term.
-  #
-  # Currently all callers are in pool init/startup code (not hot paths).
-
-  @doc "Get default streaming HTTP/1.1 pool size (workers per upstream key)"
-  def streaming_h1_pool_size, do: pool_defaults().streaming_h1_pool_size
-
-  @doc "Get default HTTP/1.1 pool checkout timeout in ms"
-  def http1_pool_timeout_ms, do: pool_defaults().http1_pool_timeout_ms
-
   @doc "Get default HTTP/1.1 connection idle timeout in ms"
   def http1_idle_timeout_ms, do: pool_defaults().http1_idle_timeout_ms
-
-  @doc "Get default max HTTP/2 connections per host"
-  def http2_max_connections_per_host, do: pool_defaults().http2_max_connections_per_host
-
-  @doc "Get default HTTP/2 busy threshold (0.0-1.0)"
-  def http2_busy_threshold, do: pool_defaults().http2_busy_threshold
-
-  @doc "Get default HTTP/2 fallback to HTTP/1.1 setting (at the connection limit)"
-  def http2_fallback_to_http1, do: pool_defaults().http2_fallback_to_http1
-
-  @doc "Get default read timeout in ms"
-  def read_timeout_ms, do: pool_defaults().read_timeout_ms
 
   @doc "Get default inbound request-body rate floor in bytes per second (0 = disabled)"
   def inbound_body_min_rate_bytes_per_sec,
     do: pool_defaults().inbound_body_min_rate_bytes_per_sec
 
-  @doc "Get default upstream HTTP/2 connection idle close in ms"
-  def http2_idle_timeout_ms, do: pool_defaults().http2_idle_timeout_ms
-
   @doc "Get default inbound HTTP/2 max concurrent streams"
   def inbound_http2_max_concurrent_streams,
     do: pool_defaults().inbound_http2_max_concurrent_streams
-
-  @doc "Get default upstream connect (TCP/TLS/H2 handshake) timeout in ms"
-  def upstream_connect_timeout_ms, do: pool_defaults().upstream_connect_timeout_ms
 
   # Monitor defaults
 
@@ -564,35 +523,6 @@ defmodule ReactiveProxy.Settings.Defaults do
     Keyword.get(config, key, default)
   end
 
-  # HTTP/2 handler defaults
-  # These are config-file-only (no env var overrides), so we read only from
-  # :proxy_defaults — intentionally bypassing proxy_setting/2's :proxy check.
-
-  defp http2_handler_setting(key, default) do
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    Keyword.get(proxy_defaults, key, default)
-  end
-
-  @doc "HTTP/2 handler active message count before yielding"
-  def http2_handler_active_message_count,
-    do: http2_handler_setting(:http2_handler_active_message_count, 100)
-
-  @doc "HTTP/2 handler max frames processed per yield"
-  def http2_handler_max_frames_per_yield,
-    do: http2_handler_setting(:http2_handler_max_frames_per_yield, 8)
-
-  @doc "HTTP/2 handler max pending streams"
-  def http2_handler_max_pending_streams,
-    do: http2_handler_setting(:http2_handler_max_pending_streams, 100)
-
-  @doc "HTTP/2 handler pending stream timeout in ms"
-  def http2_handler_pending_stream_timeout_ms,
-    do: http2_handler_setting(:http2_handler_pending_stream_timeout_ms, 5_000)
-
-  @doc "HTTP/2 handler max drain completions per pass"
-  def http2_handler_max_drain_per_pass,
-    do: http2_handler_setting(:http2_handler_max_drain_per_pass, 64)
-
   # Server listener defaults
   # These are config-file-only (not runtime-overridable via env vars) — changing requires a redeploy.
 
@@ -681,46 +611,6 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "How often the auth rate limiter cleans up expired block entries (ms)"
   def failed_auth_cleanup_interval_ms, do: proxy_setting(:failed_auth_cleanup_interval_ms, 60_000)
-
-  # Pool maintenance defaults
-
-  @doc "How often the pool sweeper runs to close dead/idle connections (ms)"
-  def pool_sweep_interval_ms do
-    pool_internal(:idle_sweep_interval_ms, 120_000)
-  end
-
-  @doc "HTTP/1.1 connections idle longer than this get swept (ms)"
-  def pool_http1_idle_threshold_ms do
-    pool_internal(:http1_idle_threshold_ms, 300_000)
-  end
-
-  @doc "Pool lock contention — max retries before giving up"
-  def pool_lock_max_retries do
-    pool_internal(:lock_max_retries, 15)
-  end
-
-  @doc "Pool lock contention — base backoff between retries (ms, exponential)"
-  def pool_lock_base_backoff_ms do
-    pool_internal(:lock_base_backoff_ms, 10)
-  end
-
-  @doc "Pool lock TTL — locks older than this are considered stale and cleaned up (ms)"
-  def pool_lock_ttl_ms do
-    pool_internal(:lock_ttl_ms, 5_000)
-  end
-
-  @doc "HTTP/2 queue polling interval when waiting for stream capacity (ms)"
-  def http2_queue_poll_interval_ms do
-    pool_internal(:http2_queue_poll_interval_ms, 20)
-  end
-
-  # Request/response handling defaults
-
-  @doc "Timeout for streaming body chunks through the HTTP/2 pool (ms). Needs to be high for large payloads."
-  def body_chunk_call_timeout_ms do
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    Keyword.get(proxy_defaults, :body_chunk_call_timeout_ms, 300_000)
-  end
 
   @doc "Number of bytes included in body preview for real-time monitoring. Full body is loaded on demand."
   def body_preview_size do

@@ -18,7 +18,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       Step 2).
     * `{:feed_trailers, h2_trailers}` — forward H2 trailing HEADERS as
       H1 chunked trailers (only when `length_signaling == :chunked`).
-    * `:abort` — caller-side abort (e.g. inbound RST_STREAM).
+
+  An inbound RST_STREAM is not a message: the codec kills the translator
+  outright (`kill_bridge_translator/1` in `H2HolderCodec`), because a
+  translator blocked in an upstream read would only see a message once that
+  read returned.
 
   The translator answers the owner with response events:
 
@@ -116,7 +120,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         # Return the handle as soon as the translator process exists. We do NOT
         # wait for a `:ready` round-trip from the child: `spawn_link` already
         # yields a live pid synchronously, the child does all upstream work
-        # AFTER spawn, and any `feed_body`/`abort` the owner sends in the
+        # AFTER spawn, and any `feed_body` the owner sends in the
         # meantime simply queues in the child's mailbox. The previous
         # `receive … after 1_000` handshake blocked the H2HolderCodec's single
         # event loop for up to 1s under scheduler starvation — head-of-line
@@ -159,13 +163,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   @spec feed_trailers(handle(), [{String.t(), String.t()}]) :: :ok
   def feed_trailers(%{pid: pid}, h2_trailers) do
     send(pid, {:feed_trailers, h2_trailers})
-    :ok
-  end
-
-  @doc "Abort the exchange (e.g. inbound RST_STREAM)."
-  @spec abort(handle()) :: :ok
-  def abort(%{pid: pid}) do
-    send(pid, :abort)
     :ok
   end
 
@@ -296,7 +293,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
     # `{ref, :ready}` was sent to the caller before we got here, so the owner
     # already holds the handle. If the transaction/exchange crashes we MUST
-    # still notify the owner — otherwise it would send feed_body/abort to a
+    # still notify the owner — otherwise it would send feed_body to a
     # dead pid (silently dropped) and the inbound H2 stream would stall until
     # timeout. try/rescue converts a crash into an `:exchange_failed` so the
     # owner can RST the stream promptly.
@@ -446,16 +443,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
       {:error, reason} ->
         {:error, reason}
-
-      # An aborted request body (inbound H2 stream reset mid-upload) is a
-      # failure, not a completed exchange. Returning `{:error, :aborted}` makes
-      # `transaction/3` drop the (dirty) worker and propagate the error to
-      # `run/6`, which sends `:exchange_failed` so the codec runs failure
-      # cleanup (StreamBudget release, `failure?` recording row). Previously
-      # this returned `{:close, %{status: 0}}`, which `transaction/3` wrapped as
-      # `{:ok, _}` → the codec recorded a bogus status-0 "success".
-      :aborted ->
-        {:error, :aborted}
     end
   end
 
@@ -506,7 +493,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # Drain inbound H2 DATA frames forwarded by the codec via `:feed_body`
   # messages. Each chunk is sent to the H1 worker via `send_body_chunk/2`
   # (or eof when end_stream? is set). Returns when the request body is
-  # done (or aborted).
+  # done.
   defp step_send_request_body(_owner_pid, _ref, conn, true, _framing, _declared_cl, _idle, _rate) do
     # Inbound HEADERS already carried END_STREAM → zero-body request.
     case H1Connection.send_body_eof(conn, nil) do
@@ -616,10 +603,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
             declared_cl,
             sent
           )
-
-        :abort ->
-          Logger.debug("[H2ToH1Translator] inbound abort received (RST_STREAM mid-upload)")
-          :aborted
       after
         # Idle guard / rate floor: `remaining` is whatever the floor still
         # grants (tenant-configurable `recv_timeout_ms` and

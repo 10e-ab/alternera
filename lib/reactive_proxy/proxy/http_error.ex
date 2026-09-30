@@ -42,26 +42,4 @@ defmodule ReactiveProxy.Proxy.HTTPError do
   defp format_reason(reason) do
     "HTTP error: #{inspect(reason)}"
   end
-
-  @doc """
-  Returns the appropriate HTTP status code for the given error reason.
-  """
-  @spec status_code(t()) :: non_neg_integer()
-  def status_code(%__MODULE__{reason: reason}) do
-    case reason do
-      {:invalid_request_target, _} -> 400
-      {:request_uri_too_long, _} -> 414
-      {:header_too_large, _} -> 431
-      {:invalid_header, _} -> 400
-      _ -> 502
-    end
-  end
-
-  @doc """
-  Creates a new HTTPError with the given reason.
-  """
-  @spec new(reason()) :: t()
-  def new(reason) do
-    %__MODULE__{reason: reason}
-  end
 end

@@ -18,17 +18,11 @@ defmodule ReactiveProxy.Accounts do
     resource ReactiveProxy.Accounts.Token
     resource ReactiveProxy.Accounts.User
 
-    resource ReactiveProxy.Accounts.Tenant do
-      define :create_tenant, action: :create, args: [:name]
-      define :read_tenants, action: :read
-      define :destroy_tenant, action: :destroy
-    end
+    resource ReactiveProxy.Accounts.Tenant
 
     resource ReactiveProxy.Accounts.UserTenantMembership
     resource ReactiveProxy.Accounts.ApiKey
     resource ReactiveProxy.Accounts.ProxyUser
-    # Keep for migration
-    resource ReactiveProxy.Accounts.ProxyCredential
     resource ReactiveProxy.Accounts.ProxyIpAddress
     resource ReactiveProxy.Accounts.Notification
     resource ReactiveProxy.Accounts.InstallationSettings

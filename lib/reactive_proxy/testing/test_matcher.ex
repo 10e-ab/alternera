@@ -786,22 +786,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   @doc """
-  Compiles test conditions for efficient matching.
-  Caches compiled patterns in ETS.
-  """
-  def compile_conditions(conditions) when is_list(conditions) do
-    Enum.map(conditions, &compile_condition/1)
-  end
-
-  def compile_conditions(conditions) when is_map(conditions) do
-    conditions
-    |> Map.values()
-    |> Enum.map(&compile_condition/1)
-  end
-
-  def compile_conditions(_), do: []
-
-  @doc """
   Checks if a test matches the given request.
   Evaluates all conditions - ALL must match.
 
@@ -1178,11 +1162,5 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     else
       %{}
     end
-  end
-
-  defp compile_condition(condition) do
-    # Cache compiled patterns if needed
-    # For now, just return the condition as-is
-    condition
   end
 end

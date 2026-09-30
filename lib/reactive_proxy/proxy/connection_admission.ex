@@ -214,22 +214,6 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     ArgumentError -> 0
   end
 
-  @doc """
-  Reset connection count for an IP. Use for testing.
-  """
-  @spec reset_ip_connection_count(tuple() | binary()) :: :ok
-  def reset_ip_connection_count(client_ip) do
-    ip_key = normalize_ip(client_ip)
-
-    if ip_table_exists?() do
-      :ets.delete(@ip_connection_counts_table, ip_key)
-    end
-
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
   # Phase 2: Per-tenant connection quota functions
 
   @doc """

@@ -47,14 +47,6 @@ defmodule ReactiveProxy.Observatory.Target do
     end
   end
 
-  code_interface do
-    define :create
-    define :read
-    define :update
-    define :destroy
-    define :active
-  end
-
   actions do
     defaults [:read]
 

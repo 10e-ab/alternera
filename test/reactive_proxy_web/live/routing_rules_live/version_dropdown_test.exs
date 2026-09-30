@@ -253,11 +253,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.VersionDropdownTest do
       status = compile_and_record_version(tenant.id, 1)
       RuleEvaluator.get_evaluation_mode(tenant.id)
 
-      # Activating a version that was never compiled is rejected
+      # A status outside the allowed set is rejected
       assert {:error, _} =
-               ReactiveProxy.RoutingRules.set_active_version(
+               ReactiveProxy.RoutingRules.update_compilation_status(
                  status,
-                 %{active_version: 99},
+                 %{status: "bogus", active_version: 1},
                  actor: ReactiveProxy.SystemActor.new(),
                  tenant: tenant.id
                )

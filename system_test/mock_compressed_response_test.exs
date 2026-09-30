@@ -290,7 +290,7 @@ defmodule ReactiveProxy.SystemTest.MockCompressedResponseTest do
       length -> assert length == Integer.to_string(byte_size(response.body))
     end
 
-    assert {:ok, @plaintext} = Compression.decompress(response.body, coding)
+    assert {:ok, @plaintext} = Compression.decompress_capped(response.body, coding, 10_000_000)
   end
 
   defp assert_identity(response) do

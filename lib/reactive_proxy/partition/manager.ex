@@ -518,40 +518,6 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
-  Truncates a week partition, removing all rows but keeping the partition structure.
-
-  This is useful for the current week's partition where dropping would cause
-  inserts to land in the default partition until the maintenance worker recreates it.
-
-  **Note:** TRUNCATE acquires an ACCESS EXCLUSIVE lock, which briefly blocks
-  concurrent reads and writes to the partition. Expect a short stall on writers
-  if truncating a partition under active load.
-
-  ## Examples
-
-      iex> Manager.truncate_partition(:http_exchanges, "88db662f-...", 2026, 11)
-      :ok
-  """
-  @spec truncate_partition(Naming.table_type(), String.t(), integer(), integer()) ::
-          :ok | {:error, term()}
-  def truncate_partition(table_type, tenant_id, year, week)
-      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
-    partition_name = Naming.week_partition_name(table_type, tenant_id, year, week)
-
-    sql = ~s(TRUNCATE TABLE "#{partition_name}")
-
-    case Repo.query(sql) do
-      {:ok, _result} ->
-        Logger.info("Truncated partition: #{partition_name}")
-        :ok
-
-      {:error, reason} = error ->
-        Logger.error("Failed to truncate partition #{partition_name}: #{inspect(reason)}")
-        error
-    end
-  end
-
-  @doc """
   Drops a week partition for http_exchanges (backward compatible).
 
   ## Examples
@@ -876,19 +842,6 @@ defmodule ReactiveProxy.Partition.Manager do
     parent_table_exists?(@default_table_type)
   end
 
-  @doc """
-  Checks if a specific partition exists.
-  """
-  @spec partition_exists?(String.t()) :: boolean()
-  def partition_exists?(partition_name) when is_binary(partition_name) do
-    sql = "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)"
-
-    case Repo.query(sql, [partition_name]) do
-      {:ok, %{rows: [[true]]}} -> true
-      _ -> false
-    end
-  end
-
   # ============================================================================
   # Tenant Deletion
   # ============================================================================
@@ -925,24 +878,6 @@ defmodule ReactiveProxy.Partition.Manager do
     case failed do
       [] -> {:ok, Enum.reverse(dropped)}
       _ -> {:error, %{dropped: Enum.reverse(dropped), failed: Enum.reverse(failed)}}
-    end
-  end
-
-  @doc """
-  Drops ONE table type's tenant partition, taking its time partitions and
-  DEFAULT sub-partition with it. The inverse of `create_tenant_partition/2`.
-
-  Same collision guard as `drop_tenant_partitions/1`: the partition's LIST
-  bound must name this exact tenant. A partition that never existed is `:ok`
-  — the drop is idempotent.
-  """
-  @spec drop_tenant_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
-  def drop_tenant_partition(table_type, tenant_id)
-      when is_atom(table_type) and is_binary(tenant_id) do
-    case drop_tenant_partition_status(table_type, tenant_id) do
-      {:dropped, _name} -> :ok
-      :absent -> :ok
-      {:failed, {_name, reason}} -> {:error, reason}
     end
   end
 

@@ -59,10 +59,4 @@ defmodule ReactiveProxy.Proxy.Streaming.Compression do
   """
   @spec finish(state()) :: :ok | {:error, term()}
   def finish(state), do: Compression.streaming_decompress_finish(state)
-
-  @doc """
-  Return the list of supported encodings.
-  """
-  @spec supported_encodings() :: [encoding()]
-  def supported_encodings, do: @supported
 end

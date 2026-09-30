@@ -186,7 +186,7 @@ the trailing ones are random, and over a thousand-row page the collision
 probability is
 around one in a billion. `Shared.TreePaths` writes down once the
 dot-joined path arithmetic that the tests, rules and search trees share,
-so "collapse this node and everything beneath it" is a prefix operation
+so "collapse everything beneath this node" is a prefix operation
 over a set. Search's tree mode groups in memory over the current page of
 up to a thousand rows.
 

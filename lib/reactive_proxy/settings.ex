@@ -33,12 +33,9 @@ defmodule ReactiveProxy.Settings do
   defdelegate refresh(), to: ReactiveProxy.SettingsCache
   defdelegate refresh_sync(), to: ReactiveProxy.SettingsCache
   defdelegate update_tenant_settings(tenant_id, tenant), to: ReactiveProxy.SettingsCache
-  defdelegate update_tenant_settings_sync(tenant_id, tenant), to: ReactiveProxy.SettingsCache
 
   # Constants - Default values
   @default_mask_value "**********"
-  @default_timezone "UTC"
-  @default_recording_mode :record_all
   @default_boolean false
   @default_empty_list []
 
@@ -46,18 +43,6 @@ defmodule ReactiveProxy.Settings do
 
   @doc "The value used to mask sensitive data in the UI"
   def default_mask_value, do: @default_mask_value
-
-  @doc "Default timezone for timestamp display"
-  def default_timezone, do: @default_timezone
-
-  @doc "Default recording mode (record all traffic)"
-  def default_recording_mode, do: @default_recording_mode
-
-  @doc "Default boolean value for settings"
-  def default_boolean, do: @default_boolean
-
-  @doc "Default empty list for array settings"
-  def default_empty_list, do: @default_empty_list
 
   # Public API - Type-safe field accessors
   # These provide IDE autocomplete and compile-time error detection
@@ -222,15 +207,6 @@ defmodule ReactiveProxy.Settings do
 
   @default_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
   @default_outbound_protocols [:http1, :https1, :h2c, :h2]
-
-  @doc """
-  Get allowed inbound protocols list for a tenant.
-  Returns list of protocol atoms (e.g. [:http1, :https1, :h2c, :h2, :ws, :wss]).
-  """
-  def get_allowed_inbound_protocols(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :allowed_inbound_protocols, @default_inbound_protocols)
-  end
 
   @doc """
   Get allowed outbound protocols list for a tenant.
@@ -426,57 +402,6 @@ defmodule ReactiveProxy.Settings do
     Map.get(settings, :rate_limit_enabled, false)
   end
 
-  @doc """
-  Get all HTTP rate limit thresholds for a tenant.
-  Returns map with window keys (:second, :minute, :hour, :day, :week, :month).
-  """
-  def get_rate_limit_http_limits(tenant_id) do
-    settings = get_settings(tenant_id)
-
-    %{
-      second: Map.get(settings, :rate_limit_http_per_second),
-      minute: Map.get(settings, :rate_limit_http_per_minute),
-      hour: Map.get(settings, :rate_limit_http_per_hour),
-      day: Map.get(settings, :rate_limit_http_per_day),
-      week: Map.get(settings, :rate_limit_http_per_week),
-      month: Map.get(settings, :rate_limit_http_per_month)
-    }
-  end
-
-  @doc """
-  Get all WebSocket rate limit thresholds for a tenant.
-  Returns map with window keys (:second, :minute, :hour, :day, :week, :month).
-  """
-  def get_rate_limit_websocket_limits(tenant_id) do
-    settings = get_settings(tenant_id)
-
-    %{
-      second: Map.get(settings, :rate_limit_websocket_per_second),
-      minute: Map.get(settings, :rate_limit_websocket_per_minute),
-      hour: Map.get(settings, :rate_limit_websocket_per_hour),
-      day: Map.get(settings, :rate_limit_websocket_per_day),
-      week: Map.get(settings, :rate_limit_websocket_per_week),
-      month: Map.get(settings, :rate_limit_websocket_per_month)
-    }
-  end
-
-  @doc """
-  Get persistence configuration for rate limit counters.
-  Returns map with window keys indicating which counters persist across restarts.
-  """
-  def get_rate_limit_persistence_config(tenant_id) do
-    settings = get_settings(tenant_id)
-
-    %{
-      second: Map.get(settings, :rate_limit_persist_second, false),
-      minute: Map.get(settings, :rate_limit_persist_minute, false),
-      hour: Map.get(settings, :rate_limit_persist_hour, true),
-      day: Map.get(settings, :rate_limit_persist_day, true),
-      week: Map.get(settings, :rate_limit_persist_week, true),
-      month: Map.get(settings, :rate_limit_persist_month, true)
-    }
-  end
-
   # Monitor Settings
 
   @doc """
@@ -597,18 +522,6 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
-  Check if a tenant has any custom pool settings.
-  Returns true if at least one pool setting is non-nil.
-  """
-  def has_custom_pool_settings?(tenant_id) do
-    tenant_settings = get_settings(tenant_id)
-
-    Enum.any?(@pool_setting_keys, fn key ->
-      Map.get(tenant_settings, key) != nil
-    end)
-  end
-
-  @doc """
   Get the list of pool setting keys.
   """
   def pool_setting_keys, do: @pool_setting_keys
@@ -621,25 +534,6 @@ defmodule ReactiveProxy.Settings do
     :body_max_size_bytes,
     :websocket_max_body_size_bytes
   ]
-
-  @doc """
-  Get all storage/buffer tuning settings for a tenant with global default fallback.
-  """
-  def get_storage_config(tenant_id) do
-    tenant_settings = get_settings(tenant_id)
-
-    defaults = %{
-      body_max_size_bytes: Defaults.body_max_size_bytes(),
-      websocket_max_body_size_bytes: Defaults.websocket_max_body_size_bytes()
-    }
-
-    Map.new(@storage_setting_keys, fn key ->
-      case Map.get(tenant_settings, key) do
-        nil -> {key, Map.get(defaults, key)}
-        value -> {key, value}
-      end
-    end)
-  end
 
   @doc """
   Get a specific storage/buffer setting for a tenant with global default fallback.
@@ -657,11 +551,6 @@ defmodule ReactiveProxy.Settings do
 
   defp storage_default(:websocket_max_body_size_bytes),
     do: Defaults.websocket_max_body_size_bytes()
-
-  @doc """
-  Get the list of storage setting keys.
-  """
-  def storage_setting_keys, do: @storage_setting_keys
 
   # ============================================================================
   # Ignore List Management

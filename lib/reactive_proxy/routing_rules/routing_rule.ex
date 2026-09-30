@@ -135,31 +135,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
-    read :by_tenant do
-      argument :tenant_id, :uuid, allow_nil?: false
-      filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [priority: :asc, name: :asc])
-      # Extract and set tenant from route params for API requests
-      prepare ReactiveProxy.RoutingRules.Preparations.SetTenantFromRoute
-    end
-
     read :enabled_by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id) and enabled == true)
       prepare build(sort: [priority: :asc, name: :asc])
-    end
-
-    read :by_host_pattern do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :host, :string, allow_nil?: false
-
-      filter expr(
-               tenant_id == ^arg(:tenant_id) and
-                 enabled == true and
-                 fragment("? ~ ?", ^arg(:host), host_pattern)
-             )
-
-      prepare build(sort: [priority: :asc])
     end
 
     read :read do

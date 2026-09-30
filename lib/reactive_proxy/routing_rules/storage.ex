@@ -135,29 +135,6 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   end
 
   @doc """
-  Lists all versions available for a tenant.
-
-  ## Returns
-  - `{:ok, [version]}` - List of version numbers
-  - `{:error, reason}` - Query failed
-  """
-  @spec list_versions(binary()) :: {:ok, [integer()]} | {:error, term()}
-  def list_versions(tenant_id) do
-    case ReactiveProxy.RoutingRules.list_module_versions(tenant_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, modules} ->
-        versions = Enum.map(modules, & &1.version)
-        {:ok, versions}
-
-      {:error, error} ->
-        Logger.error("Failed to list versions for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
-  @doc """
   Maps every compiled version of a tenant to its operator-supplied version
   name (versions compiled without a name are omitted).
 
@@ -516,48 +493,6 @@ defmodule ReactiveProxy.RoutingRules.Storage do
     attrs = %{active_version: version}
     # Cache invalidation happens in update_compilation_status
     update_compilation_status(tenant_id, attrs)
-  end
-
-  @doc """
-  Gets the active version for a tenant.
-
-  ## Returns
-  - `{:ok, version}` - Active version number or nil
-  - `{:error, reason}` - Query failed
-  """
-  @spec get_active_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
-  def get_active_version(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.active_version}
-
-      {:error, :not_found} ->
-        {:ok, nil}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Checks if compilation is currently in progress for a tenant.
-
-  ## Returns
-  - `{:ok, boolean}` - True if compiling
-  - `{:error, reason}` - Query failed
-  """
-  @spec compiling?(binary()) :: {:ok, boolean()} | {:error, term()}
-  def compiling?(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.status == "compiling"}
-
-      {:error, :not_found} ->
-        {:ok, false}
-
-      {:error, error} ->
-        {:error, error}
-    end
   end
 
   @doc """

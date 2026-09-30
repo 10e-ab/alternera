@@ -45,32 +45,6 @@ defmodule ReactiveProxy.ExportImport.VersionCompare do
 
   def compare(_, _), do: %{changed: %{}, unchanged: [], version_a: %{}, version_b: %{}}
 
-  @doc """
-  Reconstruct the resource state from a version's changes map.
-
-  For `:changes_only` mode, the changes map contains the current values
-  of attributes that were set during that action.
-  """
-  def restore_snapshot(%{changes: changes}) when is_map(changes), do: changes
-  def restore_snapshot(_), do: %{}
-
-  @doc """
-  Format a version's changes for display, grouping by change type.
-  """
-  def format_changes(%{changes: changes, version_action_type: action_type})
-      when is_map(changes) do
-    Enum.map(changes, fn {key, value} ->
-      %{
-        field: key,
-        value: value,
-        action: action_type
-      }
-    end)
-    |> Enum.sort_by(& &1.field)
-  end
-
-  def format_changes(_), do: []
-
   defp summarize_version(changes) when is_map(changes) do
     %{field_count: map_size(changes), fields: Map.keys(changes)}
   end

@@ -114,7 +114,11 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         occurred_at: DateTime.utc_now()
       }
 
-      assert {:ok, error} = CertificateError.create(attrs, authorize?: false, tenant: tenant.id)
+      assert {:ok, error} =
+               CertificateError
+               |> Ash.Changeset.for_create(:create, attrs, authorize?: false, tenant: tenant.id)
+               |> Ash.create()
+
       assert error.error_direction == :upstream
       assert error.error_type == :unknown_ca
       assert error.host == "api.example.com"
@@ -131,7 +135,11 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         occurred_at: DateTime.utc_now()
       }
 
-      assert {:ok, error} = CertificateError.create(attrs, authorize?: false, tenant: tenant.id)
+      assert {:ok, error} =
+               CertificateError
+               |> Ash.Changeset.for_create(:create, attrs, authorize?: false, tenant: tenant.id)
+               |> Ash.create()
+
       assert error.error_direction == :client_handshake
       assert error.error_type == :alert_unknown_ca
       assert error.host == "secure.example.com"
@@ -147,7 +155,11 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         occurred_at: DateTime.utc_now()
       }
 
-      assert {:ok, error} = CertificateError.create(attrs, authorize?: false, tenant: tenant.id)
+      assert {:ok, error} =
+               CertificateError
+               |> Ash.Changeset.for_create(:create, attrs, authorize?: false, tenant: tenant.id)
+               |> Ash.create()
+
       assert error.error_direction == :upstream
     end
   end
@@ -167,7 +179,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
     test "suggests remediation for upstream unknown_ca", %{tenant: tenant} do
       {:ok, error} =
-        CertificateError.create(
+        CertificateError
+        |> Ash.Changeset.for_create(
+          :create,
           %{
             tenant_id: tenant.id,
             host: "api.example.com",
@@ -180,6 +194,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
           authorize?: false,
           tenant: tenant.id
         )
+        |> Ash.create()
 
       error = Ash.load!(error, [:remediation_suggestion])
       suggestion = error.remediation_suggestion
@@ -190,7 +205,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
     test "suggests remediation for client handshake alert_unknown_ca", %{tenant: tenant} do
       {:ok, error} =
-        CertificateError.create(
+        CertificateError
+        |> Ash.Changeset.for_create(
+          :create,
           %{
             tenant_id: tenant.id,
             host: "secure.example.com",
@@ -203,6 +220,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
           authorize?: false,
           tenant: tenant.id
         )
+        |> Ash.create()
 
       error = Ash.load!(error, [:remediation_suggestion])
       suggestion = error.remediation_suggestion
@@ -214,7 +232,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
     test "suggests remediation for client handshake timeout", %{tenant: tenant} do
       {:ok, error} =
-        CertificateError.create(
+        CertificateError
+        |> Ash.Changeset.for_create(
+          :create,
           %{
             tenant_id: tenant.id,
             host: "slow.example.com",
@@ -227,6 +247,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
           authorize?: false,
           tenant: tenant.id
         )
+        |> Ash.create()
 
       error = Ash.load!(error, [:remediation_suggestion])
       suggestion = error.remediation_suggestion
@@ -237,7 +258,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
     test "suggests remediation for client handshake protocol version", %{tenant: tenant} do
       {:ok, error} =
-        CertificateError.create(
+        CertificateError
+        |> Ash.Changeset.for_create(
+          :create,
           %{
             tenant_id: tenant.id,
             host: "old-client.example.com",
@@ -250,6 +273,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
           authorize?: false,
           tenant: tenant.id
         )
+        |> Ash.create()
 
       error = Ash.load!(error, [:remediation_suggestion])
       suggestion = error.remediation_suggestion
@@ -275,7 +299,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       # Allowed to skip
       for error_type <- [:unknown_ca, :expired, :self_signed] do
         {:ok, error} =
-          CertificateError.create(
+          CertificateError
+          |> Ash.Changeset.for_create(
+            :create,
             %{
               tenant_id: tenant.id,
               host: "test.example.com",
@@ -288,6 +314,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             authorize?: false,
             tenant: tenant.id
           )
+          |> Ash.create()
 
         error = Ash.load!(error, [:can_skip_verification])
         assert error.can_skip_verification == true
@@ -295,7 +322,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
       # Not allowed to skip (revoked)
       {:ok, error} =
-        CertificateError.create(
+        CertificateError
+        |> Ash.Changeset.for_create(
+          :create,
           %{
             tenant_id: tenant.id,
             host: "revoked.example.com",
@@ -308,6 +337,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
           authorize?: false,
           tenant: tenant.id
         )
+        |> Ash.create()
 
       error = Ash.load!(error, [:can_skip_verification])
       refute error.can_skip_verification
@@ -316,7 +346,9 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
     test "does not allow skipping verification for client handshake errors", %{tenant: tenant} do
       for error_type <- [:alert_unknown_ca, :handshake_timeout, :protocol_version] do
         {:ok, error} =
-          CertificateError.create(
+          CertificateError
+          |> Ash.Changeset.for_create(
+            :create,
             %{
               tenant_id: tenant.id,
               host: "client.example.com",
@@ -329,6 +361,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             authorize?: false,
             tenant: tenant.id
           )
+          |> Ash.create()
 
         error = Ash.load!(error, [:can_skip_verification])
         refute error.can_skip_verification
@@ -503,10 +536,10 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       assert error.error_type == :proxy_client_cert_rejected
       assert error.error_direction == :client_handshake
 
-      # The read actions the monitor and JSON:API use must return it too.
+      # The primary read the monitor and JSON:API use must return it too.
       assert [^id] =
-               tenant.id
-               |> CertificateError.for_tenant!(authorize?: false, tenant: tenant.id)
+               CertificateError
+               |> Ash.read!(authorize?: false, tenant: tenant.id)
                |> Enum.map(& &1.id)
 
       error = Ash.load!(error, [:remediation_suggestion, :can_skip_verification])

@@ -29,14 +29,6 @@ defmodule ReactiveProxy.Observatory.Schedule do
     end
   end
 
-  code_interface do
-    define :create
-    define :read
-    define :update
-    define :destroy
-    define :record_run
-  end
-
   actions do
     defaults [:read, :destroy]
 

@@ -929,35 +929,4 @@ defmodule ReactiveProxyWeb.Layouts do
     </a>
     """
   end
-
-  @doc """
-  Renders a navigation link for the dropdown menu.
-  """
-  attr :navigate, :string, required: true
-  attr :active, :boolean, default: false
-  attr :icon, :string, required: true
-  attr :label, :string, required: true
-
-  # Anchor spelled out for the same reason as nav_link/1 above.
-  def nav_dropdown_link(assigns) do
-    ~H"""
-    <a
-      href={@navigate}
-      data-phx-link="redirect"
-      data-phx-link-state="push"
-      data-nav-menu-item
-      class={[
-        "w-full text-left px-4 py-2 text-sm flex items-center gap-2",
-        @active && "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20",
-        !@active && "text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-      ]}
-    >
-      <span class="relative inline-flex w-4 h-4">
-        <.icon name={@icon} class="delayed-spinner-original w-4 h-4" />
-        <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
-      </span>
-      {@label}
-    </a>
-    """
-  end
 end

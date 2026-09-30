@@ -34,9 +34,6 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
 
   @param "paused_at"
 
-  @doc "The URL parameter key carrying the pause anchor."
-  def param_key, do: @param
-
   @doc """
   Reads the pause anchor from URL params (or from an already-extracted value).
 
@@ -132,22 +129,6 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
   """
   def id_ceiling(%DateTime{} = paused_at), do: UUIDv7.upper_bound(paused_at)
   def id_ceiling(_), do: nil
-
-  @doc """
-  Widens a relative lookback so it still reaches `anchor - minutes`.
-
-  For queries whose lower bound is computed from "now" somewhere we do not
-  control — an Ash read action taking `minutes`, say — asking for the elapsed
-  time on top puts the bottom of the window back where it was at the freeze.
-  Pair it with `apply_ceiling/2`, which closes the top.
-  """
-  def extend_minutes(minutes, %DateTime{} = paused_at) do
-    elapsed_seconds = UUIDv7.now() |> DateTime.diff(paused_at, :second) |> max(0)
-
-    minutes + ceil(elapsed_seconds / 60)
-  end
-
-  def extend_minutes(minutes, _paused_at), do: minutes
 
   @doc """
   Closes a query's upper bound at the anchor.

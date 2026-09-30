@@ -39,26 +39,6 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
   end
 
-  describe "requires_auth?/1" do
-    test "returns true when no Proxy-Authorization header" do
-      headers = %{"content-type" => "application/json"}
-      assert Authenticator.requires_auth?(headers) == true
-    end
-
-    test "returns false when Proxy-Authorization header exists" do
-      headers = %{
-        "proxy-authorization" => "Basic dGVzdDp0ZXN0",
-        "content-type" => "application/json"
-      }
-
-      assert Authenticator.requires_auth?(headers) == false
-    end
-
-    test "handles empty headers map" do
-      assert Authenticator.requires_auth?(%{}) == true
-    end
-  end
-
   describe "authenticate/2 with Basic auth" do
     test "authenticates valid Basic auth credentials", %{tenant: tenant} do
       # Create proxy user with basic auth
@@ -371,19 +351,6 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, _, _} = Authenticator.authenticate(headers)
-    end
-
-    test "handles case-insensitive header names" do
-      # The authenticator checks for specific case variations
-      headers1 = %{"Proxy-Authorization" => "Basic dGVzdDp0ZXN0"}
-      headers2 = %{"PROXY-AUTHORIZATION" => "Basic dGVzdDp0ZXN0"}
-      headers3 = %{"proxy-authorization" => "Basic dGVzdDp0ZXN0"}
-
-      # These specific cases are recognized
-      assert Authenticator.requires_auth?(headers1) == false
-      # This case is not handled
-      assert Authenticator.requires_auth?(headers2) == true
-      assert Authenticator.requires_auth?(headers3) == false
     end
 
     test "handles nil client IP gracefully" do

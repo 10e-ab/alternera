@@ -106,14 +106,6 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   end
 
   @doc """
-  Tenant-scoped refresh. Site counts are small at this scale, so this is
-  a full reload — kept as a separate entry point so callers express intent
-  and a scoped implementation can land later without call-site changes.
-  """
-  @spec refresh_for_tenant(String.t()) :: :ok | {:error, term()}
-  def refresh_for_tenant(_tenant_id), do: refresh()
-
-  @doc """
   Resolves a raw SNI/Host hostname against the live vhost table:
   exact row first, then wildcard rows walking suffixes longest-first
   (drop one leading label at a time), so the most specific wildcard wins

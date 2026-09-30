@@ -275,28 +275,6 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   end
 
   @doc """
-  Records a failed compilation.
-
-  ## Parameters
-  - `tenant_id` - UUID of the tenant
-  - `error_message` - Error description
-
-  ## Returns
-  - `{:ok, status}` - Updated status record
-  - `{:error, reason}` - Update failed
-  """
-  @spec record_failed_compilation(binary(), String.t()) ::
-          {:ok, TestCompilationStatus.t()} | {:error, term()}
-  def record_failed_compilation(tenant_id, error_message) do
-    attrs = %{
-      status: "failed",
-      error_message: error_message
-    }
-
-    update_compilation_status(tenant_id, attrs)
-  end
-
-  @doc """
   Enables or disables compiled test execution.
 
   When disabled, the system uses interpreted matching regardless of active_version.
@@ -355,44 +333,6 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:error, error} ->
         {:error, error}
     end
-  end
-
-  @doc """
-  Checks if compilation is currently in progress for a tenant.
-
-  ## Returns
-  - `{:ok, boolean}` - True if compiling
-  - `{:error, reason}` - Query failed
-  """
-  @spec compiling?(binary()) :: {:ok, boolean()} | {:error, term()}
-  def compiling?(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.status == "compiling"}
-
-      {:error, :not_found} ->
-        {:ok, false}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Sets the compilation status to "compiling".
-
-  ## Returns
-  - `{:ok, status}` - Updated status record
-  - `{:error, reason}` - Update failed
-  """
-  @spec set_compiling(binary()) :: {:ok, TestCompilationStatus.t()} | {:error, term()}
-  def set_compiling(tenant_id) do
-    attrs = %{
-      status: "compiling",
-      error_message: nil
-    }
-
-    update_compilation_status(tenant_id, attrs)
   end
 
   @doc """

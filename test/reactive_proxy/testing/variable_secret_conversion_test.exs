@@ -38,10 +38,12 @@ defmodule ReactiveProxy.Testing.VariableSecretConversionTest do
 
   test "a fresh value converts an undecryptable secret to plain", %{tenant: tenant, var: var} do
     assert {:ok, updated} =
-             Variable.update(var, %{is_secret: false, value: "fresh"},
+             var
+             |> Ash.Changeset.for_update(:update, %{is_secret: false, value: "fresh"},
                tenant: tenant.id,
                authorize?: false
              )
+             |> Ash.update()
 
     assert updated.is_secret == false
     assert updated.value == "fresh"
@@ -50,7 +52,12 @@ defmodule ReactiveProxy.Testing.VariableSecretConversionTest do
 
   test "without a fresh value the conversion is still refused", %{tenant: tenant, var: var} do
     assert {:error, error} =
-             Variable.update(var, %{is_secret: false}, tenant: tenant.id, authorize?: false)
+             var
+             |> Ash.Changeset.for_update(:update, %{is_secret: false},
+               tenant: tenant.id,
+               authorize?: false
+             )
+             |> Ash.update()
 
     assert Exception.message(error) =~ "stored value cannot be decrypted"
   end

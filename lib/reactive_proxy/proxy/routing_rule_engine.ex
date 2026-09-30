@@ -12,7 +12,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
-  alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.Overrides
   alias ReactiveProxy.RoutingRules.RuleEvaluator
@@ -202,29 +201,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     Map.drop(transformed, @rule_meta_fields) == Map.drop(request, @rule_meta_fields)
   end
 
-  # NOTE: Admission control functions were removed as HTTP/2 pools
-  # have their own backpressure (queue wait, retry logic).
-  # The ETS table setup is kept for monitoring via get_admission_stats/0.
-
-  @doc """
-  Gets the current admission control state.
-  """
-  def get_admission_stats do
-    case :ets.lookup(@admission_control_table, :counter) do
-      [{:counter, atomics_ref}] ->
-        current = :atomics.get(atomics_ref, 1)
-
-        %{
-          current_concurrent: current,
-          max_concurrent: @max_concurrent_routing,
-          utilization: Float.round(current / @max_concurrent_routing * 100, 1)
-        }
-
-      [] ->
-        %{current_concurrent: 0, max_concurrent: @max_concurrent_routing, utilization: 0.0}
-    end
-  end
-
   # Direct rule evaluation without GenServer serialization
   # This is the hot path - must be fast and concurrent
   defp do_apply_rules_direct(request, tenant_id, start_time, opts) do
@@ -359,70 +335,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           )
 
         {:ok, transformed_request, applied_rules_with_execution}
-    end
-  end
-
-  @doc """
-  Applies response transformations based on previously matched rules.
-
-  Uses ETS for direct lookup - no GenServer serialization.
-  """
-  def apply_response_transformations(response, request_id, tenant_id) do
-    case :ets.lookup(@request_rules_table, request_id) do
-      [] ->
-        # No rules were applied to this request
-        {:ok, response}
-
-      [{^request_id, applied_rules, _timestamp}] ->
-        start_time = System.monotonic_time(:microsecond)
-
-        # Apply response transformations from the matched rules
-        transformed_response =
-          RoutingRuleTransformer.apply_response_transformations(
-            response,
-            applied_rules
-          )
-
-        # Calculate execution time
-        execution_time_us = System.monotonic_time(:microsecond) - start_time
-
-        # Emit telemetry for response transformation
-        :telemetry.execute(
-          [:reactive_proxy, :routing_rules, :response_transform],
-          %{
-            duration: execution_time_us,
-            transformations_count:
-              Enum.sum(
-                Enum.map(applied_rules, fn r ->
-                  length(r.response_transformations || [])
-                end)
-              ),
-            transformed: response != transformed_response
-          },
-          %{
-            tenant_id: tenant_id,
-            request_id: request_id,
-            rule_ids: Enum.map(applied_rules, & &1.id)
-          }
-        )
-
-        # Log response transformations asynchronously
-        Task.start(fn ->
-          Enum.each(applied_rules, fn rule ->
-            if rule.response_transformations && rule.response_transformations != [] do
-              Logger.debug(
-                "Applied response transformations for rule #{rule.name} (#{rule.id}), " <>
-                  "request_id: #{request_id}, transformations: #{inspect(rule.response_transformations)}, " <>
-                  "execution_time: #{execution_time_us}µs"
-              )
-            end
-          end)
-        end)
-
-        # Clean up stored rules for this request
-        :ets.delete(@request_rules_table, request_id)
-
-        {:ok, transformed_response}
     end
   end
 

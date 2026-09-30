@@ -4057,31 +4057,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  # Helper functions for templates
-
-  def format_condition(condition) when is_map(condition) do
-    format_condition_by_type(condition["type"], condition)
-  end
-
-  def format_condition(_), do: "Invalid condition"
-
-  defp format_condition_by_type("header", c),
-    do: "Header: #{c["field"]} #{c["operator"]} #{c["value"]}"
-
-  defp format_condition_by_type("path", c),
-    do: "Path #{c["operator"] || "matches"} #{c["pattern"]}"
-
-  defp format_condition_by_type("method", c), do: "Method = #{c["value"]}"
-  defp format_condition_by_type("protocol", c), do: "Protocol = #{c["value"]}"
-
-  defp format_condition_by_type("query", c),
-    do: "Query: #{c["field"]} #{c["operator"]} #{c["value"]}"
-
-  defp format_condition_by_type("port", c), do: "Port #{c["operator"] || "="} #{c["value"]}"
-
-  defp format_condition_by_type(type, c),
-    do: "#{type || "unknown"}: #{c["value"] || c["pattern"] || ""}"
-
   @doc """
   Transforms conditions map into a key-value format suitable for details_kv_list.
   Groups multiple conditions of the same type into lists.
@@ -4130,10 +4105,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp format_condition_value(c), do: c["value"] || c["pattern"] || ""
 
-  def format_match_type(:header), do: "Header Match"
-  def format_match_type(:conditions), do: "Conditions Match"
-  def format_match_type(_), do: "Unknown"
-
   def prettify_body(content, headers \\ nil)
   def prettify_body(nil, _), do: nil
   def prettify_body("", _), do: ""
@@ -4173,47 +4144,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def get_content_type(_), do: nil
-
-  def format_assertion_value(assertion) do
-    type = assertion["type"]
-    format_assertion_by_type(type, assertion)
-  end
-
-  defp format_assertion_by_type("status_code", assertion) do
-    operator = assertion["operator"] || "equals"
-    "#{operator} #{assertion["value"]}"
-  end
-
-  defp format_assertion_by_type("response_time", assertion) do
-    operator = assertion["operator"] || "less_than"
-    "#{operator} #{assertion["value"]}ms"
-  end
-
-  defp format_assertion_by_type("response_header", assertion) do
-    header = assertion["header_name"] || "unknown"
-    operator = assertion["operator"] || "equals"
-    "#{header} #{operator} #{assertion["value"]}"
-  end
-
-  defp format_assertion_by_type("response_body", assertion), do: format_body_assertion(assertion)
-  defp format_assertion_by_type("request_body", assertion), do: format_body_assertion(assertion)
-
-  defp format_assertion_by_type(_, assertion),
-    do: assertion["value"] || assertion["expected"] || ""
-
-  defp format_body_assertion(assertion) do
-    operator = assertion["operator"] || "contains"
-    value = assertion["value"] || ""
-    value_str = if is_binary(value), do: value, else: inspect(value)
-    truncated = truncate_value(value_str, 100)
-    "#{operator} #{truncated}"
-  end
-
-  defp truncate_value(str, max_len) when byte_size(str) > max_len do
-    String.slice(str, 0, max_len) <> "..."
-  end
-
-  defp truncate_value(str, _max_len), do: str
 
   attr :nodes, :list, required: true
   attr :expanded, :any, required: true

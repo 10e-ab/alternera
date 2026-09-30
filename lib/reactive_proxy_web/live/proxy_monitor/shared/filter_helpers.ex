@@ -56,22 +56,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   end
 
   @doc """
-  Loads WebSocket session filters from URL params with defaults.
-
-  The URL and Status filters are read from `ws_url` and `ws_status`: `url`
-  and `status` are the HTTP tab's, and every monitor tab shares one query
-  string.
-  """
-  def load_ws_session_filters_from_params(params, default_filters) do
-    default_filters
-    |> Map.merge(%{
-      "url" => params["ws_url"] || "",
-      "status" => params["ws_status"] || "all",
-      "upstream_host" => params["upstream_host"] || ""
-    })
-  end
-
-  @doc """
   Loads WebSocket message filters from URL params with defaults.
 
   The URL and Direction filters are read from `msg_url` and `msg_direction`:
@@ -89,100 +73,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "size_min" => params["size_min"] || "",
       "size_max" => params["size_max"] || ""
     })
-  end
-
-  @doc """
-  Loads SSL error filters from URL params with defaults.
-  """
-  def load_error_filters_from_params(params, default_filters) do
-    default_filters
-    |> Map.merge(%{
-      "error_type" => params["error_type"] || "",
-      "host" => params["host"] || ""
-    })
-  end
-
-  @doc """
-  Loads rule execution filters from URL params with defaults.
-  """
-  def load_rules_filters_from_params(params, default_filters) do
-    default_filters
-    |> Map.merge(%{
-      "rule_name" => params["rule_name"] || "",
-      "success" => params["success"] || "all"
-    })
-  end
-
-  @doc """
-  Converts HTTP exchange filters to URL params, removing empty/default values.
-  """
-  def http_filters_to_url_params(filters) do
-    filters
-    |> Enum.filter(fn
-      {_key, list} when is_list(list) -> list != []
-      {"row_limit", "10"} -> false
-      {_key, ""} -> false
-      {_key, nil} -> false
-      {_key, _value} -> true
-    end)
-    |> Enum.into(%{})
-  end
-
-  @doc """
-  Converts WebSocket session filters to URL params, removing empty/default values.
-  """
-  def ws_session_filters_to_url_params(filters) do
-    filters
-    |> Enum.filter(fn
-      {_key, ""} -> false
-      {_key, nil} -> false
-      {"status", "all"} -> false
-      {_key, _value} -> true
-    end)
-    |> Enum.into(%{})
-  end
-
-  @doc """
-  Converts WebSocket message filters to URL params, removing empty/default values.
-  """
-  def ws_message_filters_to_url_params(filters) do
-    filters
-    |> Enum.filter(fn
-      {_key, ""} -> false
-      {_key, nil} -> false
-      {"direction", "all"} -> false
-      {"message_type", "all"} -> false
-      {"time_range", _} -> false
-      {_key, _value} -> true
-    end)
-    |> Enum.into(%{})
-  end
-
-  @doc """
-  Converts SSL error filters to URL params, removing empty/default values.
-  """
-  def error_filters_to_url_params(filters) do
-    filters
-    |> Enum.filter(fn
-      {_key, ""} -> false
-      {_key, nil} -> false
-      {_key, _value} -> true
-    end)
-    |> Enum.into(%{})
-  end
-
-  @doc """
-  Converts rule execution filters to URL params, removing empty/default values.
-  """
-  def rules_filters_to_url_params(filters) do
-    filters
-    |> Enum.filter(fn
-      {_key, ""} -> false
-      {_key, nil} -> false
-      {"success", "all"} -> false
-      {_key, _value} -> true
-    end)
-    |> Enum.into(%{})
   end
 
   @doc """
@@ -279,16 +169,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   end
 
   @doc """
-  Default filters for SSL errors.
-  """
-  def default_error_filters do
-    %{
-      "error_type" => "",
-      "host" => ""
-    }
-  end
-
-  @doc """
   Time range options for filter dropdowns.
   Consistent across all monitor tabs and search.
   Returns a list of {label, value} tuples.
@@ -307,31 +187,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       {"Last 7 days", "10080"},
       {"Custom Range", "custom"}
     ]
-  end
-
-  @doc """
-  Returns a short human-readable label for a time range value, suitable for
-  displaying in collapsed filter panels. Returns nil for empty values.
-  """
-  @time_range_labels %{
-    "custom" => "Custom",
-    "5" => "5m",
-    "15" => "15m",
-    "30" => "30m",
-    "60" => "1h",
-    "180" => "3h",
-    "360" => "6h",
-    "720" => "12h",
-    "1440" => "24h",
-    "4320" => "3d",
-    "10080" => "7d"
-  }
-
-  def format_time_range_label(value) do
-    case to_string(value) do
-      "" -> nil
-      str -> Map.get(@time_range_labels, str, str)
-    end
   end
 
   def validate_size_field(errors, filters, key, atom_key) do
