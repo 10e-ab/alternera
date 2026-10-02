@@ -12,12 +12,18 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
     * `ReverseProxy.SiteCache.refresh/0` — the tenant's reverse sites drop
       out of the vhost table (guarded like `SiteCache.RefreshChange`: a
       forward-only deployment has no SiteCache process).
+    * `Proxy.ConnectionTracker.close_tenant/1`, on disable only — the caches
+      above refuse new identities, this closes the connections that already
+      have one. It runs last, so a client that reconnects at once is refused.
 
   Runs only when the flag actually changed — routine tenant-settings writes
   must not trigger cache reloads. `after_transaction` so every reload reads
   committed data. Node-local like the sibling cache hooks on this resource;
   remote nodes converge via the basic-auth per-request DB re-check
-  (immediate) and each cache's TTL/periodic reload.
+  (immediate) and each cache's TTL/periodic reload, and — where the forward
+  listener runs, since it owns the tracker and its sweep — close their own
+  connections through `ConnectionTracker.close_disabled_tenants/0` once their
+  settings refresh sees the flag.
   """
 
   use Ash.Resource.Change
@@ -25,6 +31,7 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
   require Logger
 
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.SSL.ProxyClientCertStore
 
@@ -64,6 +71,8 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
           )
       end
     end
+
+    if tenant.disabled, do: ConnectionTracker.close_tenant(tenant.id)
 
     :ok
   end

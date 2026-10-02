@@ -141,6 +141,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         connection_id,
         {:http2, self()}
       )
+
+      # Every forward h2 entry (ALPN h2, h2c prior knowledge, h2c upgrade,
+      # h2 inside CONNECT) arrives here with its tenant resolved, and not all
+      # of them pass a quota claim — so the tag that lets disabling the
+      # tenant close this connection is set here, once for all of them.
+      ConnectionTracker.set_tenant(connection_id, tenant_id)
     end
 
     Logger.debug(fn ->

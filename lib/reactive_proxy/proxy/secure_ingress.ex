@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.Connect
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.SecureIngress.Preamble
   alias ReactiveProxy.Proxy.SecureIngress.SessionTickets
@@ -1177,6 +1178,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   defp claim_tunnel_slot(tenant_id, ssl_socket, client_ip, recorded_id) do
     case ConnectionAdmission.claim_tenant_slot(tenant_id) do
       :ok ->
+        ConnectionTracker.tag_current_tenant(tenant_id)
         :ok
 
       {:error, reason} ->

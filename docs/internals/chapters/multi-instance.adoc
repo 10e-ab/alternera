@@ -116,7 +116,12 @@ the write hook that reloads it on a change, a tenant disable included,
 runs only on the node that made the write. A client admitted by source
 address therefore keeps being served by the other nodes until their table
 ages out. A change made on one node is live there before the write returns
-and on the others within the window. `StreamBuffer` is node-local end to
+and on the others within the window. Disabling a tenant also closes its
+established connections, but `ConnectionTracker` is node-local, so the
+write's hook reaches only its own node's connections. Every other node
+closes its own from the forward listener's 30-second sweep once its settings
+refresh brings in the `disabled` flag: up to five and a half minutes
+(<<tenancy-and-auth>>). `StreamBuffer` is node-local end to
 end: producers cast to the locally registered process and it sends
 batches straight to the subscriber pids it holds in its own state, with no
 PubSub and no cross-node forwarding. A monitor open on one node therefore

@@ -182,10 +182,25 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorTest do
       assert length(last.latency) >= shard_cap
     end
 
+    # Asserts on request counts, not on an empty tenant map: a pool left over
+    # from an earlier module can still emit a gauge under its own tenant
+    # (CI saw `pool_http2_registered` arrive here), which says nothing about
+    # where THIS event went.
     test "an event without a tenant is dropped, not attributed" do
+      %{tenants: before} = PerformanceMetrics.get_metrics()
+
       :telemetry.execute(@total_request, %{duration: 1_000}, %{protocol: :http1})
+
       assert %{tenants: tenants} = PerformanceMetrics.get_metrics()
-      assert tenants == %{}
+      refute Map.has_key?(tenants, nil)
+      assert request_count(tenants) == request_count(before)
     end
+  end
+
+  defp request_count(tenants) do
+    tenants
+    |> Map.values()
+    |> Enum.map(&(Map.get(&1, :total_requests, 0) + Map.get(&1, :http1_requests, 0)))
+    |> Enum.sum()
   end
 end

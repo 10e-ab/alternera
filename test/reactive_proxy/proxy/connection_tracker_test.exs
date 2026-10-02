@@ -11,6 +11,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
       :ets.delete(:proxy_connections)
     end
 
+    if :ets.info(:proxy_connection_tenants, :name) != :undefined do
+      :ets.delete(:proxy_connection_tenants)
+    end
+
     ConnectionTracker.init_table()
 
     # Handlers here are registered up front (never late), so the 300ms
@@ -78,6 +82,113 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
     test "is a no-op if the connection has already been cleaned up" do
       assert ConnectionTracker.set_type_and_target(:gone, :http, {:sync_socket, self(), :gen_tcp}) ==
                true
+    end
+  end
+
+  describe "tenant tags" do
+    test "set_tenant/2 tags a tracked connection; nil and unknown connections are no-ops" do
+      conn_id = unique_id()
+      ConnectionTracker.register(conn_id, spawn_idle())
+
+      assert ConnectionTracker.set_tenant(conn_id, nil) == true
+      assert ConnectionTracker.tenant_of(conn_id) == nil
+
+      ConnectionTracker.set_tenant(conn_id, "tenant-a")
+      assert ConnectionTracker.tenant_of(conn_id) == "tenant-a"
+
+      ConnectionTracker.set_tenant(conn_id, "tenant-b")
+      assert ConnectionTracker.tenant_of(conn_id) == "tenant-b"
+
+      assert ConnectionTracker.set_tenant(:gone, "tenant-a") == true
+      assert ConnectionTracker.tenant_of(:gone) == nil
+    end
+
+    test "the tag goes wherever the row goes" do
+      [unregistered, by_pid, stale] = for _ <- 1..3, do: unique_id()
+      dead = spawn(fn -> :ok end)
+
+      for {id, pid} <- [{unregistered, spawn_idle()}, {by_pid, dead}, {stale, spawn_idle()}] do
+        ConnectionTracker.register(id, pid)
+        ConnectionTracker.set_tenant(id, "tenant-a")
+      end
+
+      ConnectionTracker.unregister(unregistered)
+      ConnectionTracker.cleanup_by_pid(dead)
+      [{^stale, stale_pid, _, type, target}] = :ets.lookup(:proxy_connections, stale)
+      :ets.insert(:proxy_connections, {stale, stale_pid, 0, type, target})
+      ConnectionTracker.cleanup_stale()
+
+      assert :ets.tab2list(:proxy_connection_tenants) == []
+    end
+  end
+
+  describe "close_tenant/2" do
+    test "signals only the named tenant's connections, by drain target" do
+      h2 = spawn_mailbox_forwarder(self(), :h2)
+      ws = spawn_mailbox_forwarder(self(), :ws)
+      bare = spawn_idle()
+      other = spawn_idle()
+
+      for {pid, target, tenant} <- [
+            {h2, {:http2, h2}, "tenant-a"},
+            {ws, {:websocket, ws}, "tenant-a"},
+            {bare, nil, "tenant-a"},
+            {other, nil, "tenant-b"}
+          ] do
+        id = unique_id()
+        ConnectionTracker.register(id, pid)
+        ConnectionTracker.set_shutdown_target(id, target)
+        ConnectionTracker.set_tenant(id, tenant)
+      end
+
+      bare_ref = Process.monitor(bare)
+
+      assert ConnectionTracker.close_tenant("tenant-a", 60_000) == 3
+
+      assert_receive {:h2, :graceful_shutdown}
+      assert_receive {:ws, :graceful_shutdown}
+      assert_receive {:DOWN, ^bare_ref, :process, ^bare, :killed}
+      assert Process.alive?(other)
+    end
+
+    test "kills what is still alive once the grace has passed" do
+      h2 = spawn_mailbox_forwarder(self(), :h2)
+      id = unique_id()
+      ConnectionTracker.register(id, h2)
+      ConnectionTracker.set_shutdown_target(id, {:http2, h2})
+      ConnectionTracker.set_tenant(id, "tenant-a")
+      ref = Process.monitor(h2)
+
+      ConnectionTracker.close_tenant("tenant-a", 50)
+
+      assert_receive {:h2, :graceful_shutdown}
+      assert_receive {:DOWN, ^ref, :process, ^h2, :killed}, 1_000
+      assert ConnectionTracker.get_info(id) == :not_found
+      assert ConnectionTracker.tenant_of(id) == nil
+    end
+
+    test "a killed connection's row and tag go with it, so no later sweep finds them" do
+      bare = spawn_idle()
+      id = unique_id()
+      ConnectionTracker.register(id, bare)
+      ConnectionTracker.set_tenant(id, "tenant-a")
+
+      assert ConnectionTracker.close_tenant("tenant-a", 60_000) == 1
+
+      assert ConnectionTracker.get_info(id) == :not_found
+      assert ConnectionTracker.tenant_of(id) == nil
+      assert ConnectionTracker.close_tenant("tenant-a", 60_000) == 0
+    end
+
+    test "drops a tag whose connection row is gone" do
+      :ets.insert(:proxy_connection_tenants, {:orphan, spawn_idle(), "tenant-a"})
+
+      assert ConnectionTracker.close_tenant("tenant-a") == 0
+      assert ConnectionTracker.tenant_of(:orphan) == nil
+    end
+
+    test "returns 0 and does nothing for a tenant with no connections" do
+      assert ConnectionTracker.close_tenant("tenant-none") == 0
     end
   end
 
@@ -318,6 +429,20 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
   end
 
   defp unique_id, do: :erlang.unique_integer([:positive])
+
+  # Forwards every message it receives to `test_pid`, tagged, so a test can
+  # see what the tracker sent a handler.
+  defp spawn_mailbox_forwarder(test_pid, tag) do
+    spawn(fn -> forward_loop(test_pid, tag) end)
+  end
+
+  defp forward_loop(test_pid, tag) do
+    receive do
+      msg ->
+        send(test_pid, {tag, msg})
+        forward_loop(test_pid, tag)
+    end
+  end
 
   defp spawn_idle do
     spawn(fn ->
