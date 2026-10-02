@@ -346,7 +346,17 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     if tenant_table_exists?() do
       @tenant_table
       |> :ets.match({:"$1", :_, tenant_id})
-      |> Enum.flat_map(fn [conn_id] -> :ets.lookup(@table, conn_id) end)
+      |> Enum.flat_map(fn [conn_id] ->
+        case :ets.lookup(@table, conn_id) do
+          [] ->
+            # A tag that outlived its row: drop it rather than skip it forever.
+            delete_tenant_tag(conn_id)
+            []
+
+          rows ->
+            rows
+        end
+      end)
     else
       []
     end

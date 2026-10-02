@@ -165,6 +165,13 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
       assert_receive {:DOWN, ^ref, :process, ^h2, :killed}, 1_000
     end
 
+    test "drops a tag whose connection row is gone" do
+      :ets.insert(:proxy_connection_tenants, {:orphan, spawn_idle(), "tenant-a"})
+
+      assert ConnectionTracker.close_tenant("tenant-a") == 0
+      assert ConnectionTracker.tenant_of(:orphan) == nil
+    end
+
     test "returns 0 and does nothing for a tenant with no connections" do
       assert ConnectionTracker.close_tenant("tenant-none") == 0
     end
