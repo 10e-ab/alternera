@@ -243,8 +243,7 @@ key encrypted, activates it (deactivating any other active row through a
 change on the resource, under the installation-wide activation lock
 described above, which also keeps two nodes booting at once from leaving
 two active rows), and materialises the files to the local disk
-cache the listener reads. On a fresh node whose data directory was wiped
-the same boot task re-materialises from the database. The resource has no
+cache the listener reads. The resource has no
 API routes and no MCP tools, with one deliberate exception: any signed-in
 user can download the public certificate from
 `GET /api/certificates/endpoint/download`, because the same bytes are
@@ -273,21 +272,37 @@ Activation rewrites the materialised files on the node that performed it,
 through a temporary file and a rename, so each file gets a new inode. The
 listener resolves the paths on every TLS connection and memoises its own
 validation of the pair against a stamp of both files (inode, mtime, size,
-mode, owner), so that node needs no restart. What it serves can still lag
-the write: the handshake hands `:ssl` the file paths, and `:ssl` reads them
-through its PEM cache, which this application leaves at OTP's default of
-re-checking files every two minutes.
+mode, owner), so that node needs no restart. The handshake hands `:ssl` the
+file paths, and `:ssl` reads them through its PEM cache, which this
+application leaves at OTP's default of re-checking files every two minutes;
+`materialize/1` therefore ends with `:ssl.clear_pem_cache/0`, and the next
+handshake on that node presents the new certificate. An operator-supplied
+pair replaced on disk gets no such call and can lag by that interval.
 
-Only that node is updated. The accept path's lookup,
+Only that node is updated by the activation. The accept path's lookup,
 `local_paths_if_materialized/0`, is a filesystem check that never reads
-the database; the renewal runs inside a single Oban job for the whole
-installation; and the boot task's `materialized_paths/0` writes the files
-only when one of them is missing. Every other node therefore keeps
-presenting the certificate already on its disk, across restarts, until
-`materialize/1` is called there or its files are removed before a boot
-(<<multi-instance>>). `regenerate/1`, the manual rotation reachable only
-from a remote console, activates the same way and differs in minting a new
-keypair, so it invalidates public-key pins as well.
+the database, and the renewal runs inside a single Oban job for the whole
+installation. Every other node catches up through
+`EndpointCertificateProvisioner.materialized_paths/0`, which reads the
+active row and rewrites the node's two files when either is missing or is
+not, byte for byte, that row's material. The key is compared as well as
+the certificate because the two files are renamed into place one after the
+other, and a certificate from one row beside a key from another is a pair
+the listener refuses. The boot task calls it after provisioning, which
+covers a fresh node, a wiped data directory and a node restarted with a
+superseded certificate still on disk. `SSL.EndpointCertificateReconciler`
+calls it again every thirty seconds, so a certificate rotated or renewed
+on one node is served by all of them within that interval, without a
+restart and without the nodes being clustered (<<multi-instance>>). The
+reconciler is a child of the application supervisor that starts only under
+the boot task's three gates (`provision_endpoint_cert` not false, no
+`SECURE_INGRESS_CERTFILE`/`KEYFILE` pair, `:secure_ingress` licensed at
+boot) and otherwise returns `:ignore`. A pass that fails is logged and
+leaves the files as they are, so a node that cannot reach the database
+keeps presenting the last certificate it wrote. `regenerate/1`, the manual
+rotation reachable only from a remote console, activates the same way and
+differs in minting a new keypair, so it invalidates public-key pins as
+well.
 
 === Verifying upstreams
 

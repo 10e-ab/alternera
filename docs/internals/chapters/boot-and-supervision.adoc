@@ -78,7 +78,7 @@ flowchart LR
 
     subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ SIT["Accounts.SignInThrottle"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -118,7 +118,13 @@ connect and the secure-ingress accept path reads the second after every
 client-certificate handshake. Both own their ETS tables, so they must exist
 before the listener can accept anything.
 
-`Testing.MockCompressionCache` starts right after them, also ahead of
+`SSL.EndpointCertificateReconciler` comes next and owns nothing the
+listener waits for. It returns `:ignore` from `init/1` unless this
+installation provisions its own endpoint certificate, and otherwise wakes
+every thirty seconds to rewrite this node's endpoint certificate files when
+they no longer match the active row (<<tls>>).
+
+`Testing.MockCompressionCache` starts after it, also ahead of
 `Proxy.Supervisor`. It owns `:mock_compression_cache`, the table of
 compressed mock bodies (<<interception>>). Nothing depends on its
 position: a lookup against a table that does not exist is a miss, and the
@@ -347,7 +353,9 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
 * Provision the secure-ingress endpoint certificate when nothing was
   provided through `SECURE_INGRESS_CERTFILE` and `SECURE_INGRESS_KEYFILE`
   and the feature is licensed. Idempotent, and it also re-materialises the
-  certificate files on a fresh node whose data directory was wiped. The test
+  certificate files when they are missing (a fresh node, a wiped data
+  directory) or are not the active row's certificate and key (another node
+  rotated it while this one was down). The test
   environment turns it off through `provision_endpoint_cert: false`, for
   the same sandbox reason as the Observatory seed.
 * Attach telemetry handlers (`PassthroughMetrics`, `RoutingRulesHandler`).
