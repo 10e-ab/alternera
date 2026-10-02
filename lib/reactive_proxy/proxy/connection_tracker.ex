@@ -234,8 +234,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec tag_current_tenant(String.t() | nil) :: true
   def tag_current_tenant(tenant_id) do
     case Logger.metadata()[:con_id] do
+      # Every door stamps :con_id before identity resolves, so reaching this
+      # means a door that skipped it: a code bug that defeats the kill switch.
       nil when is_binary(tenant_id) ->
-        Logger.debug(
+        Logger.warning(
           "[ConnectionTracker] no con_id in Logger metadata; tenant #{tenant_id} " <>
             "not tagged, so disabling it will not close this connection"
         )
