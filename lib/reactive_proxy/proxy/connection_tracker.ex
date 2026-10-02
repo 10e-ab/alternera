@@ -374,15 +374,24 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     _, _ -> :ok
   end
 
+  defp signal_tenant_close({_id, pid, _last, _type, _target}), do: kill_and_forget(pid)
+
   # :kill, not :shutdown — the H2 codec traps exits (see force_kill_survivors/1).
-  defp signal_tenant_close({_id, pid, _last, _type, _target}), do: Process.exit(pid, :kill)
+  # A killed handler never reaches its `after` block, and only the forward
+  # door's handlers are watched by ConnectionReaper, so the row and tag are
+  # dropped here: left behind, the next sweep would find them and kill the
+  # pid again, by then perhaps another process.
+  defp kill_and_forget(pid) do
+    Process.exit(pid, :kill)
+    cleanup_by_pid(pid)
+  end
 
   defp kill_after_grace(pids, grace_ms) do
     Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
       Process.sleep(grace_ms)
       # Only a pid that still owns a row: one that exited during the grace
       # lost its row, and its pid may since belong to another process.
-      pids |> Enum.filter(&tracked_pid?/1) |> Enum.each(&Process.exit(&1, :kill))
+      pids |> Enum.filter(&tracked_pid?/1) |> Enum.each(&kill_and_forget/1)
     end)
   catch
     :exit, reason ->
@@ -391,7 +400,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
           "connection(s), killing now: #{inspect(reason)}"
       )
 
-      Enum.each(pids, &Process.exit(&1, :kill))
+      Enum.each(pids, &kill_and_forget/1)
   end
 
   defp tracked_pid?(pid),

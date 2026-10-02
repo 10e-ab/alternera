@@ -17,7 +17,17 @@ defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.SecureIngressTestHelpers,
-    only: [start_forward_proxy!: 0, start_plain_upstream!: 1, basic_auth_header: 2]
+    only: [
+      start_forward_proxy!: 0,
+      start_plain_upstream!: 1,
+      basic_auth_header: 2,
+      configure_endpoint_cert!: 0,
+      put_boot_feature: 2,
+      register_cert!: 2,
+      refresh_cert_store!: 0,
+      absolute_get: 4,
+      request!: 2
+    ]
 
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
 
@@ -25,6 +35,7 @@ defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag timeout: 60_000
@@ -145,6 +156,35 @@ defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
       ConnectionTracker.close_disabled_tenants()
 
       assert {:closed, _} = await_tcp_close(sock)
+    end
+  end
+
+  describe "forward door, TLS leg authenticated by client certificate" do
+    setup do
+      configure_endpoint_cert!()
+      put_boot_feature(:secure_ingress, true)
+
+      upstream = start_plain_upstream!("live-upstream-ok")
+      tenant = create_tenant()
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:client_cert], auth_match: :any})
+      register_cert!(tenant, proxy_user)
+      refresh_cert_store!()
+      %{port: port} = start_forward_proxy!()
+
+      %{port: port, tenant: tenant, upstream: upstream}
+    end
+
+    test "disabling the tenant closes the established leg", ctx do
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      first = request!(sock, absolute_get(ctx.upstream.port, "/before", [], "keep-alive"))
+      assert first =~ "HTTP/1.1 200"
+      assert first =~ "live-upstream-ok"
+
+      disable!(ctx.tenant)
+
+      assert {:closed, _} = await_close(&:ssl.recv(sock, 0, &1), 8_000)
     end
   end
 

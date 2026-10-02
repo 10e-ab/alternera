@@ -163,6 +163,21 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
 
       assert_receive {:h2, :graceful_shutdown}
       assert_receive {:DOWN, ^ref, :process, ^h2, :killed}, 1_000
+      assert ConnectionTracker.get_info(id) == :not_found
+      assert ConnectionTracker.tenant_of(id) == nil
+    end
+
+    test "a killed connection's row and tag go with it, so no later sweep finds them" do
+      bare = spawn_idle()
+      id = unique_id()
+      ConnectionTracker.register(id, bare)
+      ConnectionTracker.set_tenant(id, "tenant-a")
+
+      assert ConnectionTracker.close_tenant("tenant-a", 60_000) == 1
+
+      assert ConnectionTracker.get_info(id) == :not_found
+      assert ConnectionTracker.tenant_of(id) == nil
+      assert ConnectionTracker.close_tenant("tenant-a", 60_000) == 0
     end
 
     test "drops a tag whose connection row is gone" do
