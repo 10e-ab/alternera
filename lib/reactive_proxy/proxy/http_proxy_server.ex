@@ -1698,6 +1698,38 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :handled
 
       true ->
+        claim_slot_and_dispatch(
+          socket,
+          initial_data,
+          real_client_ip,
+          tenant_id,
+          user_id,
+          auth_info,
+          extra_ctx
+        )
+    end
+  end
+
+  # Tenant connection quota for streaming H1 — every authenticated plain-port
+  # request, the TLS leg's, and the plaintext inside a CONNECT tunnel funnel
+  # through here. Connections that already claimed (a cert or relay-channel
+  # identity at handshake, the CONNECT that opened the tunnel) claim again
+  # from the same handler pid, which `claim_tenant_slot/1` treats as a no-op.
+  # The slot is held by this process for the life of the connection,
+  # including a WebSocket session: `WebSocketRelay.relay/3` blocks here until
+  # the session ends. Released by `ProxyHelpers.close_socket/1`, with
+  # ConnectionAdmission's DOWN monitor as the backstop.
+  defp claim_slot_and_dispatch(
+         socket,
+         initial_data,
+         real_client_ip,
+         tenant_id,
+         user_id,
+         auth_info,
+         extra_ctx
+       ) do
+    case maybe_claim_tenant_slot(tenant_id) do
+      :ok ->
         dispatch_after_inbound_check(
           socket,
           initial_data,
@@ -1707,6 +1739,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           auth_info,
           extra_ctx
         )
+
+      {:error, :tenant_quota_exceeded} ->
+        Logger.warning(
+          "Tenant quota exceeded for #{tenant_id}, rejecting streaming connection " <>
+            "from #{real_client_ip}"
+        )
+
+        ProxyHelpers.send_error_response(
+          socket,
+          503,
+          "Service Unavailable - Connection quota exceeded"
+        )
+
+        ProxyHelpers.close_socket(socket)
+        :handled
     end
   end
 

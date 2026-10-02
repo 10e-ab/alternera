@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   """
 
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
@@ -55,7 +56,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     case path_decision do
       {:streaming_forward, entry_point} ->
-        case attempt_streaming_forward(socket, tenant_id, entry_point, opts) do
+        case claim_and_attempt_streaming_forward(socket, tenant_id, entry_point, opts) do
           {:ok, summary} ->
             summary
 
@@ -89,9 +90,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # frames, HPACK garbage, probes); per-connection `warning` there would
     # hand a hostile peer a log-spam amplifier, so it stays `info`.
     level =
-      if reason in [:path_selector_refused, :password_credentials_required],
-        do: :warning,
-        else: :info
+      if reason in [
+           :path_selector_refused,
+           :password_credentials_required,
+           :tenant_quota_exceeded
+         ],
+         do: :warning,
+         else: :info
 
     Logger.log(level, fn ->
       "[Http2Handler] refusing H2 connection: #{inspect(reason)}" <> refusal_hint(reason)
@@ -118,6 +123,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   # ── streaming H2 dispatch (T044) ─────────────────────────────────────────
+
+  # Tenant connection quota for every H2 connection: plain-port and TLS-leg
+  # h2c, ALPN h2 inside a CONNECT tunnel, reverse-ingress h2. `tenant_id` is
+  # the connection-scoped tenant (IP auth, cert, channel, the tunnel's or the
+  # site's), final for the life of the connection — the codec never
+  # re-authenticates per stream. Paths that already claimed (CONNECT, a cert
+  # or channel identity, Ingress) claim again from the same handler pid,
+  # which `claim_tenant_slot/1` treats as a no-op; a nil tenant claims
+  # nothing. The codec runs in this process, so the slot lives as long as
+  # the connection and is released by ConnectionAdmission's DOWN monitor.
+  # Claimed before the inbound row and the server SETTINGS, so a refused
+  # connection leaves no row behind.
+  defp claim_and_attempt_streaming_forward(inbound_sock, tenant_id, entry_point, opts) do
+    case ConnectionAdmission.claim_tenant_slot(tenant_id) do
+      :ok ->
+        attempt_streaming_forward(inbound_sock, tenant_id, entry_point, opts)
+
+      {:error, :tenant_quota_exceeded} ->
+        {:fallback, :tenant_quota_exceeded}
+    end
+  end
 
   # Read inbound bytes until we see the first HEADERS frame, decode just
   # enough HPACK to extract :authority + :scheme, then hand off to
@@ -384,7 +410,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
   end
 
-  # The reason alone is not actionable for the two refusals an operator can
+  # The reason alone is not actionable for the refusals an operator can
   # actually cause by configuration. `:password_credentials_required` in
   # particular is reachable with everything working exactly as designed, so
   # the line has to say what to change.
@@ -407,6 +433,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # used to answer PROTOCOL_ERROR for EVERY router error, including
   # `:frame_size_error`; it now splits that one out to 0x06 to match the line
   # below, per RFC 9113 §4.2.)
+  # Over the tenant's connection quota: ENHANCE_YOUR_CALM (0x0B), the code
+  # `ReverseProxy.Ingress` refuses an over-quota h2 connection with, so the two
+  # doors answer the same quota the same way. HTTP_1_1_REQUIRED would send the
+  # client to HTTP/1.1, which answers 503 for the same quota.
+  defp goaway_error_code(:tenant_quota_exceeded), do: 0x0B
+
   defp goaway_error_code({:frame_parse, :frame_size_error}), do: 0x06
   defp goaway_error_code({:frame_parse, _reason}), do: 0x01
   defp goaway_error_code({:hpack_decode, _reason}), do: 0x09
@@ -440,6 +472,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       "user whose methods are cert-only (or `auth_match: :any`), or have the client " <>
       "itself send `proxy-authorization` in its request headers"
   end
+
+  defp refusal_hint(:tenant_quota_exceeded),
+    do: " (the tenant is at its max_concurrent_connections)"
 
   defp refusal_hint(_reason), do: ""
 

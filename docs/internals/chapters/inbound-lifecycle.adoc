@@ -259,12 +259,26 @@ With a tenant known, two protocol checks run before any forwarding:
   `https1`, or allows an HTTP/2 variant and has H1-to-H2 bridging enabled.
   Otherwise 403.
 
+Then the tenant's connection quota is claimed
+(`ConnectionAdmission.claim_tenant_slot/1`); a tenant at its
+`max_concurrent_connections` gets 503 and the connection is closed. The
+slot is keyed by the handler pid, so a connection that already holds one
+for the same tenant (a certificate or relay-channel identity, the `CONNECT`
+that opened a tunnel) claims again as a no-op, and one slot is held for the
+life of the connection, not per request. `ProxyHelpers.close_socket/1`
+releases it, with the DOWN monitor `ConnectionAdmission` keeps on the
+handler as the backstop.
+
 Then `PathSelector.select_streaming/3` produces the codec decision (see
 <<streaming-path>>), the inbound connection row is recorded, the
 authentication map is narrowed to the fields the codecs need, and
 `Forwarder.handle_connection/3` takes the socket together with the bytes
 already read. A `:hijacked` result means the codec kept the socket (a
-WebSocket relay, for instance); any other result closes it.
+WebSocket relay, for instance); any other result closes it. A WebSocket
+session still holds its slot: `WebSocketRelay.relay/3` blocks in the
+handler process until the session ends, and only its two direction loops
+run elsewhere, so `:hijacked` is returned after the session, not at the
+upgrade.
 
 Plain HTTP seen *inside* an already-authenticated `CONNECT` tunnel re-enters
 this same path with a `:pre_auth` option carrying the tunnel's identity.
@@ -293,6 +307,16 @@ per-`HEADERS` credential check that does exist,
 for a certificate identity that still owes `:password`. Operators who need
 h2c authenticated should put it behind the TLS leg, which refuses
 anonymous H2 outright.
+
+Every H2 connection that reaches `Http2Handler` claims the tenant's
+connection slot before its inbound row is recorded and before the server
+`SETTINGS` is sent, with the connection-level tenant: here the IP-derived
+one, on the TLS leg the certificate's, channel's or IP's, inside a
+`CONNECT` tunnel the tunnel's. A tenant-less connection claims nothing.
+Over the quota the connection is refused with `SETTINGS` plus
+`GOAWAY(ENHANCE_YOUR_CALM)`, the code reverse ingress uses for the same
+refusal. The codec runs in the handler process, so the slot lasts as long
+as the connection.
 
 === The TLS leg
 
@@ -393,7 +417,9 @@ every other user behind it down with it; they are logged instead.
 
 Back in `HttpProxyServer`, an authenticated identity claims a per-tenant
 connection slot (`ConnectionAdmission.claim_tenant_slot/1`, the second
-phase of admission) and the inbound connection row is recorded with
+phase of admission); an anonymous connection claims its slot later, when
+per-request authentication names the tenant on the streaming HTTP/1.1
+dispatch or the H2 dispatch. The inbound connection row is recorded with
 `tls_to_proxy`, the fingerprint and the ALPN protocol. Only an identity
 known at handshake gets that row there and then: `tenant_id` is NOT NULL,
 so an anonymous connection carries the transport facts as a pending record
@@ -710,9 +736,10 @@ call site passed.
 
 | Connections per tenant (tenant quota)
 | `ConnectionAdmission.claim_tenant_slot/1`, after authentication
-| 503 (zero bytes on a relay channel). Claimed on the TLS leg at identity
-  resolution and on a `CONNECT` on either leg; plain HTTP/1.1 streaming
-  connections and h2c connections claim no slot.
+| 503 on HTTP/1.1 (zero bytes on a relay channel), `GOAWAY(ENHANCE_YOUR_CALM)`
+  on H2. Claimed on the TLS leg at identity resolution, on a `CONNECT`, on
+  the streaming HTTP/1.1 dispatch and on the H2 dispatch, once per
+  connection. A tenant-less h2c connection claims nothing.
 
 | Request head size (64 KiB) and header limits
 | `HttpProxyServer` head peek
