@@ -77,9 +77,8 @@ is up.
 * Certificates: tenant CAs live in the database and are materialised to
   local disk as a cache; leaf serials are random 128-bit values, so two
   nodes signing from the same CA never collide; the endpoint certificate
-  is one active database row that a node materialises at boot when its own
-  files are missing (replacing files that exist is per node, below). The
-  minted-leaf
+  is one active database row that each node materialises to its own disk
+  and re-checks against the row (below). The minted-leaf
   path cache is node-local, and its fast path does not re-read which CA is
   active, so a CA activation, deactivation or deletion announces the purge
   on the `ssl:cert_cache` PubSub topic and every clustered node drops that
@@ -100,7 +99,10 @@ is up.
 Caches are node-local and reconcile on their own schedule: settings
 through the periodic refresh (five minutes), the site cache and the
 certificate stores through their periodic reload (thirty seconds), API
-keys through their TTL, compiled rule modules through the database-backed
+keys through their TTL, the generated endpoint certificate through
+`SSL.EndpointCertificateReconciler`, which every thirty seconds rewrites a
+node's certificate files when they no longer match the active row
+(<<tls>>), compiled rule modules through the database-backed
 active version, whose eval-mode cache revalidates after five minutes and
 is forced to read after fifteen (<<interception>>). Password
 authentication is the exception: the cache holds only the bcrypt
@@ -136,15 +138,15 @@ under Fly. The license snapshot needs each node restarted.
   each node.
 * Rate-limit counter persistence has no node dimension; two instances
   shutting down overwrite each other.
-* The generated endpoint certificate's files. A renewal or a
-  `regenerate/1` activates the new row for everyone but rewrites the files
-  only on the node that ran it, the secure ingress reads the files and
-  never the row, and a boot writes them only when they are missing. The
-  other nodes present the previous certificate, restarts included, until
-  `EndpointCertificateProvisioner.materialize/1` runs there or the files
-  are deleted before a boot (<<tls>>). Supplying the certificate through
-  `SECURE_INGRESS_CERTFILE` and `KEYFILE` avoids the problem, because every
-  node then reads what the operator put on it.
+* Endpoint certificate files. The secure ingress serves two PEM files
+  from the node's own disk and never reads the row. For the generated
+  certificate the reconciler closes the gap, but only to within its
+  interval: for up to thirty seconds after a renewal or a `regenerate/1`
+  the nodes present different certificates, and a node that cannot reach
+  the database goes on presenting the old one. A pair supplied through
+  `SECURE_INGRESS_CERTFILE` and `KEYFILE` is not reconciled at all: each
+  node serves what the operator put on it, so distributing a replacement
+  to every node is the operator's job (<<tls>>).
 * Secure-ingress session tickets are encrypted under a seed that is random
   per listener start, so a client resumes only on the node that issued its
   ticket and pays a full handshake on any other.

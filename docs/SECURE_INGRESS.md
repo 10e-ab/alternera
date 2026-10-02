@@ -97,8 +97,8 @@ uniqueness window and so effectively runs once a day. Renewal reuses the
 same keypair: public-key pins (`curl --pinnedpubkey`) keep working, while
 clients that pin the certificate file must download the new PEM. The
 renewal is announced with a warning-level log line saying exactly that. On
-a multi-node installation, read [Rotation is per node](#rotation-is-per-node)
-before relying on it.
+a multi-node installation the other nodes follow within thirty seconds; see
+[Rotation is per node](#rotation-is-per-node).
 
 **Set `SECURE_INGRESS_HOSTNAMES` before the first boot.** The certificate is
 generated once and afterwards only reissued for expiry, so setting the
@@ -131,42 +131,41 @@ active, unexpired row by itself.
 
 The listener hands `:ssl` the file paths, and `:ssl` reads them through its
 PEM cache, which re-checks files every two minutes by default (OTP's
-`ssl_pem_cache_clean`; the application does not change it). The listener can
-therefore keep presenting the previous certificate for up to two minutes
-after `regenerate/1` returns or a file is replaced.
-`:ssl.clear_pem_cache()` on the node makes it immediate.
+`ssl_pem_cache_clean`; the application does not change it). Every rewrite of
+the generated pair therefore ends with `:ssl.clear_pem_cache()` on that
+node, so the first handshake after `regenerate/1` returns presents the new
+certificate. An operator-supplied pair replaced on disk gets no such call:
+the listener can keep presenting the previous certificate for up to two
+minutes, and `:ssl.clear_pem_cache()` from a remote console on the node
+makes it immediate.
 
 ### Rotation is per node
 
 Activation is a database write, but the certificate a node *serves* is
 whatever is in its own `endpoint/` directory. The TLS accept path checks
 only the filesystem, never the database, and nodes that are not clustered
-share nothing else. Only two things write those files:
+share nothing else, so nothing can announce a rotation to them. Three
+things write those files:
 
 - activation, on the node where `regenerate/1` or a renewal ran. The
   renewal run by the expiry check is a single job for the whole
   installation, so it lands on one node;
-- the boot task, and only when a file is **missing**. A restart does not
-  replace files that are already there.
+- the boot task, when a file is missing or the pair on disk is not the
+  active row's certificate and key;
+- `SSL.EndpointCertificateReconciler`, which makes that same comparison on
+  every node every thirty seconds.
 
-So after a `regenerate/1` or an automatic renewal, every other node keeps
-presenting the previous certificate, across restarts, until its files are
-rewritten. Do one of these on each remaining node:
+So after a `regenerate/1` or an automatic renewal, run nothing else: for up
+to thirty seconds the nodes present different certificates, then all of
+them present the new one, with no restart. A node that cannot reach the
+database, decrypt the key or write its files keeps presenting the
+certificate it has and logs the failure on every pass.
 
-```elixir
-# remote console on that node
-{:ok, cert} =
-  ReactiveProxy.SSL.EndpointCertificate.get_active(actor: ReactiveProxy.SystemActor.new())
-
-ReactiveProxy.SSL.EndpointCertificateProvisioner.materialize(cert)
-```
-
-or delete `endpoint/endpoint.pem` and `endpoint/endpoint-key.pem` on that
-node and restart it.
-
-For an installation where several nodes must present one identity, the
-supported path is `SECURE_INGRESS_CERTFILE`/`KEYFILE` pointing every node
-at the same certificate.
+The reconciler runs only where the generated certificate is in use (the
+boot task's conditions: `SECURE_INGRESS_CERTFILE`/`KEYFILE` unset and
+`:secure_ingress` licensed at boot). With the two variables set, each node
+serves whatever its own files hold, and distributing and rotating them on
+every node is the operator's job.
 
 ## Sharing the front's certificate (Caddy / Let's Encrypt)
 

@@ -144,16 +144,18 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   `SSL.EndpointCertificate`'s materialized files (amendment 4).
 
   Called per TLS connection, so the generated branch is a pure filesystem
-  check — no DB. The files are written by the boot provisioning task and by
-  `regenerate/1`; `materialized_paths/0` does the DB-backed
-  re-materialization, and only at boot.
+  check — no DB. The database-backed half is
+  `EndpointCertificateProvisioner.materialized_paths/0`, which rewrites this
+  node's files when they are missing or are not the active row's material.
+  It runs in the boot provisioning task and then every thirty seconds in
+  `SSL.EndpointCertificateReconciler`.
 
-  Consequence on a multi-node installation: `regenerate/1` writes files on
-  the node it runs on, and other nodes keep serving whatever is already on
-  their disk until they restart. Nodes share a database, not a cluster, so
-  nothing propagates the rotation. See the rotation note in
-  docs/SECURE_INGRESS.md; `SECURE_INGRESS_CERTFILE`/`KEYFILE` is the
-  supported way to give several nodes the same identity.
+  Consequence on a multi-node installation: `regenerate/1` and the automatic
+  renewal write files only on the node they run on. Nodes share a database,
+  not a cluster, so nothing announces the rotation; every other node keeps
+  serving the previous certificate until its own reconciler notices the
+  active row changed, at most one interval later. See the rotation note in
+  docs/SECURE_INGRESS.md.
   """
   def cert_paths do
     configured_cert_paths() || EndpointCertificateProvisioner.local_paths_if_materialized()

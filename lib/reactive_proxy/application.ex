@@ -171,6 +171,10 @@ defmodule ReactiveProxy.Application do
       # fingerprint table the secure-ingress accept path reads after every
       # client-cert TLS handshake; must be up before Proxy.Supervisor.
       ReactiveProxy.SSL.ProxyClientCertStore,
+      # Rewrites this node's generated endpoint certificate files when the
+      # active row changes on another node. Ignored (not started) unless
+      # this installation provisions its own endpoint certificate.
+      ReactiveProxy.SSL.EndpointCertificateReconciler,
       # Compressed mock bodies, keyed by test version and coding, so a mock
       # with a remembered content-encoding is compressed once, not per serve.
       ReactiveProxy.Testing.MockCompressionCache,
@@ -261,8 +265,10 @@ defmodule ReactiveProxy.Application do
           Task.start(fn ->
             EndpointCertificateProvisioner.ensure_provisioned()
             # Also covers "active row exists but this node's files are gone"
-            # (fresh node, wiped data dir): re-materializes from the DB so
-            # the listener's per-connection file check starts succeeding.
+            # (fresh node, wiped data dir) and "the files are a certificate
+            # another node has since replaced": re-materializes from the DB
+            # so the listener's per-connection file check serves the active
+            # row. EndpointCertificateReconciler repeats this periodically.
             _ = EndpointCertificateProvisioner.materialized_paths()
           end)
         end

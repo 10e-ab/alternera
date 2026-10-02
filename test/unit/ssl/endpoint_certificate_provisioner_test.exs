@@ -118,6 +118,79 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisionerTest do
     test "returns nil when there is no active certificate" do
       assert Provisioner.materialized_paths() == nil
     end
+
+    # The multi-node case: another node rotated the certificate. The row in
+    # the shared database changed, this node's files did not, and both files
+    # still EXIST — so a missing-file check alone never rewrites them.
+    test "rewrites the files when they hold a certificate that is no longer the active row",
+         %{tmp_dir: tmp_dir} do
+      assert {:ok, original} = Provisioner.ensure_provisioned(hostnames: ["localhost"])
+      assert %{certfile: certfile, keyfile: keyfile} = Provisioner.materialized_paths()
+      assert File.read!(certfile) == original.cert_pem
+
+      rotated = rotate_on_another_node(tmp_dir)
+
+      # This node still holds the old pair.
+      assert File.read!(certfile) == original.cert_pem
+
+      assert %{certfile: ^certfile, keyfile: ^keyfile} = Provisioner.materialized_paths()
+
+      assert File.read!(certfile) == rotated.cert_pem
+      assert {:ok, key_pem} = ReactiveProxy.Vault.safe_decrypt(rotated.key_pem_encrypted)
+      assert File.read!(keyfile) == key_pem
+      assert Bitwise.band(File.stat!(keyfile).mode, 0o777) == 0o600
+    end
+
+    test "rewrites a key file that does not belong to the active row" do
+      assert {:ok, cert} = Provisioner.ensure_provisioned(hostnames: ["localhost"])
+      assert %{certfile: certfile, keyfile: keyfile} = Provisioner.materialized_paths()
+
+      File.write!(keyfile, "not the key")
+
+      assert %{keyfile: ^keyfile} = Provisioner.materialized_paths()
+
+      assert File.read!(certfile) == cert.cert_pem
+      assert {:ok, key_pem} = ReactiveProxy.Vault.safe_decrypt(cert.key_pem_encrypted)
+      assert File.read!(keyfile) == key_pem
+    end
+
+    test "leaves files that already match the active row untouched" do
+      assert {:ok, _cert} = Provisioner.ensure_provisioned(hostnames: ["localhost"])
+      assert %{certfile: certfile, keyfile: keyfile} = Provisioner.materialized_paths()
+
+      # A rewrite goes through a rename and always yields a new inode.
+      inodes = {File.stat!(certfile).inode, File.stat!(keyfile).inode}
+
+      assert %{certfile: ^certfile} = Provisioner.materialized_paths()
+      assert {File.stat!(certfile).inode, File.stat!(keyfile).inode} == inodes
+    end
+  end
+
+  describe "a listener naming the materialized files" do
+    # `:ssl` caches PEM files and only checks their mtime on its own
+    # schedule (two minutes by default). A rewrite that left that cache
+    # alone would be invisible to the listener for that long.
+    test "presents the new certificate on the first handshake after a rotation" do
+      assert {:ok, original} = Provisioner.ensure_provisioned(hostnames: ["localhost"])
+      assert %{certfile: certfile, keyfile: keyfile} = Provisioner.materialized_paths()
+
+      {:ok, listener} =
+        :ssl.listen(0,
+          certfile: String.to_charlist(certfile),
+          keyfile: String.to_charlist(keyfile),
+          reuseaddr: true,
+          active: false
+        )
+
+      on_exit(fn -> :ssl.close(listener) end)
+
+      assert presented_fingerprint(listener) == original.fingerprint_sha256
+
+      assert {:ok, rotated} = Provisioner.regenerate(hostnames: ["localhost"])
+      assert rotated.fingerprint_sha256 != original.fingerprint_sha256
+
+      assert presented_fingerprint(listener) == rotated.fingerprint_sha256
+    end
   end
 
   describe "regenerate/1" do
@@ -135,6 +208,43 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisionerTest do
       assert {:ok, active} = EndpointCertificate.get_active(actor: system())
       assert active.id == regenerated.id
     end
+  end
+
+  # `regenerate/1` as a second node sharing this database would run it: the
+  # row changes for everyone, the files change only in that node's own
+  # storage directory.
+  defp rotate_on_another_node(this_node_dir) do
+    other_node_dir = this_node_dir <> "_other_node"
+    File.mkdir_p!(other_node_dir)
+    on_exit(fn -> File.rm_rf(other_node_dir) end)
+
+    Provisioner.put_test_storage_dir(other_node_dir)
+    assert {:ok, rotated} = Provisioner.regenerate(hostnames: ["localhost"])
+    Provisioner.put_test_storage_dir(this_node_dir)
+
+    rotated
+  end
+
+  # One full handshake against `listener`; the fingerprint of the certificate
+  # the server presented.
+  defp presented_fingerprint(listener) do
+    {:ok, {_addr, port}} = :ssl.sockname(listener)
+
+    server =
+      Task.async(fn ->
+        {:ok, transport} = :ssl.transport_accept(listener, 5_000)
+        {:ok, socket} = :ssl.handshake(transport, 5_000)
+        socket
+      end)
+
+    {:ok, client} =
+      :ssl.connect(~c"localhost", port, [verify: :verify_none, active: false], 5_000)
+
+    {:ok, der} = :ssl.peercert(client)
+    :ssl.close(client)
+    :ssl.close(Task.await(server))
+
+    X509.fingerprint(der)
   end
 
   defp san_dns_names(otp_cert) do

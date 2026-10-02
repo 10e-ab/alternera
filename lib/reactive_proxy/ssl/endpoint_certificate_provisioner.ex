@@ -20,10 +20,14 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
       `ReactiveProxy.SSL.Changes.DeactivateOtherEndpointCertificates` on the
       resource's `:activate` action) and materializes it to disk.
     * `materialize/1` / `materialized_paths/0` — disk cache of the DB row.
-      `materialized_paths/0` is the contract
-      `ReactiveProxy.Proxy.SecureIngress` (T045) reads to find the endpoint
-      cert/key files when no `SECURE_INGRESS_CERTFILE`/`KEYFILE` env pair is
-      configured.
+      `materialized_paths/0` rewrites this node's files whenever they are
+      missing or are not the active row's material; the boot task and
+      `ReactiveProxy.SSL.EndpointCertificateReconciler` call it, which is
+      how a certificate rotated on one node reaches the others.
+      `local_paths_if_materialized/0` is the database-free variant
+      `ReactiveProxy.Proxy.SecureIngress` (T045) uses per connection to
+      find the cert/key files when no `SECURE_INGRESS_CERTFILE`/`KEYFILE`
+      env pair is configured.
     * `regenerate/1` — mint a brand new certificate, activate it (old row
       stays on disk/DB but inactive).
 
@@ -224,8 +228,10 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   materializes it to disk.
 
   The DB `active` flag is the source of truth; the disk write is a
-  best-effort cache — a materialization failure is logged, not fatal (the
-  listener can materialize on demand via `materialized_paths/0`).
+  best-effort cache — a materialization failure is logged, not fatal
+  (`ReactiveProxy.SSL.EndpointCertificateReconciler` retries it through
+  `materialized_paths/0`). Only THIS node's files are written here; the
+  other nodes pick the row up from their own reconciler.
   """
   @spec activate(struct()) :: {:ok, struct()} | {:error, term()}
   def activate(%EndpointCertificate{} = cert) do
@@ -238,7 +244,7 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
           {:error, reason} ->
             Logger.error(
               "[EndpointCertificateProvisioner] endpoint certificate #{activated.id} active but " <>
-                "disk materialization failed (will materialize on demand): #{inspect(reason)}"
+                "disk materialization failed (the reconciler retries): #{inspect(reason)}"
             )
 
             {:ok, activated}
@@ -297,6 +303,12 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
         File.chmod!(dir, 0o700)
         write_atomic!(certfile_path(), cert.cert_pem, 0o644)
         write_atomic!(keyfile_path(), key_pem, 0o600)
+        # `:ssl` caches the PEM files a listener names and only looks at
+        # their mtime on its own schedule (`ssl_pem_cache_clean`, two minutes
+        # by default), so without this the listener goes on presenting the
+        # certificate that was just replaced for up to that long. Dropping
+        # the cache costs every cached PEM file on this node one re-read.
+        :ssl.clear_pem_cache()
         :ok
 
       {:error, reason} ->
@@ -318,28 +330,28 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   end
 
   @doc """
-  `%{certfile:, keyfile:}` for the ACTIVE endpoint certificate, re-writing
-  the files if they're missing (e.g. after a fresh checkout / wiped
-  storage dir), or `nil` when there is no active row or materialization
-  fails.
+  `%{certfile:, keyfile:}` for the ACTIVE endpoint certificate, with this
+  node's files brought in line with the row first, or `nil` when there is
+  no active row or materialization fails.
 
-  This is the exact contract `ReactiveProxy.Proxy.SecureIngress` (T045)
-  consumes — keep its shape stable.
+  The files are rewritten when either is missing (fresh checkout, wiped
+  storage dir) AND when either holds something other than the active row's
+  material. The second case is the multi-node one: `regenerate/1` and the
+  automatic renewal run on ONE node, so every other node is left with a
+  complete, readable pair that is simply no longer the active certificate.
+  Checking only for existence would return that pair unchanged, on every
+  boot, until the old certificate expired.
+
+  Called by the boot task and by
+  `ReactiveProxy.SSL.EndpointCertificateReconciler`, never per connection —
+  it reads the database and decrypts the key. The accept path uses
+  `local_paths_if_materialized/0`.
   """
   @spec materialized_paths() :: materialized_paths() | nil
   def materialized_paths do
     case get_active() do
       {:ok, %EndpointCertificate{} = cert} ->
-        paths = %{certfile: certfile_path(), keyfile: keyfile_path()}
-
-        if File.exists?(paths.certfile) and File.exists?(paths.keyfile) do
-          paths
-        else
-          case materialize(cert) do
-            :ok -> paths
-            {:error, _reason} -> nil
-          end
-        end
+        reconcile_files(cert)
 
       :no_active_certificate ->
         nil
@@ -351,6 +363,69 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
         )
 
         nil
+    end
+  end
+
+  defp reconcile_files(%EndpointCertificate{} = cert) do
+    paths = %{certfile: certfile_path(), keyfile: keyfile_path()}
+
+    case files_state(cert, paths) do
+      :current ->
+        paths
+
+      {:error, reason} ->
+        # The key cannot be decrypted, so there is nothing to compare the
+        # key file with and nothing to write. Whatever is on disk stays.
+        Logger.error(
+          "[EndpointCertificateProvisioner] could not decrypt endpoint certificate " <>
+            "#{cert.id} key to check this node's files against it: #{inspect(reason)}"
+        )
+
+        nil
+
+      state when state in [:missing, :stale] ->
+        if state == :stale do
+          Logger.warning(
+            "[EndpointCertificateProvisioner] this node's endpoint certificate files do not " <>
+              "match the active certificate #{cert.id} (rotated or renewed on another node, " <>
+              "or modified on disk) — rewriting them"
+          )
+        end
+
+        case materialize(cert) do
+          :ok ->
+            paths
+
+          # `materialize/1` logged the reason.
+          {:error, _reason} ->
+            nil
+        end
+    end
+  end
+
+  # Both files are compared, byte for byte, not just the certificate. A
+  # renewal keeps the keypair but `regenerate/1` does not, and the two files
+  # are renamed into place one after the other — so a crash between the two
+  # renames, or two writers interleaving, leaves a certificate from one row
+  # beside a key from another. `SecureIngress` refuses every TLS connection
+  # on such a pair, and only a key comparison notices it.
+  defp files_state(%EndpointCertificate{} = cert, paths) do
+    case {File.read(paths.certfile), File.read(paths.keyfile)} do
+      {{:ok, cert_on_disk}, {:ok, key_on_disk}} ->
+        case ReactiveProxy.Vault.safe_decrypt(cert.key_pem_encrypted) do
+          {:ok, key_pem} ->
+            if cert_on_disk == cert.cert_pem and key_on_disk == key_pem,
+              do: :current,
+              else: :stale
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      # Unreadable counts as missing: `materialize/1` either repairs it or
+      # fails with the precise reason.
+      _ ->
+        :missing
     end
   end
 
@@ -394,18 +469,22 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   # is never observable with the wrong permissions.
   #
   # The temp name is UNIQUE PER CALL, not a fixed `<path>.tmp`. A shared name
-  # is only safe while exactly one process can be materializing, which today
-  # is true by luck rather than design: the sole in-app caller is the boot
-  # Task in `ReactiveProxy.Application`, which runs `ensure_provisioned/0`
-  # and `materialized_paths/0` sequentially. `activate/1` and `regenerate/1`
-  # are documented headless entry points (an iex session, "a future admin
-  # action"), so the second writer this module already anticipates would
-  # otherwise interleave with the first: A's `File.write!/2` still flushing
+  # is only safe while exactly one process can be materializing, and several
+  # can: the boot Task in `ReactiveProxy.Application`, the periodic
+  # `EndpointCertificateReconciler`, the renewal in `CertificateExpiryChecker`
+  # and the headless entry points `activate/1` and `regenerate/1` (an iex
+  # session, "a future admin action"). With a shared name two of them would
+  # interleave: A's `File.write!/2` still flushing
   # when B's `File.rename!/2` publishes the same temp file, and
   # `endpoint-key.pem` becomes a truncated PEM. `SecureIngress` then finds
   # both files present, fails to decode the key, and refuses every TLS
   # connection on the proxy port until someone rewrites it. A unique name
   # costs nothing and the rename stays just as atomic.
+  #
+  # What unique names do not prevent is two writers holding DIFFERENT rows
+  # renaming alternately, which leaves one row's certificate beside the
+  # other's key. `materialized_paths/0` compares both files for that reason,
+  # and the reconciler's next pass repairs it.
   defp write_atomic!(path, contents, mode) do
     tmp = "#{path}.#{:erlang.unique_integer([:positive])}.tmp"
 
@@ -478,9 +557,10 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   # True when an active certificate exists AND is not about to lapse. A
   # certificate inside `@renewal_window_days` (or already expired) reads as
   # "not current", so `ensure_provisioned/1` mints and activates a replacement
-  # — `activate/1` deactivates the old row and rewrites the materialized files,
-  # which the listener's per-connection inode/size/mtime check picks up without
-  # a restart.
+  # — `activate/1` deactivates the old row and rewrites the materialized files
+  # on this node, which the listener's per-connection inode/size/mtime check
+  # picks up without a restart. Every other node rewrites its own files from
+  # `EndpointCertificateReconciler`.
   defp active_certificate_current? do
     case get_active() do
       {:ok, %EndpointCertificate{} = cert} ->
