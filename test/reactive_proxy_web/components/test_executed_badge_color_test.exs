@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
     html = badge(tenant, mock, execution)
 
     assert html =~ "bg-orange-100"
-    refute html =~ "bg-red-100"
+    refute html =~ "bg-red-700"
     assert html =~ "hero-beaker", "the mock DID answer — an x-circle would misreport it"
     assert html =~ "served, but its request assertions failed"
   end
@@ -74,7 +74,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
 
     html = badge(tenant, spy, execution)
 
-    assert html =~ "bg-red-100"
+    assert html =~ "bg-red-700"
     refute html =~ "bg-orange-100"
     assert html =~ "hero-x-circle"
   end

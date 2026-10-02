@@ -1319,14 +1319,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       }
 
       .rp-tbadge-info {
-        background-color: #0b84ba;
+        background-color: #0a76a6;
       }
       [data-theme="dark"] .rp-tbadge-info {
         background-color: #3eb7ed;
       }
 
       .rp-tbadge-warning {
-        background-color: #ca8d01;
+        background-color: #a16207;
       }
       [data-theme="dark"] .rp-tbadge-warning {
         background-color: #fdc034;
@@ -2326,9 +2326,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 " <>
           "hover:bg-green-200 dark:hover:bg-green-800"
 
+      # Solid, not pale: a failure must stand apart from the pale success
+      # pill by lightness, not only by hue, or red/green colour blindness
+      # cannot tell the two apart.
       result == :failure ->
-        "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 " <>
-          "hover:bg-red-200 dark:hover:bg-red-800"
+        "bg-red-700 text-white dark:bg-red-400 dark:text-gray-950 " <>
+          "hover:bg-red-800 dark:hover:bg-red-300"
 
       true ->
         "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 " <>
