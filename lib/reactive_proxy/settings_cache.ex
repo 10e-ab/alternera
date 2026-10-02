@@ -560,6 +560,10 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp base_settings(tenant) do
     %{
+      # Read by `ConnectionTracker.close_disabled_tenants/0`, which is how a
+      # node that did not take the disabling write closes the tenant's
+      # established connections.
+      disabled: tenant.disabled == true,
       ignored_hosts: tenant.ignored_hosts || [],
       recording_mode: tenant.recording_mode || :record_all,
       recorded_hosts: tenant.recorded_hosts || [],

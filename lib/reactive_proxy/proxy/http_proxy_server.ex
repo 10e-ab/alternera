@@ -350,6 +350,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp cleanup_stale_connections do
     ConnectionTracker.cleanup_stale()
+    ConnectionTracker.close_disabled_tenants()
   end
 
   @doc """
@@ -550,8 +551,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp claim_slot_for_identity(%{entry: entry}) do
     case ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
-      :ok -> :ok
-      {:error, _reason} = error -> error
+      :ok ->
+        ConnectionTracker.tag_current_tenant(entry.tenant_id)
+        :ok
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
@@ -560,8 +565,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # case.
   defp claim_slot_for_identity(%{channel_auth: auth_info}) do
     case ConnectionAdmission.claim_tenant_slot(auth_info.tenant_id) do
-      :ok -> :ok
-      {:error, _reason} = error -> error
+      :ok ->
+        ConnectionTracker.tag_current_tenant(auth_info.tenant_id)
+        :ok
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
@@ -1654,6 +1663,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info,
          extra_ctx \\ %{}
        ) do
+    # Both streaming H1 entries (plain and the TLS leg) authenticate per
+    # request and meet here; the tag lets disabling the tenant close this
+    # connection (ConnectionTracker.close_tenant/2).
+    ConnectionTracker.tag_current_tenant(tenant_id)
+
     cond do
       not MapSet.member?(
         Settings.get_allowed_inbound_protocols_set(tenant_id),
@@ -2340,6 +2354,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Phase 2 admission: Check tenant connection quota (only on first auth for this connection)
         case maybe_claim_tenant_slot(tenant_id) do
           :ok ->
+            # Disabling the tenant closes this connection (ConnectionTracker.close_tenant/2).
+            ConnectionTracker.set_tenant(connection_id, tenant_id)
+
             # Add user_id and auth_info to request_data for downstream processing
             request_data_with_user =
               request_data

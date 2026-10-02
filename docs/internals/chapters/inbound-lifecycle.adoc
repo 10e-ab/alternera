@@ -630,7 +630,12 @@ handler pid, last activity, the connection type (`:pending`, `:http`,
 `:https`, `:http2`, `:websocket`) and the shutdown target. It is what the
 accept workers read for their connection count, what the monitor reads for
 live connections, and what the drain walks on shutdown. Every 30 seconds
-`HttpProxyServer` runs `ConnectionTracker.cleanup_stale/0` over the table.
+`HttpProxyServer` runs `ConnectionTracker.cleanup_stale/0` over the table,
+followed by `close_disabled_tenants/0`. A companion table,
+`:proxy_connection_tenants`, holds `{conn_id, pid, tenant_id}` for every
+connection whose identity has resolved, and is deleted wherever the
+connection's row is; it is what lets disabling a tenant close that
+tenant's connections (<<tenancy-and-auth>>).
 It is not only a backstop for rows whose handler died: any row whose
 `last_activity` is older than `connection_idle_timeout_s` (300 by default)
 has its handler killed with `Process.exit(pid, :timeout)` and its row

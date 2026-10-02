@@ -211,8 +211,14 @@ open the tenant's page and:
 offered to super admins with the `super_admin_bypass` gate, asks for
 confirmation and then refuses the
 tenant's proxy traffic from the next request on (the authentication
-caches are refreshed immediately, not when they expire); nobody can
-switch into the tenant while it is disabled. Its data is untouched, and
+caches are refreshed immediately, not when they expire). Connections
+that are already open are closed too: keep-alive connections, `CONNECT`
+tunnels and WebSocket connections are dropped, and an HTTP/2 connection
+is told to go away and dropped a few seconds later, so a request in
+progress at that moment can be cut short. On an installation with
+several proxy instances, the instance that handled the disable closes
+its connections at once and the others within about five minutes.
+Nobody can switch into the tenant while it is disabled. Its data is untouched, and
 so are its API keys and proxy users: each keeps its own enabled state,
 but API requests for the tenant are refused until it is enabled again.
 Users whose current tenant it was are moved to their first enabled

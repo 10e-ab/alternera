@@ -23,13 +23,27 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     finish via the `HttpProxyServer` shutdown flag, and only *after* the soft
     drain window elapses do we nudge survivor sockets with `shutdown(:read_write)`
     to unblock idle recv calls.
+
+  ## Tenant tags
+
+  A connection learns its tenant only once identity is established, so the
+  tenant lives in a companion table, `{conn_id, pid, tenant_id}`, written by
+  `set_tenant/2` at each door's identity point and deleted wherever the
+  connection's row is. It exists for `close_tenant/2`: disabling a tenant
+  refuses new identities at the auth caches, and this is what reaches the
+  connections that already have one.
   """
 
   require Logger
 
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SettingsCache
 
   @table :proxy_connections
+  @tenant_table :proxy_connection_tenants
+  # How long `close_tenant/2` lets an HTTP/2 GOAWAY or a WebSocket
+  # Close(1001) drain before the connection is killed outright.
+  @tenant_close_grace_ms 5_000
   defp idle_timeout_seconds,
     do: Defaults.monitoring(:connection_idle_timeout_s, 300)
 
@@ -54,6 +68,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   def init_table do
     if :ets.info(@table, :name) == :undefined do
       :ets.new(@table, [:named_table, :public, :set, {:write_concurrency, true}])
+    end
+
+    if :ets.info(@tenant_table, :name) == :undefined do
+      :ets.new(@tenant_table, [:named_table, :public, :set, {:write_concurrency, true}])
     end
 
     :ok
@@ -175,11 +193,58 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   end
 
   @doc """
+  Tags a connection with the tenant its identity resolved to. Called at each
+  door's identity point; a keep-alive connection that re-authenticates as
+  another tenant is re-tagged. A `nil` tenant, an unknown connection or a
+  missing table is a no-op.
+  """
+  @spec set_tenant(term(), String.t() | nil) :: true
+  def set_tenant(_conn_id, nil), do: true
+
+  def set_tenant(conn_id, tenant_id) when is_binary(tenant_id) do
+    if tenant_table_exists?() do
+      case :ets.lookup(@table, conn_id) do
+        [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
+          :ets.insert(@tenant_table, {conn_id, pid, tenant_id})
+
+        [] ->
+          true
+      end
+    else
+      true
+    end
+  end
+
+  @doc """
+  `set_tenant/2` for the calling handler, whose connection id every door
+  stamps into Logger metadata as `:con_id`.
+  """
+  @spec tag_current_tenant(String.t() | nil) :: true
+  def tag_current_tenant(tenant_id) do
+    case Logger.metadata()[:con_id] do
+      nil -> true
+      conn_id -> set_tenant(conn_id, tenant_id)
+    end
+  end
+
+  @doc "The tenant a connection is tagged with, or `nil`."
+  @spec tenant_of(term()) :: String.t() | nil
+  def tenant_of(conn_id) do
+    if tenant_table_exists?() do
+      case :ets.lookup(@tenant_table, conn_id) do
+        [{^conn_id, _pid, tenant_id}] -> tenant_id
+        [] -> nil
+      end
+    end
+  end
+
+  @doc """
   Unregisters a connection when it closes.
   """
   @spec unregister(term()) :: true
   def unregister(conn_id) do
     if table_exists?() do
+      delete_tenant_tag(conn_id)
       :ets.delete(@table, conn_id)
     else
       true
@@ -192,11 +257,109 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec cleanup_by_pid(pid()) :: true
   def cleanup_by_pid(pid) do
     if table_exists?() do
+      if tenant_table_exists?(), do: :ets.match_delete(@tenant_table, {:_, pid, :_})
       :ets.match_delete(@table, {:_, pid, :_, :_, :_})
     else
       true
     end
   end
+
+  @doc """
+  Closes every connection on this node tagged with `tenant_id`.
+
+  Each connection gets the signal `shutdown_all/1` gives it — GOAWAY for
+  HTTP/2, Close(1001) for a WebSocket — except HTTP/1.1, whose socket is shut
+  down at once: there is no next-request check to stop a keep-alive
+  connection, so a disabled tenant would otherwise keep being served. That
+  also cuts a response in flight, which is what a kill switch is for. A
+  connection with no drain target (a passthrough tunnel, a connection still
+  `:pending`) is killed outright. Whatever is still alive after `grace_ms` is
+  killed, because the H2 codec may have long streams left to drain.
+
+  Node-local: other nodes reach their own connections through
+  `close_disabled_tenants/0`. Returns the number of connections signalled.
+  """
+  @spec close_tenant(String.t(), non_neg_integer()) :: non_neg_integer()
+  def close_tenant(tenant_id, grace_ms \\ @tenant_close_grace_ms) when is_binary(tenant_id) do
+    rows = tenant_rows(tenant_id)
+
+    if rows != [] do
+      Logger.warning(
+        "[ConnectionTracker] tenant #{tenant_id} is disabled — closing " <>
+          "#{length(rows)} established connection(s)"
+      )
+
+      Enum.each(rows, &signal_tenant_close/1)
+      kill_after_grace(Enum.map(rows, fn {_id, pid, _, _, _} -> pid end), grace_ms)
+    end
+
+    length(rows)
+  end
+
+  @doc """
+  Closes the connections of every tagged tenant that `SettingsCache` reads as
+  disabled. Runs from the forward listener's 30-second sweep, so a tenant
+  disabled through another node — whose write hooks only reach that node —
+  is closed here once this node's settings refresh sees the flag.
+  """
+  @spec close_disabled_tenants() :: :ok
+  def close_disabled_tenants do
+    if tenant_table_exists?() do
+      @tenant_table
+      |> :ets.select([{{:_, :_, :"$1"}, [], [:"$1"]}])
+      |> Enum.uniq()
+      |> Enum.filter(&(Map.get(SettingsCache.get_settings(&1), :disabled) == true))
+      |> Enum.each(&close_tenant/1)
+    end
+
+    :ok
+  end
+
+  defp tenant_rows(tenant_id) do
+    if tenant_table_exists?() do
+      @tenant_table
+      |> :ets.match({:"$1", :_, tenant_id})
+      |> Enum.flat_map(fn [conn_id] -> :ets.lookup(@table, conn_id) end)
+    else
+      []
+    end
+  end
+
+  defp signal_tenant_close({_id, _pid, _last, _type, {:http2, h2_pid}}),
+    do: send(h2_pid, :graceful_shutdown)
+
+  defp signal_tenant_close({_id, _pid, _last, _type, {:websocket, ws_pid}}),
+    do: send(ws_pid, :graceful_shutdown)
+
+  defp signal_tenant_close({_id, _pid, _last, _type, {:sync_socket, socket, socket_mod}}) do
+    socket_mod.shutdown(socket, :read_write)
+  catch
+    _, _ -> :ok
+  end
+
+  # :kill, not :shutdown — the H2 codec traps exits (see force_kill_survivors/1).
+  defp signal_tenant_close({_id, pid, _last, _type, _target}), do: Process.exit(pid, :kill)
+
+  defp kill_after_grace(pids, grace_ms) do
+    Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+      Process.sleep(grace_ms)
+      Enum.each(pids, &Process.exit(&1, :kill))
+    end)
+  catch
+    :exit, reason ->
+      Logger.error(
+        "[ConnectionTracker] could not schedule the grace kill for #{length(pids)} " <>
+          "connection(s), killing now: #{inspect(reason)}"
+      )
+
+      Enum.each(pids, &Process.exit(&1, :kill))
+  end
+
+  defp delete_tenant_tag(conn_id) do
+    if tenant_table_exists?(), do: :ets.delete(@tenant_table, conn_id)
+  end
+
+  defp tenant_table_exists?, do: :ets.info(@tenant_table, :size) != :undefined
 
   @doc """
   Returns the current connection count.
@@ -271,6 +434,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
           Process.exit(pid, :timeout)
         end
 
+        delete_tenant_tag(conn_id)
         :ets.delete(@table, conn_id)
       end)
 
