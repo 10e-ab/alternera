@@ -63,7 +63,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTrackerTouchTest do
       send(upstream, :send_rest)
       assert recv_until(client, "later") =~ "later"
 
-      assert {:ok, %{last_activity: after_body}} = ConnectionTracker.get_info(conn_id)
+      # The tee touches the row AFTER writing the chunk to the client, so the
+      # client can see "later" a moment before the touch lands.
+      after_body = await_touch(conn_id, stale_at)
       assert after_body > stale_at, "relayed body bytes did not touch the tracker row"
 
       ConnectionTracker.cleanup_stale()
@@ -76,6 +78,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTrackerTouchTest do
   end
 
   # ── helpers ────────────────────────────────────────────────────────────
+
+  # Polls the row's last_activity until it moves past `stale_at` or 1 s
+  # passes; returns the last value read either way.
+  defp await_touch(conn_id, stale_at, deadline \\ nil) do
+    deadline = deadline || System.monotonic_time(:millisecond) + 1_000
+    {:ok, %{last_activity: last}} = ConnectionTracker.get_info(conn_id)
+
+    if last > stale_at or System.monotonic_time(:millisecond) > deadline do
+      last
+    else
+      Process.sleep(10)
+      await_touch(conn_id, stale_at, deadline)
+    end
+  end
 
   # Upstream that answers with `head <> first`, tells the test it is waiting,
   # and sends `rest` only when told to.
