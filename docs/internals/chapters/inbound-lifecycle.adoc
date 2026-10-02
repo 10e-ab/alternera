@@ -57,13 +57,31 @@ off for 100 ms instead of accepting, and emits a throttle telemetry event.
 `:emfile` from the kernel backs off for a full second.
 
 An accepted socket then goes through the first admission gate.
-`ConnectionAdmission.request_admission/1` grants a *handshake token* if the
-number of connections still holding one is below
-`max_pending_handshakes`; otherwise the socket is closed immediately with no
-bytes sent. On this door a token is held until classification, below. The
-point of this gate is to refuse work *before* any TLS computation happens,
-because a burst of handshakes is the cheapest way to exhaust CPU. The same
-call carries a second, independent ceiling: the live
+`ConnectionAdmission.request_admission/2`, given the client address and the
+socket, grants a *handshake token* if the number of connections still
+holding one is below `max_pending_handshakes`. On this door a token is held
+until classification, below. The point of this gate is to refuse work *before* any TLS computation happens,
+because a burst of handshakes is the cheapest way to exhaust CPU.
+
+A full pool does not refuse everyone. Tokens are counted per client address,
+and the *fair share* is `max_pending_handshakes` divided by the number of
+addresses holding tokens, the requester included. A requester below its fair
+share takes a token back from the address holding the most: the admission
+process closes that address's oldest pending socket, which the holder sees as
+`{:error, :closed}` and handles through its normal error path, and admits the
+requester in its place. Only when the requester is itself the biggest holder,
+or already at its share, is the socket closed immediately with no bytes sent.
+One address alone therefore still gets the whole pool, which is what a load
+test from one host needs, while an address that floods the pool with silent
+connections cannot lock anyone else out: each silent connection on the
+reverse TLS listener holds its token for the 10 s ClientHello wait, so
+without the reclaim a single address could keep the pool full for every
+door. Each reclaim logs a warning and emits
+`[:reactive_proxy, :connection_admission, :reclaimed]`. An address is the
+peer address as admission sees it, so clients behind one NAT, load balancer
+or PROXY-protocol front share one count.
+
+The same call carries a second, independent ceiling: the live
 count from `ConnectionTracker` against `max_total_connections` (5000 by
 default). Both refusals look identical on the wire, socket closed and no
 bytes, but the telemetry distinguishes them. The handshake limit is a
@@ -133,7 +151,10 @@ called from any other process does nothing.
 Then `ConnectionProtocolDetector.detect_protocol/2` reads the first bytes
 and returns one of three shapes. The handshake token is released at this
 point, whatever the outcome: the "handshake phase" it protects is exactly
-accept-to-classification. The detector's read budget is one second per
+accept-to-classification. The release is a synchronous call
+(`ConnectionAdmission.complete_handshake/1`), so once it returns the token
+can no longer be reclaimed and the socket closed under a connection that
+has started real work. The detector's read budget is one second per
 `recv`, including the extra reads it takes when the bytes so far are a
 proper prefix of the H2 preface or of a TLS record header; a client that
 connects and then says nothing for a second is closed as
@@ -698,7 +719,7 @@ call site passed.
 
 | Concurrent handshakes (`max_pending_handshakes`)
 | `ConnectionAdmission`, at accept
-| Socket closed, no bytes
+| Socket closed, no bytes; an address below its fair share reclaims the biggest holder's oldest pending socket instead
 
 | Total live connections (`max_total_connections`)
 | `ConnectionAdmission`, at accept

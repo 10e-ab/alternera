@@ -215,6 +215,11 @@ config :reactive_proxy,
     # both throughput and latency. So the cap has to exceed the number of
     # connections that can be established at once, not the number of
     # handshakes in flight.
+    #
+    # One pool for both doors, shared fairly when full: an address below its
+    # fair share reclaims the biggest holder's oldest pending connection, so a
+    # single address (a load generator) still gets all of it, but one flooding
+    # the pool with silent connections cannot lock everyone else out.
     # See docs/SECURE_INGRESS.md "Capacity: concurrent handshakes".
     #
     # Runtime override: REACTIVE_PROXY_MAX_PENDING_HANDSHAKES env var.
