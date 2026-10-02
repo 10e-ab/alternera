@@ -2509,11 +2509,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       "unknown"
   end
 
-  # Configuration via system environment variables:
-  #
-  # Scheduling (compile-time, set in config.exs):
-  #   OBSERVATORY_SYSTEM_CRON: cron schedule for system tests (default: "0 * * * *" = hourly)
-  #   OBSERVATORY_LOAD_CRON:   cron schedule for load tests   (default: "0 2 * * *" = daily 2am UTC)
+  # Configuration via system environment variables. Scheduling is not among
+  # them: schedules are `Observatory.Schedule` rows.
   #
   # Load test options (runtime):
   #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: Observatory.default_protocols/0)

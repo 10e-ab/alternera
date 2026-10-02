@@ -282,6 +282,51 @@ These narrow what a session records:
 
 `REACTIVE-PROXY-TEST-SEQ` itself is not an instruction, but it becomes
 a header condition and the `test-seq` label on the created test.
+`REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH` is addressed to an instrumented
+client, not to the proxy, which only keeps it from becoming a label or a
+condition.
+
+Creating a mock for one call, and one mock per step of a flow that
+reuses an id:
+
+```bash
+curl -x http://localhost:8888 \
+  -H "REACTIVE-PROXY-TEST-ID: get-user-123" \
+  -H "REACTIVE-PROXY-TEST-CREATE: mock" \
+  -H "REACTIVE-PROXY-TEST-LABELS: service:users,env:staging" \
+  https://api.example.com/users/123
+
+curl -x http://localhost:8888 \
+  -H "REACTIVE-PROXY-TEST-ID: user-flow" \
+  -H "REACTIVE-PROXY-TEST-SEQ: 1" \
+  -H "REACTIVE-PROXY-TEST-CREATE: mock" \
+  https://api.example.com/users
+```
+
+The depth limit works only when every hop extends the seq: the CREATE
+header travels with the request, so an instrumented application passes
+it on to the backends it calls, and the proxy reads whatever seq arrives
+without stamping or checking it. A client that appends `.N` for each
+downstream call gives the limit something to count; one that copies its
+inbound headers onward unchanged gives every descendant the same depth.
+A seq used as a plain step number, as in the second example, already
+counts as depth 1, so such a flow needs a limit one higher, and `0`
+records only requests with no seq at all. The limit applies to CREATE
+only: UPDATE and DELETE find their tests by id at any depth.
+
+The generated request-body assertion follows the request that was seen.
+In `auto` mode a request without a body yields an `is_empty` check, one
+with a body an `equals` check against that body, and a body that was not
+recorded as text — binary, or stored as a file — a `not_empty` check,
+since there is no value to pin; `presence` only ever yields `is_empty`
+or `not_empty`. Use it for endpoints whose payload differs from call to
+call. An UPDATE rebuilds the generated assertion in the mode the UPDATE
+carries, and no header means `auto`: send `presence` again on every
+UPDATE of a test that should stay loose. Request-body assertions you
+wrote yourself keep their shape: an `is_empty` or `not_empty` check
+flips with the traffic, an `equals` check takes the new payload, and any
+other operator is left alone. A test that has no request-body assertion
+gains the generated one on the next UPDATE that does not say `off`.
 
 When a spy runs, the proxy adds its verdict to the response, which is
 what lets a suite assert without reading the dashboard:
@@ -291,7 +336,16 @@ own id, not the value the client sent), `-result: success | failure`,
 A mock adds `Reactive-Proxy-Test-Executed`, `-Id`, `-Type`, `-Name`,
 `-Executed-At`, `-Seq` when the request carried one, `-Delay-Ms` when
 a delay is configured and, when its request assertions ran,
-`-Result`.
+`-Result`. A mock's request assertions never withhold the response: it
+is served whether they pass or fail, and the outcome is on the execution
+and in `-Result`.
+
+When the upstream is itself instrumented and answers with a
+`Reactive-Proxy-Test-Report` header summarising its own outbound calls,
+the proxy adds the spy verdict for the request you sent to that report —
+as call `0`, `spy:success` or `spy:failure`, counted in the summary — so
+a suite that reads only the report still sees a failing entry spy. A
+response without the header is left alone.
 
 ### Walkthrough: record a suite into mocks
 

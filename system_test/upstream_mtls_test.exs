@@ -332,7 +332,8 @@ defmodule ReactiveProxy.SystemTest.UpstreamMtlsTest do
 
     # This server trusts the WRONG root: the presented identity is
     # rejected at/right after the handshake, classified upstream-side as
-    # {:client_cert_rejected, host, fp} (see docs/UPSTREAM_MTLS.md).
+    # {:client_cert_rejected, host, fp} (see docs/user/certificates.md,
+    # "When an upstream rejects or demands a client certificate").
     server = MtlsFixtures.mtls_server(client_auth: :required, trust: :wrong_root)
     on_exit(server.stop)
 

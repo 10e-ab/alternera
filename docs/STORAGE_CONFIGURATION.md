@@ -13,13 +13,14 @@ In your `config/config.exs` or `config/runtime.exs`:
 ```elixir
 config :reactive_proxy,
   storage_paths: [
-    # Directory for generated leaf certificates
+    # Reverse-proxy server certificates and keys are materialised under
+    # <ssl_certs_dir>/reverse. Keep it inside the SSL base directory.
     ssl_certs_dir: "/var/lib/reactive_proxy/ssl/certs",
 
     # SSL base directory anchor. Only its DIRECTORY is used: tenant CAs,
-    # per-tenant leaf certificates, reverse-proxy keys and the endpoint
-    # certificate are all materialised under Path.dirname(ca_cert_file).
-    # No file is written at this path itself.
+    # per-tenant leaf certificates and the endpoint certificate are all
+    # materialised under Path.dirname(ca_cert_file). No file is written at
+    # this path itself.
     ca_cert_file: "/var/lib/reactive_proxy/ssl/ca-cert.pem",
 
     # Directory for storing large request/response bodies
@@ -34,7 +35,7 @@ config :reactive_proxy,
 
 You can override the configuration using environment variables:
 
-- `SSL_CERTS_DIR` - Directory for generated leaf certificates
+- `SSL_CERTS_DIR` - Directory holding the reverse-proxy server certificates and keys (in its `reverse/` subdirectory)
 - `CA_CERT_FILE` - Anchor for the SSL base directory (its directory part is what matters)
 - `BODY_STORAGE_DIR` - Directory for storing large request/response bodies
 - `MCP_EXPORT_DIR` - Root directory for MCP `save_to_file` exports
@@ -62,23 +63,32 @@ If not configured, the following defaults are used:
 
 ### SSL Certificates Directory
 - Must be writable by the application
-- Will automatically create subdirectories as needed
-- Stores generated certificates for each domain
+- Is created at startup if it does not exist
+- Reverse-proxy server certificates are materialised from the database into
+  `<ssl_certs_dir>/reverse/` as `<certificate_id>.cert.pem` and
+  `<certificate_id>.key.pem`. The directory is set to mode `0700` and each
+  key file to `0600`
+- The leaf certificates minted for intercepted hosts are not stored here:
+  they live with their tenant CA under the SSL base directory
 
 ### SSL Base Directory
 - Must be writable by the application
 - There is no system-wide CA. Each tenant has its own CA, stored in the
   database and materialised under `<base>/tenants/<tenant_id>/` when it is
-  needed; users download a tenant's CA from that tenant's page
-- Reverse-proxy server keys and the secure-ingress endpoint certificate are
-  materialised under the same base directory
+  needed, together with the leaf certificates it signs; users download a
+  tenant's CA from that tenant's page
+- The secure-ingress endpoint certificate is materialised under
+  `<base>/endpoint/`
+- Reverse-proxy server keys are **not** here; they follow `ssl_certs_dir`
+  (above). With the default paths that directory is inside the base
+  directory, so one volume covers both
 
 ### Body Storage Directory
 - Must be writable by the application
 - Stores request/response bodies larger than the inline threshold
   (`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`, default 64 KiB) when the
-  domain qualifies for file storage; otherwise the stored body is truncated at
-  the threshold
+  domain is listed in the tenant's large-payload file storage setting;
+  otherwise the stored body is truncated at the threshold
 - Recorded traffic is organized by tenant and date:
   - HTTP bodies: `tenants/<tenant_id>/YYYY/MM/DD/<record_id>_<endpoint>.<ext>`
   - WebSocket payloads: `tenants/<tenant_id>/ws/YYYY/MM/DD/<message_id>_<endpoint>.dat`
@@ -101,7 +111,7 @@ For production deployments:
 
 4. **Disk Space**: Monitor disk usage for the body storage directory, especially if proxying large files.
 
-5. **Docker/Kubernetes**: Mount volumes for storage directories to persist data across container restarts:
+5. **Docker/Kubernetes**: Mount volumes for storage directories to persist data across container restarts. The paths on the right are whatever the configuration above names:
    ```yaml
    volumes:
      - /host/path/ssl:/var/lib/reactive_proxy/ssl
@@ -116,6 +126,13 @@ If you have an existing installation and want to move storage to a different loc
 2. Copy existing data from `priv/` to the new location
 3. Update configuration with new paths
 4. Restart the application
+
+Recorded exchanges and mocks store the path of their body file, and a path
+outside the configured body storage directory is refused when it is read
+back. Bodies recorded before the move therefore stay unreadable even after
+the files are copied, unless the new directory resolves to the same absolute
+path as the old one. Recorded traffic ages out with retention; mock bodies
+stored as files have to be uploaded again.
 
 Example:
 ```bash

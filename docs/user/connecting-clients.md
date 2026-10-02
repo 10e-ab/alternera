@@ -167,13 +167,22 @@ a self-signed one on first boot, with the host names from
 certificate of a generated endpoint is downloadable by any signed-in
 user from `/api/certificates/endpoint/download` as
 `reactive-proxy-endpoint.pem`, for pinning; with an operator-supplied
-file the download has nothing to serve, so pin the file you configured:
+file the download has nothing to serve, so pin the file you configured.
+A generated certificate is valid for 365 days and renews itself in the
+last 30 days before it expires, with the same key pair: a client that
+pins the public key (`curl --pinnedpubkey`) keeps working across the
+renewal, while one that pins the certificate file, as below, has to
+download it again.
 
 ```bash
 curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
   --proxy-user 'proxy_user_0123456789abcdef:secret' \
   --cacert Acme-CA.pem https://example.com/
 ```
+
+TLS to the proxy does not change how the proxy reaches the upstream:
+that follows the request, so `http://example.com/` asked for over a TLS
+connection to the proxy is still fetched over plain HTTP.
 
 Note the two trust anchors: `--proxy-cacert` for the hop to the proxy,
 `--cacert` for the intercepted site. A `CONNECT` inside the TLS leg is

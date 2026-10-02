@@ -409,7 +409,11 @@ connections only. A presented certificate that is unknown, unassigned,
 deactivated, expired, not yet valid, bound to an inactive user or to a
 user without the certificate method is refused, never downgraded to
 anonymous, and the refusal is listed on the monitor's
-[SSL errors tab](monitor-tabs.md#ssl-errors).
+[SSL errors tab](monitor-tabs.md#ssl-errors). The server log names the
+reason beside the fingerprint and the client address — `unknown`,
+`unassigned`, `inactive`, `expired`, `not_yet_valid`, `user_inactive`,
+`method_not_enabled`, or `ip_mismatch` when the user's **All** policy
+also requires an address the connection did not come from.
 
 Registering, generating and changing certificates needs the
 `secure_ingress` feature, which the free tier includes; without it the
@@ -418,7 +422,11 @@ section is read-only and says so. The MCP tools are
 `generate_proxy_client_cert` (the private key comes back once as
 `private_key_pem`), `activate_proxy_client_cert`,
 `deactivate_proxy_client_cert` and `delete_proxy_client_cert`; unlike
-the dialogs, the two creating tools require a `proxy_user_id`.
+the dialogs, the two creating tools require a `proxy_user_id`. The
+[JSON:API](api.md) routes are under
+`/api/json/tenants/:tenant_id/proxy-client-certificates`; a `POST` to
+`…/generate` returns the private key once, as `private_key_pem` in the
+response `meta`.
 
 The client-side configuration — which flags to give `curl` — is on
 [connecting clients](connecting-clients.md#tls-to-the-proxy).

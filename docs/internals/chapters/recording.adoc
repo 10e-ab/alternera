@@ -664,7 +664,212 @@ its message counts or its sequence numbering, so the session row's bytes
 stay honest about traffic the message rows do not show while its message
 counts agree with them. Failure recordings bypass both gates: an upstream that is down
 must stay visible in the monitor, and failed requests should not spend the
-tenant's budget.
+tenant's budget. What counts as a failure here is any exchange with a
+termination, described next.
+
+[[exchange-termination]]
+=== Exchange termination
+
+An exchange row says whether the exchange ran to completion and, when it
+did not, who ended it, where and why. The codec hands `Streaming.Recording`
+the term it holds at the emit site (a socket error, an HTTP/2 `RST_STREAM`
+code, a refusal kind) under the `termination` key of the recording context,
+and `Proxy.Streaming.Termination.classify/1` turns it into a
+`{termination, reason}` pair. Five columns of `http_exchanges` carry the
+result:
+
+[cols="2,3,3"]
+|===
+| Column | Values | Meaning
+
+| `termination`
+| `client_aborted`, `upstream_aborted`, `proxy_refused`, `proxy_error`
+| Who ended the exchange early.
+
+| `termination_phase`
+| `request_body`, `awaiting_response_head`, `response_body`
+| Where it ended.
+
+| `termination_reason`
+| The vocabulary below
+| Why.
+
+| `response_delivered_bytes`
+| Integer
+| Response body bytes that reached the client.
+
+| `response_advertised_bytes`
+| Integer or NULL
+| The `Content-Length` the response head declared. NULL for a chunked or
+  length-less response and when there is no head.
+|===
+
+Completion has no value. A codec that passes no term, or an explicit `nil`,
+is saying the exchange completed, and the three termination columns stay
+NULL; `Termination.completed?/1` is that test, and every consumer reads a
+NULL as completed. The proxy can observe an exchange that ended early and
+at whose hand; it cannot observe that a client received what was written
+to its socket, so there is nothing truthful to store for the normal case.
+
+`status_code` is not part of the vocabulary and is never rewritten to
+express a termination. It is `acc.response_status` verbatim: the status
+line the client was sent, whether the upstream's or one the proxy
+synthesized, and NULL when no response head was ever captured. There is no
+substitute status for a client that went away, because one would overwrite
+the upstream's real status.
+
+The four terminations separate fault from correct behaviour.
+`client_aborted` is the client closing, resetting or stalling;
+`upstream_aborted` is the upstream closing, resetting, timing out, being
+unreachable or failing its handshake; `proxy_refused` is the proxy saying
+no and saying it properly, with a complete response of its own or a reset
+the protocol requires; `proxy_error` is the proxy failing or giving up.
+Refusals are kept apart from errors on purpose, so that a limit doing its
+job does not read as a proxy fault.
+
+The reason is one of a bounded list, which the resource's `one_of`
+constraint reads from `Termination.reasons/0`. A new reason is added in
+that module first, never at an emit site:
+
+[cols="2,2,4"]
+|===
+| Reason | Termination | Meaning
+
+| `inbound_closed`
+| `client_aborted`
+| The client connection closed, or the client sent `GOAWAY`.
+
+| `inbound_send_failed`
+| `client_aborted`
+| A write to the client failed.
+
+| `inbound_recv_failed`
+| `client_aborted`
+| A read of the request body from the client failed.
+
+| `inbound_body_timeout`
+| `client_aborted`
+| The client sent nothing of its request body for a whole idle window
+  (`BodyRateFloor`).
+
+| `inbound_body_too_slow`
+| `client_aborted`
+| The client kept sending its request body, but under the rate floor.
+
+| `rst_stream_<code>`
+| `client_aborted`
+| The client sent `RST_STREAM`. One reason per RFC 9113 error code, from
+  `rst_stream_no_error` to `rst_stream_http_1_1_required`, and
+  `rst_stream_unknown` for a code outside that range.
+
+| `upstream_closed`
+| `upstream_aborted`
+| The upstream connection closed, or the process holding it went down.
+
+| `upstream_reset`
+| `upstream_aborted`
+| The upstream reset the connection, or reset the stream with a code that
+  does not point at framing.
+
+| `upstream_timeout`
+| `upstream_aborted`
+| A connect, read, `SETTINGS` or backpressure timeout toward the upstream.
+
+| `upstream_unreachable`
+| `upstream_aborted`
+| The dial failed: refused, unresolvable, no route.
+
+| `upstream_tls_error`
+| `upstream_aborted`
+| The upstream TLS handshake failed, on an alert, on verification or on
+  the client certificate.
+
+| `upstream_goaway`
+| `upstream_aborted`
+| The upstream sent `GOAWAY` or refused the stream while draining.
+
+| `upstream_protocol_error`
+| `upstream_aborted`
+| The upstream framed its response badly: a bad chunk size, a body that
+  does not match its `content-length`, `DATA` where none is allowed, or a
+  stream reset with a framing error code.
+
+| `upstream_send_failed`
+| `upstream_aborted`
+| A write toward the upstream failed.
+
+| `request_framing`
+| `proxy_refused`
+| The request was malformed or its body did not match its declared length.
+
+| `request_too_large`
+| `proxy_refused`
+| The request body exceeded the limit.
+
+| `refused_policy`
+| `proxy_refused`
+| A policy refusal, such as a blocked dial target.
+
+| `refused_capacity`
+| `proxy_refused`
+| No capacity: a full pool or no room for another stream.
+
+| `protocol_error`
+| `proxy_refused`
+| The proxy reset the client's stream, or closed its connection, for a
+  protocol violation.
+
+| `idle_timeout`
+| `proxy_error`
+| The proxy closed a stale connection with a stream still open.
+
+| `internal_error`
+| `proxy_error`
+| A crash or a helper process going down. A shutdown that cuts a stream
+  short lands here too.
+
+| `unclassified`
+| `proxy_error`
+| A term `classify/1` does not know. It is logged as a warning naming the
+  term, so an emit site that forgot its clause shows in the row and in the
+  log.
+|===
+
+The phase follows from what had been captured. `Termination.phase/1`
+answers `awaiting_response_head` when no response head was captured and
+`response_body` when one was. A codec that knows the upload was still in
+flight passes `termination_phase: :request_body` in the context, and that
+wins over the derivation.
+
+The byte pair is read only on terminated rows. `response_body_size` is what
+the proxy received from the upstream, and `response_delivered_bytes` is
+that figure less the `undelivered_bytes` a codec reports. On HTTP/1.1 and
+on the HTTP/1.1 to HTTP/2 bridge a byte is captured only after it was
+written to the client, so the two agree. `H2HolderCodec` captures before
+its flow-control queue, so when a client resets a stream the bytes the
+queue still held were received and never delivered, and it reports them.
+On a completed row the pair proves nothing: a `HEAD` response or a 304
+declares a length and carries no body.
+
+A termination changes how the rest of the system treats the row:
+
+* The recording gates admit it. `recording_gate/1` consults the manual
+  pause and the rate limits only for a completed exchange; a terminated
+  one is written without either check and without incrementing a counter.
+* It is a request but not a latency sample. The `total_request` telemetry
+  event carries `completed?`, and `PerformanceMetrics` counts the request,
+  its protocol and its status class and drops the duration when the flag
+  is false. `Search.TimelineResponseTime` does the same in SQL: the count
+  takes every exchange, the average, 95th percentile and maximum only
+  those with a NULL termination (<<observability>>).
+* It is never a reference response. `SimilarityMatcher` leaves terminated
+  exchanges out of the pool it reads, the staleness checker's drift
+  evidence requires a completed exchange, and `CandidateSweeper` retires a
+  pending finding whose source exchange turns out to be terminated.
+  `TestFromExchange.completed?/1` gates every surface that builds a test
+  from an exchange (the `Test` action, the MCP tool, the test editor and
+  `AutoMockCreator`), and each refuses with "Exchange did not complete"
+  followed by the termination and the phase.
 
 === WebSocket
 

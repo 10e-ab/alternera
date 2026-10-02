@@ -76,9 +76,9 @@ flowchart LR
         A1 ~~~ A2 ~~~ A3 ~~~ A4
     end
 
-    subgraph stores["2. Certificate stores"]
+    subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -117,6 +117,17 @@ node would make another node close connections that are still open here.
 connect and the secure-ingress accept path reads the second after every
 client-certificate handshake. Both own their ETS tables, so they must exist
 before the listener can accept anything.
+
+`Testing.MockCompressionCache` starts right after them, also ahead of
+`Proxy.Supervisor`. It owns `:mock_compression_cache`, the table of
+compressed mock bodies (<<interception>>). Nothing depends on its
+position: a lookup against a table that does not exist is a miss, and the
+mock is compressed for that one response.
+
+`Accounts.SignInThrottle` is the last of the group. It owns
+`:sign_in_throttle`, the failed web sign-in counters the sign-in action
+reads before it verifies a password (<<tenancy-and-auth>>), so it starts
+before the `Endpoint` can serve a sign-in.
 
 === The proxy tree
 

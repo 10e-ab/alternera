@@ -29,7 +29,12 @@ empty response panel on the right.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
   matches the host (gated by `auth_profiles`), the modal names it and offers **Re-authorize before
   sending (replaces recorded Authorization header)**, on by default; it
-  fetches a token and writes it over the recorded credential.
+  fetches a token and writes it over the recorded credential. Once you
+  untick the box it stays unticked while you go on editing the URL,
+  instead of coming back on at the next match; a URL whose host no
+  profile matches removes the option, and nothing is re-authorized. A replay has no environment, so
+  `{{VARS}}` in the profile resolve from global
+  [variables](variables-and-auth-profiles.md#variables) only.
 
 ### Replacing a masked value
 

@@ -302,6 +302,13 @@ endpoint certificate: either the operator's `SECURE_INGRESS_CERTFILE` and
 `SSL.EndpointCertificateProvisioner`. Missing either, the socket is closed
 before any handshake and the refusal is logged with throttling.
 
+The handshake token granted at accept is already gone by this point: it
+was released when the first bytes were classified, before
+`SecureIngress.tls_accept/3` is called. `max_pending_handshakes` therefore
+bounds connections waiting to be classified, not TLS handshakes in
+progress. The handshake itself is bounded only in time, at two seconds,
+and by the per-IP and total connection ceilings.
+
 `SecureIngress.tls_accept/3` pushes the detector's consumed bytes back with
 `:gen_tcp.unrecv/2` so the handshake sees an untouched stream, then runs the
 server handshake with these options, each of which is load-bearing:
@@ -359,6 +366,27 @@ limiter and admission in every state. Refusals close with zero bytes,
 because a relay forwards whatever it receives to a client that may be
 speaking h2c or TLS and can only report a status line as a framing error.
 
+On an authenticated channel the asserted address lands in two places. The
+inbound connection row records it instead of the observed peer, as a pair:
+`client_ip` and `client_port` are both taken from the preamble, and the
+port is left `nil` when the preamble asserted none, because the asserted
+address beside the relay's own ephemeral port would describe a socket that
+existed on neither side. And it becomes the `:ip` of the connection's
+`auth_info`, which is the client address rules and recordings see. Without
+it every relayed connection would be attributed to the relay's address.
+
+Not every refusal feeds `AuthRateLimiter`. A malformed or oversized
+preamble, an invalid credential and a credential naming a different user
+than the certificate count as failed authentications against the observed
+address, and once that address is blocked a credential-bearing channel
+from it is refused before its credential is evaluated. A preamble that
+never arrived (read error, timeout) does not count, and neither do two
+configuration faults that repeat on every connection: a preamble without
+a credential for a user whose `:all` policy owes `:password`, and an
+`:all` policy selecting a method the channel path cannot evaluate. Counting
+those would block the relay's shared address within seconds and take
+every other user behind it down with it; they are logged instead.
+
 ==== Inside the TLS leg
 
 Back in `HttpProxyServer`, an authenticated identity claims a per-tenant
@@ -406,6 +434,15 @@ machine:
   plaintext 400 that the peer can only report as an unsupported record type.
 * Anything else is HTTP/1.1 and goes to the streaming dispatch with the
   identity's authentication already satisfied where the identity says so.
+  The dispatch context carries `proxy_leg_tls: true`, which makes
+  `Forwarder` default the upstream scheme to `:http` where it would
+  otherwise derive `:https` from the `:sslsocket`: on this leg TLS is
+  transport to the proxy, not an intercepted origin. The request then
+  decides. An absolute-form target sets the scheme per request in
+  `H1PoolForwarder`, `http://` dialling in the clear and `https://` with
+  TLS, and an origin-form target takes the default. The same flag rides
+  the cleartext requests of an intercepted tunnel, so `ws://` through a
+  `CONNECT` on this leg stays `ws://`.
 * Too few bytes to tell these apart triggers another read. Every shape that
   routes somewhere other than HTTP/1.1 must be listed as an "ambiguous
   prefix", because an unlisted one is treated as HTTP/1.1 and never looked
@@ -532,6 +569,10 @@ a passthrough dials exactly the authority the client named; on the
 intercepted path rules may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection` resolves the host and refuses
 private, loopback, link-local and cloud-metadata ranges unless allowlisted.
+A refused passthrough is answered `403` with the body `Access denied` on
+either leg, and the TLS leg closes its inbound row with the reason
+`ssrf_blocked`.
+
 The dial sets `nodelay`: the relay forwards each read as one write, so a
 request whose head and body reach the proxy separately goes upstream as two
 writes, and with Nagle's algorithm on the second waits for the origin's
@@ -555,6 +596,32 @@ monitor even though no request body ever existed. A successful dial relays
 bytes in both directions in one loop and, without decrypting anything,
 captures the ClientHello and ServerHello so the connection row can carry
 the SNI, the negotiated version and the upstream's certificate.
+
+Checking the passthrough target at the dial and the intercepted target in
+the codec has a visible consequence for a tenant that intercepts. A
+`CONNECT` to a blocked address is not refused at `CONNECT` time: the proxy
+mints a leaf for the name, answers `200 Connection established` and
+terminates the inner TLS, and only the request inside is refused, when the
+codec's dial is blocked. That request gets a `502` whose body ends in
+"request blocked by SSRF protection" and is recorded as a failed exchange
+with the termination `{:proxy_refused, :refused_policy}`. Nothing is logged
+at error level, unlike the passthrough refusal: the dial logs a warning,
+`[H1Connection] SSRF block <host>:<port>` or the `[H2Connector]` twin, and
+the codec a second one, `[H1PoolForwarder] transaction failed` or
+`[H2HolderCodec] open_upstream_stream failed`. On an HTTP/2 tunnel only
+the stream is refused and the connection carries on.
+
+The inbound row of an HTTP/1.1 tunnel is closed twice. `H1PoolForwarder`
+ends its loop on the failed exchange and writes the close reason `error`
+with the connection's counters; `Connect.handle_http1_ssl_request`, which
+both legs reach through `dispatch_intercepted_stream`, then writes
+`normal`. Each write is its own spawned process and an unconditional
+update, so nothing orders them and the stored reason is whichever lands
+last. It is never `ssrf_blocked`: that
+reason is written by blind-tunnel refusals only, so a query on it does not
+count intercepted refusals. And because the leaf is minted before anything
+is dialled, an authenticated client can make the proxy mint one
+certificate per distinct hostname it names, resolvable or not.
 
 === Bookkeeping
 

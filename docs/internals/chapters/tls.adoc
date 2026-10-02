@@ -264,10 +264,29 @@ longer provision from scratch. Renewal reuses the active row's keypair
 rather than minting a new one, so clients pinning the public key keep
 working across the reissue; only clients pinning the certificate file
 itself must re-download it (a key that cannot be decrypted falls back to
-a fresh keypair, logged as such). Renewal rewrites the materialised files
-and the listener reads them per connection, so no restart is involved. An
-operator-supplied certificate is never renewed here, only warned about:
-rotation belongs to whoever supplied it.
+a fresh keypair, logged as such). An operator-supplied certificate is
+never renewed here, and the only warning it gets is the listener's log
+line at boot: rotation belongs to whoever supplied it.
+
+Activation rewrites the materialised files on the node that performed it,
+through a temporary file and a rename, so each file gets a new inode. The
+listener resolves the paths on every TLS connection and memoises its own
+validation of the pair against a stamp of both files (inode, mtime, size,
+mode, owner), so that node needs no restart. What it serves can still lag
+the write: the handshake hands `:ssl` the file paths, and `:ssl` reads them
+through its PEM cache, which this application leaves at OTP's default of
+re-checking files every two minutes.
+
+Only that node is updated. The accept path's lookup,
+`local_paths_if_materialized/0`, is a filesystem check that never reads
+the database; the renewal runs inside a single Oban job for the whole
+installation; and the boot task's `materialized_paths/0` writes the files
+only when one of them is missing. Every other node therefore keeps
+presenting the certificate already on its disk, across restarts, until
+`materialize/1` is called there or its files are removed before a boot
+(<<multi-instance>>). `regenerate/1`, the manual rotation reachable only
+from a remote console, activates the same way and differs in minting a new
+keypair, so it invalidates public-key pins as well.
 
 === Verifying upstreams
 
@@ -339,6 +358,27 @@ text says the alert was received from the server. Without that direction
 test, our own rejection of the upstream's certificate would be
 misattributed to our client identity.
 
+Neither failure is retried within the request, on either upstream
+protocol, and what prevents it is the shape of the classified error rather
+than a rule about certificates. On the HTTP/1.1 pool path the dial is lazy
+and happens inside the exchange's first
+`H1Connection.send_request_head/3`. `H1PoolForwarder` asks the pool for a
+fresh worker there only for a bare transport error (`:closed`,
+`:tls_closed`, `:enotconn`, `:ehostunreach`, `:epipe`, `:econnreset`) or an
+unclassified `{:tls_alert, _}`; a `{:client_cert_required, _}` or
+`{:client_cert_rejected, _, _}` tuple matches neither and falls to the arm
+that records a 502 and returns the error. The later retry sites test
+`transient_transport_error?/1`, which is false for both. Left
+unclassified, the same alert would have bought one retry against an
+upstream that had already refused the identity. On the HTTP/2 path a
+failed `H2Connector.open/4` fails the holder acquire, and `H2HolderCodec`
+leaves the holder path only for an ALPN outcome or an exhausted connection
+limit, where it bridges to HTTP/1.1; every other reason is answered 502 on
+that stream. Both paths record the exchange with the termination
+`{:upstream_aborted, :upstream_tls_error}`. Nothing is kept from the
+failed attempt, neither a pool worker nor a holder, so the next request
+dials and fails again.
+
 === Inbound client certificates
 
 `SSL.ProxyClientCertificate` stores a public certificate and binds its
@@ -392,7 +432,29 @@ connection, resumed or not, so a registration deactivated while a client
 still holds a valid ticket is still refused. Revocation is ticket-proof by
 construction rather than by a check someone has to remember.
 
-0-RTT early data is never enabled anywhere.
+`SecureIngress.SessionTickets.init_tracker/1` starts the ticket tracker
+once per listener, against the listen socket, and the tracker dies with
+that socket. Its seed is random per start, so a listener restart leaves
+every outstanding ticket undecryptable and those clients fall back to a
+full handshake, and a ticket issued by one node does not resume on
+another. The ticket lifetime is read from `:ssl`'s own configuration, which
+this application does not set, so OTP's default of two hours applies; it
+bounds how long a client may skip the full handshake and has no bearing on
+how long an identity stays valid. `config :ssl,
+server_session_tickets_amount: 1` makes a handshake mint one ticket,
+because each embeds the client's leaf and is minted inline through that
+single tracker, and a resumed handshake mints a fresh one anyway. With
+`session_resumption: false` (`SECURE_INGRESS_SESSION_RESUMPTION`) the
+tracker is never started.
+
+The injection uses exported but undocumented `:ssl` functions. A failure
+in the stages that run before the socket is handed to an `:ssl` connection
+process falls back to a ticketless handshake, logs one warning and latches
+resumption off until the next listener start, so a change in those
+internals costs resumption and never TLS.
+
+Anti-replay is left off, and 0-RTT early data is never enabled anywhere:
+early data is the only thing a replayed ticket could replay.
 
 === Recording failures and expiry
 
@@ -411,7 +473,10 @@ notification for the active tenant certificates, upstream CAs, upstream
 identities and inbound client certificates, and, only when the reverse
 proxy is licensed, the reverse-site server certificates, expiring within
 30 days, plus one installation-scoped notification for the endpoint
-certificate, visible to super admins.
+certificate, visible to super admins. That one is read from the active
+`EndpointCertificate` row, the generated certificate: an operator-supplied
+file is not examined, and on an installation that supplies one the
+notification describes a row nothing serves.
 
 `SSL.X509` is the one shared parser for the validation modules, extracted
 after two of them grew byte-identical copies that received fixes

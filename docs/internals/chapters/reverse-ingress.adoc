@@ -8,6 +8,14 @@ upstream, a header policy, and a server certificate. Requests for those
 hostnames reach the shared reverse listeners and are forwarded to the
 upstream by the same codecs the forward door uses.
 
+A reverse hostname is public by design. The door asks for no proxy
+credentials and no client certificate, so the only thing that attributes a
+request to a tenant is the site its hostname matched. What a site can
+express is deliberately small: it routes by hostname alone and has no
+path-prefix routing, it carries no client IP allowlist, it has no listener
+port of its own, and its certificate is uploaded or minted from the tenant
+CA ahead of time, never issued by ACME.
+
 Modules; the first four under `lib/reactive_proxy/reverse_proxy/`, the
 resources under `lib/reactive_proxy/proxy/` and `lib/reactive_proxy/ssl/`:
 
@@ -325,6 +333,59 @@ most specific pattern wins; the apex is never tried, so `*.example.com`
 does not serve `example.com` itself. The normalisation step is
 `SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI.
 
+=== Write errors
+
+The site and certificate resources refuse a write with an error of their
+own rather than a generic validation failure, and each one renders as a
+JSON:API error with a stable `code`:
+
+[cols="2,1,3"]
+|===
+| Code | Status | Raised when
+
+| `feature_not_licensed`
+| 403
+| A site is created, updated, enabled or disabled, or a server certificate
+  is created or updated, without the `:reverse_proxy` licence. Destroying
+  either is never gated, so what a lapse leaves behind can be removed.
+
+| `hostname_taken`
+| 409
+| `ManageHostnames` finds the hostname claimed by any tenant's site. The
+  message names the hostname and never the tenant that holds it.
+
+| `invalid_hostname`
+| 422
+| `HostnameSyntax` rejects a hostname.
+
+| `site_limit_reached`
+| 422
+| `EnforceSiteLimit` finds the tenant at `max_reverse_sites` on create.
+
+| `invalid_certificate_reference`
+| 422
+| `EnforceCertificateReference` rejects the site's `server_certificate_id`.
+
+| `invalid_pem`, `key_mismatch`, `certificate_expired`, `certificate_not_yet_valid`
+| 422
+| `ValidateAndDeriveCertificateMetadata` rejects an uploaded certificate.
+
+| `tenant_ca_unavailable`, `invalid_subject`
+| 422
+| `GenerateFromTenantCa` cannot use the tenant's CA, or is given a subject
+  it cannot put in a certificate.
+
+| `certificate_generation_failed`
+| 500
+| `GenerateFromTenantCa` fails to mint the certificate.
+
+| `certificate_in_use`
+| 409
+| `CertificateNotInUse` refuses to destroy a certificate a site still
+  references. The database backs it with an `on_delete: :restrict` foreign
+  key from the site.
+|===
+
 === Self-loop protection
 
 A site whose upstream points back at this node would recurse into the
@@ -344,7 +405,10 @@ cost.
 
 Exchanges from this door land in the same `http_exchanges` table as
 forward traffic with `direction: :reverse` (a partial index covers it) and
-`reverse_site_id` set. Inbound connection rows reuse the existing fields.
+`reverse_site_id` set. That id is a soft reference with no foreign key,
+because `http_exchanges` is partitioned by tenant: deleting a site leaves
+the id on the exchanges it recorded, where it no longer resolves, so
+recordings outlive the site. Inbound connection rows reuse the existing fields.
 The monitor's HTTP tab has a direction filter. Rules, mocks and spies run
 on reverse traffic exactly as on forward traffic; a rule that rewrites the
 target on a reverse exchange is tracked by the codec so the rewrite is

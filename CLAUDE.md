@@ -266,7 +266,7 @@ end
   `docs/internals/chapters/observability.adoc` for the architecture
 
 * All test scripts should be placed in the `scripts` directory, such as `scripts/start_server.sh`
-* All docs should be placed in the `docs` directory, such as `docs/METRICS.md`
+* All docs should be placed in the `docs` directory, such as `docs/STORAGE_CONFIGURATION.md`
 
 ## Internals guide (`docs/internals/`)
 

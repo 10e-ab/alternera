@@ -179,7 +179,27 @@ Remote runs need `TEST_MODE_ENABLED` on the target, which unlocks
 test tenant — each tenant is reset through `/api/system` with its own key.
 A tenant a test creates instead borrows the runner key, which reaches it
 through the test-mode allowance and the membership the harness mirrors onto
-it. `system_test/setup_tenants.exs` creates the seeded keys. Full
+it. `system_test/setup_tenants.exs` creates the seeded keys.
+
+The target also has to be allowed to dial the suite's upstreams. The
+system and load suites start their mock servers beside the runner and ask
+the proxy for them as `localhost`, and every upstream dial goes through
+`Proxy.SsrfProtection.validate_connection/3`, which refuses loopback,
+private and link-local addresses unless the requested host name is in
+`:ssrf_connect_allowlist`. The match is on the name as written, before any
+resolution. `config/dev.exs` and `config/test.exs` list `localhost` and
+`127.0.0.1`; `config/config.exs` leaves the list empty, so a release
+target, the local target of a release included, needs
+`SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1`, read at boot by
+`config/runtime.exs`. Nothing checks this before a system or load run:
+the requests come back as 502 "request blocked by SSRF protection", or
+as a 403 on a blind tunnel (<<inbound-lifecycle>>), and the tests fail one
+by one. The conformance runners that depend on a name being listed name it in
+their preflight, and a download run dials Maven Central and needs no
+entry. `localhost` is also why a target on another machine is limited: the
+load suite reads the name to ask for from `LOAD_TEST_TARGET_HOST`, while
+the system suite has no such override and reaches its mocks only through a
+proxy that shares the runner's loopback. Full
 sweeps are slow and are never run casually; the affected files plus one
 or two related ones are the norm. The `system-load-testing` skill holds
 the runbook.
@@ -485,8 +505,11 @@ endif::[]
   so the trigger leaves nothing on screen, three Oban attempts and then a
   log line. A release without git or Mix takes the same direct path,
   with the SHA and branch read from the runner manifest.
-* `TestWorker` waits for the target to report healthy, distinguishing
-  unreachable, authentication failed, and test mode disabled, then runs
+* `TestWorker` waits for the target to report healthy, then calls
+  `GET /api/test/metrics/report` with the suite's key to confirm the
+  test-mode API is mounted, for the local target as for any other. The
+  run ends as `:error` with a message that distinguishes unreachable,
+  authentication failed, and test mode disabled. It then runs
   the suite from the runner bundle. In a checkout the source tree is the
   bundle; in a release the Docker image bakes `system_test/`, `load_test/`,
   `conformance/` and `download_test/`, a development build and a
@@ -505,6 +528,50 @@ endif::[]
   another run is actually executing; a queued run with nothing running is
   stuck after all.
 
+A target also decides how the suites identify themselves to the proxy
+under test. The historical identity is a source address: the system suite
+binds its connections to `127.0.0.3` and `127.0.0.5` and the load suite to
+`127.0.0.4`, loopback aliases the target's IP-authenticated proxy users
+match. That means nothing from another host, where every connection leaves
+from one address, so `Target.test_auth_mode` (`:auto`, `:ip`, `:basic` or
+`:none`) selects the mode and `TestWorker.build_runner_env/3` hands the
+result to the runner as `TEST_AUTH_MODE`. `:auto`, the default, resolves
+to `ip` for the local target and `basic` for every other.
+
+* In `basic` mode the suite mints its own credentials at bootstrap through
+  `POST /api/test/tenants/:id/test-identities` with the target's API key,
+  keeps them in `:persistent_term` and nowhere else, and sends
+  `Proxy-Authorization` on every proxy-bound request, CONNECT included,
+  with no source bind. The Observatory never sees the credential, so
+  neither the target nor the run stores it.
+* In `none` mode nothing is bound, sent or minted. It is for a target
+  whose proxy port is fronted by something that authenticates on the
+  suite's behalf, such as the companion relay, whose client certificate
+  is then the identity the proxy records (<<inbound-lifecycle>>). The
+  target's API key
+  is still required, because the test-mode API on the web port is
+  independent of how proxy traffic authenticates.
+
+`run_system_test.sh` excludes the tests tagged `requires_ip_auth` and the
+loopback-alias tags in both of those modes, since source-address
+authentication is their subject, and in `basic` mode the system suite also
+drops its cleartext HTTP/2 prior-knowledge parameters, which cannot carry
+that tag one parameter at a time.
+
+The same environment carries `PROXY_NODE`, the node the suites call over
+distribution for server-side figures. A target's `telemetry_node` wins; the
+local target without one falls back to this node's own name; any other
+target without one omits the variable, and the suites then skip the call
+instead of reporting the wrong server's telemetry.
+
+Targets and schedules are installation-level data: a target holds another
+environment's hosts and stored keys. The MCP `list_observatory_targets`
+and `list_observatory_schedules` tools require a `super_admin` key, and a
+run tool refuses a non-local `target` to any other key, so a tenant's
+`test_admin` or `tenant_admin` key can start runs against the local
+target only. A manual run records who started it under
+`config["triggered_by"]`.
+
 Pinning starts once a run has an owner. A *scheduled* trigger is
 deliberately left on the shared `observatory` queue: it has no watcher,
 and stranding it on a node that has gone down would lose it. Whichever
@@ -521,7 +588,8 @@ free: manual runs from the tab are pinned to the instance queue while
 scheduled runs and MCP triggers ride the shared `observatory` queue, so
 per-queue limits cannot keep the two apart. `TestWorker.queue_gate/1`
 does. A run that finds another one `:running` stays `:pending`, is marked
-as queued in its configuration and snoozes its job; a run that was
+`config["queued"]` by `TestRun.mark_queued` and snoozes its job, checking
+again every 15 seconds; a run that was
 finished or aborted while it waited is never resurrected. There are two
 gates, not one. Same-type concurrency is refused where the run is created:
 `PullWorker` checks `TestRun.has_active_run?/2` and drops the trigger
@@ -543,7 +611,10 @@ relabel it (the aborted worker unwinds a moment later and would otherwise
 complete it as failed or passed); the queued jobs for that run; and the
 running worker, signalled over PubSub on `observatory:abort:<run_id>`,
 where it is blocked draining the runner's output and kills the process
-group. Killing needs `Observatory.ProcessTree`. The runner is spawned
+group. The signal is sent with the `kill` builtin of `/bin/sh` and not
+with a `kill` executable, because a slim image has only the builtin and
+`System.cmd("kill", ...)` fails there with `:enoent`. Finding what to
+signal needs `Observatory.ProcessTree`. The runner is spawned
 through `setsid --wait` where that binary exists, which forks, so the
 port's pid is the waiter and the runner lives in a session and process
 group of its own; the tree is read from `/proc` on Linux and from `ps`

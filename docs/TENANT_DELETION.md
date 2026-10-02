@@ -14,7 +14,7 @@ its count — until all of these hold:
 
 | Blocker | Why it is manual |
 |---|---|
-| Tenant is **disabled** | Forces the "are you sure" step. Disabling **through the admin UI** also disables the tenant's API keys and deactivates its proxy users; disabling via MCP (`update_tenant_basic`), the JSON:API or a plain Ash update only sets the flag, so do it in the UI — or revoke those credentials yourself. Either way the API keys still have to be **deleted** (disabled is not enough, they remain blockers). |
+| Tenant is **disabled** | Forces the "are you sure" step. Disabling only sets the flag, whichever way it is done — the admin UI, MCP (`update_tenant_basic`), the JSON:API or a plain Ash update: the tenant's API keys and proxy users keep their own enabled state and are refused through the tenant for as long as it is disabled. The API keys still have to be **deleted** (they remain blockers); the proxy users go with the tenant. |
 | No **other members** | Every organization member except the acting super admin has been removed. Your own membership is deleted with the tenant. |
 | No **environments, variables, tests, routing rules, scenarios, saved searches, auth profiles** | User-authored content. Delete (or export) it first. |
 | No **API keys** of the tenant, and no key of any user whose *default tenant* is this one | Operator-issued credentials. Delete them or change their default tenant. |
@@ -40,7 +40,8 @@ owns:
   itself (no destroy version is written);
 * files on disk: body storage (`<body_storage_dir>/tenants/<id>` and the
   legacy `<body_storage_dir>/<id>`) and leftover SSL material under
-  `priv/ssl/tenants/<id>`;
+  `<ssl base dir>/tenants/<id>` (`priv/ssl/tenants/<id>` by default; see
+  `docs/STORAGE_CONFIGURATION.md`);
 * per-node caches (settings, auth, rate limits, rules, tests, certificates,
   reverse sites) and pending Oban jobs carrying the tenant id.
 
@@ -50,9 +51,10 @@ history.
 
 ## Runbook
 
-1. Disable the tenant (admin → tenant → *Disable Tenant*). Use the UI toggle:
-   it also disables the tenant's API keys and deactivates its proxy users,
-   which disabling over MCP/JSON:API does not do.
+1. Disable the tenant (admin → tenant → *Disable Tenant*, or
+   `update_tenant_basic` over MCP, or `PATCH /api/json/tenants/:id/basic`).
+   Its proxy traffic and API requests are refused from then on; its API keys
+   and proxy users are left as they are.
 2. Click *Delete Tenant*. If it is refused, the message lists what is left,
    e.g. `Tenant cannot be deleted: 3 environments, 1 other member, 2 API keys
    (including keys whose default tenant is this one) remain — remove them

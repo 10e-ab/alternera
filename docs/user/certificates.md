@@ -204,20 +204,29 @@ encrypted at rest on upload and never shown again; the password is used
 once to decrypt it and not stored. A PKCS#12 bundle must be converted
 to PEM first (`openssl pkcs12 -in bundle.p12 -out bundle.pem -nodes`).
 
-The upload is refused, with the reason shown in the dialog, when:
+The same upload over the [JSON:API](api.md) is
+`POST /api/json/tenants/:tenant_id/upstream-client-certificates` with
+the attributes `name`, `description`, `cert_pem`, `chain_pem`,
+`key_pem`, `key_password` and `host_patterns`. A `key_password` sent
+with a plaintext key is ignored, not refused. Nothing is stored unless
+every check passes, and no read returns the key.
 
-| Refusal                                                                  | Cause                                                       |
-|--------------------------------------------------------------------------|-------------------------------------------------------------|
-| "PEM-encoded certificate/key material is required; …"                    | The material is not PEM (a PKCS#12 or DER file)             |
-| "certificate, chain, or key material could not be parsed as PEM"         | Unparseable, or not exactly one leaf certificate            |
-| "the private key is password-protected; supply key_password"             | Encrypted key, no password                                  |
-| "the supplied key_password did not decrypt the private key"              | Wrong password                                              |
-| "this key's encryption scheme is not supported; …"                       | scrypt-encrypted PKCS#8; re-encrypt with `openssl pkcs8 -topk8 -v2 aes256` |
-| "the provided key does not match the certificate's public key"           | Key and leaf belong to different pairs                      |
-| "certificate has already expired"                                        | The leaf's validity has ended                               |
-| "the certificate is not valid until <date> — upload it once it becomes valid" | The leaf's validity has not started                    |
-| "the chain certificates could not be linked into a single path from the leaf" | A chain certificate does not issue the one below it     |
-| "host_patterns must be non-empty; each entry must be an exact hostname or a single-level \"*.example.com\" wildcard" | No or malformed pattern |
+The upload is refused, with the reason shown in the dialog, when the
+material fails one of the checks below. The JSON:API answers `422` with
+the **Code** as the error's `code` and the same text as its `detail`:
+
+| Refusal                                                                  | Code | Cause                                                       |
+|--------------------------------------------------------------------------|------|-------------------------------------------------------------|
+| "PEM-encoded certificate/key material is required; …"                    | `pem_required` | The material is not PEM (a PKCS#12 or DER file)   |
+| "certificate, chain, or key material could not be parsed as PEM"         | `invalid_pem` | Unparseable, or not exactly one leaf certificate   |
+| "the private key is password-protected; supply key_password"             | `password_required` | Encrypted key, no password                   |
+| "the supplied key_password did not decrypt the private key"              | `wrong_password` | Wrong password                                  |
+| "this key's encryption scheme is not supported; …"                       | `unsupported_key_encryption` | scrypt-encrypted PKCS#8; re-encrypt with `openssl pkcs8 -topk8 -v2 aes256 -in key.pem -out key-pbkdf2.pem` |
+| "the provided key does not match the certificate's public key"           | `key_mismatch` | Key and leaf belong to different pairs            |
+| "certificate has already expired"                                        | `certificate_expired` | The leaf's validity has ended              |
+| "the certificate is not valid until <date> — upload it once it becomes valid" | `certificate_not_yet_valid` | The leaf's validity has not started; a stored identity is selectable at once, so one that is not valid yet would fail on the first request instead |
+| "the chain certificates could not be linked into a single path from the leaf" | `broken_chain` | A chain certificate does not issue the one below it |
+| "host_patterns must be non-empty; each entry must be an exact hostname or a single-level \"*.example.com\" wildcard" | `invalid_host_pattern` | No or malformed pattern |
 
 ### Which identity is used, deactivating and rotating
 
@@ -233,16 +242,53 @@ which warns that "Upstreams requiring this identity will start
 rejecting connections." Passing the expiry date does not deactivate an
 identity; the upstream decides whether it still accepts it.
 
-An upstream that rejects the identity fails the exchange as
-`client_cert_rejected` with the host and fingerprint; it is not
-retried, and the exchange ends as **Upstream aborted** with the reason
-`upstream_tls_error` in the [monitor](app:/monitor). An upstream that
-demands a certificate when none matches fails the same way as
-`client_cert_required`, and the log names the host and the missing
-pattern. Details are in the operator document `docs/UPSTREAM_MTLS.md`.
 MCP: `list_upstream_client_certs`, `create_upstream_client_cert`,
 `activate_upstream_client_cert`, `deactivate_upstream_client_cert`,
 `delete_upstream_client_cert`.
+
+### When an upstream rejects or demands a client certificate
+
+An upstream that rejects the identity fails the exchange as
+`client_cert_rejected` with the host and fingerprint; the exchange ends
+as **Upstream aborted** with the reason `upstream_tls_error` in the
+[monitor](app:/monitor). An upstream that demands a certificate when
+none matches fails the same way as `client_cert_required`. Both are
+written to the server log at warning level, from `[H1Connection]` for an
+HTTP/1.1 upstream connection and `[H2Connector]` for an HTTP/2 one:
+
+```
+[H1Connection] upstream <host> rejected client certificate <fingerprint> during handshake (…)
+[H1Connection] upstream <host> rejected client certificate <fingerprint> after handshake (…)
+[H2Connector] upstream <host> rejected client certificate <fingerprint> during handshake (…)
+[H2Connector] upstream <host> rejected client certificate <fingerprint> after handshake (…)
+[H1Connection] upstream <host> demands a client certificate and none is configured for it (…) — upload an upstream client certificate with a matching host pattern
+[H2Connector] upstream <host> demands a client certificate and none is configured for it (…) — upload an upstream client certificate with a matching host pattern
+```
+
+The **after handshake** form exists because a TLS 1.3 server reports a
+refused client certificate only once the handshake has completed; the
+proxy waits briefly for that alert on every new connection that carries
+an identity, so the failure is attributed to the certificate instead of
+surfacing as a connection reset on the first request.
+
+- **The upload succeeded but the upstream still rejects it.** The proxy
+  sends the leaf and the intermediates; the upstream has to trust the
+  root they chain to. The fingerprint in the log line is the identity
+  that was actually presented — compare it with the **Fingerprint
+  (SHA-256)** column on the
+  [**Client Certificates**](app:/tenants/{tenant}?tenants_tab=client_certificates)
+  tab.
+- **No identity is presented** (`client_cert_required`). The host
+  pattern has to match the hostname the proxy dials, which after a
+  **Host Rewrite** [rule](writing-rules.md#actions) is the rewritten host, not
+  the one the client asked for; and the identity has to be active.
+- **"the supplied key_password did not decrypt the private key" for a
+  password you are sure of.** Re-encrypt the key with the `openssl
+  pkcs8` command in the table above and upload that; a key protected
+  with scrypt is refused whatever the password.
+- **The same failure repeats on every request.** That is the intended
+  behaviour: a rejected identity is not retried, so an upstream that
+  has refused it is not hammered with the same certificate.
 
 ## SSL verification
 

@@ -543,7 +543,8 @@ A client request is counted by `H2ToH1Translator` when it is bridged to
 HTTP/1.1 and by the codec for every other stream it keeps, before any of
 its `DATA` goes on. The frame that breaks the count is not forwarded, the
 client stream gets `RST_STREAM(PROTOCOL_ERROR)`, an upstream stream gets
-`CANCEL`, and the row records `proxy_refused` with `request_framing`. A
+`CANCEL`, and the row records `proxy_refused` with `request_framing`
+(the termination vocabulary is in <<exchange-termination>>). A
 head that ends the stream while declaring a body is refused before the
 stream is dispatched, and records no row. Every response from a holder
 stream is counted against the length its final head declares, except

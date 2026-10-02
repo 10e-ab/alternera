@@ -184,6 +184,19 @@ connections, WebSocket messages, passthrough statistics, certificate
 errors — cap at 250). Every route, with its method and path, is on
 [JSON:API routes](reference-json-api.md).
 
+The exchange index, `GET /tenants/:tenant_id/http-exchanges`, filters on
+how an exchange ended
+([terminated exchanges](recording.md#terminated-exchanges)) with two
+query parameters. `termination` takes `completed`, `terminated` (any of
+the four), or one or more of `client_aborted`, `upstream_aborted`,
+`proxy_refused` and `proxy_error` separated by commas;
+`termination_phase` takes `request_body`, `awaiting_response_head` or
+`response_body`. A value outside those lists is ignored rather than
+refused. Each exchange carries `termination`, `termination_phase`,
+`termination_reason`, `response_delivered_bytes` and
+`response_advertised_bytes` among its attributes; the first three are
+`null` on an exchange that completed.
+
 A few controllers sit beside the JSON:API and take the same key:
 `/api/tenants/:tenant_id/export`, the per-object export routes and
 `/import/validate` and `/import/apply` for

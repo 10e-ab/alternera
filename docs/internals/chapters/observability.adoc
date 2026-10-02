@@ -72,8 +72,8 @@ Nothing on a hot path ever
 blocks on this process. The list of subscribed events is exposed as `subscribed_events/0`, so a
 test can hold the module to its contract. That contract
 was rebuilt from scratch: before the rework the aggregator subscribed to
-about 95 events of which six still had a live emitter, and carried about
-70 permanently-zero columns behind the rest.
+about 95 events of which six still had a live emitter, and carried
+about 70 permanently-zero columns behind the rest.
 
 Collection is gated twice. `:metrics` must be licensed, or the aggregator
 is not started at all and every read answers empty
@@ -159,6 +159,270 @@ The rows carry `InstanceIdentity.id/0` rather than a node name, so this
 table cannot follow the node picker either and is badged "not filtered"
 under one. No ceiling is ever charted against a reading: a
 million-process limit next to nine hundred processes flattens every line.
+
+==== What counts as a request
+
+`total_requests`, the per-second rate, the status-class counters and the
+latency samples all come from one event,
+`[:reactive_proxy, :hot_path, :total_request]`. `Streaming.Recording`
+emits it once per HTTP exchange, tagged with the *inbound* protocol, so
+`http1_requests` and `http2_requests` split by what the client spoke, not
+by what the upstream did. A WebSocket upgrade is a request as well.
+`Streaming.WebSocketUpgrade` records its exchanges itself, so it emits the
+same event from the one function every terminal arm of the upgrade goes
+through, as HTTP/1.1, with a duration that closes at the handshake. A 101
+lands in `responses_1xx`, a class of its own so that a count of 2xx
+responses does not include upgrades, and a refused upgrade counts as
+the 4xx or 5xx it returned. The session is not a request: relayed frames
+appear only in the WebSocket counters, and a session's lifetime is in no
+latency figure. An exchange that never got a response head has no status
+class and bumps none of the five counters, because a failed dial or a
+client abort is not a 5xx.
+
+A terminated exchange is a request but not a latency sample. The event
+carries `completed?`, false when the recording context holds a termination
+(<<recording>>), and the handler then counts the request and its status
+class and skips the `latency` sample: the duration of an aborted exchange
+is time nobody waited for a response. The HTTP/2 acquire series follows
+the same rule, sampling only an acquire whose result is `:ok`, since a
+failed one is a whole connect timeout and would swamp the figure.
+
+Latency is one series per tenant. The row has a single set of `latency_*`
+columns, with no split by protocol or by host; per-host detail exists only
+in the live pool tables, which are bounded by the pools that exist, and
+the persisted pool columns are per tenant.
+
+==== The four TLS handshakes
+
+A request can involve more than one TLS negotiation. Each has its own
+event and its own columns, and they are never summed.
+
+[cols="2,2,2,1"]
+|===
+| Handshake | Event | Columns | Table
+
+| Interception, with the client inside a CONNECT tunnel
+| `[:reactive_proxy, :ssl, :client_handshake]`
+| `ssl_handshake_avg`, `_p95`, `_max`, `_samples`
+| tenant
+
+| Secure ingress
+| `[:reactive_proxy, :secure_ingress, :handshake]`
+| `secure_handshakes`, `secure_handshake_avg`, `_p95`
+| system
+
+| Reverse-proxy listener
+| `[:reactive_proxy, :reverse_proxy, :handshake]`
+| `reverse_handshakes`, `reverse_handshake_avg`, `_p95`
+| tenant
+
+| Outbound, proxy to upstream
+| `[:reactive_proxy, :ssl, :upstream_handshake]`
+| `upstream_handshake_avg`, `_p95`, `_samples`
+| tenant
+|===
+
+`ssl.client_handshake` means the handshake *with* the client, so it is
+inbound; its `host` and `port` metadata are the CONNECT target, which is
+easy to misread as an upstream dial. Its duration wraps `:ssl.handshake/3`
+on the client socket alone. The outbound event excludes the TCP connect
+too: the HTTP/1.1 connection subtracts the connect time from the whole
+dial, and the HTTP/2 connector times the two separately. The two figures
+are therefore the same quantity on either leg, which is what lets the TLS
+Handshake timeline plot them together. A plaintext upstream emits nothing,
+since a zero would drag the average toward a handshake that never
+happened.
+
+==== Which table a front-door counter lands in
+
+What is installation-global is decided by what the emitter can know when
+the event fires, not by the subsystem it comes from. The reverse listener
+and connection admission both straddle the line.
+
+[cols="2,1,3"]
+|===
+| Counter | Table | Why
+
+| `reverse_accepts`
+| system
+| A TCP accept; nothing is known yet.
+
+| `reverse_handshake_refusals`
+| system
+| A connection refused before its handshake completed: at admission, on
+  a ClientHello naming no site, or on a handshake that failed. The counter
+  is installation-global even for the last, where a site had matched.
+
+| `reverse_unattributed_refusals`
+| system
+| A refusal whose metadata carries no tenant.
+
+| `reverse_handshakes`, `reverse_handshake_avg`, `_p95`
+| tenant
+| A completed handshake matched SNI to a site, so the tenant is always
+  present.
+
+| `front_door_refusals`
+| tenant
+| A reverse-proxy refusal whose metadata names a tenant.
+
+| `admission_rejected`, `accept_worker_rejected`
+| system
+| Installation caps that fire before any tenant is known.
+
+| `tenant_quota_rejections`
+| tenant
+| The tenant's own connection quota.
+|===
+
+An installation-wide view of a tenant counter is the sum of the tenant
+rows, so placing a counter in the tenant table loses nothing.
+
+==== The snapshot tables
+
+`performance_metric_snapshots` is partitioned by `LIST (tenant_id)` with a
+default partition, `perf_metrics_default`; each tenant's partition is in
+turn range-partitioned on `id`, under the prefix `perf_metrics` in
+`Partition.Naming`. The primary key is `(tenant_id, id)` and `id` is a
+UUIDv7, which is load-bearing: range reads filter on `id` against UUIDv7
+bounds derived from the requested window, so the id order is the time
+order and a random id would make history vanish when the range changes.
+There is no unique index on `(tenant_id, snapshot_at)`. PostgreSQL refuses
+to propagate a unique constraint into the range sub-partitions unless it
+includes the partition key, so with one in place every tenant-partition
+creation failed; nothing upserts on that pair, and the writer produces one
+row per tenant and interval by construction. `system_metric_snapshots` is
+a plain table with no tenant column. Both tables carry `node`; the tenant
+table's is nullable only because rows older than the column have an
+unknown writer and are not backfilled with a guess.
+
+`snapshot_at` is the *start* of the interval. The flush derives it by
+subtracting the measured elapsed time from the clock instead of stamping
+the flush instant, so a row stamped 10:04:00 describes the minute that
+begins then and a timeline bucket lands in the minute it describes. A
+flush
+whose interval is under a second writes nothing.
+
+==== Sampled columns
+
+The gauges are read on four cadences, and sampling runs whether or not
+anyone has the Metrics tab open: only the broadcast is gated on a
+subscriber.
+
+[cols="1,2,3"]
+|===
+| Cadence | What | Columns
+
+| One second
+| Recording-buffer depth, from `RecordingBufferDepth`'s event
+| `exchange_depth_*`, `ws_message_depth_*`, `ws_session_depth_*`,
+  `test_execution_depth_*`
+
+| 500 ms
+| Queue depth at each stage
+| `inbound_queue_*`, `outbound_http1_queue_*`,
+  `outbound_http2_streams_*`, `db_main_pool_queue_*`,
+  `db_traffic_pool_queue_*`
+
+| 500 ms
+| The adaptive HTTP/2 window and host memory
+| `h2_window_bytes_*`, `memory_available_*`, `memory_total_bytes`
+
+| 500 ms
+| Scheduler utilisation, host load, runtime memory, port and process
+  counts
+| `cpu_*`, `load_per_core_*`, `cpu_count`, `beam_memory_*`,
+  `port_count_*`, `port_limit`, `process_count_*`, `process_limit`
+
+| Five seconds
+| Ports that are sockets; pool occupancy and stream budget per tenant
+| `socket_ports_max`; `pool_*`, `stream_budget_*`
+
+| Each flush
+| The memory limit the runtime is bound by
+| `memory_ceiling_bytes`, `memory_ceiling_source`
+|===
+
+`stream_budget_reclaimed` is the per-interval delta of `StreamBudget`'s
+since-boot reclaim counter, seeded from the live counter at start so the
+first flush after a restart reports that interval and not the whole boot
+history. The memory ceiling is a cgroup limit where one is set and the
+host total otherwise, and is read once per flush because it changes on the
+order of deployments; at boot it is retried on the five-second tick until
+the memory reader has answered.
+
+==== Database pool series
+
+Four database series live on the system row and answer different
+questions.
+
+[cols="2,3"]
+|===
+| Columns | Question
+
+| `db_queue_avg`, `_p95`, `_max`, `_samples`
+| How long checkouts waited, across both repos' query events.
+
+| `db_traffic_queue_avg`, `_p95`, `_max`, `_samples`
+| The same, for `TrafficRepo` alone: the recording pool.
+
+| `db_traffic_pool_queue_avg`, `_max` and `db_main_pool_queue_avg`, `_max`
+| How many checkouts were waiting, sampled every 500 ms.
+
+| `db_main_queue_timeouts`, `db_traffic_queue_timeouts`
+| How many checkouts the pool shed.
+|===
+
+The timeout counters are the only signal that work was lost. A checkout
+dropped from the pool queue fails with
+`DBConnection.ConnectionError{reason: :queue_timeout}`, and Ecto still
+emits the query event for it with `queue_time` set and an error result;
+the handler counts it there. Without the counter a saturated pool shows
+only as a slightly worse percentile, because a dropped checkout fails fast
+by construction. The traffic series is separate because the combined one
+mixes in the main repo's dashboard reads and resource writes, which dilute
+the signal a saturated recording path produces. The three read in order:
+the backlog gauge rises, then the traffic p95, then timeouts appear.
+
+The usual cause of traffic timeouts is the recording flushers
+oversubscribing the pool. `ExchangeBuffer` and `WebSocketMessageBuffer`
+each drain with `flush_concurrency` parallel inserts, 10 by default, and
+together that equals the default `TrafficRepo` pool of 20
+(`TRAFFIC_POOL_SIZE`), leaving no share for any other writer. Either the
+pool is raised or the per-flusher concurrency is lowered.
+
+==== Percentiles over a range
+
+A per-minute row stores nearest-rank p50, p95 and p99 over that minute's
+retained samples. A percentile over a *range* cannot be recomputed from
+per-minute percentiles, so a range read returns two figures for every
+percentile of every timing group. The headline, `latency_p95` for
+instance, is the average of the per-minute values weighted by each
+minute's sample count, so a minute with three requests does not pull it as
+hard as a minute with three thousand. `latency_p95_worst` is the largest
+single minute in the range, which is the incident signal. Reporting only
+the maximum under the name "P95" would hide which of the two a reader is
+looking at.
+
+==== The console report
+
+`PerformanceMetrics.report/0` prints the current in-memory window to
+standard output. `load_test/load_test.exs` calls it over distribution, and
+it can be run by hand against a named node:
+
+[source,bash]
+----
+elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret \
+  -e ':rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :report, [])'
+----
+
+`get_metrics_summary/0` returns the same figures as a JSON-safe map,
+installation-wide with every tenant merged, or `nil` when collection is
+disabled. It backs `GET /api/test/metrics/report`
+(<<programmatic-surfaces>>), which exists because the aggregator's raw
+state holds tuples and tuple-keyed maps and cannot be encoded, and
+`Observatory.TestWorker` stores it as `server_metrics` on a load-test run
+(<<testing-and-observatory>>).
 
 === Health
 

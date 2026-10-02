@@ -467,5 +467,94 @@ are URL parameters, so a link reproduces the view.
 Per-tenant snapshots follow the tenant's performance-metrics retention
 setting; installation-wide rows follow the installation default
 (`PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS`) and are pruned by the
-data-cleanup job. See `docs/METRICS.md` in the source tree for the full
-description of what each series measures.
+data-cleanup job. A row is stamped with the start of its minute, so a
+bucket at 10:04 is the traffic between 10:04 and 10:05.
+
+### Reading the figures
+
+**What a request is.** **Total Requests**, **Requests/sec**, the response
+classes and the timings count HTTP exchanges, split by the protocol the
+client spoke. A WebSocket upgrade is one of them: it counts as a request
+with the duration of its handshake and lands in the 1xx tile, or in the
+4xx or 5xx class when it was refused. The session it opens is not a
+request. Relayed frames appear only on the **WebSocket** card and graph,
+and how long a session stayed open is in no timing.
+
+**A terminated exchange is counted, not timed.** A
+[terminated exchange](recording.md#terminated-exchanges) adds to
+**Total Requests** and to its response class, but its duration is left
+out of **Total Request Time** and the **Response Time** graph: it
+measures how long the tear-down took, not how long anyone waited for a
+response.
+
+**Two P95 figures.** A percentile over a time range cannot be computed
+from per-minute rows, so the **Speed** card shows two numbers. The p95
+beside each timing is the average of the per-minute p95s, weighted by how
+many samples each minute had, so a quiet minute does not pull it as hard
+as a busy one. **Worst minute P95** is the single worst minute in the
+range. Read the first as the typical figure and the second as the
+incident: far apart, they say a short stretch was much slower than the
+rest.
+
+**Four TLS handshakes, never added together.** **Client TLS Handshake**
+is the proxy's handshake with the client inside a CONNECT tunnel,
+**Upstream TLS Handshake** is the proxy dialling an upstream, **Reverse
+Proxy Handshake** is the reverse-proxy listener, and the secure-ingress
+handshakes are on **Front Doors**. The time to open the TCP connection is
+excluded from the client and upstream figures, so the two compare
+directly, and a plaintext upstream adds no sample.
+
+**CPU is the runtime's schedulers, not the host.** The **CPU** graph
+plots, per minute, the average share of time each scheduler class spent
+working. The classes saturate independently, which is why they are
+separate lines: **normal** carries ordinary request work, **dirty CPU**
+runs long native calls, which is where TLS and other crypto land, and
+**dirty IO** runs native calls that wait on the disk, such as recording
+writes, body files and log output. A proxy doing a lot of TLS can be
+pinned on dirty CPU while normal reads as idle. Network sockets appear in
+none of the three. **Load per core**, on the right-hand axis, is the
+host's own figure and counts everything on the machine, including the
+database or another instance. A minute with fewer than two samples, such
+as the first after a start, is drawn as a gap, not as 0 %.
+
+**Sockets are not connections.** A TLS connection holds more than one
+port, so a healthy proxy sits well above one socket per connection. Watch
+the trend of sockets per open connection on **Instance Health**, not the
+value: a ratio that climbs while connections stay flat is a leak, a high
+but flat ratio is TLS working normally. The **Ports / Processes** graph
+shows the slope long before the
+[port notification](system-notifications.md#what-raises-one) fires. The
+port, process and memory limits are on the card and not on the graphs,
+because a limit orders of magnitude above the reading would flatten every
+line.
+
+**Two memory graphs, two ceilings.** **Memory / Window** shows the
+*host's* available RAM, because that is what sets the HTTP/2 inbound
+window; the window is drawn as steps because it moves between fixed
+tiers. **Runtime Memory** shows what the proxy process itself holds,
+and the **Ceiling** on **Instance Health** is the limit it is bound by:
+the container's memory limit where one is set, the host's total
+otherwise. Inside a container the two disagree, and **Runtime Memory**
+against its ceiling is the one to trust, since the host figure overstates
+the headroom the process has. On **Runtime Memory**, binary is request
+and response bodies and TLS buffers, and is where a leak shows first.
+
+**Is recording keeping up?** Read three things in order. The database
+lines of the **Queues** graph are checkouts waiting for a connection; a
+rising line is the first sign. **Database Queue Time** on **Recording
+Pipeline** is how long they waited, and rises next. **DB Queue
+Timeouts** is the only one that means work was lost: a checkout that
+timed out returned an error to its caller, and because it fails fast it
+barely moves the queue-time percentiles. A non-zero traffic-pool figure
+usually means the recording writers are using the whole pool; an
+installation administrator can raise it with `TRAFFIC_POOL_SIZE`.
+Queue depths are sampled whether or not this tab is open, so an incident
+nobody watched can still be read afterwards.
+
+**All nodes.** With several instances, each minute is one point per
+graph, and how the nodes combine depends on the figure. Counts and
+queues are summed, as are **Pools**, **Runtime Memory** and **Ports /
+Processes**. **Memory / Window** takes the lowest node and **Stream
+Budget** the most constrained budget, since free RAM does not add up
+across machines. **CPU** takes the busiest node: two nodes at 60 % are
+not a cluster at 120 %.
