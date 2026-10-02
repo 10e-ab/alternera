@@ -151,6 +151,16 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
                CertificateError.classify_ssl_error({:tls_alert, {:some_unknown_alert, "details"}})
     end
 
+    test "alert text that is not valid chardata stays unknown instead of raising" do
+      for text <- [[{:not, :chardata}], [0xD800], [-1]] do
+        assert {:unknown, "TLS alert: :certificate_unknown"} =
+                 CertificateError.classify_ssl_error({:tls_alert, {:certificate_unknown, text}})
+
+        assert {:unknown, "TLS alert: :bad_record_mac"} =
+                 CertificateError.classify_ssl_error({:tls_alert, {:bad_record_mac, text}})
+      end
+    end
+
     test "a close with no alert stays unknown" do
       assert {:unknown, "Connection closed during SSL handshake"} =
                CertificateError.classify_ssl_error(:closed)
