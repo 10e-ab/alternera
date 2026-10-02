@@ -51,6 +51,8 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TenantCaProvisioner
+  alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Test.MtlsFixtures
   alias ReactiveProxy.Testing
   alias ReactiveProxy.TrafficRepo
@@ -132,16 +134,26 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
 
       path = "/intercepted-#{System.unique_integer([:positive])}"
 
+      # The Host carries the origin's port: the inner request's own authority
+      # is what the forwarder dials, and a bare `127.0.0.1` means :443 — the
+      # exchange asserted below was then a recorded 502, not a served request.
       :ok =
-        :ssl.send(inner, "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        :ssl.send(
+          inner,
+          "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{ctx.origin.port}\r\n" <>
+            "Connection: close\r\n\r\n"
+        )
 
-      _ = :ssl.recv(inner, 0, 5_000)
+      response = recv_until(inner, "\r\n\r\nok")
+
+      assert response =~ "HTTP/1.1 200",
+             "the origin must serve the decrypted request, got: #{inspect(response)}"
 
       assert_eventually(
         fn ->
-          rows = exchange_rows(ctx.tenant.id, path, "inbound_connection_id")
+          rows = exchange_rows(ctx.tenant.id, path, "inbound_connection_id, status_code")
 
-          assert [[inbound_id] | _] = rows,
+          assert [[inbound_id, 200] | _] = rows,
                  "the decrypted inner request must be recorded as an http_exchange " <>
                    "(blind passthrough records nothing per-request)"
 
@@ -319,6 +331,69 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
 
         :ssl.close(sock)
       end)
+    end
+  end
+
+  describe "inbound close recording for an intercepted tunnel" do
+    # The streaming forwarder owns the close of an intercepted tunnel's
+    # inbound row: it has the real reason and the per-connection counters.
+    # `Connect.handle_http1_ssl_request` used to record a second close
+    # (`:normal`, zero stats) after the forwarder returned. Both were
+    # independent writers on the same row, so a failed exchange ended
+    # `error` or `normal` depending on which landed last, and the live
+    # monitor got a second close event carrying zero counters. Each write
+    # broadcasts one `:inbound_close`, so counting them is the deterministic
+    # half of the assertion; the stored reason is the other.
+    test "a failed exchange closes the row once, with the forwarder's reason", ctx do
+      stream = subscribe_inbound_events(ctx.tenant.id)
+
+      without_ssrf_allowlist(fn ->
+        {sock, inner} = tunnel_and_inner_connect!(ctx.port, ctx.origin.port)
+
+        # Loopback with no allowlist: the forwarder's dial-time SSRF guard
+        # refuses the request, so the exchange fails and the run ends in error.
+        :ok =
+          :ssl.send(
+            inner,
+            "GET /close-once HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+          )
+
+        assert recv_until(inner, "request blocked by SSRF protection") =~ "HTTP/1.1 502"
+
+        close_inner(sock, inner)
+      end)
+
+      assert [%{close_reason: "error", total_request_count: 1}] = inbound_closes(stream),
+             "the intercepted tunnel's inbound row must be closed exactly once"
+
+      assert ["error", 1] = inbound_close_row(ctx.tenant.id)
+    end
+
+    test "a served exchange closes the row once, as normal with its counters", ctx do
+      stream = subscribe_inbound_events(ctx.tenant.id)
+
+      {sock, inner} = tunnel_and_inner_connect!(ctx.port, ctx.origin.port)
+
+      # The Host carries the origin's port: the inner request's own authority
+      # is what the forwarder dials, and a bare `127.0.0.1` means :443.
+      :ok =
+        :ssl.send(
+          inner,
+          "GET /close-once-ok HTTP/1.1\r\nHost: 127.0.0.1:#{ctx.origin.port}\r\n" <>
+            "Connection: close\r\n\r\n"
+        )
+
+      response = recv_until(inner, "\r\n\r\nok")
+
+      assert response =~ "HTTP/1.1 200",
+             "expected the origin's response, got: #{inspect(response)}"
+
+      close_inner(sock, inner)
+
+      assert [%{close_reason: "normal", total_request_count: 1}] = inbound_closes(stream),
+             "the intercepted tunnel's inbound row must be closed exactly once"
+
+      assert ["normal", 1] = inbound_close_row(ctx.tenant.id)
     end
   end
 
@@ -612,6 +687,42 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   ## ── fixtures / recording queries ────────────────────────────────────────
 
   # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
+
+  defp subscribe_inbound_events(tenant_id) do
+    stream = StreamTypes.inbound_connections(tenant_id)
+    test_pid = self()
+    :ok = StreamBuffer.subscribe([stream], test_pid)
+    on_exit(fn -> StreamBuffer.unsubscribe(test_pid) end)
+    stream
+  end
+
+  # Every `:inbound_close` broadcast for the tenant: waits for the first,
+  # then keeps listening for a quiet window longer than the buffer's batch
+  # interval so a second close cannot slip past the assertion.
+  defp inbound_closes(stream, acc \\ [], wait \\ 10_000) do
+    receive do
+      {:stream_batch, ^stream, %{messages: messages}} ->
+        closes = for {:inbound_close, close} <- messages, do: close
+        acc = acc ++ closes
+        inbound_closes(stream, acc, if(acc == [], do: wait, else: 2_000))
+    after
+      wait -> acc
+    end
+  end
+
+  # [close_reason, total_request_count] of the tenant's TLS-leg row.
+  defp inbound_close_row(tenant_id) do
+    sql = """
+    SELECT close_reason, total_request_count
+    FROM inbound_connections
+    WHERE tenant_id = $1 AND tls_to_proxy = true
+    ORDER BY connected_at DESC
+    LIMIT 1
+    """
+
+    assert {:ok, %{rows: [row]}} = TrafficRepo.query(sql, [Ecto.UUID.dump!(tenant_id)])
+    row
+  end
 
   defp exchange_rows(tenant_id, url_fragment, cols) do
     sql = "SELECT " <> cols <> " FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2"

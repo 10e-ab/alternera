@@ -309,9 +309,10 @@ mechanism. Operationally:
   Established`, has its inner TLS terminated, and is then refused with a
   `502` whose body ends in `request blocked by SSRF protection`, recorded
   as a failed exchange. It is logged at warning level only
-  (`[H1Connection] SSRF block <host>:<port>`), and the connection row
-  closes as `normal` or `error`, never `ssrf_blocked`: alerts keyed on that
-  close reason or on error-level log lines see blind-tunnel refusals only.
+  (`[H1Connection] SSRF block <host>:<port>`). The refused request ends
+  the tunnel, and the connection row closes `error`, with that connection's
+  request and byte counts, never `ssrf_blocked`: alerts keyed on that close
+  reason or on error-level log lines see blind-tunnel refusals only.
 
 ## Capacity: concurrent handshakes
 
