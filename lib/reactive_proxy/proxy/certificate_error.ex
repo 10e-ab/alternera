@@ -152,8 +152,13 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     end
   end
 
-  defp alert_text_contains?(text, fragment) when is_list(text),
-    do: text |> List.to_string() |> alert_text_contains?(fragment)
+  # OTP's text is a flat charlist, but this runs on the connection process:
+  # a list that is not valid chardata must not crash it, only fail to match.
+  defp alert_text_contains?(text, fragment) when is_list(text) do
+    text |> List.to_string() |> alert_text_contains?(fragment)
+  rescue
+    _ in [ArgumentError, UnicodeConversionError] -> false
+  end
 
   defp alert_text_contains?(text, fragment) when is_binary(text),
     do: String.contains?(text, fragment)
