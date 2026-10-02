@@ -534,6 +534,21 @@ refusal surfaces later, per request, from the codec. When neither protocol
 qualifies no ALPN is advertised at all. After the handshake, an `h2` negotiation dispatches to
 `Http2Handler`, and `http/1.1` to `Forwarder`, exactly as on the front door.
 
+The codec that served the decrypted stream is also the one writer of the
+tunnel's inbound close. `H1PoolForwarder` ends every run by recording the
+close on the `inbound_connections` row with its own per-connection request
+and byte counters: `normal` when the client closed or the loop ended
+cleanly, `error` when the last exchange failed (an upstream dial refused by
+SSRF protection included, so an intercepted tunnel never closes
+`ssrf_blocked`), and `handoff` when a WebSocket upgrade passed the socket
+to the relay. `Connect.handle_http1_ssl_request/7` therefore only closes
+the socket, which is what releases the tenant slot, and the `h2` branch
+does the same after `H2HolderCodec`. `Connect` records the close itself
+only when no codec ran: a refusal before dispatch, or a tunnel whose client
+never sent a request. A close is an unconditional update from its own
+writer process, so a second one from `Connect` would race the codec's and
+the row would keep whichever reason landed last.
+
 When no certificate can be produced, most often because the tenant has no
 active CA, the tunnel *falls back to passthrough* and the fallback is
 counted in the passthrough statistics with its reason. The fallback is

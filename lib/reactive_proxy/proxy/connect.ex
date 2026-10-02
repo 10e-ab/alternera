@@ -1628,9 +1628,10 @@ defmodule ReactiveProxy.Proxy.Connect do
 
     # Legacy parse-reserialize SSL forwarding was removed (feature 024), so
     # `maybe_dispatch_streaming_ssl` always takes ownership: `:handled` (the
-    # streaming forwarder finished, or a 502 refusal) or `:hijacked` (a wss
-    # upgrade handed the socket to WebSocketRelay). The match asserts that
-    # invariant — a regression would crash loudly rather than silently.
+    # streaming forwarder ran to its end), `:not_dispatched` (a 502 refusal,
+    # or the client never sent a request) or `:hijacked` (a wss upgrade
+    # handed the socket to WebSocketRelay). The match asserts that invariant
+    # — a regression would crash loudly rather than silently.
     case maybe_dispatch_streaming_ssl(
            ssl_socket,
            client_ip,
@@ -1641,6 +1642,17 @@ defmodule ReactiveProxy.Proxy.Connect do
            port
          ) do
       :handled ->
+        # The forwarder recorded the inbound_connections close itself (with
+        # the real close reason and its per-connection counters) and closed
+        # the socket. Recording it again here was a second, independent
+        # writer on the same row: it overwrote the forwarder's close_reason
+        # with :normal whenever it landed last, and sent the live monitor a
+        # second close event carrying zero counters. `close_socket/1` is
+        # still needed for the tenant slot it releases.
+        ProxyHelpers.close_socket(ssl_socket)
+
+      :not_dispatched ->
+        # The forwarder never ran, so nothing has recorded the close.
         ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal, conn_stats)
 
       :hijacked ->
@@ -1655,8 +1667,11 @@ defmodule ReactiveProxy.Proxy.Connect do
   # streaming dispatch rules as plaintext HTTP/1.1. Auth has already happened
   # on the outer CONNECT request, so `auth_info` already carries `tenant_id` and
   # we only need to consult PathSelector. Returns `:handled` when the streaming
-  # path took (and released) ownership of the SSL socket, or `:hijacked` when a
-  # wss upgrade handed the socket to WebSocketRelay (caller must NOT close it).
+  # forwarder ran: it took (and released) ownership of the SSL socket and
+  # recorded the inbound close, so the caller must not record another.
+  # `:not_dispatched` when the forwarder never ran (a refusal, or no request
+  # arrived) and the close is the caller's to record. `:hijacked` when a wss
+  # upgrade handed the socket to WebSocketRelay (caller must NOT close it).
   defp maybe_dispatch_streaming_ssl(
          ssl_socket,
          _client_ip,
@@ -1670,7 +1685,7 @@ defmodule ReactiveProxy.Proxy.Connect do
     # Unreachable under normal auth (the outer CONNECT already resolved the
     # tenant) — refuse.
     send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
-    :handled
+    :not_dispatched
   end
 
   defp maybe_dispatch_streaming_ssl(
@@ -1687,7 +1702,7 @@ defmodule ReactiveProxy.Proxy.Connect do
         # Defensive: PathSelector never returns `:refuse` for `:http1`
         # inbound (h2c rides streaming; protocol_mismatch is bridged).
         send_ssl_error_response(ssl_socket, 502, "Bad Gateway")
-        :handled
+        :not_dispatched
 
       {:streaming, %{codec: :h1} = decision} ->
         Logger.debug(
@@ -1754,14 +1769,14 @@ defmodule ReactiveProxy.Proxy.Connect do
             end
 
           {:error, :closed} ->
-            :handled
+            :not_dispatched
 
           {:error, reason} ->
             Logger.warning(
               "[streaming] HTTPS initial recv failed (tenant=#{tenant_id}): #{inspect(reason)}"
             )
 
-            :handled
+            :not_dispatched
         end
     end
   end
