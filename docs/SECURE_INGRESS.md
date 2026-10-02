@@ -342,7 +342,9 @@ and closed immediately. A single address alone, such as a load generator on
 one host, still gets the whole pool; an address that fills the pool with
 silent connections cannot lock other clients out. Each reclaim logs a
 `Handshake pool full: reclaimed ...` warning. Clients behind one NAT or load
-balancer share their address's share.
+balancer share their address's share. The protection is per address: a flood
+from many addresses (an IPv6 /64 holds more than enough) still gets one share
+each and can fill the pool.
 
 The symptom is distinctive: clients see a connection **closed immediately
 after connecting** (`:closed` / `ECONNRESET`, not a timeout and not a 4xx),

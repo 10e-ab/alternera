@@ -80,6 +80,48 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
     wait_until(fn -> Enum.count(sockets, &closed?/1) >= fair_share end, 5_000)
   end
 
+  test "a token released with complete_handshake/1 is never reclaimed" do
+    admission = Process.whereis(ConnectionAdmission)
+    wait_until(fn -> ConnectionAdmission.stats().pending_handshakes == 0 end, 15_000)
+    %{max_pending_handshakes: original_pool} = ConnectionAdmission.stats()
+    :sys.replace_state(admission, &%{&1 | max_pending_handshakes: 2})
+
+    on_exit(fn ->
+      :sys.replace_state(admission, &%{&1 | max_pending_handshakes: original_pool})
+    end)
+
+    # Listen sockets stand in for connection sockets: reclaiming closes them.
+    [completed, pending, refill] = for _ <- 1..3, do: listen_socket()
+
+    {:ok, completed_token} = ConnectionAdmission.request_admission("192.0.2.10", completed)
+    {:ok, pending_token} = ConnectionAdmission.request_admission("192.0.2.10", pending)
+    :ok = ConnectionAdmission.complete_handshake(completed_token)
+    {:ok, refill_token} = ConnectionAdmission.request_admission("192.0.2.10", refill)
+
+    # The pool is full again with "192.0.2.10" holding both tokens; another
+    # address reclaims the OLDEST still-pending one, never the completed one.
+    {:ok, other_token} = ConnectionAdmission.request_admission("192.0.2.20")
+
+    on_exit(fn ->
+      Enum.each(
+        [pending_token, refill_token, other_token],
+        &ConnectionAdmission.release_handshake/1
+      )
+    end)
+
+    assert open?(completed)
+    refute open?(pending)
+    assert open?(refill)
+  end
+
+  defp listen_socket do
+    {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    socket
+  end
+
+  defp open?(socket), do: :erlang.port_info(socket) != :undefined
+
   # Opens `n` connections that never send a byte. Connects in small batches so
   # the 128-deep listen backlog does not drop SYNs.
   defp open_silent(port, n) do

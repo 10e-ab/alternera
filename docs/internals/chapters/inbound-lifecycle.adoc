@@ -79,7 +79,12 @@ without the reclaim a single address could keep the pool full for every
 door. Each reclaim logs a warning and emits
 `[:reactive_proxy, :connection_admission, :reclaimed]`. An address is the
 peer address as admission sees it, so clients behind one NAT, load balancer
-or PROXY-protocol front share one count.
+or PROXY-protocol front share one count. The guarantee is per address, not
+per attacker: a flood from many addresses gets one share each and can still
+fill the pool, and IPv6 addresses are counted individually, not per prefix,
+so one /64 is effectively unlimited addresses. The reclaim scans the
+holders for the biggest one, so its cost grows with the number of addresses
+holding tokens.
 
 The same call carries a second, independent ceiling: the live
 count from `ConnectionTracker` against `max_total_connections` (5000 by
