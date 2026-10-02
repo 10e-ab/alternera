@@ -584,10 +584,14 @@ defmodule ReactiveProxy.Settings.Defaults do
   # Connection admission defaults (DoS protection)
 
   @doc """
-  Max connections in TLS/HTTP handshake phase — prevents slowloris-style attacks.
+  Max connections holding a handshake token — the transient phase right after
+  accept, bounding how many unclassified connections can pile up at once.
 
-  1000 rather than the original 500 because the TLS proxy leg holds a token for
-  a whole TLS handshake; see the note in `config/config.exs` and
+  On the forward port the token is released once the first bytes are
+  classified, before any TLS handshake on the TLS leg; the reverse TLS
+  listener holds it through its handshake. 1000 rather than the original 500
+  because 500 refused connections in a measured burst of 1000 on the secure
+  forward-proxy ingress; see the note in `config/config.exs` and
   docs/SECURE_INGRESS.md.
   """
   def max_pending_handshakes, do: proxy_setting(:max_pending_handshakes, 1_000)

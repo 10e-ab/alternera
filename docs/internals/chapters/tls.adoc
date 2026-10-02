@@ -265,8 +265,9 @@ rather than minting a new one, so clients pinning the public key keep
 working across the reissue; only clients pinning the certificate file
 itself must re-download it (a key that cannot be decrypted falls back to
 a fresh keypair, logged as such). An operator-supplied certificate is
-never renewed here, and the only warning it gets is the listener's log
-line at boot: rotation belongs to whoever supplied it.
+never renewed here, only warned about, by the listener's log line at boot
+and by the expiry check (see "Recording failures and expiry" below):
+rotation belongs to whoever supplied it.
 
 Activation rewrites the materialised files on the node that performed it,
 through a temporary file and a rename, so each file gets a new inode. The
@@ -473,10 +474,18 @@ notification for the active tenant certificates, upstream CAs, upstream
 identities and inbound client certificates, and, only when the reverse
 proxy is licensed, the reverse-site server certificates, expiring within
 30 days, plus one installation-scoped notification for the endpoint
-certificate, visible to super admins. That one is read from the active
-`EndpointCertificate` row, the generated certificate: an operator-supplied
-file is not examined, and on an installation that supplies one the
-notification describes a row nothing serves.
+certificate, visible to super admins. The endpoint check follows the
+certificate the secure ingress serves, in the order
+`SecureIngress.cert_paths/0` resolves it. With `SECURE_INGRESS_CERTFILE`
+and `KEYFILE` configured it reads the operator's file through
+`SecureIngress.certificate_expiry/1` on every run and raises
+`cert_expiry:endpoint_cert:operator_supplied`, named by the file's path;
+the active `SSL.EndpointCertificate` row is then not looked at, because
+nothing serves it. Otherwise it reads the active row and raises
+`cert_expiry:endpoint_cert:<row id>`. Whichever reference the current run
+did not raise is resolved, so switching sources or rotating the file
+retires the old warning on the next run. A file that cannot be read or
+decoded is logged as an error and resolves nothing.
 
 `SSL.X509` is the one shared parser for the validation modules, extracted
 after two of them grew byte-identical copies that received fixes

@@ -553,6 +553,128 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     end
   end
 
+  describe "operator-supplied endpoint certificate (SECURE_INGRESS_CERTFILE)" do
+    # With the operator's files configured, `SecureIngress` serves THOSE and
+    # never the generated `EndpointCertificate` row. The checker has to follow
+    # it: the row is not what takes the port down when it lapses.
+    #
+    # The config is overridden through ScopedEnv, for this process only, so
+    # the file stays async.
+    setup do
+      tmp_dir =
+        Path.join(System.tmp_dir!(), "expiry_operator_cert_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(tmp_dir)
+      on_exit(fn -> File.rm_rf(tmp_dir) end)
+      Provisioner.put_test_storage_dir(tmp_dir)
+
+      certfile = Path.join(tmp_dir, "operator.pem")
+      keyfile = Path.join(tmp_dir, "operator-key.pem")
+
+      ReactiveProxy.ScopedEnv.put_test_override(
+        :secure_ingress,
+        Keyword.merge(Application.get_env(:reactive_proxy, :secure_ingress, []),
+          certfile: certfile,
+          keyfile: keyfile
+        )
+      )
+
+      {:ok, certfile: certfile, keyfile: keyfile}
+    end
+
+    test "the served certificate inside the warning window notifies, named by its file", ctx do
+      write_operator_cert!(ctx, 10)
+
+      run_checker!()
+
+      assert [notification] = installation_expiry_notifications("operator_supplied")
+      assert notification.tenant_id == nil
+      assert notification.severity == :warning
+      assert notification.message =~ "Endpoint certificate"
+      assert notification.message =~ ctx.certfile
+      assert notification.message =~ "expires in"
+    end
+
+    test "inside the 7-day error threshold the severity escalates", ctx do
+      write_operator_cert!(ctx, 3)
+
+      run_checker!()
+
+      assert [%{severity: :error}] = installation_expiry_notifications("operator_supplied")
+    end
+
+    test "the unused generated certificate is not reported, however close to expiry", ctx do
+      write_operator_cert!(ctx, 90)
+      generated = create_endpoint_cert!(10)
+
+      run_checker!()
+
+      assert [] = installation_expiry_notifications("operator_supplied")
+
+      assert [] = installation_expiry_notifications(generated.id),
+             "the generated row is not what the port serves while operator files are configured"
+    end
+
+    test "a warning raised for the generated certificate is retired once operator files serve",
+         ctx do
+      write_operator_cert!(ctx, 90)
+      generated = create_endpoint_cert!(10)
+      create_installation_notification!("cert_expiry:endpoint_cert:#{generated.id}")
+
+      run_checker!()
+
+      assert [%{resolved_at: resolved_at}] = installation_expiry_notifications(generated.id)
+      assert resolved_at != nil
+    end
+
+    test "rotating the file resolves the notification on the next run", ctx do
+      write_operator_cert!(ctx, 10)
+      run_checker!()
+      assert [%{resolved_at: nil}] = installation_expiry_notifications("operator_supplied")
+
+      write_operator_cert!(ctx, 90)
+      run_checker!()
+
+      assert [%{resolved_at: resolved_at}] =
+               installation_expiry_notifications("operator_supplied")
+
+      assert resolved_at != nil, "the row is kept as history, marked recovered"
+    end
+
+    test "an unreadable file is logged and leaves a standing warning alone", ctx do
+      write_operator_cert!(ctx, 10)
+      run_checker!()
+      assert [%{resolved_at: nil}] = installation_expiry_notifications("operator_supplied")
+
+      File.rm!(ctx.certfile)
+
+      # The test env silences Logger entirely; raise the level for this module
+      # only (the primary level is global and this file is async).
+      Logger.put_module_level(CertificateExpiryChecker, :error)
+
+      log =
+        try do
+          ExUnit.CaptureLog.capture_log(fn -> run_checker!() end)
+        after
+          Logger.delete_module_level(CertificateExpiryChecker)
+        end
+
+      assert log =~ "Failed to read the endpoint certificate"
+      assert log =~ ctx.certfile
+
+      assert [%{resolved_at: nil}] = installation_expiry_notifications("operator_supplied"),
+             "not being able to look is not evidence that the certificate is fine"
+    end
+  end
+
+  # The expiry check reads only the certificate; the key file just has to be
+  # configured for `SecureIngress.configured_cert_paths/0` to honour the pair.
+  defp write_operator_cert!(%{certfile: certfile, keyfile: keyfile}, days_left) do
+    params = expiring_in_params(days_left)
+    File.write!(certfile, params.cert_pem)
+    File.write!(keyfile, params.key_pem)
+  end
+
   # Mint + activate an endpoint certificate expiring `days_left` days out.
   # Installation-wide, so no tenant anywhere in this helper.
   defp create_endpoint_cert!(days_left) do

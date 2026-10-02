@@ -12,9 +12,12 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   - ServerCertificate (reverse-proxy TLS identity) - `not_after`
 
   Then, once per run rather than per tenant, checks the secure-ingress
-  `EndpointCertificate` — the proxy's own TLS identity on the forward-proxy
-  port. It belongs to the installation, so its notification is
-  installation-scoped (`tenant_id: nil`) and visible to super admins only.
+  endpoint certificate — the proxy's own TLS identity on the forward-proxy
+  port. That is the certificate `SecureIngress` serves: the operator's
+  `SECURE_INGRESS_CERTFILE` when one is configured, read from the file, and
+  otherwise the active `EndpointCertificate` row. It belongs to the
+  installation, so its notification is installation-scoped
+  (`tenant_id: nil`) and visible to super admins only.
 
   Creates persistent notifications for certificates expiring within 30 days,
   and resolves notifications for certificates that are no longer expiring.
@@ -63,6 +66,13 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # retires it, so neither can drift from the other's idea of the reference
   # format (`upsert_expiry_notification/7` builds "cert_expiry:<type>:<id>").
   @endpoint_cert_ref_prefix "cert_expiry:endpoint_cert:"
+
+  # What stands in for a row id in the reference of an operator-supplied
+  # endpoint certificate, which has no row. Fixed rather than derived from the
+  # certificate: there is one such certificate per installation, and a
+  # rotation that replaces it with a current one must retire the same
+  # notification it raised.
+  @operator_endpoint_cert_id "operator_supplied"
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -133,17 +143,19 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # `exists(tenant.memberships, ...)`, which cannot match a row that has no
   # tenant to join through.
   #
-  # It is worth checking daily even though the in-app generated certificate is
-  # good for ten years: production installations front the port with an
+  # It is worth checking daily even though the in-app generated certificate
+  # renews itself (below): production installations front the port with an
   # operator-supplied certificate (`SECURE_INGRESS_CERTFILE`), typically a
-  # real-CA one renewed every 90 days. This certificate has the widest blast
+  # real-CA one renewed every 90 days, and nothing here can renew that. So the
+  # certificate checked is the one `SecureIngress` SERVES — see
+  # `served_endpoint_certificate/1`. This certificate has the widest blast
   # radius of any here — when it lapses the secure ingress stops accepting
   # connections for every tenant at once — and the only other warning is a log
   # line at boot, which on a long-running node is stale by definition.
   defp check_endpoint_certificate(actor) do
     now = DateTime.utc_now()
 
-    case active_endpoint_certificate(actor) do
+    case served_endpoint_certificate(actor) do
       {:ok, cert} ->
         expiring? = DateTime.diff(cert.valid_until, now, :day) <= @warning_threshold_days
 
@@ -153,7 +165,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
                  nil,
                  :endpoint_cert,
                  cert.id,
-                 endpoint_cert_name(cert),
+                 cert.name,
                  cert.valid_until,
                  now,
                  actor
@@ -186,11 +198,41 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
         {:ok, endpoint_stats(0, resolve_stale_endpoint_cert_notifications(MapSet.new(), actor))}
 
       {:error, error} ->
+        # Nothing is resolved here: we could not look, which is not the same
+        # as there being nothing to warn about.
         Logger.error(
           "[CertificateExpiryChecker] Failed to read the endpoint certificate: #{inspect(error)}"
         )
 
         {:ok, %{created: 0, resolved: 0}}
+    end
+  end
+
+  # The certificate the secure ingress serves, in the same order
+  # `SecureIngress.cert_paths/0` resolves it: the operator's files always win
+  # over the generated row. Reading the row regardless used to warn about a
+  # generated certificate nothing serves while the operator's own — the one
+  # that takes the port down when it lapses — was never looked at.
+  #
+  # Normalised to `%{id:, name:, valid_until:}` so the caller treats both
+  # sources alike.
+  defp served_endpoint_certificate(actor) do
+    case SecureIngress.configured_cert_paths() do
+      %{certfile: certfile} -> operator_endpoint_certificate(certfile)
+      nil -> active_endpoint_certificate(actor)
+    end
+  end
+
+  # Read from the file on every run, not cached: the operator rotates it
+  # underneath us and the listener picks the new one up per connection. Named
+  # by its path, which is what the operator has to replace.
+  defp operator_endpoint_certificate(certfile) do
+    case SecureIngress.certificate_expiry(certfile) do
+      {:ok, valid_until} ->
+        {:ok, %{id: @operator_endpoint_cert_id, name: certfile, valid_until: valid_until}}
+
+      {:error, reason} ->
+        {:error, {:operator_certfile, certfile, reason}}
     end
   end
 
@@ -210,9 +252,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # SECURE_INGRESS_CERTFILE/KEYFILE owns rotation, and a test run must not have
   # a background worker mint rows.
   defp maybe_renew_self_provisioned_endpoint_certificate do
-    cfg = Application.get_env(:reactive_proxy, :secure_ingress, [])
-
-    if Keyword.get(cfg, :provision_endpoint_cert, true) and
+    if Keyword.get(SecureIngress.config(), :provision_endpoint_cert, true) and
          SecureIngress.configured_cert_paths() == nil do
       case EndpointCertificateProvisioner.ensure_provisioned() do
         {:ok, :already_active} ->
@@ -250,9 +290,14 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # `{:error, _}` is genuinely an error.
   defp active_endpoint_certificate(actor) do
     case Ash.read(EndpointCertificate |> Ash.Query.filter(expr(active == true)), actor: actor) do
-      {:ok, [cert | _]} -> {:ok, cert}
-      {:ok, []} -> :no_active_certificate
-      {:error, _} = error -> error
+      {:ok, [cert | _]} ->
+        {:ok, %{id: cert.id, name: endpoint_cert_name(cert), valid_until: cert.valid_until}}
+
+      {:ok, []} ->
+        :no_active_certificate
+
+      {:error, _} = error ->
+        error
     end
   end
 

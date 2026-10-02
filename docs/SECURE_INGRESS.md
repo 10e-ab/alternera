@@ -53,11 +53,11 @@ The listener re-validates the pair whenever either file's inode, size,
 mtime, mode or owner changes, so a rotated file is picked up without a
 restart (subject to the PEM-cache delay under
 [Rotating the generated certificate](#rotating-the-generated-certificate)).
-An operator-provided certificate is never renewed by the server, and the
-only warning is a log line at boot when it expires within 30 days. Nothing
-watches the files while the node runs: the certificate expiry check reads
-the generated certificate's database row, not these files, so monitor an
-operator-provided certificate's expiry yourself.
+An operator-provided certificate is never renewed by the server, only
+warned about when it is within 30 days of expiry: a log line at boot, and
+while the node runs a system notification for super admins from the daily
+certificate expiry check, which reads the configured file rather than the
+generated certificate's database row.
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
@@ -330,6 +330,9 @@ measurements below were taken on the certificate-authenticated TLS leg,
 where a limit of 500 refused connections that the plain port admits. The
 default was raised from 500 to 1000 on the strength of them.
 
+The reverse-proxy TLS listener shares the same cap and differs: it holds its
+token through its TLS handshake.
+
 The symptom is distinctive: clients see a connection **closed immediately
 after connecting** (`:closed` / `ECONNRESET`, not a timeout and not a 4xx),
 and the proxy logs one line per refusal:
@@ -375,7 +378,11 @@ What follows from them:
 - **A freshly restarted server is at its most fragile.** At a limit of 500
   the refusals more than doubled (216 to 500 connections) purely from
   restarting, and at 1000, where nothing is refused, the average response
-  time was 66.2ms cold against 39.0ms warm.
+  time was 66.2ms cold against 39.0ms warm. The token is released before
+  the handshake, so a slower handshake does not hold one longer; the likely
+  mechanism, which these runs did not isolate, is that cold handshakes of
+  connections already admitted delay classification of those still holding
+  a token.
 
 The figures are single runs on one host with the load generator
 co-resident; treat them as shape, not as capacity planning numbers for your

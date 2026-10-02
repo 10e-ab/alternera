@@ -58,11 +58,12 @@ off for 100 ms instead of accepting, and emits a throttle telemetry event.
 
 An accepted socket then goes through the first admission gate.
 `ConnectionAdmission.request_admission/1` grants a *handshake token* if the
-number of connections still in their handshake phase is below
+number of connections still holding one is below
 `max_pending_handshakes`; otherwise the socket is closed immediately with no
-bytes sent. The point of this gate is to refuse work *before* any TLS
-computation happens, because a burst of handshakes is the cheapest way to
-exhaust CPU. The same call carries a second, independent ceiling: the live
+bytes sent. On this door a token is held until classification, below. The
+point of this gate is to refuse work *before* any TLS computation happens,
+because a burst of handshakes is the cheapest way to exhaust CPU. The same
+call carries a second, independent ceiling: the live
 count from `ConnectionTracker` against `max_total_connections` (5000 by
 default). Both refusals look identical on the wire, socket closed and no
 bytes, but the telemetry distinguishes them. The handshake limit is a
@@ -307,7 +308,8 @@ was released when the first bytes were classified, before
 `SecureIngress.tls_accept/3` is called. `max_pending_handshakes` therefore
 bounds connections waiting to be classified, not TLS handshakes in
 progress. The handshake itself is bounded only in time, at two seconds,
-and by the per-IP and total connection ceilings.
+and by the per-IP and total connection ceilings. The reverse listener
+differs and holds its token through its handshake (<<reverse-ingress>>).
 
 `SecureIngress.tls_accept/3` pushes the detector's consumed bytes back with
 `:gen_tcp.unrecv/2` so the handshake sees an untouched stream, then runs the

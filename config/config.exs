@@ -202,13 +202,19 @@ config :reactive_proxy,
     # Connection admission control (overload protection)
     # Limits concurrent connections in handshake phase to prevent CPU exhaustion.
     #
+    # What a token covers differs per door. On the forward port (8888) it is
+    # held from accept until the connection's first bytes are classified
+    # (HttpProxyServer.handle_connection/3) and is released BEFORE the TLS leg's
+    # handshake — SecureIngress.tls_accept/3 runs without one. Only the reverse
+    # TLS listener holds it through a TLS handshake (ReverseProxy.Listener).
+    #
     # Raised 500 -> 1000 after measuring the secure forward-proxy ingress (029):
-    # a token is held for the whole handshake, and on the TLS leg that is a full
-    # TLS handshake rather than the microseconds the plain port costs. At 1000
-    # concurrent connections the old 500 refused 14-50% of them (worst right
-    # after a restart, when cold caches lengthen every handshake) while
-    # admitting all of them cost nothing measurable — warm runs at 500 and 1000
-    # were within run-to-run noise on both throughput and latency.
+    # at 1000 concurrent connections the old 500 refused 14-50% of them (worst
+    # right after a restart) while admitting all of them cost nothing
+    # measurable — warm runs at 500 and 1000 were within run-to-run noise on
+    # both throughput and latency. So the cap has to exceed the number of
+    # connections that can be established at once, not the number of
+    # handshakes in flight.
     # See docs/SECURE_INGRESS.md "Capacity: concurrent handshakes".
     #
     # Runtime override: REACTIVE_PROXY_MAX_PENDING_HANDSHAKES env var.
