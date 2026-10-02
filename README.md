@@ -124,8 +124,8 @@ and seeds on every start.
 
 - **PostgreSQL 18+** — required, not a preference: the traffic tables are
   partitioned on native `uuidv7()` and use `uuid_extract_timestamp()`.
-- **Elixir 1.15+** with Erlang/OTP. Development is pinned to Elixir 1.20.4 /
-  OTP 29 in `.tool-versions`.
+- **Elixir 1.19+** with Erlang/OTP. Development, CI and the Docker images are
+  pinned to Elixir 1.20.4 / OTP 29 (`.tool-versions`); only 1.20 is tested.
 - **Docker** and Docker Compose — for PostgreSQL, and for the conformance
   suites.
 
