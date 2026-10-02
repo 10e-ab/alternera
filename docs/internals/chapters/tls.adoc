@@ -404,6 +404,23 @@ client certificate the secure ingress refused
 (`:proxy_client_cert_rejected`, <<inbound-lifecycle>>), the latter only
 when the fingerprint still resolves to a tenant to attribute it to. Each
 row carries an error type and remediation guidance shown in the monitor.
+
+`CertificateError.classify_ssl_error/1` types the forged-leaf failures
+from the OTP alert. Two alerts that do not name a cause are still counted
+as `:alert_unknown_ca`, because a leaf minted for the requested host and
+never expired leaves distrust of the tenant CA as the remaining cause.
+The first is `certificate_unknown`, which Java sends for an untrusted
+issuer; it counts only when OTP's text reads "received CLIENT ALERT". The
+second is `bad_record_mac` raised by OTP itself in `wait_finished` with
+`{record_type_mismatch,21}`. That is a TLS 1.3 client such as
+curl/OpenSSL sending its rejection as a plaintext alert record, which OTP
+refuses unread at that stage. The same client over TLS 1.2 sends a
+readable `unknown_ca`. Each message says the type was inferred. Every
+other alert stays `:unknown`, with a message that says whether the client
+sent it or the proxy raised it. The match is on OTP's free-text alert
+description, so a change to that text in a future OTP release turns these
+rows back into `:unknown` rather than mislabelling them.
+
 `Workers.CertificateExpiryChecker` is enqueued every four hours but takes
 a 20-hour uniqueness window over Oban's default states, so it effectively
 performs once a day (<<background-jobs>>). It raises a persistent

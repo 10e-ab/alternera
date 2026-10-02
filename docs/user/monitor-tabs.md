@@ -278,13 +278,26 @@ not accept both show up here.
 | **Error Message** | The TLS alert or verification error                            |
 
 Upstream error types are **Unknown CA**, **Hostname Mismatch**,
-**Expired**, **Not Yet Valid**, **Self-Signed**, **Chain Invalid**,
-**Revoked**, **Handshake Timeout**, **Protocol Version** and **Cipher
-Mismatch**; client-side ones are **Client: Unknown CA**, **Client: Bad
-Certificate**, **Client: Expired** and **Client Cert Rejected** (a
-client certificate the proxy port did not accept, see [client
-certificates](connecting-clients.md#client-certificates)); anything else
+**Expired**, **Not Yet Valid**, **Self-Signed**, **Chain Invalid** and
+**Revoked**. Client-side ones are **Client: Unknown CA**, **Client: Bad
+Certificate**, **Client: Expired**, **Handshake Timeout**, **Protocol
+Version**, **Cipher Mismatch** and **Client Cert Rejected** (a client
+certificate the proxy port did not accept, see [client
+certificates](connecting-clients.md#client-certificates)). Anything else
 is **Unknown**.
+
+Not every client says "unknown CA" when it does not trust the tenant's CA,
+so **Client: Unknown CA** also covers the two common ways a client rejects
+the proxy's certificate without saying why. Java clients send
+`certificate_unknown`, recorded as *Client rejected the proxy's certificate
+(certificate_unknown)*. A TLS 1.3 client such as `curl` sends an alert the
+proxy cannot read, recorded as *Client aborted the TLS 1.3 handshake after
+receiving the proxy's certificate; its alert could not be read
+(bad_record_mac)*. Both messages say the cause is most often an untrusted
+CA, and the fix is the same as for an outright unknown CA. A client that
+closes the connection without any alert stays **Unknown** (*Connection
+closed during SSL handshake*). For any other alert, the message says
+whether the client sent it or the proxy raised it.
 
 Filters: **Host**, **Error Message**, **Inbound Conn ID** (a full id) and
 **Direction** (**All**, **Upstream** or **Client**). They apply as you
