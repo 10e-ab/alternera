@@ -381,6 +381,57 @@ key's binding is all there is to check. Tenant-management routes are
 deliberately exempt on the JSON:API, or a disabled tenant could never be
 re-enabled; MCP has no such exemption and cannot re-enable one.
 
+Each surface refuses in the code that establishes its identity:
+
+[cols="2,3,3"]
+|===
+| Surface | While disabled | Enforced in
+
+| Forward proxy, IP authentication
+| 407; the tenant's addresses are absent from the IP table
+| `Proxy.Authenticator`, `active_ip_query/0`
+
+| Forward proxy, basic authentication
+| 407; the username resolves to nothing
+| `Proxy.Authenticator`, `verify_from_database/2` for a fresh lookup and
+  `proxy_user_status/1` for a cached credential
+
+| Forward proxy, client certificate
+| The fingerprint is unknown at the handshake
+| The `SSL.ProxyClientCertStore` loader, which filters on the tenant
+
+| Reverse proxy
+| 421 on the plain listener, no certificate served for the SNI
+| The `ReverseProxy.SiteCache` loader, tenant gate (<<reverse-ingress>>)
+
+| JSON:API, tenant-scoped routes
+| 403 "This tenant is disabled"
+| `AshJsonApiRouter.validate_tenant_enabled/2`, through
+  `TenantAccess.tenant_enabled/2`
+
+| JSON:API, the tenant record and its settings-group `PATCH` routes
+| Served
+| The same function, which exempts them
+
+| `:tenant_api` routes, export and import
+| 403 "This tenant is disabled"
+| `Plugs.RequireEnabledKeyTenant`, `Plugs.AuthorizeTenant`
+
+| MCP
+| No tenant context; tenant-scoped tools report a missing tenant
+| `Plugs.McpSessionTenant`
+
+| Web application
+| Refused as a URL context and as a switch target, "That tenant is
+  disabled"
+| `LiveUserAuth`, `TenantSwitchController`
+|===
+
+A refusal on the traffic doors says only that authentication failed. A
+client that starts getting 407 from one request to the next is worth
+checking against the tenant's `disabled` flag: the reason is in the server
+log, not in the response.
+
 How quickly this takes effect differs by credential type, and the difference
 is worth knowing before an incident. The basic-auth cache stores only the
 result of the expensive Bcrypt verification, never the user's continued
@@ -401,8 +452,144 @@ still fresh, so deleting the rows would leave a re-enabled tenant locked out
 until the TTL expired — and failing that whole window would trip the
 authentication rate limiter as well.
 
-In-flight connections are not torn down. Disabling stops new identities from
-being established; it does not interrupt traffic already flowing.
+The node that handled the write is coherent before the write returns,
+through the three change hooks described under <<tenant-context-web>>.
+Those hooks are node-local, so every other node converges on its own, and the worst
+case differs per cache:
+
+[cols="2,3"]
+|===
+| Cache | Worst-case lag on another node
+
+| Basic authentication
+| None. Every cached hit re-reads the proxy user and its tenant.
+
+| IP authentication
+| `auth_cache_ttl_ms` under `:cache_ttls`, five minutes by default
+  (`REACTIVE_PROXY_AUTH_CACHE_TTL_MS`). Each entry carries that expiry and
+  an expired entry triggers the reload.
+
+| Client certificates
+| The `SSL.ProxyClientCertStore` periodic reload, `refresh_interval_ms`,
+  thirty seconds by default.
+
+| Reverse-proxy vhosts
+| The `SiteCache` periodic reload, `cache_refresh_ms`, thirty seconds by
+  default.
+
+| Tenant row behind the web and API gates (`Accounts.TenantCache`)
+| `tenant_membership_cache_ttl_ms` under `:cache_ttls`, five minutes by
+  default.
+|===
+
+Re-enabling propagates the same way.
+
+Re-enabling has to start from a record read after the disable. Ash computes
+an update's changes against the struct it is handed, not against the row: a
+struct loaded before the disable still says `disabled: false`, so updating
+it with `disabled: false` changes nothing, writes nothing, returns
+`{:ok, _}` and runs no cache hook, and the tenant stays disabled. The
+`/api/system` route and the JSON:API route read the row immediately before
+the update, and the settings page sends the opposite of the value it holds,
+which is always a change, so none of them takes that path; a direct caller
+has to read first. `tenant_stale_disabled_update_test.exs` pins the
+behaviour.
+
+Established connections are not torn down, and they are not re-checked
+either. Every traffic path resolves its tenant once, when the connection is
+set up, and the codec that then serves it never asks again: nothing in the
+data plane reads the flag outside the three loaders in the table above. A
+connection that was authenticated before the flip therefore keeps its
+identity for as long as it lives, and that includes work that starts after
+the flip:
+
+[cols="2,3,3"]
+|===
+| Connection | Tenant resolved | After the tenant is disabled
+
+| Forward proxy, plain HTTP/1.1 keep-alive
+| Once, from the first request head, in
+  `HttpProxyServer.authenticate_for_streaming/2`
+| `H1PoolForwarder` reads and serves every further request on the
+  connection without authenticating it.
+
+| `CONNECT` tunnel, passed through
+| At the `CONNECT`
+| The byte relay runs until either side closes or the tunnel is idle for
+  `inbound_tunnel_idle_timeout_ms` (ten minutes).
+
+| `CONNECT` tunnel, intercepted
+| At the `CONNECT`; the inner requests re-enter the dispatch with the
+  tunnel's identity as `:pre_auth`
+| Inner HTTP/1.1 requests and inner HTTP/2 streams keep being served.
+
+| Forward proxy, h2c and HTTP/2
+| Once per connection: by address at the h2c preface
+  (<<inbound-lifecycle>>), or from the tunnel or TLS leg that carries it
+| The client can open new streams; neither `Http2Handler` nor
+  `H2HolderCodec` authenticates a stream.
+
+| WebSocket session
+| At the upgrade request
+| The relay runs until one side closes.
+
+| TLS leg with a client certificate
+| At the handshake, by `ProxyClientCertStore.match/1`; a password the
+  registration also owes is checked on the first request head only
+| Whatever the leg carries inside (HTTP/1.1, HTTP/2 or a `CONNECT`)
+  continues as in the rows above.
+
+| Reverse proxy, HTTP/1.1 keep-alive
+| Once, from the first request head, against the site cache
+| Further requests run against the pinned site without a new lookup
+  (<<reverse-ingress>>).
+
+| Reverse proxy, HTTP/2
+| Once for the connection, and again per stream
+| The one path that notices. `H2HolderCodec` matches each stream's
+  `:authority` against the live site cache, so once the node's cache has
+  dropped the tenant's sites a new stream is answered 421. Streams already
+  open finish, and a stream that carries no `:authority` is still admitted.
+|===
+
+Nothing closes these connections on the tenant's account; what ends them
+is what ends any connection. `ConnectionTracker` holds no tenant, so there
+is no per-tenant teardown, and its sweep, which runs every thirty seconds,
+kills only a connection with no activity for `connection_idle_timeout_s`
+(300 seconds, under `:monitoring`, `REACTIVE_PROXY_CONNECTION_IDLE_TIMEOUT_S`).
+Each request head, relayed frame and response chunk refreshes that stamp,
+so a client that keeps a connection busy is never reaped, and a disabled
+tenant's client that never disconnects is served indefinitely. The only
+teardown the tracker offers is `shutdown_all/1`, the drain every connection
+on the node gets at shutdown (<<shutdown-drain>>).
+
+Three ways lead back, and MCP is not one of them:
+
+* **Enable Tenant** on the tenant page, offered to a super admin under the
+  `super_admin_bypass` licence. It runs the tenant's `:update` action with
+  the flag flipped and writes nothing else: API keys and proxy users keep
+  their own state.
+* `PATCH /api/json/tenants/:id/basic` with `disabled: false` in the
+  attributes. `:update_basic` accepts the flag, and the router exempts the
+  tenant's own management routes from the disabled check for this purpose.
+* `PATCH /api/system/tenants/:id` with `"disabled": false`, subject to the
+  access rule for that route (<<programmatic-surfaces>>). A key bound to
+  the disabled tenant itself never gets that far:
+  `Plugs.RequireEnabledKeyTenant` refuses it first.
+
+Some background work skips a disabled tenant. `PartitionMaintenanceWorker`
+creates partitions only for tenants with `disabled == false`,
+`PartitionCleanupWorker` schedules retention only for the same set, and
+`SSL.TenantCaBackfill` leaves disabled tenants out unless it is called with
+`include_disabled: true`. That is coherent only as far as the traffic
+doors refuse the tenant: a disabled tenant that still records fills
+partitions nothing creates ahead and nothing expires. The connections
+described above are exactly that case, since their exchanges are still
+recorded under the tenant; once the partitions created ahead of the flip
+run out, those rows land in the tenant's default partition. The expiry checkers
+make no such exception. `CertificateExpiryChecker` reads every tenant, and
+the `disabled == false` in `ApiKeyExpiryChecker` is the key's own flag, not
+the tenant's.
 
 === Roles and policies
 
@@ -570,6 +757,7 @@ indistinguishable from a route that does not exist. `HealthToken`
 protects `/health` with a shared bearer token and rejects everything when
 the token is unset, so the endpoint never falls open by accident.
 
+[[tenant-context-web]]
 === Tenant context in the web application
 
 `ReactiveProxyWeb.LiveUserAuth` resolves the tenant on every LiveView

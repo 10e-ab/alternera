@@ -5,7 +5,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   Triggered by special request headers:
   - `REACTIVE-PROXY-TEST-CREATE=true` + `REACTIVE-PROXY-TEST-ID=<id>` — creates a new mock
   - `REACTIVE-PROXY-TEST-UPDATE=true` + `REACTIVE-PROXY-TEST-ID=<id>` — updates existing mock
-  - `REACTIVE-PROXY-TEST-CREATE-FILTER=<regex>` — only create mocks for URLs matching the regex
+  - `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL=<regex>` — only create mocks for URLs matching the regex
+  - `REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL=<regex>` — skip URLs matching the regex; wins over include
 
   Both modes forward the request to upstream normally and use the real response
   to populate the mock test data.
@@ -555,9 +556,10 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       "22.1"    -> 2   a call that call made
 
   ⚠️ A seq is only a depth if the caller EXTENDS it per hop. `TEST-SEQ` is also
-  used as a plain step number on the entry request itself (see
-  `docs/AUTO_MOCK_HEADERS.md`), and such a request reports depth 1 rather than
-  0 — a flow that numbers its own entry calls needs `MAX-DEPTH` one higher.
+  used as a plain step number on the entry request itself (see "Creating
+  mocks from traffic" in `docs/internals/chapters/interception.adoc`), and
+  such a request reports depth 1 rather than 0 — a flow that numbers its own
+  entry calls needs `MAX-DEPTH` one higher.
   Nothing in the proxy stamps or validates the nesting.
 
   Empty components are dropped, so a seq built by string-joining that ends in a

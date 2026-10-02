@@ -375,7 +375,7 @@ when disabled, and every public API goes through `ensure_started/0` which return
   `:performance_metrics_enabled` assign; Metrics tab hidden when false
 
 **Modules behind the gate** (feature 033 reworked all of them — see
-[METRICS.md](METRICS.md)):
+the Metrics section of [the internals guide's Observability chapter](internals/chapters/observability.adoc)):
 - `ReactiveProxy.Telemetry.PerformanceMetrics` — the aggregator. Its
   `subscribed_events/0` is the exhaustive telemetry contract.
 - `ReactiveProxy.Telemetry.PerformanceMetricSnapshot` — per-tenant per-minute

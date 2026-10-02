@@ -12,7 +12,8 @@ defmodule ReactiveProxy.SystemTest.MockCompressedResponseTest do
   remembers the origin's coding in `response_content_encoding`. The executor
   re-compresses on the way out only when the client's `Accept-Encoding`
   accepts that coding; `negotiate` picks the client's preferred coding
-  instead. See `docs/MOCK_COMPRESSED_RESPONSES.md`.
+  instead. See "Serving a compressed mock" in
+  `docs/internals/chapters/interception.adoc`.
 
   The unit tests cover the executor; what only the wire can show is pinned
   here: the H1 door frames the COMPRESSED bytes (`content-length` is the

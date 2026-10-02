@@ -216,7 +216,8 @@ Tokens are kept in memory per profile and environment:
   restart clears them all.
 
 The tab's status column and **Fetch token now** work without an
-environment.
+environment, and so does a [replay](replay.md#what-you-can-edit):
+`{{VARS}}` in a profile then resolve from global variables only.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
 `error` and `error_description` when it sent them, "token response

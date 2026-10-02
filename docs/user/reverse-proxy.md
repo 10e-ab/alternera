@@ -229,3 +229,19 @@ except the deletes — `delete_server_certificate` and
 tab's own **Delete**, so what a lapse leaves behind can still be removed;
 JSON:API under `/tenants/:tenant_id/server-certificates`, with
 `POST …/generate`.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---------|---------------|
+| Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `REVERSE_PROXY_ENABLED=true` is set and the `reverse_proxy` feature is licensed at that moment. Whoever runs the installation restarts it after changing either; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
+| The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, the licence lapsed, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
+| `421 Misdirected Request` | The `Host` header names a different site than the SNI selected (a client reusing one connection for several hostnames), names no served site on the plain listener, or the request line carries a foreign authority. |
+| `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
+| `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
+| `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full. |
+| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the site it resolved. On an installation with several nodes the other nodes follow within 30 seconds. |
+
+Every refusal is written to the server log with the client address and
+the hostname it asked for, so a request that never shows in the
+[monitor](app:/monitor?monitor_tab=http) can still be found there.

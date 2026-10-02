@@ -238,21 +238,16 @@ formatting, Credo and the tests that reference the uncommitted changes
 ## Documentation
 
 The [internals guide](docs/internals/) is the developer-facing description of
-how the system works, one chapter per subsystem. Alongside it in [docs/](docs/):
+how the system works, one chapter per subsystem. The [user guide](docs/user/)
+describes the application screen by screen; the running application serves it
+at `/docs`.
 
-- [SECURE_INGRESS.md](docs/SECURE_INGRESS.md) — TLS and client-certificate auth on the proxy port
-- [REVERSE_PROXY.md](docs/REVERSE_PROXY.md) — inbound traffic recording
-- [UPSTREAM_MTLS.md](docs/UPSTREAM_MTLS.md) — client certificates presented to upstreams
-- [MCP_README.md](docs/MCP_README.md) — the MCP server and its tools
-- [TEST_STALENESS.md](docs/TEST_STALENESS.md) — detecting when recorded tests drift
-- [METRICS.md](docs/METRICS.md) — what the Metrics tab shows
-- [STORAGE_CONFIGURATION.md](docs/STORAGE_CONFIGURATION.md) — body storage and retention
-- [EXCHANGE_TERMINATION.md](docs/EXCHANGE_TERMINATION.md) — who ended an exchange, where, and why
-- [MOCK_COMPRESSED_RESPONSES.md](docs/MOCK_COMPRESSED_RESPONSES.md) — how a mock serves a body the recorder decompressed
-- [HOST_BOUND_AUTHORIZATION.md](docs/HOST_BOUND_AUTHORIZATION.md) — authorization profiles for probes and replay
-- [DISABLING_A_TENANT.md](docs/DISABLING_A_TENANT.md) — what the tenant kill switch stops
+Three operator documents in [docs/](docs/) cover deployment topics neither
+guide does:
+
+- [SECURE_INGRESS.md](docs/SECURE_INGRESS.md) — deploying TLS on the proxy port: certificate sources, rotation, capacity
+- [STORAGE_CONFIGURATION.md](docs/STORAGE_CONFIGURATION.md) — where certificates, bodies and exports are stored on disk
 - [OBSERVATORY_COMPILED_MODE.md](docs/OBSERVATORY_COMPILED_MODE.md) — running the Observatory from a release
-- [COMPILED_TEST_MATCHING.md](docs/COMPILED_TEST_MATCHING.md) — what the mock and spy compiler generates
 
 ## License
 

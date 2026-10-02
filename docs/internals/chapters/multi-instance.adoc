@@ -77,7 +77,9 @@ is up.
 * Certificates: tenant CAs live in the database and are materialised to
   local disk as a cache; leaf serials are random 128-bit values, so two
   nodes signing from the same CA never collide; the endpoint certificate
-  is one active database row re-materialised on any node. The minted-leaf
+  is one active database row that a node materialises at boot when its own
+  files are missing (replacing files that exist is per node, below). The
+  minted-leaf
   path cache is node-local, and its fast path does not re-read which CA is
   active, so a CA activation, deactivation or deletion announces the purge
   on the `ssl:cert_cache` PubSub topic and every clustered node drops that
@@ -100,12 +102,18 @@ through the periodic refresh (five minutes), the site cache and the
 certificate stores through their periodic reload (thirty seconds), API
 keys through their TTL, compiled rule modules through the database-backed
 active version, whose eval-mode cache revalidates after five minutes and
-is forced to read after fifteen (<<interception>>). Proxy authentication
-is the exception: the cache holds only the bcrypt verification, and every
-cached hit re-reads whether the proxy user is still active and its tenant
-still enabled, so a revocation or a tenant disable takes effect on every
-node at once; the TTL bounds the lag only while the database cannot
-answer. A change made on one node is live there before the write returns
+is forced to read after fifteen (<<interception>>). Password
+authentication is the exception: the cache holds only the bcrypt
+verification, and every cached hit re-reads whether the proxy user is
+still active and its tenant still enabled, so a revocation or a tenant
+disable takes effect for password clients on every node at once; the TTL
+bounds the lag only while the database cannot answer. IP authentication
+is not an exception. It is served from a per-node table that is reloaded
+once it is older than `auth_cache_ttl_ms` (five minutes by default), and
+the write hook that reloads it on a change, a tenant disable included,
+runs only on the node that made the write. A client admitted by source
+address therefore keeps being served by the other nodes until their table
+ages out. A change made on one node is live there before the write returns
 and on the others within the window. `StreamBuffer` is node-local end to
 end: producers cast to the locally registered process and it sends
 batches straight to the subscriber pids it holds in its own state, with no
@@ -128,6 +136,18 @@ under Fly. The license snapshot needs each node restarted.
   each node.
 * Rate-limit counter persistence has no node dimension; two instances
   shutting down overwrite each other.
+* The generated endpoint certificate's files. A renewal or a
+  `regenerate/1` activates the new row for everyone but rewrites the files
+  only on the node that ran it, the secure ingress reads the files and
+  never the row, and a boot writes them only when they are missing. The
+  other nodes present the previous certificate, restarts included, until
+  `EndpointCertificateProvisioner.materialize/1` runs there or the files
+  are deleted before a boot (<<tls>>). Supplying the certificate through
+  `SECURE_INGRESS_CERTFILE` and `KEYFILE` avoids the problem, because every
+  node then reads what the operator put on it.
+* Secure-ingress session tickets are encrypted under a seed that is random
+  per listener start, so a client resumes only on the node that issued its
+  ticket and pays a full handshake on any other.
 * MCP sessions are node-local ETS; an MCP client must stick to one node.
 * Test-matcher caches have no TTL or cluster listener; a mock toggled on
   one node is served in its old state elsewhere until a write, a compiled

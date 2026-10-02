@@ -150,7 +150,12 @@ header. The choices are the four codings, **Not compressed**, and
 | Negotiate with client | The client's preferred coding among the four, by its `q` weights; ties go to gzip |
 
 A request without `Accept-Encoding` (curl without `--compressed`) is
-answered uncompressed either way. The compressed bytes are computed once
+answered uncompressed either way, and `x-gzip` in the header counts as
+gzip. If the body cannot be compressed it is served as stored and the
+server log carries a warning with the mock's id. The setting travels with
+the mock in an [export](import-export.md) and is the
+`response_content_encoding` argument of the MCP test tools. The
+compressed bytes are computed once
 per test version and coding and cached; the stored body stays plaintext,
 so editing, diffing and staleness checks are unaffected. A mock whose
 exchange was recorded with decompression off already holds compressed

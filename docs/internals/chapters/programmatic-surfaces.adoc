@@ -129,14 +129,19 @@ Declaring a tool in the domain is not enough to expose it. The router
 passes an explicit `tools:` allowlist to the MCP server, and `ash_ai`
 filters the domain's tools down to that list, so a tool absent from the
 router's list is unreachable however completely it is implemented. Adding
-a tool therefore means two edits, not one, and a third in
-`docs/MCP_README.md`: `McpToolAllowlistTest` fails while a declared tool
-is neither routed nor named in its `@unrouted` map with a reason, and
-while the README's tables and the allowlist disagree. Today the domain
-declares 135 tools and routes every one of them. Before the test existed
-22 sat unrouted, among them the whole `ReverseProxyTools` and
-`VersionTools` groups, with policies and tests but no client able to call
-them.
+a tool therefore means two edits, not one, and `McpToolAllowlistTest`
+holds the two lists together: it fails while a declared tool is neither
+routed nor named in its `@unrouted` map with a reason, while the router
+lists a tool the domain does not declare, and while a tool is both routed
+and listed as unrouted. Today the domain declares 135 tools and routes
+every one of them. Before the test existed 22 sat unrouted, among them
+the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
+tests but no client able to call them. A tool's description and arguments
+are written once, on the tool and its action:
+`UserDocs.Generated.McpTools` builds the user guide's tool reference from
+`AshAi.Info.tools/1` at compile time, leaving out the scenario tools and
+the `ObservatoryTools` module listed in `UserDocs.Omitted`, so there is no
+hand-written tool list to keep in step.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
@@ -185,6 +190,14 @@ an error-log entry, because the error handler drops messages under load
 and avoidable noise costs real records. `ToToolError` renders the tools'
 descriptive string errors verbatim, since `ash_ai` would otherwise mask
 every one of them behind a generic message.
+
+MCP arguments and results are JSON, so the `VersionTools` archive tools
+carry binary as base64: `export_all` returns the ZIP of the tenant's
+tests, rules and settings as a base64 string beside the test and rule
+counts, and `import_validate` and `import_apply` take their `data`
+argument, YAML or ZIP, as base64 and answer a tool error when it does not
+decode. `export_test`, `export_rule` and `export_settings` return YAML as
+text.
 
 Sessions are per `MCP-Session-ID` header in `Mcp.SessionStore`, an ETS
 table holding the session's tenant and last activity. Only an unpinned

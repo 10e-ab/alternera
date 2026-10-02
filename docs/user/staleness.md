@@ -70,7 +70,22 @@ looked at. The `REACTIVE-PROXY-TEST-ID` condition is read with one nuance:
 an id the mock *generated* at creation is satisfied by traffic that
 carries no test id at all, while an id it *adopted* from the source
 request, or any test id the live request does send, is enforced as
-written.
+written. Whether the id was generated is recorded on the condition when
+the mock is created, so it travels with the mock through
+[export and import](import-export.md); a mock created before that was
+recorded is judged by its stored source exchange instead. The mark
+describes how the mock was made, not how clients address it today: if a
+client later starts sending the generated id, traffic on the same URL
+that carries no test id still passes the gate and can raise update
+candidates. They stay proposals until you accept them, and
+**Dismiss** settles each one. The [editor](tests.md#the-test-editor)
+neither shows the mark nor offers a way to clear it: saving a mock keeps
+it, even when you change the id in the condition, and it goes only when
+you remove the condition itself. A header condition you add by hand
+carries no mark, but as long as the mock still has the stored copy of
+the exchange it was made from, and that request carried no test id, the
+check reads a hand-added `REACTIVE-PROXY-TEST-ID` equals condition the
+same way.
 
 One check can leave four kinds of entry in the list:
 
@@ -92,7 +107,9 @@ identical to one already pending is not created a second time. Fields
 whose values differ *between the live responses themselves* — request
 ids, timestamps, counters — are volatile, not stale: a candidate made only
 of volatile value differences is not created, and a mixed one flags those
-paths as **likely volatile** in the review.
+paths as **likely volatile** in the review. It takes at least two live
+responses to the same request to call a field volatile; with one, nothing
+is flagged.
 
 The status finding's "14 of 60" counts every similar exchange in the
 window, whichever status class it carried; only the ones in the mock's
@@ -132,7 +149,14 @@ path segment becomes a variable when it is all digits, a UUID, an opaque
 token (at least 8 characters with more than 2 digits) or an OData-style
 key such as `Orders(42)`; the first segment, the segment right after a
 variable, and shapes like `api`, `v2`, `1.2` or `2026-08-19` stay
-literal. Only a mock whose URL condition is a literal URL gets a
+literal. An opaque token is made of letters, digits and `.`, `_`, `~`,
+`%`, `-` only, so a segment with quotes, `=` or commas is never one. An
+OData-style segment keeps its name and varies only the key:
+`Orders(1)` and `Orders(2)` are the same endpoint, the bare collection
+`Orders` is not. Traffic matches a template only on the same scheme,
+host and port with the same number of path segments, so a sub-resource
+such as `/person/1/addresses` matches nothing; the query string is not
+compared. Only a mock whose URL condition is a literal URL gets a
 template; a wildcard or regex URL feeds drift from gate failures alone.
 Traffic that matches the template but is not this mock's request —
 sibling ids, or exchanges that failed the relevance gate — feeds the

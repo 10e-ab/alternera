@@ -79,4 +79,4 @@ not know a private authority.
   list is the only way round them from here.
 - An upstream that demands a client certificate fails differently, as
   `client_cert_required` or `client_cert_rejected`; see
-  [upstream client certificates](certificates.md#upstream-client-certificates).
+  [when an upstream rejects or demands a client certificate](certificates.md#when-an-upstream-rejects-or-demands-a-client-certificate).

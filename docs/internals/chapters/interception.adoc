@@ -331,6 +331,96 @@ separate modules, `execute_match/3` consults mocks first and lets a
 matching spy win only when its rank beats the mock's, which is what one
 interpreted priority scan over both would have returned.
 
+A generated test module is named per tenant, type and version:
+`ReactiveProxy.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
+dashes removed, or `CompiledSpies` for spies. It exports `match_mock/8`
+(`match_spy/8` for spies), `tests_metadata/0`, `test_type/0`,
+`runtime_toggling?/0` and `has_tests_for_host?/1`. The last answers `true`
+for every host as soon as one test is not pinned to an exact host; it is
+what separates "this host has no tests", which is safe to cache, from a
+request that merely did not match. The entry point computes the request's
+normalised URL once, and only when some clause matches on it, then calls
+the private `do_match/8`, whose clauses follow the interpreted order:
+priority ascending, then `inserted_at` ascending. Each clause carries its
+test's data inline. A test without conditions gets no clause, since the
+interpreted matcher never matches it by conditions either.
+
+What a test clause head proves, and so removes from the body:
+
+[cols="2,3"]
+|===
+| Condition | Head
+
+| `method` with a single value
+| The upcased method literal. A list of methods stays in the body.
+
+| `host` `equals`
+| The host literal.
+
+| `path` `equals` or `starts_with`
+| The path literal, or a binary prefix.
+
+| `header` or `query` `equals` with a non-empty value
+| A map pattern, the header name downcased. When one field is named by
+  several conditions only the first is baked.
+
+| `url` `equals` or `starts_with`
+| The normalised request URL, as a literal or a binary prefix.
+
+| `url` `equals_without_query`
+| The normalised request URL with its query stripped.
+|===
+
+A condition whose value contains `{{` is never baked, since a variable is
+resolved per request. A `url` pattern is normalised at compile time with
+`ConditionEvaluator.normalize_url/1` and `strip_query_params/1`, the
+functions the evaluator applies at match time, and the head compares it
+with `normalized_request_url/1`, so stripping a default port and turning a
+missing path into `/` happen identically on both sides and head equality
+is the evaluator's own check. A promoted `url` condition also leaves its
+host and path in the head as prefilters, necessary but not sufficient,
+which only sharpen the decision tree; a `starts_with` pattern pins the
+host only when the pattern continues past it, and the root path is never
+baked.
+
+Fallthrough is planned at compile time. Tests whose heads are identical
+share one clause, which tries their body checks in order through a
+`cond`. For any other clause the compiler looks for the first later test
+whose head is not provably disjoint from its own (`heads_disjoint?/2`).
+With none, the clause ends in `nil` and no scan is emitted; otherwise it
+calls `resume/9`, which walks the remaining tests through `try_test/9`,
+and those two functions are generated only when some clause needs them.
+The argument for dropping an edge is that a head is a necessary condition
+for its test to match: if two heads are disjoint, a request that reached
+the first cannot match the second in either engine. Two heads are
+disjoint when their method literals or their host literals differ; when
+two path literals differ, a path literal lies outside the other's prefix,
+or neither of two prefixes extends the other; when the same header or
+query key must equal different values; or when both constrain the same
+URL slot with literals or prefixes that conflict in the way paths do. The
+normalised URL and its query-stripped form are correlated, so a
+constraint on one is never called disjoint from a constraint on the
+other, and anything undecidable counts as overlapping, which costs a
+redundant edge and nothing else. The error this analysis can make is a
+missed match, never an invented one, and the `fallthrough parity across
+head shapes` block of `compiled_matching_parity_test.exs` holds each slot
+rule against the interpreted matcher.
+
+A module states its own mode through `runtime_toggling?/0`.
+`TestsRuntime` applies the enabled-state overlay itself only to a module
+that does not export that function: such a module baked just the
+`enabled` flag into its data and depends on the wrapper for the check.
+`TestsStorage.active_version_static/2` is what the tests page asks before
+warning that a toggle will not reach the active version.
+
+Tests whose enabled conditions normalise to the same set shadow one
+another: only the first in matching order can match while it stays
+enabled. The compiler puts one entry per shadowed test, naming the test
+that shadows it, under `duplicate_warnings` in the compile result's
+metadata and logs a warning. The detection is syntactic, so a `path
+equals` condition and the same path inside a `url equals` condition are
+not recognised as the same.
+
 The pipeline around both compilers is the same shape:
 
 . Rules go through `CompilationSupervisor`: it fetches the tenant's rules,
@@ -434,6 +524,72 @@ coding, corrupt stream, over cap) evaluates against an empty body rather
 than against compressed bytes. A crashed evaluation reports `failure`
 with the crash reason, never a false `success`.
 
+==== Serving a compressed mock
+
+A mock built from a response the recorder decompressed stores plaintext
+without the `content-encoding` header. The coding is kept on the test
+instead, in the nullable `response_content_encoding`, which holds one of
+the serve-time codings or `negotiate`.
+`TestFromExchange.response_content_encoding/2` fills it from the recorded
+header, with `x-gzip` resolved to `gzip`, only for a mock whose exchange
+has `response_body_decompressed` set and only with a coding from the
+serve-time list; `AutoMockCreator` calls the same function when it
+creates a test and when it updates one. It never produces `negotiate`.
+A mock whose body was stored as recorded keeps its header and its
+compressed bytes, and the field stays empty.
+
+The serve-time codings are one list, `Compression.serve_time_encodings/0`:
+`gzip`, `br`, `zstd`, `deflate`. The attribute's `match` constraint, the
+creation filter, the editor's picker, the MCP argument descriptions and
+the executor's negotiation candidates are all derived from it. Its order
+is load-bearing, because `Compression.negotiate/2` breaks a tie between
+equally weighted codings by taking the first candidate, and gzip is first
+as the cheapest to produce.
+
+`TestExecutor` applies the field after it has built the mock response. For
+a named coding it asks `Compression.accepted?/2` whether the request's
+`Accept-Encoding` accepts it: a listed coding with a `q` above zero, or
+`*` for a coding not listed, with `x-gzip` and `gzip` read as one coding
+and a missing header accepting nothing. When it does not, the body is
+served as stored, the way an origin that only speaks gzip answers a
+`br`-only client with identity. For `negotiate` the executor picks the
+highest-weighted of the four codings the client accepts, and serves
+identity when the client accepts none. On the mocked-CONNECT path, where
+the test id rides the CONNECT line, the inner request's `Accept-Encoding`
+is the one read.
+
+Re-compression replaces the body and sets `content-encoding`, dropping
+any stored `content-encoding`, `content-length` and `transfer-encoding`,
+which described the plaintext. Both doors frame from the final bytes: the
+H1 door synthesises its own framing, and `H2HolderCodec` strips
+`content-length`, `transfer-encoding`, `connection`, `keep-alive`,
+`proxy-connection` and `upgrade` from every mock response before it
+writes HEADERS. Brotli runs at quality 5 and zstd at level 3 rather than
+the libraries' maxima, because the first compression of a body happens on
+a request's critical path. A body that cannot be read or compressed is
+served as stored and a warning is logged.
+
+The compressed bytes depend only on the stored body and the coding, so
+they are computed once and kept in `Testing.MockCompressionCache`, a
+public ETS table (`:mock_compression_cache`) owned by a GenServer under
+the application supervisor. The key is the test id, the test's
+`updated_at` and the coding; compiled mocks carry `updated_at` in their
+inline data for this, so an edit produces a new key and the old entry is
+left to the size cap. A test without an id or an `updated_at` is
+compressed on every serve. An entry larger than `max_entry_bytes`
+(default 16 MiB) is not stored, and once the stored total passes
+`max_total_bytes` (default 256 MiB) the whole table is cleared; both
+come from `config :reactive_proxy, :mock_compression_cache`. A lookup
+while the table does not exist is a miss, so a crashed cache costs
+compressions and not responses. A file-backed body, which the executor
+otherwise streams from disk, is read whole for its first compression.
+
+The stored body stays plaintext whatever the field says, so the editor,
+the staleness differ and the diff views work on the same bytes as for an
+uncompressed mock. A mock-served response is recorded through the
+ordinary recorder (<<recording>>), which decompresses it like any
+upstream response when the tenant has response decompression on.
+
 ==== Creating mocks from traffic
 
 `AutoMockCreator` turns real exchanges into mocks on request. A client
@@ -511,9 +667,62 @@ test.
   `-SKIP` names the test types exempted.
 |===
 
+A CREATE is skipped for the first of four reasons that applies, each
+logged and none visible to the client, whose request is forwarded either
+way: the call is deeper than `-MAX-DEPTH`, the URL matches
+`-EXCLUDE-URL`, the URL does not match `-INCLUDE-URL`, or a test of the
+type about to be created already matches the request.
+`AutoMockCreator.call_depth/1` reads the depth off
+`REACTIVE-PROXY-TEST-SEQ` as the number of non-empty dot-separated
+components: no seq is depth 0, `22` is 1 and `22.1` is 2. The proxy
+neither stamps nor validates that nesting. The instrumenting client has
+to extend the seq by one component per hop, and a request that uses the
+seq as a plain step number on its own entry call reports depth 1. A
+`-MAX-DEPTH` value that is not a non-negative integer skips the creation
+as `invalid_max_depth` with a warning, because a cap that cannot be read
+is not the same as no cap and treating it as unlimited would record the
+whole call tree. The cap applies to CREATE only: UPDATE and DELETE find
+their tests by id whatever the depth.
+
+With both types requested, one request still creates one test. A
+`-MOCK-URL` match makes it a mock. Otherwise it is a spy when every spy
+filter that is present holds, `-SPY-URL` on the URL and `-SPY-SEQ` on the
+call's own seq, which is compared as an opaque string with `null` or an
+empty token standing for a request that carries no seq. With no spy
+filter present, or with one that fails, it is a mock. When only one type
+is requested the filters are not consulted.
+
+A created test carries one generated request-body assertion, under the id
+`auto-request-body-presence` in the `request` section of its assertions.
+In `auto` mode it is `is_empty` for a request without a body and `equals`
+against the recorded text for one with a body, compared as JSON
+(`normalize_json`) only when that text decodes as JSON. A body that was
+not recorded as text (binary, file-backed, or known only by its size)
+gets `not_empty`, since there is no value to pin. `presence` stops at
+`is_empty` or `not_empty`, `off` generates nothing, and `-SKIP` turns the
+mode to `off` for the listed types. An UPDATE rebuilds that assertion from
+the mode the UPDATE itself carries, so a test created under `presence` is
+pinned to the payload by a later UPDATE in `auto`; under `off` the
+assertion is kept and re-pointed like any other. Assertions without that
+id keep their shape. A `status_code` or `response_body` assertion gets
+the new value; a `request_body` assertion whose operator is `is_empty`,
+`not_empty` or `equals` is re-pointed at the new request, flipping between
+the first two when the request gained or lost its body; every other
+operator is left as written. A test with no request-body assertion at all
+gains the generated one on an UPDATE whose mode is not `off`, and a test
+that already has one, whoever wrote it, does not get a second.
+
 An instrumented client answers with a `Reactive-Proxy-Test-Report` header
 summarising its own outbound calls; the proxy folds the entry request's
-spy verdict into that report on the way back. A spy-matched exchange also
+spy verdict into that report on the way back. The client wrote the report
+before the proxy evaluated the spy on the entry request, so
+`SpyInjection.fold_entry_into_report/2` sets `calls["0"]` to
+`spy:success` or `spy:failure` and increments `summary.count`,
+`summary.matched` and `summary.success` or `summary.failure`, rewriting
+the header under its existing key. Only the first occurrence of the header
+is folded and a response without one is left alone. A value that is not a
+JSON object, or whose `calls` is not an object, passes through unchanged
+with a warning that states its size, never its content. A spy-matched exchange also
 carries the verdict in `Reactive-Proxy-Test-Result` alongside
 `-test-executed`, `-test-type`, `-test-id`, `-test-seq` when the request
 carried one, and, on failure, `-test-failure-reason`. A mock-served
@@ -584,6 +793,46 @@ request. The `auth_profiles` licence check lives inside
 runs with authorization disabled and a resource policy would never be
 consulted there.
 
+The tokens live in `:auth_profile_token_cache`, a public named ETS table
+that any process reads on the fast path and the `AuthTokenCache`
+GenServer owns, so a restart of that process or of the node starts with
+an empty table and the next use fetches again. A static token with no
+expiry is valid until the profile changes. A forced fetch
+(`fetch_now/3`, behind the **Fetch token now** button and the MCP tool)
+bypasses both the token and the negative entry, and repeats for one key
+within five seconds are answered with the last outcome, so the button
+cannot be used to hammer an identity provider. Every create, update and
+destroy of a profile calls `AuthTokenCache.invalidate_profile/1` and
+`AuthHostMatcher.invalidate/1` from its after-action hook. The matcher
+ranks an exact hostname above any wildcard and, among wildcards, the
+longest suffix, over enabled profiles only.
+
+There are two callers and they pass different environments.
+`ProbeExecutor` matches the substituted target host, unless the probe has
+`use_host_auth: false`, and passes its execution's `environment_id`, so
+a profile's `{{NAME}}` references resolve per environment and each
+environment has its own cached token. The replay modal passes `nil`:
+replay has no environment, the references resolve from global variables
+only, and all replays share one token per profile. `AuthHeaderWriter`
+serves both, taking the header map a probe carries and the tuple list a
+replay carries. It replaces the value under whatever casing the existing
+`Authorization` key has, drops every further copy so a stale credential
+cannot travel beside the fresh one, and adds `Authorization` when there
+was none. A failed fetch stops the request in both callers: the probe
+writes a failed execution and the replay shows the detail.
+
+`AuthTokenFetcher.fetch/3` normalises every failure to
+`%{type: :auth_token_fetch_failed, detail: detail}`, where the detail is
+readable and holds no secret or token, and emits
+`[:reactive_proxy, :auth_profile, :token_fetch, :start]` followed by
+`:stop` or `:failure`, the last two with a `duration` measurement, all
+with the tenant id, profile id and grant type as metadata.
+
+Reading a profile is open to any member of the tenant. Creating,
+updating and destroying one needs the `tenant_admin` role, stricter than
+variables, which `test_admin` may also write, because a profile holds
+live credentials for an upstream system.
+
 === Staleness
 
 A mock built from a recorded response drifts as the upstream changes.
@@ -604,7 +853,15 @@ tenant's ignore rules declare the pair equivalent, and the disagreement is
 itself reported as a `status_only` finding naming the observed statuses
 and their counts. Bodies are also not diffed across content-type
 families, so an upstream login page or a WAF block does not read as a
-changed JSON payload.
+changed JSON payload; `ResponseDiffer` gives such a candidate the
+constant diff summary `body_not_compared`, and the header change carries
+the evidence.
+
+The exchanges a check reads are bounded twice. `SimilarityMatcher` fetches
+a pool of at most 1000 exchanges for a test that has a URL to narrow on,
+and the relevance gate below evaluates at most 100 of those that scored
+above the threshold and share the test's status class, the two newest
+plus a random draw from the rest.
 
 Three rules then decide what is reported. A live response is *comparable* only
 when it answered the same request: the test's own conditions must accept
@@ -620,7 +877,45 @@ path's parent; only `null` and an empty array count as absence of
 evidence, so a type change is a witness rather than a removal. An object that looks like data
 rather than schema (over 100 keys, over 50 optional across samples, or
 over 9 digit-leading keys) is reported as one guarded path. At most 50
-bodies are analysed per test per run, and a drift finding never offers
-Accept, because no sampled response answered this test's request. Finally,
+bodies are analysed per test per run. A drift finding has no ordinary
+accept, because no sampled response answered this test's request; the
+review shows one representative sample and, while that sample's body is
+still stored, an **Update mock from this response** action behind a
+confirmation that says so. Finally,
 two live samples that disagree on a value mark it volatile and suppress
 the diff instead of producing two candidates.
+
+The test-id condition is read differently by the gate when the id was
+minted rather than adopted. `TestIdHeader.condition/2` stamps
+`"generated" => true` on the `REACTIVE-PROXY-TEST-ID` condition of a test
+created from a request that carried no test id, and `RequestIdentity`
+sets such a condition aside: a live request without a test id satisfies
+it, a request that does carry one must still carry this one.
+`ConditionEvaluator` and the compiler ignore the key, so serving is
+unaffected. The stamp lives on the condition because a condition travels
+with the test through export and import, where the source exchange and
+its snapshot do not. A test with no stamp falls back to its
+`source_exchange_snapshot`, whose request headers are the recorded ones,
+and with neither the condition is enforced as written. The stamp records
+how the test was created, not how clients address it now: once a client
+sends the minted id, traffic without an id still passes the gate and can
+raise candidates, which remain proposals someone has to accept.
+
+Only an `equals` condition on that header is set aside; one with any
+other operator is evaluated as written. The snapshot fallback is not
+limited to old tests: whenever the stored snapshot's request headers
+carry no test id, every `equals` condition on the header is treated as
+generated, stamped or not, so taking the stamp off a test that still has
+such a snapshot changes nothing. Nothing in the proxy takes it off. The
+test editor edits a condition by putting single fields into the stored
+map and saves the map whole, so the stamp survives a save, including one
+that changes the id's value, and the editor has no control that shows or
+clears it; removing the condition removes the stamp with it, and a header
+condition added by hand has none. The MCP `update_test` tool replaces
+`conditions` with the map it is given, so the stamp stays only if the
+caller sends it back. A header-driven UPDATE keeps the conditions, stamp
+included, and replaces the snapshot with the updating exchange, whose
+request necessarily carries the id, so an unstamped test is enforced as
+written from its first UPDATE while a stamped one is not. Export writes the conditions as stored and import
+reads them as written, and neither carries the snapshot, so on an
+imported test the stamp is the only evidence there is.
