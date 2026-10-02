@@ -202,16 +202,28 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   def set_tenant(_conn_id, nil), do: true
 
   def set_tenant(conn_id, tenant_id) when is_binary(tenant_id) do
-    if tenant_table_exists?() do
-      case :ets.lookup(@table, conn_id) do
-        [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
-          :ets.insert(@tenant_table, {conn_id, pid, tenant_id})
+    cond do
+      not tenant_table_exists?() ->
+        true
 
-        [] ->
-          true
-      end
-    else
-      true
+      # Keep-alive connections re-tag on every request; skip the write when
+      # nothing changed.
+      tenant_of(conn_id) == tenant_id ->
+        true
+
+      true ->
+        case :ets.lookup(@table, conn_id) do
+          [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
+            :ets.insert(@tenant_table, {conn_id, pid, tenant_id})
+
+          [] ->
+            Logger.debug(
+              "[ConnectionTracker] no row for #{inspect(conn_id)}; tenant #{tenant_id} " <>
+                "not tagged, so disabling it will not close this connection"
+            )
+
+            true
+        end
     end
   end
 
@@ -222,8 +234,19 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec tag_current_tenant(String.t() | nil) :: true
   def tag_current_tenant(tenant_id) do
     case Logger.metadata()[:con_id] do
-      nil -> true
-      conn_id -> set_tenant(conn_id, tenant_id)
+      nil when is_binary(tenant_id) ->
+        Logger.debug(
+          "[ConnectionTracker] no con_id in Logger metadata; tenant #{tenant_id} " <>
+            "not tagged, so disabling it will not close this connection"
+        )
+
+        true
+
+      nil ->
+        true
+
+      conn_id ->
+        set_tenant(conn_id, tenant_id)
     end
   end
 
