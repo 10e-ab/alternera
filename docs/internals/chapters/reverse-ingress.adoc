@@ -171,14 +171,23 @@ they cannot measure a head differently.
 
 Admission on this door happens in three places, not one. Before any
 handshake or head read, the handler takes a handshake token from
-`ConnectionAdmission.request_admission/1` (the global
-`max_pending_handshakes` cap) and then a per-IP slot from
-`request_admission_for_ip/2`; either refusal closes the raw socket with no
-bytes sent, because there is no protocol yet to answer in. The handler
+`ConnectionAdmission.request_admission/2` (the global
+`max_pending_handshakes` cap, shared with the forward door, with the
+fair-share reclaim described in <<inbound-lifecycle>>) and then a per-IP
+slot from `request_admission_for_ip/2`; either refusal closes the raw socket
+with no bytes sent, because there is no protocol yet to answer in. The handler
 then registers in `ConnectionTracker` for the whole connection, which is
 what makes `max_total_connections` the binding cap, and releases the
 handshake token as soon as the transient phase ends: right after
-`handshake_continue` on the TLS listener, immediately on the plain one.
+`handshake_continue` on the TLS listener, immediately on the plain one. Both
+releases are the synchronous `complete_handshake/1`, so a connection that has
+started serving can no longer be reclaimed. On the TLS listener the token
+covers the paused hello and the continuation, each bounded by the
+listener's 10 s `@handshake_timeout_ms`: a client that connects and says
+nothing holds its token for 10 s, which is why the fair-share reclaim exists
+— without it one address could keep the whole pool, and so both doors, full.
+A reclaimed handshake fails with `:closed` and is logged and counted as a
+`hello_failed` or `handshake_failed` refusal.
 Both early slots are monitored on the handler pid, so a crash releases
 them, and the tracker registration is what puts these connections in the
 shutdown walk. They are registered as `:pending` and reclassified at

@@ -372,7 +372,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           :ok ->
             # IP admitted, continue with protocol detection
             result = ConnectionProtocolDetector.detect_protocol(socket, connection_id)
-            release_admission_token(admission_token)
+            # Synchronous: once it returns, the admission server can no longer
+            # reclaim the token and close this socket under the handler.
+            complete_admission_token(admission_token)
             handle_protocol_result(result, socket, connection_id, real_client_ip)
 
           {:error, :ip_limit_exceeded} ->
@@ -414,6 +416,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp release_admission_token(nil), do: :ok
   defp release_admission_token(token), do: ConnectionAdmission.release_handshake(token)
+
+  defp complete_admission_token(nil), do: :ok
+  defp complete_admission_token(token), do: ConnectionAdmission.complete_handshake(token)
 
   defp handle_protocol_result({:ok, :http2_cleartext, initial_data}, socket, conn_id, client_ip) do
     if SecureIngress.plaintext_policy() == :deny do

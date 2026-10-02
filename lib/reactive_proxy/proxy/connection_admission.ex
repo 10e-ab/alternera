@@ -17,6 +17,18 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   1. **Phase 1 (existing):** Global limits checked at TCP accept time for DOS protection
   2. **Phase 2 (new):** Per-tenant quota checked after authentication via `claim_tenant_slot/1`
+
+  ## Fair share of the handshake pool
+
+  The handshake pool is shared by both front doors. When it is full, an
+  address holding less than its fair share (pool size divided by the
+  addresses holding tokens, requester included) reclaims the oldest pending
+  token of the biggest holder: its socket is closed and the newcomer admitted.
+  One address alone still gets the whole pool; one address filling it with
+  silent connections (each holds a reverse TLS token for the 10 s hello wait)
+  can no longer refuse everyone else. Handlers end the handshake phase with
+  the synchronous `complete_handshake/1`, after which a token is never
+  reclaimed.
   """
 
   use GenServer
@@ -73,8 +85,23 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   the logs, mirroring the `con_id`/client metadata attached elsewhere.
   """
   @spec request_admission(binary() | nil) :: {:ok, reference()} | {:error, :overloaded}
-  def request_admission(conn_meta) do
-    GenServer.call(__MODULE__, {:request_admission, conn_meta}, 1000)
+  def request_admission(conn_meta), do: request_admission(conn_meta, nil)
+
+  @doc """
+  Request admission for a connection whose raw socket is `socket`.
+
+  Passing the socket makes the token reclaimable: when the pool is full and a
+  client arrives holding less than its fair share, the admission server closes
+  the oldest pending connection of the address holding the most tokens and
+  hands its token to the newcomer (see "Fair share under contention" in
+  `handle_call/3`). The holder sees its socket closed and fails through its
+  own error path. A token stops being reclaimable once `complete_handshake/1`
+  returns.
+  """
+  @spec request_admission(binary() | nil, port() | nil) ::
+          {:ok, reference()} | {:error, :overloaded}
+  def request_admission(conn_meta, socket) do
+    GenServer.call(__MODULE__, {:request_admission, conn_meta, socket}, 1000)
   catch
     :exit, {:timeout, _} ->
       Logger.warning(
@@ -96,6 +123,30 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     GenServer.cast(__MODULE__, {:release_handshake, token})
   catch
     :exit, _ -> :ok
+  end
+
+  @doc """
+  Release a handshake token synchronously at the end of the handshake phase,
+  before the connection starts real work.
+
+  `release_handshake/1` is a cast, so the admission server could still reclaim
+  the token — and close the socket — after the handler has moved on. Once this
+  call returns the token is gone and the connection can no longer be reclaimed.
+  """
+  @spec complete_handshake(reference()) :: :ok
+  def complete_handshake(token) do
+    GenServer.call(__MODULE__, {:release_handshake, token}, 5000)
+  catch
+    :exit, {:noproc, _} ->
+      :ok
+
+    :exit, reason ->
+      Logger.warning(
+        "[ConnectionAdmission] Synchronous handshake release failed: #{inspect(reason)} " <>
+          "— falling back to an async release"
+      )
+
+      release_handshake(token)
   end
 
   @doc """
@@ -462,9 +513,18 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       # monitor_ref => token, so a DOWN finds its handshake without walking
       # every pending one (up to max_pending_handshakes of them, per DOWN).
       pending_refs: %{},
+      # address => :gb_sets of {seq, token}: the tokens each address holds,
+      # oldest first, for the fair-share reclaim.
+      holders: %{},
+      # :gb_sets of {count, address} over the same tokens, so the biggest
+      # holder is :gb_sets.largest/1 (O(log n)) rather than a scan of every
+      # address inside this GenServer while a flood keeps the pool full.
+      by_count: :gb_sets.new(),
+      next_seq: 0,
       total_admitted: 0,
       total_rejected: 0,
       total_released: 0,
+      total_reclaimed: 0,
       tenant_quota_rejected: 0
     }
 
@@ -472,22 +532,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   @impl true
-  def handle_call({:request_admission, conn_meta}, {from_pid, _}, state) do
+  def handle_call({:request_admission, conn_meta, socket}, {from_pid, _}, state) do
     current_pending = map_size(state.pending_handshakes)
     total_connections = ConnectionTracker.count()
+    address = address_key(conn_meta)
 
     cond do
-      # Check if too many handshakes in progress
-      current_pending >= state.max_pending_handshakes ->
-        emit_rejection_telemetry(:handshake_limit, current_pending, state.max_pending_handshakes)
-
-        Logger.warning(
-          "[ConnectionAdmission] Rejecting: handshake limit reached " <>
-            "(#{current_pending}/#{state.max_pending_handshakes})#{conn_suffix(conn_meta)}"
-        )
-
-        {:reply, {:error, :overloaded}, %{state | total_rejected: state.total_rejected + 1}}
-
       # Check total connection limit
       total_connections >= state.max_total_connections ->
         emit_rejection_telemetry(:total_limit, total_connections, state.max_total_connections)
@@ -499,26 +549,40 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
         {:reply, {:error, :overloaded}, %{state | total_rejected: state.total_rejected + 1}}
 
+      current_pending < state.max_pending_handshakes ->
+        admit(state, from_pid, address, socket)
+
+      # Pool full. Fair share under contention: a token is only scarce when
+      # someone else wants one, so instead of refusing every newcomer while one
+      # address holds the whole pool (silent connections each hold a token for
+      # the full handshake timeout), take one back from the biggest holder.
       true ->
-        # Admit the connection
-        token = make_ref()
-        # Monitor the caller to auto-release if it crashes. Keep the ref so
-        # transfer_to_handler/release can demonitor it — otherwise this
-        # monitor on the long-lived AcceptWorker leaks (one per connection).
-        ref = Process.monitor(from_pid)
+        case reclaim_for(state, address) do
+          {:ok, state} ->
+            admit(state, from_pid, address, socket)
 
-        emit_admission_telemetry(current_pending + 1, state.max_pending_handshakes)
+          :none ->
+            emit_rejection_telemetry(
+              :handshake_limit,
+              current_pending,
+              state.max_pending_handshakes
+            )
 
-        new_pending = Map.put(state.pending_handshakes, token, {from_pid, ref})
+            Logger.warning(
+              "[ConnectionAdmission] Rejecting: handshake limit reached " <>
+                "(#{current_pending}/#{state.max_pending_handshakes})#{conn_suffix(conn_meta)}"
+            )
 
-        {:reply, {:ok, token},
-         %{
-           state
-           | pending_handshakes: new_pending,
-             pending_refs: Map.put(state.pending_refs, ref, token),
-             total_admitted: state.total_admitted + 1
-         }}
+            {:reply, {:error, :overloaded}, %{state | total_rejected: state.total_rejected + 1}}
+        end
     end
+  end
+
+  # A synchronous release (complete_handshake/1): once it replies, the token is
+  # gone and can no longer be reclaimed out from under the connection.
+  @impl true
+  def handle_call({:release_handshake, token}, _from, state) do
+    {:reply, :ok, drop_token(state, token, :demonitor)}
   end
 
   @impl true
@@ -529,7 +593,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       max_total_connections: state.max_total_connections,
       total_admitted: state.total_admitted,
       total_rejected: state.total_rejected,
-      total_released: state.total_released
+      total_released: state.total_released,
+      total_reclaimed: state.total_reclaimed
     }
 
     {:reply, stats, state}
@@ -543,41 +608,24 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_cast({:release_handshake, token}, state) do
-    {popped, new_pending} = Map.pop(state.pending_handshakes, token)
-
-    {released, new_refs} =
-      case popped do
-        {_pid, ref} ->
-          Process.demonitor(ref, [:flush])
-          {1, Map.delete(state.pending_refs, ref)}
-
-        nil ->
-          {0, state.pending_refs}
-      end
-
-    {:noreply,
-     %{
-       state
-       | pending_handshakes: new_pending,
-         pending_refs: new_refs,
-         total_released: state.total_released + released
-     }}
+    {:noreply, drop_token(state, token, :demonitor)}
   end
 
   @impl true
   def handle_cast({:transfer_to_handler, token, handler_pid}, state) do
     case Map.fetch(state.pending_handshakes, token) do
-      {:ok, {_old_pid, old_ref}} ->
+      {:ok, %{ref: old_ref} = entry} ->
         # Stop monitoring the original caller (the AcceptWorker) — it never
         # dies, so leaving that monitor in place leaks one ref per connection.
         # Monitor the handler instead so its DOWN auto-releases the token.
         Process.demonitor(old_ref, [:flush])
         new_ref = Process.monitor(handler_pid)
+        entry = %{entry | pid: handler_pid, ref: new_ref}
 
         {:noreply,
          %{
            state
-           | pending_handshakes: Map.put(state.pending_handshakes, token, {handler_pid, new_ref}),
+           | pending_handshakes: Map.put(state.pending_handshakes, token, entry),
              pending_refs: state.pending_refs |> Map.delete(old_ref) |> Map.put(new_ref, token)
          }}
 
@@ -604,17 +652,9 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     # slot's or an IP slot's. Each is an O(1) lookup by that ref or by the pid;
     # the monitor that fired is already gone, so no demonitor is needed here.
     state =
-      case Map.pop(state.pending_refs, ref) do
-        {nil, _refs} ->
-          state
-
-        {token, refs} ->
-          %{
-            state
-            | pending_refs: refs,
-              pending_handshakes: Map.delete(state.pending_handshakes, token),
-              total_released: state.total_released + 1
-          }
+      case Map.fetch(state.pending_refs, ref) do
+        :error -> state
+        {:ok, token} -> drop_token(state, token, :monitor_gone)
       end
 
     release_tenant_slot_by_monitor(ref, pid)
@@ -624,6 +664,163 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   # Private
+
+  defp admit(state, from_pid, address, socket) do
+    token = make_ref()
+    # Monitor the caller to auto-release if it crashes. Keep the ref so
+    # transfer_to_handler/release can demonitor it — otherwise this
+    # monitor on the long-lived AcceptWorker leaks (one per connection).
+    ref = Process.monitor(from_pid)
+    seq = state.next_seq
+
+    entry = %{pid: from_pid, ref: ref, address: address, seq: seq, socket: socket}
+
+    emit_admission_telemetry(
+      map_size(state.pending_handshakes) + 1,
+      state.max_pending_handshakes
+    )
+
+    own = holder_count(state.holders, address)
+
+    holders =
+      Map.update(
+        state.holders,
+        address,
+        :gb_sets.singleton({seq, token}),
+        &:gb_sets.add({seq, token}, &1)
+      )
+
+    {:reply, {:ok, token},
+     %{
+       state
+       | pending_handshakes: Map.put(state.pending_handshakes, token, entry),
+         pending_refs: Map.put(state.pending_refs, ref, token),
+         holders: holders,
+         by_count: recount(state.by_count, address, own, own + 1),
+         next_seq: seq + 1,
+         total_admitted: state.total_admitted + 1
+     }}
+  end
+
+  # Fair share: the pool divided by the addresses holding tokens, counting the
+  # requester. An address under its share takes the oldest pending connection
+  # of the biggest holder; the biggest holder itself is never helped this way,
+  # so a single address alone still gets the whole pool. Only tokens admitted
+  # with a socket can be reclaimed — closing it is how the holder learns.
+  defp reclaim_for(state, address) do
+    own = holder_count(state.holders, address)
+    holding = map_size(state.holders) + if(own == 0, do: 1, else: 0)
+    fair_share = max(div(state.max_pending_handshakes, holding), 1)
+
+    with true <- own < fair_share,
+         {:ok, victim_address, victim_count, victim_token} when victim_address != address <-
+           oldest_of_biggest(state),
+         {:ok, %{socket: socket}} when socket != nil <-
+           fetch_pending(state, victim_token) do
+      _ = :gen_tcp.close(socket)
+
+      Logger.warning(
+        "[ConnectionAdmission] Handshake pool full: reclaimed the oldest pending " <>
+          "connection of #{format_address(victim_address)} (holding #{victim_count}) " <>
+          "for #{format_address(address)} (holding #{own}, fair share #{fair_share})"
+      )
+
+      :telemetry.execute(
+        [:reactive_proxy, :connection_admission, :reclaimed],
+        %{count: 1},
+        %{from: victim_address, to: address, fair_share: fair_share}
+      )
+
+      state = drop_token(state, victim_token, :demonitor)
+      {:ok, %{state | total_reclaimed: state.total_reclaimed + 1}}
+    else
+      _ -> :none
+    end
+  end
+
+  defp oldest_of_biggest(state) do
+    if :gb_sets.is_empty(state.by_count) do
+      :empty
+    else
+      {count, address} = :gb_sets.largest(state.by_count)
+      {_seq, token} = :gb_sets.smallest(Map.fetch!(state.holders, address))
+      {:ok, address, count, token}
+    end
+  end
+
+  # The indexes are kept in step by admit/4 and drop_token/3; a token missing
+  # here is a bookkeeping bug, logged rather than allowed to crash admission.
+  defp fetch_pending(state, token) do
+    case Map.fetch(state.pending_handshakes, token) do
+      {:ok, entry} ->
+        {:ok, entry}
+
+      :error ->
+        Logger.error(
+          "[ConnectionAdmission] Reclaim candidate #{inspect(token)} is in the holder " <>
+            "index but not pending — not reclaiming"
+        )
+
+        :error
+    end
+  end
+
+  defp recount(by_count, address, old, new) do
+    by_count = if old > 0, do: :gb_sets.delete_any({old, address}, by_count), else: by_count
+    if new > 0, do: :gb_sets.add({new, address}, by_count), else: by_count
+  end
+
+  # Removes a pending token from every index. `:monitor_gone` is the DOWN path,
+  # where the monitor has already fired and must not be demonitored.
+  defp drop_token(state, token, monitor) do
+    case Map.pop(state.pending_handshakes, token) do
+      {nil, _pending} ->
+        state
+
+      {%{ref: ref, address: address, seq: seq}, pending} ->
+        if monitor == :demonitor, do: Process.demonitor(ref, [:flush])
+
+        own = holder_count(state.holders, address)
+        holders = remove_holder(state.holders, address, {seq, token})
+
+        %{
+          state
+          | pending_handshakes: pending,
+            pending_refs: Map.delete(state.pending_refs, ref),
+            holders: holders,
+            by_count: recount(state.by_count, address, own, holder_count(holders, address)),
+            total_released: state.total_released + 1
+        }
+    end
+  end
+
+  defp remove_holder(holders, address, key) do
+    case Map.fetch(holders, address) do
+      {:ok, tokens} ->
+        tokens = :gb_sets.delete_any(key, tokens)
+
+        if :gb_sets.is_empty(tokens),
+          do: Map.delete(holders, address),
+          else: Map.put(holders, address, tokens)
+
+      :error ->
+        holders
+    end
+  end
+
+  defp holder_count(holders, address) do
+    case Map.fetch(holders, address) do
+      {:ok, tokens} -> :gb_sets.size(tokens)
+      :error -> 0
+    end
+  end
+
+  # Callers without a client address (request_admission/0) share one key.
+  defp address_key(client_ip) when is_binary(client_ip) and client_ip != "", do: client_ip
+  defp address_key(_), do: :unknown
+
+  defp format_address(:unknown), do: "an unknown address"
+  defp format_address(address), do: address
 
   # Render connection metadata (currently the client IP) as a log suffix.
   # Returns "" when no metadata was supplied so callers that don't have a

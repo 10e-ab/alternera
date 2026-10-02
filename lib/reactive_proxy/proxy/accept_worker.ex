@@ -197,8 +197,9 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
     # client metadata we attach to logs later in the connection lifecycle.
     client_ip = ProxyHelpers.get_client_ip(client_socket)
 
-    # Request admission before doing expensive work
-    case ConnectionAdmission.request_admission(client_ip) do
+    # Request admission before doing expensive work. The socket makes the
+    # token reclaimable when the pool is full (ConnectionAdmission fair share).
+    case ConnectionAdmission.request_admission(client_ip, client_socket) do
       {:ok, admission_token} ->
         handle_admitted_connection(client_socket, state, admission_token)
 

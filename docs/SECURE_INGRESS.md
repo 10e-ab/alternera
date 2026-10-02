@@ -318,7 +318,8 @@ mechanism. Operationally:
 Admission control holds one pending-handshake token per accepted
 connection, capped by `max_pending_handshakes` (default 1000, override
 with `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`). A connection that arrives
-while the cap is reached is closed immediately.
+while the cap is reached is closed immediately, unless the fair share
+described below lets it reclaim a token.
 
 The token is held from accept until the connection's first bytes have been
 classified; it is released before the TLS handshake itself starts, which is
@@ -331,6 +332,21 @@ default was raised from 500 to 1000 on the strength of them.
 
 The reverse-proxy TLS listener shares the same cap and differs: it holds its
 token through its TLS handshake.
+
+When the pool is full, admission shares it fairly between client addresses:
+an address holding less than its fair share (the pool divided by the
+addresses currently holding tokens) takes a token back from the address
+holding the most, whose oldest pending connection is closed. Only a client
+whose own address is already the biggest holder, or at its share, is refused
+and closed immediately. A single address alone, such as a load generator on
+one host, still gets the whole pool; an address that fills the pool with
+silent connections cannot lock other clients out. Each reclaim logs a
+`Handshake pool full: reclaimed ...` warning. Clients behind one NAT or load
+balancer share their address's share, and so do all clients on the forward
+port when PROXY protocol is enabled, because the token is taken before the
+PROXY header is read. The protection is per address: a flood
+from many addresses (an IPv6 /64 holds more than enough) still gets one share
+each and can fill the pool.
 
 The symptom is distinctive: clients see a connection **closed immediately
 after connecting** (`:closed` / `ECONNRESET`, not a timeout and not a 4xx),
@@ -346,7 +362,8 @@ are readable at any time:
 
 ```elixir
 ReactiveProxy.Proxy.ConnectionAdmission.stats()
-#=> %{max_pending_handshakes: 1000, pending_handshakes: 0, total_rejected: 0, ...}
+#=> %{max_pending_handshakes: 1000, pending_handshakes: 0, total_rejected: 0,
+#     total_reclaimed: 0, ...}
 ```
 
 Measured on the certificate-authenticated TLS leg at about 1000 concurrent

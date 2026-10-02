@@ -222,7 +222,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
                   # No TLS handshake; the transient phase ends as we hand to the
                   # ingress head-reader (bounded by its own deadline + the per-IP
                   # and total caps).
-                  ConnectionAdmission.release_handshake(token)
+                  ConnectionAdmission.complete_handshake(token)
                   Ingress.handle_plain(socket)
 
                 :tls ->
@@ -273,7 +273,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   # socket before any handshake, so there is no HTTP response to send — just
   # close, same as accept_worker.
   defp admit(socket, mode, worker_id, client_ip) do
-    case ConnectionAdmission.request_admission(client_ip) do
+    case ConnectionAdmission.request_admission(client_ip, socket) do
       {:ok, token} ->
         case ConnectionAdmission.request_admission_for_ip(client_ip, self()) do
           :ok ->
@@ -381,7 +381,9 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
             # TLS handshake complete — release the transient handshake token
             # before dispatching into the long-lived codec (the connection is
             # capped from here by ConnectionTracker/max_total_connections).
-            ConnectionAdmission.release_handshake(token)
+            # Synchronous, so the token can no longer be reclaimed (and the
+            # socket closed) once the connection starts serving.
+            ConnectionAdmission.complete_handshake(token)
 
             alpn =
               case :ssl.negotiated_protocol(ssl_socket) do
