@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
   back from the biggest holder, up to its fair share.
 
   Runs against the `ConnectionAdmission` singleton (its `init/1` creates named
-  ETS tables, so no private instance can be started); `async: false`.
+  ETS tables, so no private instance can be started); `async: false`. The pool
+  is shrunk to 100 for the test: the real 1000 needs ~2000 descriptors
+  (both ends of every socket), past CI's open-file limit (`:emfile`).
   """
   use ExUnit.Case, async: false
 
@@ -21,9 +23,21 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
 
   @localhost {127, 0, 0, 1}
   @other_address "198.51.100.7"
+  @pool 100
 
   @tag timeout: 120_000
   test "a second address reclaims its fair share from one address holding silent TLS connections" do
+    admission = Process.whereis(ConnectionAdmission)
+    %{max_pending_handshakes: original_pool} = ConnectionAdmission.stats()
+    :sys.replace_state(admission, &%{&1 | max_pending_handshakes: @pool})
+
+    on_exit(fn ->
+      :sys.replace_state(admission, &%{&1 | max_pending_handshakes: original_pool})
+    end)
+
+    # Tokens other tests still hold would count as extra addresses and skew
+    # the fair share; start from an empty pool.
+    wait_until(fn -> ConnectionAdmission.stats().pending_handshakes == 0 end, 15_000)
     %{max_pending_handshakes: max_pending} = ConnectionAdmission.stats()
     max_per_ip = :persistent_term.get({ConnectionAdmission, :max_connections_per_ip})
 
@@ -59,11 +73,11 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
 
     on_exit(fn -> Enum.each(tokens, &ConnectionAdmission.release_handshake/1) end)
 
-    assert length(tokens) >= fair_share - 5 and length(tokens) <= fair_share
-    assert ConnectionAdmission.stats().total_reclaimed - reclaimed_before >= length(tokens) - 5
+    assert length(tokens) == fair_share
+    assert ConnectionAdmission.stats().total_reclaimed - reclaimed_before == fair_share
 
     # Each reclaimed token's socket was closed by the proxy.
-    wait_until(fn -> Enum.count(sockets, &closed?/1) >= length(tokens) - 5 end, 5_000)
+    wait_until(fn -> Enum.count(sockets, &closed?/1) >= fair_share end, 5_000)
   end
 
   # Opens `n` connections that never send a byte. Connects in small batches so
