@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
   and then expects the connection to be closed.
   """
 
+  # async: false — starts the forward and reverse listeners, which share the
+  # VM-wide ConnectionTracker tables and listener app env.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.SecureIngressTestHelpers,

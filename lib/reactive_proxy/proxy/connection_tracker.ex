@@ -300,7 +300,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   Closes the connections of every tagged tenant that `SettingsCache` reads as
   disabled. Runs from the forward listener's 30-second sweep, so a tenant
   disabled through another node — whose write hooks only reach that node —
-  is closed here once this node's settings refresh sees the flag.
+  is closed here once this node's settings refresh sees the flag. The
+  forward listener also owns the tracker tables, so a node running without
+  it (`DISABLE_PROXY_SERVER=true`) tracks no connections and closes none.
   """
   @spec close_disabled_tenants() :: :ok
   def close_disabled_tenants do
@@ -343,7 +345,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   defp kill_after_grace(pids, grace_ms) do
     Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
       Process.sleep(grace_ms)
-      Enum.each(pids, &Process.exit(&1, :kill))
+      # Only a pid that still owns a row: one that exited during the grace
+      # lost its row, and its pid may since belong to another process.
+      pids |> Enum.filter(&tracked_pid?/1) |> Enum.each(&Process.exit(&1, :kill))
     end)
   catch
     :exit, reason ->
@@ -354,6 +358,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
       Enum.each(pids, &Process.exit(&1, :kill))
   end
+
+  defp tracked_pid?(pid),
+    do: table_exists?() and :ets.match(@table, {:_, pid, :_, :_, :_}) != []
 
   defp delete_tenant_tag(conn_id) do
     if tenant_table_exists?(), do: :ets.delete(@tenant_table, conn_id)

@@ -20,7 +20,8 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
   must not trigger cache reloads. `after_transaction` so every reload reads
   committed data. Node-local like the sibling cache hooks on this resource;
   remote nodes converge via the basic-auth per-request DB re-check
-  (immediate) and each cache's TTL/periodic reload, and close their own
+  (immediate) and each cache's TTL/periodic reload, and — where the forward
+  listener runs, since it owns the tracker and its sweep — close their own
   connections through `ConnectionTracker.close_disabled_tenants/0` once their
   settings refresh sees the flag.
   """
