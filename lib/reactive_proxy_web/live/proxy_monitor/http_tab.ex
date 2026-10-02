@@ -700,61 +700,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
               _ -> url
             end
 
-          socket =
-            socket
-            |> notify_success("Added #{host} to ignore list")
-            |> push_event("notification", %{
-              type: "success",
-              message:
-                "Successfully added #{host} to ignore list. Future requests will be passed through without interception."
-            })
-
-          {:noreply, socket}
+          {:noreply,
+           notify_success(
+             socket,
+             "Added #{host} to ignore list. Future requests will be passed through without interception."
+           )}
 
         {:error, :already_ignored} ->
-          socket =
-            socket
-            |> notify_info("Host is already in the ignore list")
-            |> push_event("notification", %{
-              type: "info",
-              message: "Host is already in the ignore list"
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_info(socket, "Host is already in the ignore list")}
 
         {:error, :invalid_host} ->
-          socket =
-            socket
-            |> notify_error("Could not extract host from URL")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Could not extract host from URL"
-            })
+          Logger.warning("Could not extract host to ignore from URL #{inspect(url)}")
+          {:noreply, notify_error(socket, "Could not extract host from URL")}
 
-          {:noreply, socket}
+        {:error, reason} ->
+          Logger.error("Failed to add host to ignore list for #{url}: #{inspect(reason)}")
 
-        {:error, _reason} ->
-          socket =
-            socket
-            |> notify_error("Failed to update ignore list")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Failed to update ignore list. Please try again."
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_error(socket, "Failed to update ignore list. Please try again.")}
       end
     else
-      socket =
-        socket
-        |> notify_error("No tenant assigned")
-        |> push_event("notification", %{
-          type: "error",
-          message:
-            "You must be assigned to a tenant to use this feature. Please contact your administrator."
-        })
-
-      {:noreply, socket}
+      Logger.error("No tenant assigned for user when adding host to ignore list")
+      {:noreply, notify_no_tenant(socket)}
     end
   end
 
@@ -770,61 +736,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
               _ -> url
             end
 
-          socket =
-            socket
-            |> notify_success("Added domain #{domain} to ignore list")
-            |> push_event("notification", %{
-              type: "success",
-              message:
-                "Successfully added #{domain} to ignore list. All subdomains will be passed through without interception."
-            })
-
-          {:noreply, socket}
+          {:noreply,
+           notify_success(
+             socket,
+             "Added domain #{domain} to ignore list. All subdomains will be passed through without interception."
+           )}
 
         {:error, :already_ignored} ->
-          socket =
-            socket
-            |> notify_info("Domain is already in the ignore list")
-            |> push_event("notification", %{
-              type: "info",
-              message: "Domain is already in the ignore list"
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_info(socket, "Domain is already in the ignore list")}
 
         {:error, :invalid_domain} ->
-          socket =
-            socket
-            |> notify_error("Could not extract domain from URL")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Could not extract domain from URL"
-            })
+          Logger.warning("Could not extract domain to ignore from URL #{inspect(url)}")
+          {:noreply, notify_error(socket, "Could not extract domain from URL")}
 
-          {:noreply, socket}
+        {:error, reason} ->
+          Logger.error("Failed to add domain to ignore list for #{url}: #{inspect(reason)}")
 
-        {:error, _reason} ->
-          socket =
-            socket
-            |> notify_error("Failed to update ignore list")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Failed to update ignore list. Please try again."
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_error(socket, "Failed to update ignore list. Please try again.")}
       end
     else
-      socket =
-        socket
-        |> notify_error("No tenant assigned")
-        |> push_event("notification", %{
-          type: "error",
-          message:
-            "You must be assigned to a tenant to use this feature. Please contact your administrator."
-        })
-
-      {:noreply, socket}
+      Logger.error("No tenant assigned for user when adding domain to ignore list")
+      {:noreply, notify_no_tenant(socket)}
     end
   end
 
@@ -900,61 +832,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
              current_user
            ) do
         {:ok, _tenant, removed_entry} ->
-          socket =
-            socket
-            |> notify_success("Stopped recording #{removed_entry}")
-            |> push_event("notification", %{
-              type: "success",
-              message:
-                "Successfully stopped recording #{removed_entry}. Future requests will be passed through without recording."
-            })
-
-          {:noreply, socket}
+          {:noreply,
+           notify_success(
+             socket,
+             "Stopped recording #{removed_entry}. Future requests will be passed through without recording."
+           )}
 
         {:error, :not_recorded} ->
-          socket =
-            socket
-            |> notify_info("Host is not in the recorded list")
-            |> push_event("notification", %{
-              type: "info",
-              message: "Host is not in the recorded list"
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_info(socket, "Host is not in the recorded list")}
 
         {:error, :invalid_host} ->
-          socket =
-            socket
-            |> notify_error("Could not extract host from URL")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Could not extract host from URL"
-            })
+          Logger.warning("Could not extract host to stop recording from URL #{inspect(url)}")
+          {:noreply, notify_error(socket, "Could not extract host from URL")}
 
-          {:noreply, socket}
+        {:error, reason} ->
+          Logger.error("Failed to remove host from recorded list for #{url}: #{inspect(reason)}")
 
-        {:error, _reason} ->
-          socket =
-            socket
-            |> notify_error("Failed to update recorded list")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Failed to update recorded list. Please try again."
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_error(socket, "Failed to update recorded list. Please try again.")}
       end
     else
-      socket =
-        socket
-        |> notify_error("No tenant assigned")
-        |> push_event("notification", %{
-          type: "error",
-          message:
-            "You must be assigned to a tenant to use this feature. Please contact your administrator."
-        })
-
-      {:noreply, socket}
+      Logger.error("No tenant assigned for user when removing host from recorded list")
+      {:noreply, notify_no_tenant(socket)}
     end
   end
 
@@ -968,61 +866,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
              current_user
            ) do
         {:ok, _tenant, removed_entry} ->
-          socket =
-            socket
-            |> notify_success("Stopped recording domain #{removed_entry}")
-            |> push_event("notification", %{
-              type: "success",
-              message:
-                "Successfully stopped recording #{removed_entry}. All subdomains will be passed through without recording."
-            })
-
-          {:noreply, socket}
+          {:noreply,
+           notify_success(
+             socket,
+             "Stopped recording domain #{removed_entry}. All subdomains will be passed through without recording."
+           )}
 
         {:error, :not_recorded} ->
-          socket =
-            socket
-            |> notify_info("Domain is not in the recorded list")
-            |> push_event("notification", %{
-              type: "info",
-              message: "Domain is not in the recorded list"
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_info(socket, "Domain is not in the recorded list")}
 
         {:error, :invalid_domain} ->
-          socket =
-            socket
-            |> notify_error("Could not extract domain from URL")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Could not extract domain from URL"
-            })
+          Logger.warning("Could not extract domain to stop recording from URL #{inspect(url)}")
+          {:noreply, notify_error(socket, "Could not extract domain from URL")}
 
-          {:noreply, socket}
+        {:error, reason} ->
+          Logger.error(
+            "Failed to remove domain from recorded list for #{url}: #{inspect(reason)}"
+          )
 
-        {:error, _reason} ->
-          socket =
-            socket
-            |> notify_error("Failed to update recorded list")
-            |> push_event("notification", %{
-              type: "error",
-              message: "Failed to update recorded list. Please try again."
-            })
-
-          {:noreply, socket}
+          {:noreply, notify_error(socket, "Failed to update recorded list. Please try again.")}
       end
     else
-      socket =
-        socket
-        |> notify_error("No tenant assigned")
-        |> push_event("notification", %{
-          type: "error",
-          message:
-            "You must be assigned to a tenant to use this feature. Please contact your administrator."
-        })
-
-      {:noreply, socket}
+      Logger.error("No tenant assigned for user when removing domain from recorded list")
+      {:noreply, notify_no_tenant(socket)}
     end
   end
 
@@ -1033,7 +899,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # Validate UUID format before querying
     case Ecto.UUID.cast(exchange_id) do
       :error ->
-        {:noreply, notify_with_push(socket, :error, "Invalid exchange ID")}
+        Logger.warning(
+          "Certificate extraction refused: invalid exchange id #{inspect(exchange_id)}"
+        )
+
+        {:noreply, notify_error(socket, "Invalid exchange ID")}
 
       {:ok, _uuid} ->
         case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
@@ -1051,12 +921,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
                  |> redirect(to: redirect_url)}
 
               _ ->
-                {:noreply, notify_with_push(socket, :error, "Could not extract host from URL")}
+                Logger.warning(
+                  "Certificate extraction refused: no host in #{inspect(exchange.url)}"
+                )
+
+                {:noreply, notify_error(socket, "Could not extract host from URL")}
             end
 
           {:error, error} ->
             Logger.error("Failed to find exchange #{exchange_id}: #{inspect(error)}")
-            {:noreply, notify_with_push(socket, :error, "Could not find exchange")}
+            {:noreply, notify_error(socket, "Could not find exchange")}
         end
     end
   end
@@ -1233,6 +1107,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Private functions
+
+  defp notify_no_tenant(socket) do
+    notify_error(
+      socket,
+      "You must be assigned to a tenant to use this feature. Please contact your administrator."
+    )
+  end
 
   defp do_clear_filters(socket) do
     initial_filters = default_filters()
@@ -2872,12 +2753,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         TestWriteAccess.log_refusal("ProxyMonitor.HttpTab #{event}", user, tenant_id, access)
         notify_error(socket, TestWriteAccess.refusal_message(access, "create tests"))
     end
-  end
-
-  defp notify_with_push(socket, :error, message) do
-    socket
-    |> notify_error(message)
-    |> push_event("notification", %{type: "error", message: message})
   end
 
   # Render the expanded state for a row. For completed exchanges: load the
