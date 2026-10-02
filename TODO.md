@@ -35,37 +35,23 @@ repositories"). Do them right after the visibility flip.
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
-- [ ] Licensed per-member and per-key "view unmasked" flag, and `allow_filter_on_masked_data` behind the same gate
-  - Done 2026-09-27: masking applies on every surface that shows recorded
-    data (monitor, search, body preview and download, JSON:API, MCP, test
-    reads over the API) and is lifted for whoever acts as `tenant_admin`
-    there (`ReactiveProxy.MaskingAccess`, on `Accounts.EffectiveRole`). In
-    the web application a permitted viewer still sees masked values until
-    they press **Show masked values**.
-  - Left, as agreed: an orthogonal boolean on the membership and on the API
-    key (a key's capped by its creator's), editable where roles are, that
-    lets a role below `tenant_admin` see recorded values.
-    `MaskingAccess.unmasked?/2` is the one function that changes. One new
-    licensing feature gates the flag and `allow_filter_on_masked_data`;
-    without it a stored `allow_filter_on_masked_data` is ignored and every
-    search matches stored values (read it through an `effective_` function,
-    as `Tenant.effective_partition_interval/1` does), since the one user
-    of such an installation is its admin.
-  - Not masked, by decision: binary bodies (the patterns are written for
-    text), and the values `TestsCompiler` is handed, which the compiled
-    matcher compares with real requests.
+- [ ] Decide whether creating a mock from an exchange needs permission to see recorded values
   - A mock serves its stored response to any client whose request matches,
     so masking a mock's read does not keep its content from someone who may
     create a mock from an exchange and send a request through the proxy.
     Creating a test needs `test_admin` or `tenant_admin` on every surface,
     so a `log_viewer` cannot. A `test_admin` still can, while reading
-    recorded traffic masked; closing that means deciding whether creating a
-    mock from an exchange should need the permission to see recorded
-    values.
-  - The test editor still chooses its password inputs by
-    `DataMasker.sensitive_key?/2` (built-in substring patterns plus the
-    tenant's lists), a different rule from the one every read applies
-    (`config_masked_key?/3`, the tenant's lists only). The patterns are
+    recorded traffic masked.
+  - Background: masking applies on every surface that shows recorded data
+    (`ReactiveProxy.MaskingAccess`); `tenant_admin`, or a membership/key with
+    `view_unmasked` under the `:masking_access` gate, sees values unmasked
+    (PR #176). Not masked, by decision: binary bodies (the patterns are
+    written for text), and the values `TestsCompiler` is handed, which the
+    compiled matcher compares with real requests.
+- [ ] Test editor password inputs use a different rule from reads
+  - The editor chooses them by `DataMasker.sensitive_key?/2` (built-in
+    substring patterns plus the tenant's lists); every read applies
+    `config_masked_key?/3` (the tenant's lists only). The patterns are
     substring matches ("auth" matches `X-Author`); do not reuse them for an
     authorization decision without tightening them first.
 
@@ -73,8 +59,6 @@ repositories"). Do them right after the visibility flip.
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
 
 ## Proxy/Backend
-- [x] Add authenticated user match condition to Rule and Tests
-
 ### Features
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 
