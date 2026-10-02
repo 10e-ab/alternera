@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   ## ── config ─────────────────────────────────────────────────────────
 
   @doc "The `:secure_ingress` config block (defaults in config.exs)."
-  def config, do: Application.get_env(:reactive_proxy, :secure_ingress, [])
+  def config, do: ReactiveProxy.ScopedEnv.get(:secure_ingress, [])
 
   @doc "Plaintext ingress policy: `:allow` (default) or `:deny` (FR-014)."
   def plaintext_policy do
@@ -1930,48 +1930,63 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     _ -> []
   end
 
-  defp log_endpoint_expiry(certfile) do
+  @doc """
+  When the leaf certificate in `certfile` expires: `{:ok, valid_until}`, or
+  `{:error, reason}` when the file cannot be read or holds no certificate
+  that decodes.
+
+  Reads the file on every call, so it answers for what the listener serves
+  now rather than what it served at boot. Shared by the boot warning and by
+  `Workers.CertificateExpiryChecker`, which uses it for an operator-supplied
+  certificate — that one has no `SSL.EndpointCertificate` row to ask.
+  """
+  @spec certificate_expiry(String.t()) :: {:ok, DateTime.t()} | {:error, term()}
+  def certificate_expiry(certfile) do
     with {:ok, pem} <- File.read(certfile),
          [der | _] <- cert_entries(pem),
          {:ok, otp_cert} <-
            UpstreamClientCertificateValidation.decode_otp_certificate(der),
          {:ok, _from, valid_until} <-
            UpstreamClientCertificateValidation.validity_window(otp_cert) do
-      days_left = DateTime.diff(valid_until, DateTime.utc_now(), :day)
-
-      if days_left <= @expiry_warning_days do
-        # The remedy depends on where the certificate came from. Telling the
-        # operator to rotate SECURE_INGRESS_CERTFILE/KEYFILE is wrong for the
-        # in-app generated one — those variables are unset in that case, which
-        # is precisely how it came to be generated.
-        remedy =
-          if configured_cert_paths(),
-            do: "rotate SECURE_INGRESS_CERTFILE/KEYFILE",
-            else:
-              "the in-app certificate renews itself (same keypair) within " <>
-                "#{EndpointCertificateProvisioner.renewal_window_days()} day(s) of expiry " <>
-                "(CertificateExpiryChecker); public-key pins keep working across the " <>
-                "renewal, but clients pinning the certificate file (curl --proxy-cacert) " <>
-                "must re-download the endpoint PEM once it renews"
-
-        Logger.warning(
-          "[SecureIngress] endpoint certificate expires in #{days_left} day(s) " <>
-            "(#{valid_until}) — #{remedy}"
-        )
-      end
-
-      :ok
+      {:ok, valid_until}
     else
+      [] -> {:error, :certfile_has_no_certificate}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp log_endpoint_expiry(certfile) do
+    case certificate_expiry(certfile) do
+      {:ok, valid_until} ->
+        days_left = DateTime.diff(valid_until, DateTime.utc_now(), :day)
+
+        if days_left <= @expiry_warning_days do
+          # The remedy depends on where the certificate came from. Telling the
+          # operator to rotate SECURE_INGRESS_CERTFILE/KEYFILE is wrong for the
+          # in-app generated one — those variables are unset in that case, which
+          # is precisely how it came to be generated.
+          remedy =
+            if configured_cert_paths(),
+              do: "rotate SECURE_INGRESS_CERTFILE/KEYFILE",
+              else:
+                "the in-app certificate renews itself (same keypair) within " <>
+                  "#{EndpointCertificateProvisioner.renewal_window_days()} day(s) of expiry " <>
+                  "(CertificateExpiryChecker); public-key pins keep working across the " <>
+                  "renewal, but clients pinning the certificate file (curl --proxy-cacert) " <>
+                  "must re-download the endpoint PEM once it renews"
+
+          Logger.warning(
+            "[SecureIngress] endpoint certificate expires in #{days_left} day(s) " <>
+              "(#{valid_until}) — #{remedy}"
+          )
+        end
+
+        :ok
+
       {:error, reason} ->
         Logger.warning(
           "[SecureIngress] could not read the endpoint certificate at #{certfile} to check " <>
             "its expiry: #{inspect(reason)} — no rotation warning will be issued"
-        )
-
-      other ->
-        Logger.warning(
-          "[SecureIngress] could not decode the endpoint certificate at #{certfile} to check " <>
-            "its expiry: #{inspect(other)} — no rotation warning will be issued"
         )
     end
   end

@@ -53,11 +53,11 @@ The listener re-validates the pair whenever either file's inode, size,
 mtime, mode or owner changes, so a rotated file is picked up without a
 restart (subject to the PEM-cache delay under
 [Rotating the generated certificate](#rotating-the-generated-certificate)).
-An operator-provided certificate is never renewed by the server, and the
-only warning is a log line at boot when it expires within 30 days. Nothing
-watches the files while the node runs: the certificate expiry check reads
-the generated certificate's database row, not these files, so monitor an
-operator-provided certificate's expiry yourself.
+An operator-provided certificate is never renewed by the server, only
+warned about when it is within 30 days of expiry: a log line at boot, and
+while the node runs a system notification for super admins from the daily
+certificate expiry check, which reads the configured file rather than the
+generated certificate's database row.
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
