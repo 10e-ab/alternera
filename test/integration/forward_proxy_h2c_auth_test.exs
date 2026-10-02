@@ -1,0 +1,299 @@
+defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
+  @moduledoc """
+  Authentication of h2c prior-knowledge connections on the PLAIN forward
+  port.
+
+  The front door authenticates an h2c connection by source IP alone; when no
+  proxy user matches, the connection is served with no tenant. Every
+  HTTP/1.1 request on the same port without credentials is answered 407, and
+  the TLS leg refuses anonymous H2 with GOAWAY(HTTP_1_1_REQUIRED) — see
+  `SecureIngressH2cTest`. These cases pin the plain port to the same rule:
+
+    * no identity at all → refused, the origin is never dialed;
+    * `proxy-authorization` in the first HEADERS frame → the connection runs
+      as that user's tenant (here: H1-only outbound, so the H2→H1 bridge
+      serves the HTTP/1.1 origin);
+    * wrong credentials → refused, the origin is never dialed.
+  """
+
+  use ReactiveProxy.DataCase, async: false
+
+  import Bitwise
+  import ReactiveProxy.SecureIngressTestHelpers
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.AuthRateLimiter
+  alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+
+  @moduletag :integration
+  @moduletag :use_traffic_repo
+  @moduletag timeout: 60_000
+
+  @preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+  @empty_settings <<0::24, 0x4::8, 0x0::8, 0::1, 0::31>>
+  @http_1_1_required 0x0D
+  @enhance_your_calm 0x0B
+
+  setup do
+    # H1-only outbound: served as this tenant, an h2c request reaches the
+    # HTTP/1.1 origin through the H2→H1 bridge. Served tenant-less, the codec
+    # dials the origin as h2c and the request fails.
+    tenant = set_tenant!(create_tenant(), %{allowed_outbound_protocols: [:http1, :https1]})
+    proxy_user = create_proxy_user(tenant)
+    %{port: port} = start_forward_proxy!()
+
+    %{
+      port: port,
+      tenant: tenant,
+      origin: start_plain_origin!(),
+      username: proxy_user.username,
+      password: proxy_user.__metadata__[:plaintext_password]
+    }
+  end
+
+  test "an h2c connection with no identity is refused and never reaches the origin", ctx do
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, nil)
+    result = recv_h2_status(sock)
+
+    assert dials(ctx.origin) == 0,
+           "an unauthenticated h2c request must not be forwarded, got: #{inspect(result)}"
+
+    assert result == {:goaway, @http_1_1_required}
+    :gen_tcp.close(sock)
+  end
+
+  test "credentials in the first HEADERS frame authenticate the connection as their tenant",
+       ctx do
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+
+    assert recv_h2_status(sock) == {:ok, "200"},
+           "a password-authenticated h2c request must be served under its tenant's settings"
+
+    :gen_tcp.close(sock)
+  end
+
+  test "wrong credentials are refused and never reach the origin", ctx do
+    before_failures = AuthRateLimiter.get_failure_count("127.0.0.1")
+
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, "not-the-password"))
+    result = recv_h2_status(sock)
+
+    assert dials(ctx.origin) == 0,
+           "a request with wrong credentials must not be forwarded, got: #{inspect(result)}"
+
+    assert result == {:goaway, @http_1_1_required}
+
+    assert AuthRateLimiter.get_failure_count("127.0.0.1") > before_failures,
+           "a refused h2c credential must feed the brute-force limiter"
+
+    :gen_tcp.close(sock)
+  end
+
+  test "a password-authenticated tenant with a low stream ceiling has it advertised", ctx do
+    # The server SETTINGS precede the HEADERS that names the tenant, so they
+    # carry the default; the tenant's lower ceiling has to follow.
+    set_tenant!(ctx.tenant, %{inbound_http2_max_concurrent_streams: 1})
+
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+
+    assert {:ok, "200", max_streams} = recv_h2_status_and_max_streams(sock)
+
+    assert List.last(max_streams) == 1,
+           "the last MAX_CONCURRENT_STREAMS the client saw must be the tenant's, " <>
+             "got #{inspect(max_streams)}"
+
+    :gen_tcp.close(sock)
+  end
+
+  test "a password-authenticated connection counts against the tenant quota", ctx do
+    set_tenant!(ctx.tenant, %{max_concurrent_connections: 1})
+    on_exit(fn -> ConnectionAdmission.reset_tenant_connection_count(ctx.tenant.id) end)
+
+    holder = spawn(fn -> Process.sleep(60_000) end)
+    on_exit(fn -> Process.exit(holder, :kill) end)
+    assert :ok = ConnectionAdmission.claim_tenant_slot(ctx.tenant.id, holder)
+
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+
+    assert recv_h2_status(sock) == {:goaway, @enhance_your_calm}
+    assert dials(ctx.origin) == 0
+    :gen_tcp.close(sock)
+  end
+
+  test "a rate-limited source is refused before its credentials are checked", ctx do
+    Enum.each(1..25, fn _ -> AuthRateLimiter.record_failure("127.0.0.1") end)
+    assert AuthRateLimiter.blocked?("127.0.0.1"), "precondition: the IP is rate limited"
+
+    # Correct credentials: a blocked source must not learn that they are.
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+
+    assert recv_h2_status(sock) == {:goaway, @http_1_1_required}
+    assert dials(ctx.origin) == 0
+    :gen_tcp.close(sock)
+  end
+
+  ## ── helpers ────────────────────────────────────────────────────────────
+
+  defp basic(username, password), do: "Basic " <> Base.encode64("#{username}:#{password}")
+
+  defp connect!(port) do
+    {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    sock
+  end
+
+  defp send_h2_request!(sock, origin_port, proxy_auth) do
+    authority = "127.0.0.1:#{origin_port}"
+
+    headers = [
+      {":method", "GET"},
+      {":scheme", "http"},
+      {":authority", authority},
+      {":path", "/h2c-auth-#{System.unique_integer([:positive])}"},
+      {"host", authority}
+    ]
+
+    headers =
+      if proxy_auth, do: headers ++ [{"proxy-authorization", proxy_auth}], else: headers
+
+    {:ok, block, _codec} = H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), headers)
+    # END_STREAM ||| END_HEADERS on stream 1.
+    frame = encode_frame(0x1, 0x1 ||| 0x4, 1, block)
+    :ok = :gen_tcp.send(sock, @preface <> @empty_settings <> frame)
+  end
+
+  # `{:ok, status}` for a HEADERS frame, `{:goaway, code}` / `{:rst, code}`
+  # for a refusal, `{:error, reason}` when the socket closes or times out.
+  defp recv_h2_status(sock), do: await_h2(sock, <<>>, deadline())
+
+  defp await_h2(sock, buf, deadline) do
+    case take_frame(buf) do
+      {:ok, 0x1, block, _rest} ->
+        {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+        {:ok, Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)}
+
+      {:ok, 0x7, <<_r::1, _last::31, code::32, _::binary>>, _rest} ->
+        {:goaway, code}
+
+      {:ok, 0x3, <<code::32>>, _rest} ->
+        {:rst, code}
+
+      {:ok, _other, _payload, rest} ->
+        await_h2(sock, rest, deadline)
+
+      :incomplete ->
+        remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+        case :gen_tcp.recv(sock, 0, remaining) do
+          {:ok, bytes} -> await_h2(sock, buf <> bytes, deadline)
+          {:error, reason} -> {:error, reason}
+        end
+    end
+  end
+
+  # Every SETTINGS_MAX_CONCURRENT_STREAMS value the server sent, in order, up
+  # to the response HEADERS.
+  defp recv_h2_status_and_max_streams(sock), do: collect_h2(sock, <<>>, [], deadline())
+
+  defp collect_h2(sock, buf, seen, deadline) do
+    case take_frame(buf) do
+      {:ok, 0x1, block, _rest} ->
+        {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+        status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
+        {:ok, status, Enum.reverse(seen)}
+
+      {:ok, 0x4, payload, rest} ->
+        collect_h2(sock, rest, max_streams_settings(payload) ++ seen, deadline)
+
+      {:ok, 0x7, <<_r::1, _last::31, code::32, _::binary>>, _rest} ->
+        {:goaway, code}
+
+      {:ok, _other, _payload, rest} ->
+        collect_h2(sock, rest, seen, deadline)
+
+      :incomplete ->
+        remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+        case :gen_tcp.recv(sock, 0, remaining) do
+          {:ok, bytes} -> collect_h2(sock, buf <> bytes, seen, deadline)
+          {:error, reason} -> {:error, reason}
+        end
+    end
+  end
+
+  defp max_streams_settings(<<0x3::16, value::32, rest::binary>>),
+    do: max_streams_settings(rest) ++ [value]
+
+  defp max_streams_settings(<<_id::16, _value::32, rest::binary>>), do: max_streams_settings(rest)
+  defp max_streams_settings(<<>>), do: []
+
+  defp take_frame(<<len::24, type::8, _flags::8, _r::1, _sid::31, rest::binary>>)
+       when byte_size(rest) >= len do
+    <<payload::binary-size(^len), tail::binary>> = rest
+    {:ok, type, payload, tail}
+  end
+
+  defp take_frame(_buf), do: :incomplete
+
+  defp encode_frame(type, flags, stream_id, payload),
+    do: <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+
+  defp deadline, do: System.monotonic_time(:millisecond) + 10_000
+
+  ## ── cleartext HTTP/1.1 origin that counts every dial ───────────────────
+
+  defp dials(origin), do: :counters.get(origin.dials, 1)
+
+  defp start_plain_origin! do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    {:ok, port} = :inet.port(listener)
+    dials = :counters.new(1, [])
+    spawn(fn -> origin_accept_loop(listener, dials) end)
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    %{port: port, dials: dials}
+  end
+
+  defp origin_accept_loop(listener, dials) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        :counters.add(dials, 1, 1)
+        handler = spawn(fn -> origin_serve(sock) end)
+
+        case :gen_tcp.controlling_process(sock, handler) do
+          :ok -> :ok
+          {:error, _} -> :gen_tcp.close(sock)
+        end
+
+        origin_accept_loop(listener, dials)
+
+      {:error, _closed} ->
+        :ok
+    end
+  end
+
+  defp origin_serve(sock) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, _head} ->
+        body = "h2c-auth-origin"
+
+        _ =
+          :gen_tcp.send(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\n\r\n" <> body
+          )
+
+        :gen_tcp.close(sock)
+
+      {:error, _} ->
+        :gen_tcp.close(sock)
+    end
+  end
+end

@@ -317,7 +317,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # budget headroom / shrinks us under pressure. Starting low prevents a
     # many-connection stream burst from overrunning the per-tenant budget.
     inbound_max_streams = resolve_inbound_max_concurrent_streams(tenant_id)
-    initial_max_streams = min(inbound_initial_max_concurrent_streams(), inbound_max_streams)
+    initial_max_streams = initial_max_concurrent_streams(tenant_id)
 
     %{
       inbound_socket: inbound_socket,
@@ -506,6 +506,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @initial_window_delta @initial_window_size - 65_535
 
   @doc """
+  The SETTINGS_MAX_CONCURRENT_STREAMS a connection for `tenant_id` starts at,
+  and the value `init_state/2` assumes the client was told. Public so a caller
+  that sent its SETTINGS before the tenant was known
+  (`Http2Handler`, authenticating an h2c connection from its first HEADERS)
+  can correct the advertisement before handing the connection over.
+  """
+  @spec initial_max_concurrent_streams(tenant_id :: binary() | nil) :: pos_integer()
+  def initial_max_concurrent_streams(tenant_id) do
+    # Start LOW (conservative initial), not at the ceiling: with many
+    # connections per tenant, advertising the full ceiling invites a
+    # synchronized stream burst that overruns the per-tenant StreamBudget →
+    # RST_STREAM(REFUSED_STREAM). The StreamBudget governor grows each
+    # connection toward `min(ceiling, budget ÷ connections)` once it sees
+    # budget headroom (see `apply_stream_budget_update/2`). Clamp to the
+    # tenant's ceiling so a low ceiling still wins.
+    min(
+      inbound_initial_max_concurrent_streams(),
+      resolve_inbound_max_concurrent_streams(tenant_id)
+    )
+  end
+
+  @doc """
   Returns the iodata for the proxy's initial server SETTINGS + the
   connection-level WINDOW_UPDATE that lifts the connection recv window
   to match. Public so callers that need to send these bytes before
@@ -516,18 +538,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   """
   @spec initial_server_settings_iodata(tenant_id :: binary() | nil) :: iodata()
   def initial_server_settings_iodata(tenant_id \\ nil) do
-    # Start LOW (conservative initial), not at the ceiling: with many
-    # connections per tenant, advertising the full ceiling invites a
-    # synchronized stream burst that overruns the per-tenant StreamBudget →
-    # RST_STREAM(REFUSED_STREAM). The StreamBudget governor grows each
-    # connection toward `min(ceiling, budget ÷ connections)` once it sees
-    # budget headroom (see `apply_stream_budget_update/2`). Clamp to the
-    # tenant's ceiling so a low ceiling still wins.
-    max_streams =
-      min(
-        inbound_initial_max_concurrent_streams(),
-        resolve_inbound_max_concurrent_streams(tenant_id)
-      )
+    max_streams = initial_max_concurrent_streams(tenant_id)
 
     # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3).
     # Each setting is 6 bytes (2-byte id + 4-byte value); frame length matches.

@@ -274,7 +274,13 @@ closed. After 10 failures from one address the proxy answers
 `429 Too Many Requests` for 60 seconds before looking at credentials at
 all (`REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
 `REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
-counts as a failure. Verified credentials are cached for five minutes
+counts as a failure. Cleartext HTTP/2 with prior knowledge has no
+request to answer with a 407: from an address that is not allow-listed,
+the proxy reads the credentials from the connection's first request, and
+when they are missing or wrong it closes the connection with `GOAWAY`
+(`HTTP_1_1_REQUIRED`), so a client retries over HTTP/1.1 and gets the
+407 or 429 there. The first request's credentials cover the whole
+connection. Verified credentials are cached for five minutes
 per node with the user's active flag re-checked on every hit, and a
 change to a proxy user or its addresses drops the cache at once. A
 connection that authenticated by certificate is refused, never

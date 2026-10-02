@@ -289,34 +289,55 @@ tenant would fail IP re-authentication and loop on 407.
 === HTTP/2 cleartext
 
 An h2c client with prior knowledge sends the 24-byte preface first. The
-handler validates it, attributes the connection by IP authentication alone
-(a preface carries no headers), and checks that the tenant allows `h2c`
-inbound. If not, it sends an empty `SETTINGS` frame followed by `GOAWAY`
-with error code `HTTP_1_1_REQUIRED` and closes, which a well-behaved client
-treats as an instruction to fall back to HTTP/1.1. Otherwise
-`Http2Handler.dispatch_streaming_or_handle/3` takes over. The IP-derived
-identity is connection-level attribution, and on this leg it is the *only*
-authentication the connection gets: `auth_info` is handed to the codec
-empty, and neither `Http2Handler` nor `H2HolderCodec` re-authenticates per
-stream. An h2c client whose source address resolves no proxy user is
-therefore served with `tenant_id` set to `nil`, with no tenant rules and no
-recording attribution, rather than refused, because h2c carries no
-credential the front door could challenge and HTTP/2 has no 407. The one
-per-`HEADERS` credential check that does exist,
-`Http2Handler.password_owed_and_unmet?/2`, is armed only by the TLS leg
-for a certificate identity that still owes `:password`. Operators who need
-h2c authenticated should put it behind the TLS leg, which refuses
-anonymous H2 outright.
+handler validates it and tries IP authentication, the only identity a
+preface can carry. When the source address resolves a proxy user, the
+handler checks that the tenant allows `h2c` inbound; if not, it sends an
+empty `SETTINGS` frame followed by `GOAWAY` with error code
+`HTTP_1_1_REQUIRED` and closes, which a well-behaved client treats as an
+instruction to fall back to HTTP/1.1. Otherwise
+`Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant.
 
-Every H2 connection that reaches `Http2Handler` claims the tenant's
-connection slot before its inbound row is recorded and before the server
-`SETTINGS` is sent, with the connection-level tenant: here the IP-derived
-one, on the TLS leg the certificate's, channel's or IP's, inside a
-`CONNECT` tunnel the tunnel's. A tenant-less connection claims nothing.
-Over the quota the connection is refused with `SETTINGS` plus
-`GOAWAY(ENHANCE_YOUR_CALM)`, the code reverse ingress uses for the same
-refusal. The codec runs in the handler process, so the slot lasts as long
-as the connection.
+When the address resolves no one, the handler passes
+`authenticate_first_headers: true` instead, and `Http2Handler`
+authenticates the connection from the `proxy-authorization` field of its
+first `HEADERS` frame, the earliest point a credential exists. The server
+`SETTINGS` already went out before that frame could be read (the peek has
+to answer `PING`s), sized for no tenant. Authentication runs after the peek
+and before anything is sent upstream:
+
+. A source the `AuthRateLimiter` has blocked is refused without its
+  credential being checked, so h2c is no unmetered password oracle beside
+  a rate-limited HTTP/1.1.
+. `Authenticator.authenticate/2` runs on the credential and the source IP.
+  Nothing resolving records a failure against the IP and refuses.
+. A resolved tenant then gets the checks an IP-authenticated one got at
+  the front door: `h2c` in its allowed inbound protocols, a fresh
+  `PathSelector` decision, the connection-quota claim.
+. If the tenant's starting `MAX_CONCURRENT_STREAMS`
+  (`H2HolderCodec.initial_max_concurrent_streams/1`) differs from the one
+  already advertised, a corrective `SETTINGS` frame goes out. The codec
+  starts from the tenant's value and only re-advertises a change, so
+  without it a tenant with a low `inbound_http2_max_concurrent_streams`
+  would never have its limit advertised.
+. The inbound row is recorded for the tenant and the codec takes over.
+
+Every refusal here is `SETTINGS` plus `GOAWAY(HTTP_1_1_REQUIRED)`, except
+the quota's. HTTP/2 has no 407, so the refusal sends a compliant client to
+HTTP/1.1, where the 407 or 429 carries the actual answer. The first
+`HEADERS` frame authenticates the whole connection; later streams are not
+re-checked, the way a certificate covers the TLS leg's. The authenticated
+identity is connection-level: neither `Http2Handler` nor `H2HolderCodec`
+authenticates per stream.
+
+Every H2 connection that reaches `Http2Handler` with a tenant claims the
+tenant's connection slot before its inbound row is recorded and before the
+server `SETTINGS` is sent, with the connection-level tenant: here the
+IP-derived one, on the TLS leg the certificate's, channel's or IP's, inside
+a `CONNECT` tunnel the tunnel's. A connection authenticated from its first
+`HEADERS` claims at that point instead. Over the quota the connection is
+refused with `SETTINGS` plus `GOAWAY(ENHANCE_YOUR_CALM)`, the code reverse
+ingress uses for the same refusal. The codec runs in the handler process,
+so the slot lasts as long as the connection.
 
 === The TLS leg
 
@@ -450,10 +471,10 @@ machine:
   preface. Refusing it stranded every h2c client behind the relay.
   Identity resolves in the order certificate, then relay channel, then
   IP, and an anonymous connection is *refused* with `SETTINGS` plus
-  `GOAWAY(HTTP_1_1_REQUIRED)`, which is stricter than the plain port. The
-  leg answers 407 to unauthenticated HTTP/1.1, so admitting
-  unauthenticated H2 would be a hole that exists only because H2 has
-  no 407. A certificate that still owes `:password` under `:all` rides into
+  `GOAWAY(HTTP_1_1_REQUIRED)` before any frame is read. The leg answers 407
+  to unauthenticated HTTP/1.1, so admitting unauthenticated H2 would be a
+  hole that exists only because H2 has no 407. Unlike the plain port, the
+  leg does not fall back to credentials in the first `HEADERS` frame. A certificate that still owes `:password` under `:all` rides into
   the codec as `require_password_user_id` and is checked against the first
   `HEADERS` frame, which the codec already decodes for `:authority`.
 * A TLS record where a request line belongs means the client is running
@@ -739,7 +760,7 @@ call site passed.
 | 503 on HTTP/1.1 (zero bytes on a relay channel), `GOAWAY(ENHANCE_YOUR_CALM)`
   on H2. Claimed on the TLS leg at identity resolution, on a `CONNECT`, on
   the streaming HTTP/1.1 dispatch and on the H2 dispatch, once per
-  connection. A tenant-less h2c connection claims nothing.
+  connection.
 
 | Request head size (64 KiB) and header limits
 | `HttpProxyServer` head peek
@@ -748,7 +769,9 @@ call site passed.
 | Failed authentications (10 per source, counted from the first failure
   and forgotten two minutes after it)
 | `AuthRateLimiter`
-| 429 instead of 407, for one minute
+| 429 instead of 407, for one minute; an h2c connection authenticating from
+  its first `HEADERS` is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its
+  credential is checked
 
 | Handshake time
 | `SecureIngress`

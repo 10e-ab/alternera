@@ -455,9 +455,8 @@ request answers `503 Service Unavailable - Connection quota exceeded`
 with no body, a TLS connection refused at the handshake (client
 certificate) or a reverse-proxy listener a bare `503 Service
 Unavailable`, and a relay channel nothing at all. An HTTP/2 connection,
-forward or reverse, gets `GOAWAY` with `ENHANCE_YOUR_CALM` instead. An
-h2c connection whose source address authenticates no proxy user has no
-tenant and is not counted. There is no card — the
+forward or reverse, gets `GOAWAY` with `ENHANCE_YOUR_CALM` instead.
+There is no card — the
 [Connection Pool](app:/tenants/{tenant}?tenants_tab=settings) card's
 second help icon links here — set it with
 `update_tenant_connection_quota` or the API. Fields:
