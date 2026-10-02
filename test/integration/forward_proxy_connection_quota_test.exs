@@ -14,6 +14,8 @@ defmodule ReactiveProxy.Integration.ForwardProxyConnectionQuotaTest do
   `process_request_with_auth/3`, which claims.
   """
 
+  # async: false — starts the forward listener (its bound port is a global
+  # :persistent_term) and asserts on the global ConnectionAdmission and IP-cache ETS.
   use ReactiveProxy.DataCase, async: false
 
   import Bitwise

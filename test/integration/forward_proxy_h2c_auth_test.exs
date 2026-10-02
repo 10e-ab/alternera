@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
     * wrong credentials → refused, the origin is never dialed.
   """
 
+  # async: false — starts the forward listener (its bound port is a global
+  # :persistent_term) and drives the global AuthRateLimiter and ConnectionAdmission ETS.
   use ReactiveProxy.DataCase, async: false
 
   import Bitwise
