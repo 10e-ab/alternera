@@ -516,6 +516,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       # address => :gb_sets of {seq, token}: the tokens each address holds,
       # oldest first, for the fair-share reclaim.
       holders: %{},
+      # :gb_sets of {count, address} over the same tokens, so the biggest
+      # holder is :gb_sets.largest/1 (O(log n)) rather than a scan of every
+      # address inside this GenServer while a flood keeps the pool full.
+      by_count: :gb_sets.new(),
       next_seq: 0,
       total_admitted: 0,
       total_rejected: 0,
@@ -676,6 +680,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       state.max_pending_handshakes
     )
 
+    own = holder_count(state.holders, address)
+
     holders =
       Map.update(
         state.holders,
@@ -690,6 +696,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
        | pending_handshakes: Map.put(state.pending_handshakes, token, entry),
          pending_refs: Map.put(state.pending_refs, ref, token),
          holders: holders,
+         by_count: recount(state.by_count, address, own, own + 1),
          next_seq: seq + 1,
          total_admitted: state.total_admitted + 1
      }}
@@ -701,17 +708,15 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   # so a single address alone still gets the whole pool. Only tokens admitted
   # with a socket can be reclaimed — closing it is how the holder learns.
   defp reclaim_for(state, address) do
-    own = holder_count(state, address)
+    own = holder_count(state.holders, address)
     holding = map_size(state.holders) + if(own == 0, do: 1, else: 0)
     fair_share = max(div(state.max_pending_handshakes, holding), 1)
 
     with true <- own < fair_share,
-         {victim_address, tokens} when victim_address != address <-
-           Enum.max_by(state.holders, fn {_, tokens} -> :gb_sets.size(tokens) end, fn -> nil end),
-         {_seq, victim_token} = :gb_sets.smallest(tokens),
-         %{socket: socket} when socket != nil <-
-           Map.fetch!(state.pending_handshakes, victim_token) do
-      victim_count = :gb_sets.size(tokens)
+         {:ok, victim_address, victim_count, victim_token} when victim_address != address <-
+           oldest_of_biggest(state),
+         {:ok, %{socket: socket}} when socket != nil <-
+           fetch_pending(state, victim_token) do
       _ = :gen_tcp.close(socket)
 
       Logger.warning(
@@ -733,6 +738,38 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
   end
 
+  defp oldest_of_biggest(state) do
+    if :gb_sets.is_empty(state.by_count) do
+      :empty
+    else
+      {count, address} = :gb_sets.largest(state.by_count)
+      {_seq, token} = :gb_sets.smallest(Map.fetch!(state.holders, address))
+      {:ok, address, count, token}
+    end
+  end
+
+  # The indexes are kept in step by admit/4 and drop_token/3; a token missing
+  # here is a bookkeeping bug, logged rather than allowed to crash admission.
+  defp fetch_pending(state, token) do
+    case Map.fetch(state.pending_handshakes, token) do
+      {:ok, entry} ->
+        {:ok, entry}
+
+      :error ->
+        Logger.error(
+          "[ConnectionAdmission] Reclaim candidate #{inspect(token)} is in the holder " <>
+            "index but not pending — not reclaiming"
+        )
+
+        :error
+    end
+  end
+
+  defp recount(by_count, address, old, new) do
+    by_count = if old > 0, do: :gb_sets.delete_any({old, address}, by_count), else: by_count
+    if new > 0, do: :gb_sets.add({new, address}, by_count), else: by_count
+  end
+
   # Removes a pending token from every index. `:monitor_gone` is the DOWN path,
   # where the monitor has already fired and must not be demonitored.
   defp drop_token(state, token, monitor) do
@@ -743,11 +780,15 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       {%{ref: ref, address: address, seq: seq}, pending} ->
         if monitor == :demonitor, do: Process.demonitor(ref, [:flush])
 
+        own = holder_count(state.holders, address)
+        holders = remove_holder(state.holders, address, {seq, token})
+
         %{
           state
           | pending_handshakes: pending,
             pending_refs: Map.delete(state.pending_refs, ref),
-            holders: remove_holder(state.holders, address, {seq, token}),
+            holders: holders,
+            by_count: recount(state.by_count, address, own, holder_count(holders, address)),
             total_released: state.total_released + 1
         }
     end
@@ -767,8 +808,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
   end
 
-  defp holder_count(state, address) do
-    case Map.fetch(state.holders, address) do
+  defp holder_count(holders, address) do
+    case Map.fetch(holders, address) do
       {:ok, tokens} -> :gb_sets.size(tokens)
       :error -> 0
     end

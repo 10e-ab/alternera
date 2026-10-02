@@ -82,9 +82,11 @@ peer address as admission sees it, so clients behind one NAT, load balancer
 or PROXY-protocol front share one count. The guarantee is per address, not
 per attacker: a flood from many addresses gets one share each and can still
 fill the pool, and IPv6 addresses are counted individually, not per prefix,
-so one /64 is effectively unlimited addresses. The reclaim scans the
-holders for the biggest one, so its cost grows with the number of addresses
-holding tokens.
+so one /64 is effectively unlimited addresses. On the forward port the
+token is taken before a PROXY protocol header is read, so with
+`proxy_protocol_enabled` every client shares the front's address. The
+biggest holder comes from a `:gb_sets` index of `{count, address}`, so a
+reclaim costs O(log n) in the number of addresses holding tokens.
 
 The same call carries a second, independent ceiling: the live
 count from `ConnectionTracker` against `max_total_connections` (5000 by

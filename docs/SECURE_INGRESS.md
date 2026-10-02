@@ -342,7 +342,9 @@ and closed immediately. A single address alone, such as a load generator on
 one host, still gets the whole pool; an address that fills the pool with
 silent connections cannot lock other clients out. Each reclaim logs a
 `Handshake pool full: reclaimed ...` warning. Clients behind one NAT or load
-balancer share their address's share. The protection is per address: a flood
+balancer share their address's share, and so do all clients on the forward
+port when PROXY protocol is enabled, because the token is taken before the
+PROXY header is read. The protection is per address: a flood
 from many addresses (an IPv6 /64 holds more than enough) still gets one share
 each and can fill the pool.
 
