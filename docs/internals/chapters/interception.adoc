@@ -204,6 +204,25 @@ transfer coding, and on H2 a HEADERS frame without END_STREAM whose
 read that key, and fall back to the bytes under `:body` for a request that
 carries none, such as one built from a recorded exchange.
 
+A `request_body_xml` condition needs xmerl's record tree for
+`:xmerl_xpath`, and `:xmerl_scan` cannot be given a body as it arrives: a
+`DOCTYPE` makes it read the path the document names, and every element
+name, attribute name, namespace URI and processing instruction target
+becomes an atom that is never collected. `ReactiveProxy.SafeXml.scan/2` is
+the only caller of `:xmerl_scan` on traffic. It reads the body first with
+`:xmerl_sax_parser`, which creates no atoms and is told to fetch nothing
+(`external_entities: :none`, `disallow_entities`), and passes it on only
+when it is well-formed, has no `DOCTYPE` in any form, and would create at
+most 1,000 atoms that do not exist yet. Those new atoms also have to fit a
+node-wide budget: XML may fill the atom table to half of
+`:erlang.system_info(:atom_limit)`. Past that point a body whose names are
+all existing atoms is still parsed and any other is refused until the node
+restarts. A refused body is logged and its condition does not match;
+a body that is not XML is `:malformed` and the condition does not match
+either. The same function parses for the two other consumers of the tree:
+`XmlFormatter`, behind **Prettify** and the XML detection of a recorded
+body, and the test editor's XPath preview.
+
 `Testing.Validations.BodyConditionNeedsOtherCondition` refuses a mock or
 spy whose enabled conditions are body conditions only. Such a test matches
 any head, so every request with a body in the tenant would be read. The

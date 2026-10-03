@@ -261,9 +261,10 @@ and the size column marks it as stored decompressed.
 
 Expanded bodies get **Prettify** and **Raw** for JSON, XML and HTML,
 **Expand nested** (then **Raw nested**) for JSON that embeds JSON, and a
-copy button; header and query-parameter lists have **Copy all**. A
-binary body shows a hex preview of its first kilobyte and a download
-link.
+copy button; header and query-parameter lists have **Copy all**. An XML
+body with a `DOCTYPE` declaration is shown as it was recorded, not
+prettified. A binary body shows a hex preview of its first kilobyte and a
+download link.
 
 ```json
 {

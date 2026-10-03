@@ -3,8 +3,13 @@ defmodule ReactiveProxyWeb.XmlFormatter do
   Web utility module for XML formatting operations.
   Provides pure functions for prettifying XML content.
 
-  Uses Erlang's built-in :xmerl library for XML parsing and formatting.
+  Formats xmerl's record tree. The content is traffic, so it is parsed
+  through `ReactiveProxy.SafeXml`: a document with a `DOCTYPE`, or one that
+  would create too many atoms, is not XML as far as this module goes and is
+  shown as it was recorded.
   """
+
+  alias ReactiveProxy.SafeXml
 
   @doc """
   Prettifies XML content with proper indentation.
@@ -19,14 +24,8 @@ defmodule ReactiveProxyWeb.XmlFormatter do
       :error
   """
   def prettify_xml(content) when is_binary(content) do
-    # Parse the XML. xmerl decodes the document's own encoding (UTF-8 unless the
-    # declaration says otherwise), so it must be fed BYTES. String.to_charlist/1
-    # hands it codepoints instead, and any non-ASCII byte — a non-breaking space
-    # is enough — then aborts the scan with {:error, {:bad_character, _}}.
-    charlist_content = :binary.bin_to_list(content)
-
-    case :xmerl_scan.string(charlist_content, quiet: true) do
-      {xml_element, _rest} ->
+    case SafeXml.scan(content) do
+      {:ok, xml_element} ->
         # Export with pretty printing using xmerl's formatting
         # Note: :xmerl_xml doesn't support direct indentation,
         # so we'll manually format the output
@@ -34,7 +33,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
         prettified = "<?xml version=\"1.0\"?>\n#{formatted}"
         {:ok, prettified}
 
-      _ ->
+      {:error, _reason} ->
         :error
     end
   rescue
@@ -77,18 +76,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
 
   # Private functions
 
-  defp validate_xml_structure(content) do
-    charlist_content = :binary.bin_to_list(content)
-
-    case :xmerl_scan.string(charlist_content, quiet: true) do
-      {_xml_element, _rest} -> true
-      _ -> false
-    end
-  rescue
-    _ -> false
-  catch
-    :exit, _ -> false
-  end
+  defp validate_xml_structure(content), do: match?({:ok, _}, SafeXml.scan(content))
 
   # Format an XML element with indentation
   defp format_xml_element(element, indent_level) do

@@ -98,4 +98,36 @@ defmodule ReactiveProxyWeb.XmlFormatterTest do
       refute XmlFormatter.xml_content?(nil, nil)
     end
   end
+
+  describe "untrusted documents" do
+    @describetag :tmp_dir
+
+    test "a document with an internal DOCTYPE is not treated as XML" do
+      xml = "<!DOCTYPE r [<!ELEMENT r ANY>]><r>text</r>"
+
+      refute XmlFormatter.xml_content?("text/plain", xml)
+      assert :error = XmlFormatter.prettify_xml(xml)
+    end
+
+    test "a document naming an external DTD is not treated as XML", %{tmp_dir: tmp_dir} do
+      dtd = Path.join(tmp_dir, "r.dtd")
+      File.write!(dtd, "<!ELEMENT r ANY>")
+      xml = ~s(<!DOCTYPE r SYSTEM "#{dtd}"><r>text</r>)
+
+      refute XmlFormatter.xml_content?("text/plain", xml)
+      assert :error = XmlFormatter.prettify_xml(xml)
+    end
+
+    test "a document of unique tag names leaves no atoms behind" do
+      names = for n <- 1..3_000, do: "fmt#{System.unique_integer([:positive])}x#{n}"
+      xml = "<root>" <> Enum.map_join(names, &"<#{&1}/>") <> "</root>"
+
+      refute XmlFormatter.xml_content?("text/plain", xml)
+      assert :error = XmlFormatter.prettify_xml(xml)
+
+      for name <- [hd(names), List.last(names)] do
+        assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+      end
+    end
+  end
 end

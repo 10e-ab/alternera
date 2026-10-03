@@ -463,6 +463,10 @@ from the others:
 - Over HTTP/2 the request needs a `Content-Length` header; a body
   without one is not read for matching.
 - A request with no body is matched against the empty body.
+- A **Request Body XML** condition does not match a body that carries a
+  `DOCTYPE` declaration, or one that introduces more than 1,000 element
+  names, attribute names and namespaces the proxy has not seen before.
+  Such a body is not parsed; the request is forwarded as usual.
 
 The **Add condition...** picker marks the three with "holds the body in
 memory". Body *assertions* are a different thing: they read the body of
