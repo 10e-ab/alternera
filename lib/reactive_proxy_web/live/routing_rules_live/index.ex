@@ -2509,10 +2509,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_condition(%{"type" => "request_size"} = c),
     do: {"Request Size", "#{c["operator"] || "="} #{c["value"]}"}
 
+  defp format_condition(%{"type" => "request_body"} = c),
+    do: {"Body", "#{c["operator"] || "contains"} #{c["value"]}"}
+
+  defp format_condition(%{"type" => "request_body_json"} = c),
+    do: {"Body JSON", body_location_text(c["json_path"], c["expected_value"])}
+
+  defp format_condition(%{"type" => "request_body_xml"} = c),
+    do: {"Body XML", body_location_text(c["xpath"], c["expected_value"])}
+
   defp format_condition(%{"type" => type} = c) when is_binary(type),
     do: {humanize_type(type), compact_map(c)}
 
   defp format_condition(other), do: {"Condition", compact_map(other)}
+
+  # A JSON or XML body condition without an expected value checks that the
+  # location exists (`ConditionEvaluator`).
+  defp body_location_text(location, expected) when expected in [nil, ""],
+    do: "exists #{location}"
+
+  defp body_location_text(location, expected), do: "#{location} = #{expected}"
 
   # -- Transformation rendering --
 
@@ -2550,10 +2566,36 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp format_transformation(%{"type" => "port"} = t), do: [action_value_line("Port", t)]
   defp format_transformation(%{"type" => "method"} = t), do: [action_value_line("Method", t)]
 
+  defp format_transformation(%{"type" => "body"} = t), do: [{"Body", body_transformation_text(t)}]
+
   defp format_transformation(%{"type" => type} = t) when is_binary(type),
     do: [{humanize_type(type), compact_map(t)}]
 
   defp format_transformation(other), do: [{"Transformation", compact_map(other)}]
+
+  # One line per body transformation (`RoutingRules.BodyTransform`): the
+  # action, then what it reads. A json_set value is shown as stored (JSON
+  # text), masked when the field names a credential.
+  defp body_transformation_text(%{"action" => "regex_replace"} = t),
+    do: "regex_replace /#{t["pattern"]}/ → #{t["replacement"]}"
+
+  defp body_transformation_text(%{"action" => "json_set"} = t),
+    do:
+      "json_set #{t["field"]} = #{mask_sensitive(last_field_segment(t["field"]), to_string(t["value"] || ""))}"
+
+  defp body_transformation_text(%{"action" => "json_remove"} = t),
+    do: "json_remove #{t["field"]}"
+
+  defp body_transformation_text(%{"action" => "json_merge"} = t),
+    do: "json_merge #{t["value"]}"
+
+  defp body_transformation_text(t),
+    do: "#{t["action"] || "replace"} #{inspect(to_string(t["value"] || ""))}"
+
+  defp last_field_segment(field) when is_binary(field),
+    do: field |> String.split(".") |> List.last()
+
+  defp last_field_segment(_field), do: nil
 
   # Editor-shaped headers/query transformations: %{"add" => %{}, "modify" => %{}, "remove" => []}
   defp kv_group_lines(t, noun) do

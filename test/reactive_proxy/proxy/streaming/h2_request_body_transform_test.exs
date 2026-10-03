@@ -1,0 +1,188 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
+  @moduledoc """
+  Request body transformations of routing rules on the H2 codec: with the
+  tenant's `body_transformations_enabled` on, a stream a rule with a `body`
+  transformation fired for is held until END_STREAM, and the rewritten body
+  is sent upstream (`BodyRewrite`).
+
+  Async, with `@moduletag :use_traffic_repo`: `H2TestClient` starts the codec
+  with the test's `$callers` and its settings-cache entries.
+  """
+
+  use ReactiveProxy.DataCase, async: true
+
+  @moduletag :use_traffic_repo
+
+  import ReactiveProxy.H2TestClient
+  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
+
+  defmodule EchoPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, opts) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn, length: 5_000_000)
+
+      send(
+        Keyword.fetch!(opts, :parent),
+        {:upstream_hit, %{path: conn.request_path, headers: conn.req_headers, body: body}}
+      )
+
+      Plug.Conn.send_resp(conn, 200, "upstream")
+    end
+  end
+
+  @buffered_event [:reactive_proxy, :streaming, :body_inspection, :buffered]
+  @skipped_event [:reactive_proxy, :streaming, :body_inspection, :skipped]
+
+  setup do
+    tenant = create_tenant()
+    test_pid = self()
+    tenant_id = tenant.id
+    handler_id = {:h2_request_body_transform, System.unique_integer()}
+
+    # Telemetry is global and this module is async: only this test's tenant.
+    :telemetry.attach_many(
+      handler_id,
+      [@buffered_event, @skipped_event],
+      fn [_, _, _, kind], _measurements, metadata, _config ->
+        if metadata.tenant_id == tenant_id, do: send(test_pid, {kind, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+
+    port = start_bandit({EchoPlug, parent: self()})
+    {:ok, tenant: tenant, authority: "127.0.0.1:#{port}"}
+  end
+
+  defp update_settings(tenant, attrs) do
+    tenant =
+      tenant
+      |> Ash.Changeset.for_update(:update, attrs, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    tenant
+  end
+
+  defp path_condition(path),
+    do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
+
+  defp body_condition(needle),
+    do: %{"type" => "request_body", "operator" => "contains", "value" => needle}
+
+  defp create_rule(tenant, conditions, transformations) do
+    insert_routing_rule(%{
+      tenant_id: tenant.id,
+      name: "rewrite #{System.unique_integer([:positive])}",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      continue: true,
+      conditions: conditions,
+      request_transformations: transformations
+    })
+
+    RoutingRuleEngine.clear_cache(tenant.id)
+    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+  end
+
+  defp allow_transformations(tenant, attrs \\ %{}),
+    do: update_settings(tenant, Map.merge(%{body_transformations_enabled: true}, attrs))
+
+  defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
+
+  defp post(tenant, authority, path, body, extra_headers \\ []) do
+    conn = connect(tenant.id)
+    conn = send_request(conn, 1, post_headers(authority, path) ++ extra_headers, body)
+    {_conn, status, resp_body, _} = read_response(conn, 1)
+    {status, resp_body}
+  end
+
+  defp upstream_hit do
+    assert_receive {:upstream_hit, hit}, 2_000
+    hit
+  end
+
+  defp header(hit, name), do: Enum.find_value(hit.headers, fn {k, v} -> if k == name, do: v end)
+
+  test "body transformations off: the body goes through untouched", ctx do
+    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
+    assert upstream_hit().body == "hello"
+  end
+
+  test "a text transformation reaches the upstream with its new length", ctx do
+    create_rule(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => " world"})
+    ])
+
+    allow_transformations(ctx.tenant)
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
+
+    hit = upstream_hit()
+    assert hit.body == "hello world"
+    assert header(hit, "content-length") == "11"
+  end
+
+  test "a compressed body is decoded, rewritten and compressed again", ctx do
+    create_rule(ctx.tenant, [path_condition("/orders")], [
+      body_op("json_set", %{"field" => "kind", "value" => ~s("new")})
+    ])
+
+    allow_transformations(ctx.tenant)
+    gzipped = :zlib.gzip(~s({"kind":"old"}))
+
+    assert {"200", "upstream"} =
+             post(ctx.tenant, ctx.authority, "/orders", gzipped, [{"content-encoding", "gzip"}])
+
+    hit = upstream_hit()
+    assert header(hit, "content-encoding") == "gzip"
+    assert :zlib.gunzip(hit.body) == ~s({"kind":"new"})
+  end
+
+  test "a body over the cap goes through untouched", ctx do
+    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    body = String.duplicate("x", 32)
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", body)
+    assert upstream_hit().body == body
+  end
+
+  test "a request without a body is sent as it is", ctx do
+    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("replace", %{"value" => "x"})])
+    allow_transformations(ctx.tenant)
+
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/orders"))
+    assert {_conn, "200", "upstream", _} = read_response(conn, 1)
+    assert upstream_hit().body == ""
+  end
+
+  test "a body read to match a rule's body condition is rewritten too", ctx do
+    create_rule(ctx.tenant, [path_condition("/orders"), body_condition("needle")], [
+      body_op("replace", %{"value" => "replaced"})
+    ])
+
+    allow_transformations(ctx.tenant, %{body_matching_enabled: true, body_match_max_bytes: 1_024})
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "a needle")
+    assert upstream_hit().body == "replaced"
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hay")
+    assert upstream_hit().body == "hay"
+  end
+end

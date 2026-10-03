@@ -266,13 +266,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
 
           attrs =
-            build_exchange_attrs(
-              prepared_request,
+            prepared_request
+            |> build_exchange_attrs(
               request_storage,
               response,
               response_storage,
               response_time_us,
               retry_count
+            )
+            |> Map.put(
+              :rewritten_bodies,
+              store_rewritten_bodies(prepared_request, record_id, tenant_id)
             )
 
           now = DateTime.utc_now()
@@ -1957,6 +1961,54 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:termination_reason, nil, &atom_to_string/1)
     |> Map.put_new(:response_delivered_bytes, nil)
     |> Map.put_new(:response_advertised_bytes, nil)
+    # Nullable jsonb, set only on an exchange a rule's body transformation
+    # rewrote; every builder's row carries the key (insert_all homogeneity).
+    |> Map.put_new(:rewritten_bodies, nil)
+  end
+
+  # The bodies a routing rule rewrote (`prepared_request.rewritten_bodies`,
+  # decoded), stored next to the originals so the exchange can show the body
+  # before and after the rules: `%{"request" | "response" => entry}`. A
+  # small text body is kept inline; anything else is written to a file in the
+  # exchange's own date directory (`BodyStorage.generate_file_path/4`), which
+  # partition retention deletes with the originals
+  # (`Partition.FileCleanup`). Body redaction applies as to the originals.
+  defp store_rewritten_bodies(prepared_request, record_id, tenant_id) do
+    case Map.get(prepared_request, :rewritten_bodies) do
+      %{} = bodies when map_size(bodies) > 0 ->
+        Map.new(bodies, fn {side, %{body: body, content_type: content_type}} ->
+          {to_string(side),
+           store_rewritten_body(
+             DataRedactor.redact_body(body, tenant_id),
+             content_type,
+             "#{record_id}-rewritten-#{side}",
+             tenant_id,
+             prepared_request.url
+           )}
+        end)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp store_rewritten_body(body, content_type, file_id, tenant_id, url) do
+    base = %{"size" => byte_size(body), "content_type" => content_type}
+
+    if byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) do
+      Map.merge(base, %{"storage_type" => "inline_text", "text" => body})
+    else
+      path = BodyStorage.generate_file_path(file_id, tenant_id, url, content_type || "")
+
+      case File.write(path, body) do
+        :ok ->
+          Map.merge(base, %{"storage_type" => "file", "file_path" => path})
+
+        {:error, reason} ->
+          Logger.error("Failed to store a rewritten body at #{path}: #{inspect(reason)}")
+          Map.put(base, "storage_type", "capture_failed")
+      end
+    end
   end
 
   # `direction` column is NOT NULL text — map missing/nil to "forward",

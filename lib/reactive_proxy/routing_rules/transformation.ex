@@ -9,6 +9,8 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ReactiveProxy.RoutingRules.BodyTransform
+
   @primary_key false
   embedded_schema do
     field :type, :string
@@ -45,5 +47,23 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
       :path
     ])
     |> validate_required([:type])
+    |> validate_body_transformation()
+  end
+
+  # A body transformation is refused when it would always be skipped (an
+  # unknown action, a pattern that does not compile, a JSON transformation
+  # without a field, a merge value that is not a JSON object). See
+  # `RoutingRules.BodyTransform`.
+  defp validate_body_transformation(changeset) do
+    if get_field(changeset, :type) == "body" do
+      fields = changeset |> apply_changes() |> Map.from_struct()
+
+      case BodyTransform.validate(fields) do
+        :ok -> changeset
+        {:error, message} -> add_error(changeset, :action, message)
+      end
+    else
+      changeset
+    end
   end
 end

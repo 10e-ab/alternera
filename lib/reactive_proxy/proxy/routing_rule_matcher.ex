@@ -7,6 +7,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
+  alias ReactiveProxy.Testing.ConditionEvaluator
+
+  @body_condition_types ~w(request_body request_body_json request_body_xml)
 
   @doc """
   Compiles a host pattern into a regex for efficient matching.
@@ -176,10 +179,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
     # Conditions are stored as an array of condition objects
     if is_list(conditions) do
-      Enum.all?(conditions, fn condition ->
-        result = evaluate_condition_object(condition, request)
-        if negated?(condition), do: not result, else: result
-      end)
+      Enum.all?(conditions, &condition_holds?(&1, request))
     else
       # No conditions means it matches
       true
@@ -199,7 +199,34 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   def negated?(_condition), do: false
 
+  @doc """
+  Whether a condition reads the request body (`request_body`,
+  `request_body_json`, `request_body_xml`, the types tests use).
+  """
+  @spec body_condition?(term()) :: boolean()
+  def body_condition?(%{"type" => type}), do: type in @body_condition_types
+  def body_condition?(_condition), do: false
+
   # Private Functions
+
+  # A request whose body has not been read carries `:body_match`
+  # (`RoutingRules.BodyMatch`), and a body condition is then answered as a
+  # whole, negation included: `:assumed` passes it and `:unavailable` fails
+  # it. Answering before the negation is applied would make a negated body
+  # condition fail under `:assumed`, and a rule with a plain and a negated
+  # body condition could never be found to need its body.
+  defp condition_holds?(%{"type" => type}, %{body_match: :assumed})
+       when type in @body_condition_types,
+       do: true
+
+  defp condition_holds?(%{"type" => type}, %{body_match: :unavailable})
+       when type in @body_condition_types,
+       do: false
+
+  defp condition_holds?(condition, request) do
+    result = evaluate_condition_object(condition, request)
+    if negated?(condition), do: not result, else: result
+  end
 
   # All evaluate_condition_object/2 clauses grouped together
   defp evaluate_condition_object(
@@ -395,6 +422,15 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
         else: {normalized_request, normalized_pattern}
 
     evaluate_url_comparison(operator, final_request, final_pattern)
+  end
+
+  # Body conditions have the shape and the semantics of the test conditions of
+  # the same type, so they are answered by the one implementation of those.
+  # The request carries the decoded body under `:body` (the codec put it
+  # there after reading it within the tenant's `body_match_max_bytes`).
+  defp evaluate_condition_object(%{"type" => type} = condition, request)
+       when type in @body_condition_types do
+    ConditionEvaluator.condition_matches?(condition, request)
   end
 
   defp evaluate_condition_object(condition, _request) do

@@ -1,0 +1,107 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
+  @moduledoc """
+  What the H2 codec records for an exchange a rule's body transformations
+  rewrote: the bodies as the client and the upstream sent them in the body
+  columns, and the rewritten ones in `rewritten_bodies`.
+
+  async: false — the rows are written by the application's recorder buffer,
+  which reaches the test's sandbox only in shared mode.
+  """
+
+  use ExUnit.Case, async: false
+
+  import ReactiveProxy.H2TestClient
+  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.TrafficRepo
+
+  defmodule AnswerPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      {:ok, _body, conn} = Plug.Conn.read_body(conn)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "from upstream")
+    end
+  end
+
+  setup do
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+
+    tenant =
+      ReactiveProxy.TestHelpers.create_tenant()
+      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    insert_routing_rule(%{
+      tenant_id: tenant.id,
+      name: "rewrite both ways",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      continue: true,
+      conditions: [],
+      request_transformations: [%{"type" => "body", "action" => "append", "value" => " (sent)"}],
+      response_transformations: [%{"type" => "body", "action" => "prepend", "value" => "seen "}]
+    })
+
+    RoutingRuleEngine.clear_cache(tenant.id)
+    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+
+    {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({AnswerPlug, []})}"}
+  end
+
+  defp await_recorded_exchange(tenant_id, attempts \\ 150) do
+    result =
+      TrafficRepo.query(
+        """
+        SELECT request_text_body, response_text_body, rewritten_bodies
+        FROM http_exchanges WHERE tenant_id = $1 ORDER BY requested_at DESC LIMIT 1
+        """,
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[request_body, response_body, rewritten]]}} when not is_nil(rewritten) ->
+        %{request: request_body, response: response_body, rewritten: rewritten}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_recorded_exchange(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange with rewritten bodies: #{inspect(other)}")
+    end
+  end
+
+  test "both bodies are recorded as sent, with the rewritten ones next to them", ctx do
+    # Recording on: the client's default turns it off for the codec tests.
+    conn = connect(ctx.tenant.id, auth_info: %{})
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/orders"), "order")
+    {_conn, "200", body, _headers} = read_response(conn, 1)
+
+    assert body == "seen from upstream"
+
+    recorded = await_recorded_exchange(ctx.tenant.id)
+    assert recorded.request == "order"
+    assert recorded.response == "from upstream"
+
+    assert %{
+             "request" => %{"storage_type" => "inline_text", "text" => "order (sent)"},
+             "response" => %{"text" => "seen from upstream", "size" => 18}
+           } = recorded.rewritten
+  end
+end

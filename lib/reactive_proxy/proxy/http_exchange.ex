@@ -805,6 +805,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       default false
     end
 
+    attribute :rewritten_bodies, :map do
+      allow_nil? true
+
+      description ~s{The bodies a routing rule's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, file or capture_failed) and text or file_path. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
+    end
+
     attribute :client_ip, :string do
       description "IP address of the client making the request"
     end

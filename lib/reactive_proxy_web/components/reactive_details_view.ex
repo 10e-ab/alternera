@@ -1243,6 +1243,14 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       ancestor up to the height-constrained container to be a
       `flex flex-col min-h-0` chain (text bodies only; binary/empty
       states keep their natural height)
+    * `body_id` - DOM id of the body pane. Defaults to
+      `body-<type>-<record id>`; a second pane of the same record on the
+      page (the body after the rules) needs its own
+    * `format_controls` - Whether a text body gets the Prettify / Raw /
+      Expand nested buttons (default: true). Those re-read the body from the
+      database by record id, so a pane showing anything else (the body after
+      the rules), or one on a page that does not handle those events, turns
+      them off
 
   ## Examples
 
@@ -1273,6 +1281,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :show_label, :boolean, default: true
   attr :show_copy, :boolean, default: true
   attr :fill_height, :boolean, default: false
+  attr :body_id, :string, default: nil
+  attr :format_controls, :boolean, default: true
 
   def body_display(assigns) do
     record_type = determine_body_record_type(assigns.record, assigns[:body_type])
@@ -1280,7 +1290,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     actual_body_type =
       determine_body_actual_type(assigns.record, assigns[:body_type], record_type)
 
-    body_id = "body-#{actual_body_type}-#{assigns.record.id}"
+    body_id = assigns.body_id || "body-#{actual_body_type}-#{assigns.record.id}"
 
     # Check for decompressed flag based on body type
     decompressed_field =
@@ -1401,6 +1411,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           is_prettified={@is_prettified}
           target={@target}
           fill_height={@fill_height}
+          format_controls={@format_controls}
         />
 
         <.body_file_info
@@ -1637,6 +1648,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     * `has_nested` - Whether JSON has nested JSON strings
     * `is_prettified` - Whether content is already prettified
     * `target` - phx-target for events
+    * `format_controls` - Whether to show the Prettify / Raw / Expand nested
+      buttons (default: true)
     * `fill_height` - Grow the pre to fill the parent flex column instead
       of capping at `max-h-96` (parent chain must be `flex flex-col min-h-0`)
   """
@@ -1651,11 +1664,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :is_prettified, :boolean, default: false
   attr :target, :any, default: nil
   attr :fill_height, :boolean, default: false
+  attr :format_controls, :boolean, default: true
 
   def body_text_display(assigns) do
     ~H"""
     <div class={["relative", @fill_height && "flex-1 min-h-0 flex flex-col"]}>
-      <div class="absolute top-2 right-2 z-10 flex gap-1">
+      <div :if={@format_controls} class="absolute top-2 right-2 z-10 flex gap-1">
         <button
           :if={(@is_json || @is_xml || @is_html) && !@is_prettified}
           type="button"

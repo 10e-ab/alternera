@@ -47,8 +47,10 @@ rather than re-recording an existing mock's own answer; the predicate is
 shared, `TestMatcher.auto_mock_mutation?/1`, and H2 evaluates it on the
 client's original headers, the same identity the hook keys on. Both match
 on the request head first and read the body before matching only when it
-decides which test matches (<<body-matching>>); H1 reads it off the socket
-before dialling, H2 holds the stream until END_STREAM. Nothing below
+decides which rules fire or which test matches (<<body-matching>>); H1
+reads it off the socket before dialling, H2 holds the stream until
+END_STREAM. A body read for the rules is the one the tests are matched
+on, so it is never read twice. Nothing below
 applies to a WebSocket:
 the upgrade branch is taken before the rule engine runs, so a rule cannot
 retarget or rewrite a WebSocket handshake, no mock or spy is matched
@@ -65,7 +67,9 @@ ifndef::env-github[]
 [mermaid, target=interception-order, format=svg]
 ....
 flowchart TD
-    REQ["parsed request"] --> RE["run_rule_engine<br/>(host fast path, then compiled or interpreted)"]
+    REQ["parsed request"] --> RE["run_rule_engine: RoutingRules.BodyMatch.decide<br/>(host fast path, then compiled or interpreted)"]
+    RE -->|"a rule's body condition decides"| RB["read the body (cap: body_match_max_bytes),<br/>apply the rules again with it"]
+    RB --> AM
     RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
     AM -->|yes| AMF["forward normally, then<br/>create/update the mock<br/>from the real response"]
     AM -->|no| HM["BodyMatch.decide:<br/>match on the head"]
@@ -78,10 +82,11 @@ flowchart TD
     OUTC -->|"mock matched"| SERVE2["serve mock, record execution"]
     OUTC -->|"spy matched"| SPY["forward with spy_info"]
     OUTC -->|none| FWD["forward normally"]
-    SPY --> RESP["upstream response"]
-    FWD --> RESP
+    SPY --> RT1["request body transformations (rules)"]
+    FWD --> RT1
+    RT1 --> RESP["upstream response"]
     AMF --> RESP
-    RESP --> RT["response transformations (rules)"]
+    RESP --> RT["response transformations (rules),<br/>body ones held and rewritten"]
     RT --> SI["SpyInjection: evaluate assertions,<br/>inject reactive-proxy-test-* headers"]
     SI --> OUT["forward response head verbatim, then body"]
 ....
@@ -104,15 +109,55 @@ evaluates the assertions once the upstream head is in.
 [[body-matching]]
 === Matching on the request body
 
-A test condition of type `request_body`, `request_body_json` or
-`request_body_xml` needs the request body, and a codec has the head long
-before the body. Reading the body first costs memory and holds the request
-back from the upstream until the client has finished sending, so it
-happens only for a tenant whose `body_matching_enabled` setting is on
-(default `false`) and only for a request whose body can change the
-outcome. Routing rules have no body conditions and run before any body is
-read.
+A condition of type `request_body`, `request_body_json` or
+`request_body_xml`, on a test or on a routing rule, needs the request
+body, and a codec has the head long before the body. Reading the body
+first costs memory and holds the request back from the upstream until the
+client has finished sending, so it happens only for a tenant whose
+`body_matching_enabled` setting is on (default `false`) and only for a
+request whose body can change the outcome. Rules and tests decide that
+separately, rules first, because rules run first.
 
+==== Rules
+
+`RoutingRules.BodyMatch.decide/4` applies the rules once, through
+`RoutingRuleEngine.apply_with_decision/3`, with `body_match: :assumed` on
+the request. `RoutingRuleMatcher` answers a body condition under a marker
+before negation is applied: `:assumed` holds it, `:unavailable` fails it,
+negated or not, so a rule with a plain and a negated body condition can
+still be found to need its body. If no rule that fired carries a body
+condition, every rule with one failed on its head and fails whatever the
+body holds; the rules around it saw the same request either way, so the
+result stands, and the request goes on to the tests with `:unavailable`.
+A compiled rule says whether it carries a body condition in its matched
+payload (`body_conditions`); an interpreted one carries its conditions. A
+module compiled before the payload carried the flag cannot say, and for
+it the rules are applied a second time with `:unavailable` and the fired
+ids compared.
+
+If a rule that fired carries a body condition, `decide/4` answers
+`:read_body`. H1 reads the body there, before dialling, up to
+`body_match_max_bytes`; H2 holds the stream (`body_match: :rules` on the
+deferred entry) and applies nothing until END_STREAM. Then the rules are
+applied again with the decoded body (`RoutingRules.BodyMatch.with_body/4`)
+and the tests are matched once, through `TestExecutor`, on the same body.
+A body that is not read (a declared length over the cap; on H2 no
+`content-length` or a coding the buffer cannot decode) fails the body
+conditions of rules and tests alike, and the request carries on as one
+whose body nobody wanted. On H2 a held body whose decoded size passes the
+cap mid-stream has its rules applied with body conditions failing and goes
+to the upstream without a test match, as for a test-held stream below.
+
+`RoutingRules.Changes.ValidateConditions` refuses a rule whose conditions
+are body conditions only unless its host pattern names one host (no `*`,
+no `^` regex): such a rule could match every request, and every request
+with a body would be read. Body conditions are always residual in a
+compiled rule module and delegated to `RoutingRuleMatcher`, which answers
+them through `ConditionEvaluator`, the tests' implementation.
+
+==== Tests
+
+For a request whose body the rules did not read,
 `Testing.BodyMatch.decide/3` answers the question from the head. It
 matches the request through the ordinary matcher, so compiled modules,
 version pinning and the runtime enabled state apply as they do for the
@@ -178,10 +223,9 @@ A rule belongs to a tenant and has a `host_pattern`, a `priority`, an
 transformations, one applied to the request and one to the response.
 `continue` decides whether a matched rule ends the scan or lets lower
 priority rules also apply. Transformations act on headers, query
-parameters, path, host, scheme, port and method. There are no body
-transformations: a streaming proxy cannot rewrite a body it does not
-buffer. A transformation of a type the transformer does not know is
-skipped.
+parameters, path, host, scheme, port and method, and, through the codecs,
+on bodies (<<body-transformations>>). A transformation of a type the
+transformer does not know is skipped.
 
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches
@@ -277,6 +321,79 @@ compiled module or the cached evaluation mode: a tenant running a compiled
 version keeps serving that version's rules until it recompiles and
 activates the new one. Only a compilation-status write or
 `Storage.set_active_version/2` re-primes the mode.
+
+[[body-transformations]]
+=== Body transformations
+
+A transformation of type `body` rewrites the request body (in
+`request_transformations`) or the response body (in
+`response_transformations`): `replace`, `append`, `prepend`,
+`regex_replace`, and on a JSON object `json_set`, `json_remove` and
+`json_merge`. `RoutingRules.BodyTransform` holds the operations as pure
+functions on the decoded body; `Transformation.changeset/2` refuses one
+that would always be skipped (an unknown action, a pattern that does not
+compile, a JSON operation without a field, a merge value that is not an
+object). `RoutingRuleTransformer`, which rewrites the head, skips them.
+JSON is decoded with ordered objects, so keys keep their order and only
+what the rule names changes.
+
+Rewriting a body means holding it, which a streaming proxy otherwise never
+does, so nothing happens unless the tenant's
+`body_transformations_enabled` is on (default `false`). With it off a body
+transformation is skipped and the body streams. With it on, the codec
+holds the body of a request or response a rule with a body transformation
+fired for, up to `body_inspect_max_bytes` (default 1 MiB), and
+`Streaming.BodyRewrite` decodes its `Content-Encoding` (identity, gzip,
+deflate, br, zstd), applies the transformations in rule order, and encodes
+the result again with the same coding (brotli at quality 5). The codec
+sends it with a new `Content-Length` in place of the original framing.
+
+* Request, H1: `transform_request_body/2` runs after the mock check, on a
+  request no mock answered. It reads the body off the socket unless
+  matching already read it (`:prebuffered_body`), and rewrites the head:
+  `Transfer-Encoding` goes, `Content-Length` is set, keeping the client's
+  name case. The H1→H2 bridge then forwards the rewritten body as is.
+* Request, H2: a matched stream with request body transformations is held
+  until END_STREAM (`body_match: :transform`), bounded by an identity
+  `InspectionBuffer` with no time limit of its own (the body rate floor
+  guards a slow upload); `flush_deferred_to_upstream/5` rewrites it and
+  updates a `content-length` the client sent. A request framed by
+  END_STREAM alone stays that way.
+* Response: the hold-back spies with body assertions use
+  (`recv_spy_buffered_body/6` on H1, `begin_spy_buffering/4` on H2, the
+  `spy_buffer` of `H1ToH2Translator`) also holds a body a rule rewrites.
+  The spy still evaluates the upstream's own body. Under the cap the client
+  gets the rewritten body framed by its length; over it the hold-back
+  turns into the pass-through it already was, and the body goes untouched.
+  The translator reports the outcome on its `:exchange_done` summary
+  (`response_body_rewrite`) because it runs in a process of its own.
+
+Tests are matched, and the exchange is recorded, on the body the client or
+the upstream sent: the request side keeps it as `:original_request_body`
+(H1) or records the held bytes (H2), and the response side records what
+arrived. The rewritten body is recorded too, decoded, so the monitor and a
+rule execution can show the body before and after the rules: the codec
+puts it in the rule meta with `BodyRewrite.put_rewritten/4` (the H1→H2
+translator returns it on its summary as `response_rewritten_body`),
+`Streaming.Recording` passes it on, and
+`HttpExchangeRecorder.store_rewritten_bodies/3` writes it, body-redacted
+like the original, into the `http_exchanges.rewritten_bodies` map: inline
+for a text body within the inline threshold, otherwise as a file in the
+exchange's own date directory, which `Partition.FileCleanup` deletes with
+the partition. None is kept for an exchange recorded with credential
+redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
+inside the tenant's storage. A body is forwarded untouched when it is over the cap, when its
+coding cannot be decoded (an unknown coding or several), when it is not a
+complete encoded stream, for a request without a body, and for a 206, a
+HEAD, 204 or 304 response or a `text/event-stream` response. A JSON
+operation on a body that is not a JSON object is skipped on its own and
+the others still run. What became of a rule's body transformations is
+written into its rule execution under
+`transformations_applied.body.request` / `.response`: `applied` (with any
+operation that was skipped and why), `unchanged`, or `skipped` with the
+reason; `BodyRewrite.record_outcome/3` writes it into the rule meta the
+recorder reads. A skip for any reason other than the setting being off or
+the request having no body is also logged at info.
 
 === Compiling rules and tests
 

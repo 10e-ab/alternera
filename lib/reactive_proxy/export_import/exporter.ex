@@ -146,6 +146,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "enable_response_decompression" => tenant.enable_response_decompression,
         "body_inspect_max_bytes" => tenant.body_inspect_max_bytes,
         "body_matching_enabled" => tenant.body_matching_enabled,
+        "body_transformations_enabled" => tenant.body_transformations_enabled,
         "body_match_max_bytes" => tenant.body_match_max_bytes,
         "streaming_bridge_h2_to_h1" => atom_to_string(tenant.streaming_bridge_h2_to_h1),
         "streaming_bridge_h1_to_h2" => atom_to_string(tenant.streaming_bridge_h1_to_h2),

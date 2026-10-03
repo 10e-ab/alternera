@@ -59,6 +59,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :body_inspect_max_bytes,
     # Operator switch + cap for matching tests on the request body.
     :body_matching_enabled,
+    :body_transformations_enabled,
     :body_match_max_bytes,
     # T109: Bridge operator controls (FR-013). Tri-state semantics —
     # :auto preserves current auto-engage behaviour; :force_on pins
@@ -841,7 +842,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default false
       public? true
 
-      description "Operator setting. When true, a test (mock or spy) may match on the request body: the proxy buffers a request body, up to body_match_max_bytes, before matching, for requests whose method, host, path, headers and query already satisfy a test that has a body condition. When false no request body is buffered for matching and body conditions never match."
+      description "Operator setting. When true, a routing rule or a test (mock or spy) may match on the request body: the proxy buffers a request body, up to body_match_max_bytes, before applying rules and matching, for requests whose method, host, path, headers and query already satisfy a rule or test that has a body condition. When false no request body is buffered for matching and body conditions never match."
+    end
+
+    attribute :body_transformations_enabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Operator setting. When true, a routing rule may rewrite a request or response body (text replace, append, prepend or regex; JSON set, remove or merge). Expensive: A request or response that a rule with a body transformation applies to is held in memory, up to body_inspect_max_bytes, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange. Uses body_inspect_max_bytes as its only cap. A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD, 204 or 304 response or a text/event-stream response is forwarded untouched and the rule execution records that the transformation was skipped. When false (the default) body transformations in rules are skipped and every body streams as before; rules still apply their other transformations."
     end
 
     attribute :body_match_max_bytes, :integer do
@@ -850,7 +859,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
       constraints min: 1
 
-      description "Largest request body, in bytes, the proxy buffers before matching a test with a body condition. A larger body is forwarded without being matched on its content."
+      description "Largest request body, in bytes, the proxy buffers before applying a routing rule or matching a test with a body condition. A larger body is forwarded without being matched on its content."
     end
 
     # T109: Bridge operator controls (FR-013).

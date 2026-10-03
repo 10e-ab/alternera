@@ -377,10 +377,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
     end
 
-    test "the editor does not offer body transformations", %{conn: conn, rule: rule} do
-      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+    # Body transformations are back (behind the tenant's body transformations
+    # setting); `EditorBodyTransformationsTest` covers the rows themselves.
+    test "both transformation pickers offer body transformations", %{conn: conn, rule: rule} do
+      {:ok, view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
-      refute html =~ ~s(<option value="body">)
+      assert has_element?(view, "#rule-add-request-transformation-picker option[value='body']")
+      assert has_element?(view, "#rule-add-response-transformation-picker option[value='body']")
       assert html =~ ~s(<option value="headers">)
     end
   end

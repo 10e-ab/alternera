@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
+  import ReactiveProxyWeb.Components.RewrittenBodyComponents, only: [body_before_after: 1]
   import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
   import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
@@ -49,6 +50,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :loading, :boolean, default: false
   attr :scan_capped_from, :any, default: nil
   attr :scan_cap_limit, :any, default: nil
+
+  attr :body_views, :map,
+    default: %{},
+    doc:
+      "Per execution id, the exchange loaded for the body before / after the rules (`{:ok, exchange}`, `:gone` or `:error`). Re-inserting the row in the stream is what shows a change."
 
   attr :expanded_rows, :any,
     default: nil,
@@ -483,6 +489,9 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             execution={execution}
             timezone={@timezone}
             return_to={@return_to}
+            tenant_id={@tenant_id}
+            body_view={Map.get(@body_views, to_string(execution.id))}
+            body_view_target={@target}
           />
         </:expanded>
       </.reactive_expandable_table>
@@ -544,6 +553,20 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
     doc:
       "View Exchange / Edit Rule action row. Hidden in the rule-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Rule action"
 
+  attr :tenant_id, :string,
+    default: nil,
+    doc: "masking scope of the body before / after the rules"
+
+  attr :body_view, :any,
+    default: nil,
+    doc:
+      "The exchange loaded for the body before / after the rules: `{:ok, exchange}`, `:gone`, `:error`, or nil while not loaded"
+
+  attr :body_view_target, :any,
+    default: nil,
+    doc:
+      "phx-target handling `toggle_body_views`. Without one the body transformation shows its outcome only, no Show bodies button"
+
   def rule_execution_details(assigns) do
     ~H"""
     <div>
@@ -591,7 +614,17 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             <div class="divide-y divide-gray-200 dark:divide-gray-700">
               <%= for {type, details} <- @execution.transformations_applied do %>
                 <div class="py-2 first:pt-0 last:pb-0">
-                  {render_transformation(type, details)}
+                  <%= if type in ["body", :body] and is_map(details) do %>
+                    <.body_transformation
+                      execution={@execution}
+                      details={details}
+                      tenant_id={@tenant_id}
+                      body_view={@body_view}
+                      target={@body_view_target}
+                    />
+                  <% else %>
+                    {render_transformation(type, details)}
+                  <% end %>
                 </div>
               <% end %>
             </div>
@@ -799,6 +832,124 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   end
 
   defp get_path_from_url(_), do: "/"
+
+  # What a rule's body transformations did on each side
+  # (`Streaming.BodyRewrite.record_outcome/3`): applied, unchanged or skipped,
+  # why, and the actions that were skipped. The side and detail keys are
+  # strings after the JSONB round trip and atoms on a live broadcast.
+  # With an exchange to read, a button loads it on demand and shows the body
+  # before and after the rules on each side.
+  attr :execution, :map, required: true
+  attr :details, :map, required: true
+  attr :tenant_id, :string, default: nil
+  attr :body_view, :any, default: nil
+  attr :target, :any, default: nil
+
+  defp body_transformation(assigns) do
+    sides =
+      for side <- [:request, :response],
+          outcome = side_outcome(assigns.details, side),
+          outcome != nil,
+          do: {side, outcome}
+
+    assigns =
+      assigns
+      |> assign(:sides, sides)
+      |> assign(:dom_id, "body-transformation-#{assigns.execution.id}")
+      |> assign(:exchange_id, Map.get(assigns.execution, :exchange_id))
+
+    ~H"""
+    <div id={@dom_id}>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">body</span>
+        <button
+          :if={@target && @exchange_id}
+          type="button"
+          id={"#{@dom_id}-toggle"}
+          phx-click="toggle_body_views"
+          phx-value-id={@execution.id}
+          phx-target={@target}
+          aria-expanded={to_string(@body_view != nil)}
+          class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          {if @body_view, do: "Hide bodies", else: "Show before and after"}
+        </button>
+      </div>
+      <div class="mt-1 space-y-2">
+        <div :for={{side, outcome} <- @sides} id={"#{@dom_id}-#{side}"} class="space-y-1">
+          <div class="text-sm">
+            <span class="text-gray-700 dark:text-gray-300 capitalize">{side}:</span>
+            <span class={["ml-1 font-medium", body_status_class(outcome.status)]}>
+              {outcome.status}
+            </span>
+            <span :if={outcome.reason} class="ml-1 text-xs text-gray-500 dark:text-gray-300">
+              ({outcome.reason})
+            </span>
+          </div>
+          <ul :if={outcome.skipped != []} class="ml-4 text-xs text-gray-600 dark:text-gray-300">
+            <li :for={skip <- outcome.skipped} class="font-mono">
+              skipped {skip.action}: {skip.reason}
+            </li>
+          </ul>
+          <.body_view_pair
+            :if={@body_view}
+            body_view={@body_view}
+            side={side}
+            tenant_id={@tenant_id}
+            id={"#{@dom_id}-#{side}-bodies"}
+          />
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :body_view, :any, required: true
+  attr :side, :atom, required: true
+  attr :tenant_id, :string, default: nil
+  attr :id, :string, required: true
+
+  defp body_view_pair(assigns) do
+    ~H"""
+    <%= case @body_view do %>
+      <% {:ok, exchange} -> %>
+        <.body_before_after exchange={exchange} side={@side} tenant_id={@tenant_id} id={@id} />
+      <% :gone -> %>
+        <p id={@id} class="text-xs text-gray-500 dark:text-gray-300 italic">
+          The exchange is no longer stored; its bodies were removed with it.
+        </p>
+      <% _error -> %>
+        <p id={@id} class="text-xs text-red-600 dark:text-red-400">
+          The exchange could not be loaded.
+        </p>
+    <% end %>
+    """
+  end
+
+  defp side_outcome(details, side) do
+    case Map.get(details, side) || Map.get(details, Atom.to_string(side)) do
+      %{} = outcome ->
+        %{
+          status: to_string(detail(outcome, :status) || "unknown"),
+          reason: detail(outcome, :reason),
+          skipped:
+            outcome
+            |> detail(:skipped)
+            |> List.wrap()
+            |> Enum.filter(&is_map/1)
+            |> Enum.map(&%{action: detail(&1, :action), reason: detail(&1, :reason)})
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  defp detail(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
+
+  defp body_status_class("applied"), do: "text-green-700 dark:text-green-400"
+  defp body_status_class("skipped"), do: "text-amber-700 dark:text-amber-400"
+  defp body_status_class(_unchanged), do: "text-gray-600 dark:text-gray-300"
 
   defp render_transformation("transformations", details) do
     render_transformation_list(details)

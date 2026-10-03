@@ -2,8 +2,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.BodyTransform
   alias ReactiveProxy.RoutingRules.Overrides
+  alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.RuleWriteAccess
 
@@ -34,6 +37,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     }
 
     changeset = build_changeset(rule)
+    socket_tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
 
     socket =
       socket
@@ -51,6 +55,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> assign(:new_label_key, "")
       |> assign(:new_label_value, "")
       |> assign(:rule_overrides_licensed?, Overrides.licensed?())
+      # Read on every update: the note under the conditions follows the
+      # tenant setting, and both reads are settings-cache lookups.
+      |> assign(:body_matching_enabled, Settings.body_matching_enabled?(socket_tenant_id))
+      |> assign(:body_match_max_bytes, Settings.get_body_match_max_bytes(socket_tenant_id))
+      # Likewise for the note under the transformations.
+      |> assign(
+        :body_transformations_enabled,
+        Settings.body_transformations_enabled?(socket_tenant_id)
+      )
+      |> assign(:body_inspect_max_bytes, Settings.get_body_inspect_max_bytes(socket_tenant_id))
 
     {:ok, socket}
   end
@@ -167,37 +181,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Handle both list and map formats
     conditions = list_to_map_for_ui(Map.get(rule, :conditions))
 
-    new_condition =
-      case condition_type do
-        "path" ->
-          %{"type" => "path", "pattern" => "", "operator" => "equals"}
-
-        "method" ->
-          %{"type" => "method", "value" => "GET"}
-
-        "protocol" ->
-          %{"type" => "protocol", "value" => "https"}
-
-        "headers" ->
-          # Presence checks: the single text input writes the name into
-          # "pattern"; a value can only be set through the API or import.
-          %{"type" => "headers", "pattern" => "", "operator" => "exists"}
-
-        "query" ->
-          %{"type" => "query", "pattern" => "", "operator" => "exists"}
-
-        "port" ->
-          %{"type" => "port", "value" => ""}
-
-        "client_ip" ->
-          %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
-
-        "proxy_user" ->
-          %{"type" => "proxy_user", "value" => ""}
-
-        _ ->
-          %{"type" => condition_type, "value" => ""}
-      end
+    new_condition = default_condition(condition_type)
 
     new_key = "cond_#{System.unique_integer([:positive])}"
     new_conditions = Map.put(conditions, new_key, new_condition)
@@ -400,39 +384,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Get current transformations as a map
     transformations = list_to_map_for_ui(Map.get(rule, transformations_key))
 
-    # Parse the value based on the field type
-    parsed_value =
-      case field do
-        "add" ->
-          # Parse JSON for add field
-          case Jason.decode(value) do
-            {:ok, parsed} when is_map(parsed) -> parsed
-            _ -> %{}
-          end
+    parsed_value = parse_transformation_field(field, value)
 
-        "remove" ->
-          # Parse comma-separated list for remove field
-          value
-          |> String.split(",")
-          |> Enum.map(&String.trim/1)
-          |> Enum.reject(&(&1 == ""))
-
-        "modify" ->
-          # Parse JSON for modify field
-          case Jason.decode(value) do
-            {:ok, parsed} when is_map(parsed) -> parsed
-            _ -> %{}
-          end
-
-        _ ->
-          # For other fields, use the value as-is
-          value
-      end
-
-    # Update the specific field of the transformation
+    # Update the specific field of the transformation. A body
+    # transformation's action decides which fields it has, so switching it
+    # drops the fields the new action does not read.
     updated_transformation =
-      Map.get(transformations, key, %{})
-      |> Map.put(field, parsed_value)
+      case {Map.get(transformations, key, %{}), field} do
+        {%{"type" => "body"} = body, "action"} -> switch_body_action(body, parsed_value)
+        {current, _field} -> Map.put(current, field, parsed_value)
+      end
 
     new_transformations = Map.put(transformations, key, updated_transformation)
 
@@ -440,6 +401,40 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     changeset = build_changeset(updated_rule)
 
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+  end
+
+  # The action select of a body transformation names itself
+  # `body_action_<side>_<key>`: a change event carries the form's inputs, not
+  # phx-value-* attributes, so `_target` says which row changed.
+  @impl true
+  def handle_event(
+        "update_body_transformation_action",
+        %{"_target" => ["body_action_" <> rest = name]} = params,
+        socket
+      )
+      when is_map_key(params, name) do
+    case String.split(rest, "_", parts: 2) do
+      [side, key] when side in ["request", "response"] ->
+        handle_event(
+          "update_transformation",
+          %{
+            "type" => side,
+            "key" => key,
+            "field" => "action",
+            "value" => Map.fetch!(params, name)
+          },
+          socket
+        )
+
+      _ ->
+        Logger.warning("Ignoring body transformation action change: #{inspect(params)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_body_transformation_action", params, socket) do
+    Logger.warning("Ignoring body transformation action change: #{inspect(params)}")
+    {:noreply, socket}
   end
 
   @impl true
@@ -570,6 +565,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     assign(socket, :form_error, message)
   end
 
+  # The change event carries every `operator_<key>` select of the form (path
+  # and body conditions both have one), so `_target` names the one that
+  # changed; the first `operator_` key is the fallback when it is absent.
+  defp extract_operator_key_value(%{"_target" => ["operator_" <> _ = field_name]} = params)
+       when is_map_key(params, field_name) do
+    {String.replace_prefix(field_name, "operator_", ""), Map.fetch!(params, field_name)}
+  end
+
   defp extract_operator_key_value(params) do
     case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
       {field_name, val} ->
@@ -608,14 +611,58 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   defp build_request_transformation("query"),
     do: %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
 
+  defp build_request_transformation("body"), do: new_body_transformation()
+
   defp build_request_transformation(other),
     do: %{"type" => other}
 
   defp build_response_transformation("headers"),
     do: %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
 
+  defp build_response_transformation("body"), do: new_body_transformation()
+
   defp build_response_transformation(other),
     do: %{"type" => other}
+
+  defp new_body_transformation, do: %{"type" => "body", "action" => "replace", "value" => ""}
+
+  # The body actions in the order the action select offers them, with the
+  # fields each one reads (`RoutingRules.BodyTransform`).
+  @body_actions [
+    {"replace", "Replace", ["value"]},
+    {"append", "Append", ["value"]},
+    {"prepend", "Prepend", ["value"]},
+    {"regex_replace", "Regex replace", ["pattern", "replacement"]},
+    {"json_set", "JSON set", ["field", "value"]},
+    {"json_remove", "JSON remove", ["field"]},
+    {"json_merge", "JSON merge", ["value"]}
+  ]
+
+  defp body_actions, do: Enum.map(@body_actions, fn {action, label, _} -> {action, label} end)
+
+  defp body_action_fields(action) do
+    case List.keyfind(@body_actions, action, 0) do
+      {_action, _label, fields} -> fields
+      nil -> ["value"]
+    end
+  end
+
+  # Keeps the fields the new action reads (an empty string for one it did
+  # not have) and drops the rest, so a saved transformation carries only
+  # what its action uses.
+  defp switch_body_action(transformation, action) do
+    fields =
+      Map.new(body_action_fields(action), fn field ->
+        {field, Map.get(transformation, field, "")}
+      end)
+
+    Map.merge(%{"type" => "body", "action" => action}, fields)
+  end
+
+  # The label in the "Add transformation..." pickers: a body transformation
+  # says what choosing it costs before it is chosen, as body conditions do.
+  defp transformation_picker_label(label, "body"), do: label <> " (holds the body in memory)"
+  defp transformation_picker_label(label, _type), do: label
 
   defp save_rule(socket, nil, rule_params) do
     require Logger
@@ -834,22 +881,398 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       {"Host Rewrite", "host"},
       {"Header Manipulation", "headers"},
       {"Path Transformation", "path"},
-      {"Query Parameters", "query"}
+      {"Query Parameters", "query"},
+      {"Body", "body"}
     ]
   end
+
+  # The response picker offers fewer types: a response has no host, path or
+  # query of its own to rewrite.
+  defp response_transformation_types do
+    [
+      {"Header Manipulation", "headers"},
+      {"Body", "body"}
+    ]
+  end
+
+  # The "Add condition..." picker renders from this list, in this order.
+  # A transformation field's value as the editor stores it: `add` and
+  # `modify` are JSON objects, `remove` a comma-separated list, anything else
+  # the text as typed.
+  defp parse_transformation_field(field, value) when field in ["add", "modify"] do
+    case Jason.decode(value) do
+      {:ok, parsed} when is_map(parsed) -> parsed
+      _ -> %{}
+    end
+  end
+
+  defp parse_transformation_field("remove", value) do
+    value
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp parse_transformation_field(_field, value), do: value
+
+  # The condition a new row of each type starts as.
+  defp default_condition("path"),
+    do: %{"type" => "path", "pattern" => "", "operator" => "equals"}
+
+  defp default_condition("method"),
+    do: %{"type" => "method", "value" => "GET"}
+
+  defp default_condition("protocol"),
+    do: %{"type" => "protocol", "value" => "https"}
+
+  # Presence checks: the single text input writes the name into
+  # "pattern"; a value can only be set through the API or import.
+  defp default_condition("headers"),
+    do: %{"type" => "headers", "pattern" => "", "operator" => "exists"}
+
+  defp default_condition("query"),
+    do: %{"type" => "query", "pattern" => "", "operator" => "exists"}
+
+  defp default_condition("port"),
+    do: %{"type" => "port", "value" => ""}
+
+  defp default_condition("client_ip"),
+    do: %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
+
+  defp default_condition("proxy_user"),
+    do: %{"type" => "proxy_user", "value" => ""}
+
+  # The body types take the shape the tests editor writes, which is the
+  # shape `RoutingRuleMatcher` reads.
+  defp default_condition("request_body"),
+    do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
+
+  defp default_condition("request_body_json"),
+    do: %{"type" => "request_body_json", "json_path" => "", "expected_value" => ""}
+
+  defp default_condition("request_body_xml"),
+    do: %{"type" => "request_body_xml", "xpath" => "", "expected_value" => ""}
+
+  defp default_condition(type),
+    do: %{"type" => type, "value" => ""}
 
   defp condition_types do
     [
       {"Path Pattern", "path"},
       {"Method", "method"},
+      {"Protocol", "protocol"},
       {"Headers", "headers"},
       {"Query Parameters", "query"},
       {"Port", "port"},
-      {"Protocol", "protocol"},
       {"Client IP", "client_ip"},
-      {"Proxy User", "proxy_user"}
+      {"Proxy User", "proxy_user"},
+      {"Request Body", "request_body"},
+      {"Request Body JSON", "request_body_json"},
+      {"Request Body XML", "request_body_xml"}
     ]
   end
+
+  # The label in the "Add condition..." picker: the three body types say what
+  # choosing them costs before they are chosen, as in the tests editor. The
+  # condition rows keep the plain label.
+  defp condition_picker_label(label, type) do
+    if RoutingRuleMatcher.body_condition?(%{"type" => type}),
+      do: label <> " (holds the body in memory)",
+      else: label
+  end
+
+  # The field a JSON or XML body condition names its location in.
+  defp body_path_field("request_body_json"), do: "json_path"
+  defp body_path_field("request_body_xml"), do: "xpath"
+
+  # The cap as the note shows it: whole kilobytes when it is a multiple of
+  # 1024 (the default 65,536 reads "64 KB"), one decimal otherwise.
+  defp format_kb(bytes) when is_integer(bytes) and rem(bytes, 1024) == 0,
+    do: "#{div(bytes, 1024)} KB"
+
+  defp format_kb(bytes) when is_integer(bytes),
+    do: "#{:erlang.float_to_binary(bytes / 1024, decimals: 1)} KB"
+
+  # The cap as the transformation note shows it: megabytes once it reaches
+  # one (the default 1,048,576 reads "1 MB"), kilobytes below that.
+  defp format_size(bytes) when is_integer(bytes) and bytes >= 1_048_576 do
+    if rem(bytes, 1_048_576) == 0,
+      do: "#{div(bytes, 1_048_576)} MB",
+      else: "#{:erlang.float_to_binary(bytes / 1_048_576, decimals: 1)} MB"
+  end
+
+  defp format_size(bytes) when is_integer(bytes), do: format_kb(bytes)
+
+  @doc """
+  The one note under a routing rule's transformations when the rule has a
+  body transformation on either side: that it is skipped while the tenant
+  has body transformations off, or what applying it costs, and which bodies
+  go through untouched, while it is on. Renders nothing without a body
+  transformation.
+  """
+  attr :transformations, :any, required: true
+  attr :enabled, :boolean, required: true
+  attr :max_bytes, :integer, required: true
+  attr :tenant_id, :string, default: nil
+
+  def rule_body_transformation_note(assigns) do
+    transformations =
+      Enum.flat_map(assigns.transformations, fn
+        map when is_map(map) -> Map.values(map)
+        list when is_list(list) -> list
+        _ -> []
+      end)
+
+    assigns =
+      assign(assigns, :body?, Enum.any?(transformations, &BodyTransform.body_transformation?/1))
+
+    ~H"""
+    <div
+      :if={@body? and not @enabled}
+      id="rule-body-transformation-off-note"
+      role="alert"
+      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Body transformations are off for this tenant, so this rule's body transformations are skipped; its other transformations still apply.
+          </p>
+          <p>
+            Turn on
+            <.link
+              :if={@tenant_id}
+              id="rule-body-transformation-settings-link"
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+              class="font-medium underline"
+            >
+              Allow body transformations
+            </.link>
+            <span :if={!@tenant_id}>Allow body transformations</span>
+            in the tenant's Proxy Settings to apply them.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div
+      :if={@body? and @enabled}
+      id="rule-body-transformation-cost-note"
+      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+        </div>
+        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
+          <p>
+            To transform a body the proxy holds it in memory, up to the tenant's body inspection cap ({format_size(
+              @max_bytes
+            )}), decodes it, rewrites it and re-compresses it with its original coding before sending it on with a new Content-Length.
+          </p>
+          <p>
+            The upstream (for a request) or the client (for a response) gets nothing until the whole body has arrived, for every exchange this rule applies to.
+          </p>
+          <p>
+            Forwarded untouched: a body over the cap, a coding the proxy cannot decode, a request without a body, a 206 partial response, a HEAD, 204 or 304 response, and a text/event-stream response.
+          </p>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  The one note under a routing rule's match conditions when the rule has a
+  body condition: that the condition never holds while the tenant has body
+  matching off, or what evaluating it costs while it is on. Renders nothing
+  without a body condition. The rule counterpart of
+  `ReactiveProxyWeb.TestsLive.Editor.body_matching_note/1`, whose wording is
+  about tests.
+  """
+  attr :conditions, :any, required: true
+  attr :enabled, :boolean, required: true
+  attr :max_bytes, :integer, required: true
+  attr :tenant_id, :string, default: nil
+
+  def rule_body_matching_note(assigns) do
+    conditions =
+      case assigns.conditions do
+        map when is_map(map) -> Map.values(map)
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    assigns =
+      assign(assigns, :body?, Enum.any?(conditions, &RoutingRuleMatcher.body_condition?/1))
+
+    ~H"""
+    <div
+      :if={@body? and not @enabled}
+      id="rule-body-matching-off-note"
+      role="alert"
+      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Body matching is off for this tenant, so a body condition never holds and this rule never applies.
+          </p>
+          <p>
+            Turn on
+            <.link
+              :if={@tenant_id}
+              id="rule-body-matching-settings-link"
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+              class="font-medium underline"
+            >
+              Allow body matching
+            </.link>
+            <span :if={!@tenant_id}>Allow body matching</span>
+            in the tenant's Proxy Settings to use body conditions.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div
+      :if={@body? and @enabled}
+      id="rule-body-matching-cost-note"
+      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+        </div>
+        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
+          <p>
+            To evaluate a body condition the proxy reads the request body, up to the tenant's body matching cap ({format_kb(
+              @max_bytes
+            )}), before it applies rules.
+          </p>
+          <p>
+            This happens for every request that matches this rule's other conditions, and holds each of those requests until the client has sent the whole body, so keep those conditions narrow.
+          </p>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # The inputs of one body transformation row: the action select, then the
+  # fields that action reads. Text inputs persist on blur through
+  # `update_transformation`; the select through
+  # `update_body_transformation_action`, which hands over to it.
+  attr :side, :string, required: true
+  attr :key, :string, required: true
+  attr :transformation, :map, required: true
+  attr :target, :any, required: true
+
+  defp body_transformation_fields(assigns) do
+    action = Map.get(assigns.transformation, "action", "replace")
+
+    assigns =
+      assigns
+      |> assign(:action, action)
+      |> assign(:fields, body_action_fields(action))
+      |> assign(:id_prefix, "rule-#{assigns.side}-transformation-#{assigns.key}")
+
+    ~H"""
+    <div class="space-y-2">
+      <select
+        id={"#{@id_prefix}-action"}
+        name={"body_action_#{@side}_#{@key}"}
+        aria-label="Body transformation action"
+        phx-change="update_body_transformation_action"
+        phx-target={@target}
+        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      >
+        <option :for={{value, label} <- body_actions()} value={value} selected={value == @action}>
+          {label}
+        </option>
+      </select>
+      <input
+        :if={"field" in @fields}
+        type="text"
+        id={"#{@id_prefix}-field"}
+        aria-label="JSON field"
+        phx-blur="update_transformation"
+        phx-value-type={@side}
+        phx-value-key={@key}
+        phx-value-field="field"
+        phx-target={@target}
+        value={Map.get(@transformation, "field", "")}
+        placeholder="Field (e.g., user.name or items.0.price)"
+        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+      />
+      <input
+        :if={"pattern" in @fields}
+        type="text"
+        id={"#{@id_prefix}-pattern"}
+        aria-label="Regex pattern"
+        phx-blur="update_transformation"
+        phx-value-type={@side}
+        phx-value-key={@key}
+        phx-value-field="pattern"
+        phx-target={@target}
+        value={Map.get(@transformation, "pattern", "")}
+        placeholder="Regex pattern (e.g., \bfoo\b)"
+        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+      />
+      <input
+        :if={"replacement" in @fields}
+        type="text"
+        id={"#{@id_prefix}-replacement"}
+        aria-label="Replacement"
+        phx-blur="update_transformation"
+        phx-value-type={@side}
+        phx-value-key={@key}
+        phx-value-field="replacement"
+        phx-target={@target}
+        value={Map.get(@transformation, "replacement", "")}
+        placeholder="Replacement (\1 refers to a group)"
+        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+      />
+      <textarea
+        :if={"value" in @fields}
+        id={"#{@id_prefix}-value"}
+        aria-label={body_value_label(@action)}
+        phx-blur="update_transformation"
+        phx-value-type={@side}
+        phx-value-key={@key}
+        phx-value-field="value"
+        phx-target={@target}
+        placeholder={body_value_placeholder(@action)}
+        rows="2"
+        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+      >{Map.get(@transformation, "value", "")}</textarea>
+    </div>
+    """
+  end
+
+  defp body_value_label("replace"), do: "New body"
+  defp body_value_label("append"), do: "Text to append"
+  defp body_value_label("prepend"), do: "Text to prepend"
+  defp body_value_label("json_set"), do: "JSON value"
+  defp body_value_label("json_merge"), do: "JSON object to merge"
+  defp body_value_label(_action), do: "Value"
+
+  defp body_value_placeholder("json_set"),
+    do: ~s(JSON value, e.g. "Ada", 42 or {"a": 1}; text that is not JSON is set as a string)
+
+  defp body_value_placeholder("json_merge"), do: ~s(JSON object, e.g. {"debug": true})
+  defp body_value_placeholder("replace"), do: "The new body"
+  defp body_value_placeholder(_action), do: "Text"
 
   @impl true
   def render(assigns) do
@@ -1082,6 +1505,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               <div class="flex items-center justify-between mb-3">
                 <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Match Conditions</h4>
                 <select
+                  id="rule-add-condition-picker"
                   phx-change="add_condition"
                   phx-target={@myself}
                   name="condition_type"
@@ -1089,14 +1513,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add condition...</option>
-                  <option value="path">Path Pattern</option>
-                  <option value="method">Method</option>
-                  <option value="protocol">Protocol</option>
-                  <option value="headers">Headers</option>
-                  <option value="query">Query Parameters</option>
-                  <option value="port">Port</option>
-                  <option value="client_ip">Client IP</option>
-                  <option value="proxy_user">Proxy User</option>
+                  <option :for={{label, value} <- @condition_types} value={value}>
+                    {condition_picker_label(label, value)}
+                  </option>
                 </select>
               </div>
 
@@ -1124,6 +1543,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           Client IP
                         <% "proxy_user" -> %>
                           Proxy User
+                        <% "request_body" -> %>
+                          Request Body
+                        <% "request_body_json" -> %>
+                          Request Body JSON
+                        <% "request_body_xml" -> %>
+                          Request Body XML
                         <% _ -> %>
                           {condition["type"] || "Condition"}
                       <% end %>
@@ -1315,6 +1740,77 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         target={@myself}
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />
+                    <% "request_body" -> %>
+                      <div class="flex space-x-2">
+                        <select
+                          id={"rule-condition-#{key}-operator"}
+                          name={"operator_#{key}"}
+                          aria-label="Request body match operator"
+                          phx-change="update_condition_operator"
+                          phx-target={@myself}
+                          class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        >
+                          <option
+                            value="contains"
+                            selected={Map.get(condition, "operator", "contains") == "contains"}
+                          >
+                            Contains
+                          </option>
+                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                            Equals (exact match)
+                          </option>
+                          <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                            Regex
+                          </option>
+                        </select>
+                        <input
+                          type="text"
+                          id={"rule-condition-#{key}-value"}
+                          aria-label="Text to match in the request body"
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-target={@myself}
+                          value={Map.get(condition, "value", "")}
+                          placeholder="Text to match in request body"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                      </div>
+                    <% type when type in ["request_body_json", "request_body_xml"] -> %>
+                      <div class="space-y-2">
+                        <input
+                          type="text"
+                          id={"rule-condition-#{key}-#{body_path_field(type)}"}
+                          aria-label={
+                            if type == "request_body_json",
+                              do: "JSON path",
+                              else: "XPath"
+                          }
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field={body_path_field(type)}
+                          phx-target={@myself}
+                          value={Map.get(condition, body_path_field(type), "")}
+                          placeholder={
+                            if type == "request_body_json",
+                              do: "JSON path (e.g., $.user.role)",
+                              else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+                          }
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          id={"rule-condition-#{key}-expected_value"}
+                          aria-label="Expected value"
+                          phx-blur="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="expected_value"
+                          phx-target={@myself}
+                          value={Map.get(condition, "expected_value", "")}
+                          placeholder="Expected value (leave empty to check existence)"
+                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                        />
+                      </div>
                     <% _ -> %>
                       <input
                         type="text"
@@ -1343,6 +1839,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   <% end %>
                 </div>
               </div>
+              <.rule_body_matching_note
+                conditions={Map.get(@rule, :conditions, %{})}
+                enabled={@body_matching_enabled}
+                max_bytes={@body_match_max_bytes}
+                tenant_id={@tenant_id}
+              />
             </div>
           </div>
 
@@ -1360,6 +1862,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   Request Transformations
                 </h4>
                 <select
+                  id="rule-add-request-transformation-picker"
                   phx-change="add_transformation"
                   phx-target={@myself}
                   name="request_transformation_type"
@@ -1367,11 +1870,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add transformation...</option>
-                  <option value="protocol">Protocol Rewrite</option>
-                  <option value="host">Host Rewrite</option>
-                  <option value="headers">Header Manipulation</option>
-                  <option value="path">Path Transformation</option>
-                  <option value="query">Query Parameters</option>
+                  <option :for={{label, value} <- @transformation_types} value={value}>
+                    {transformation_picker_label(label, value)}
+                  </option>
                 </select>
               </div>
 
@@ -1393,6 +1894,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           Path Rewrite
                         <% "query" -> %>
                           Query Parameters
+                        <% "body" -> %>
+                          Body
                         <% _ -> %>
                           {transformation["type"] || "Transformation"}
                       <% end %>
@@ -1575,6 +2078,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           />
                         </div>
                       </div>
+                    <% "body" -> %>
+                      <.body_transformation_fields
+                        side="request"
+                        key={key}
+                        transformation={transformation}
+                        target={@myself}
+                      />
                     <% _ -> %>
                       <div class="text-xs text-gray-500">
                         Configuration needed
@@ -1591,6 +2101,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   Response Transformations
                 </h4>
                 <select
+                  id="rule-add-response-transformation-picker"
                   phx-change="add_response_transformation"
                   phx-target={@myself}
                   name="response_transformation_type"
@@ -1598,7 +2109,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add transformation...</option>
-                  <option value="headers">Header Manipulation</option>
+                  <option :for={{label, value} <- response_transformation_types()} value={value}>
+                    {transformation_picker_label(label, value)}
+                  </option>
                 </select>
               </div>
 
@@ -1612,6 +2125,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <%= case transformation["type"] do %>
                         <% "headers" -> %>
                           Headers
+                        <% "body" -> %>
+                          Body
                         <% _ -> %>
                           {transformation["type"] || "Transformation"}
                       <% end %>
@@ -1682,6 +2197,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           />
                         </div>
                       </div>
+                    <% "body" -> %>
+                      <.body_transformation_fields
+                        side="response"
+                        key={key}
+                        transformation={transformation}
+                        target={@myself}
+                      />
                     <% _ -> %>
                       <div class="text-xs text-gray-500">
                         Configuration needed
@@ -1690,6 +2212,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                 </div>
               </div>
             </div>
+
+            <.rule_body_transformation_note
+              transformations={[
+                Map.get(@rule, :request_transformations, %{}),
+                Map.get(@rule, :response_transformations, %{})
+              ]}
+              enabled={@body_transformations_enabled}
+              max_bytes={@body_inspect_max_bytes}
+              tenant_id={@tenant_id}
+            />
           </div>
         </fieldset>
 

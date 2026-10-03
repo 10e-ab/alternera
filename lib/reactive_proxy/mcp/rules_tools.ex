@@ -128,6 +128,18 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       - query: {"type": "query", "operator": "equals", "pattern": "page", "value": "1"}
       - proxy user: {"type": "proxy_user", "value": "<proxy user id>"} — the proxy user
         the request authenticated as; a request with none never matches
+      - request body: {"type": "request_body", "operator": "contains", "value": "needle"}
+        (operators equals, contains, regex)
+      - request body JSON: {"type": "request_body_json", "json_path": "$.kind",
+        "expected_value": "order"} (omit expected_value to test that the path exists)
+      - request body XML: {"type": "request_body_xml", "xpath": "//kind",
+        "expected_value": "order"}
+
+      Body conditions hold only while the tenant has body_matching_enabled on, and
+      then cost something: the proxy reads the request body, up to
+      body_match_max_bytes, before applying rules, for the requests the rule's other
+      conditions match, and holds them until the client has sent all of it. A rule
+      with body conditions only is refused unless its host pattern names one host.
 
       Operators: equals, contains, starts_with, exists, regex, matches
       Add "negate": true to a condition to require that it does NOT hold.
@@ -139,6 +151,22 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       - Rewrite path: {"type": "path", "action": "rewrite", "value": "/new/path"}
       - Path prefix: {"type": "path", "action": "prefix", "value": "/api/v2"}
       - Rewrite host: {"type": "rewrite_host", "target_host": "new.example.com:8080"}
+      - Body, in request_transformations or response_transformations:
+        {"type": "body", "action": "replace" | "append" | "prepend", "value": "text"}
+        {"type": "body", "action": "regex_replace", "pattern": "a+", "replacement": "b"}
+        {"type": "body", "action": "json_set", "field": "user.name", "value": "\\"Ada\\""}
+        (value is JSON; text that is not JSON is set as a string)
+        {"type": "body", "action": "json_remove", "field": "user.password"}
+        {"type": "body", "action": "json_merge", "value": "{\\"debug\\": true}"}
+        field is a dot path of object keys; a number addresses an array element.
+
+      Body transformations apply only while the tenant has body_transformations_enabled
+      on, and then cost something: the request or response is held in memory, up to
+      body_inspect_max_bytes, decoded, rewritten, re-compressed with its own coding and
+      sent with a new Content-Length. A body over that cap, a coding the proxy cannot
+      decode, a 206, a HEAD/204/304 or text/event-stream response, or a request
+      without a body is forwarded untouched. Tests and the recording see the body as
+      the client or upstream sent it.
       """
 
       argument :name, :string do

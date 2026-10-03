@@ -22,9 +22,9 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       pattern
 
   Everything else — regex/wildcard hosts, `matches`/`contains`/`regex`
-  operators, client_ip, protocol, boolean, url conditions, any condition
-  with `negate: true`, and unknown condition types (which the interpreted
-  matcher treats as matching) — stays
+  operators, client_ip, protocol, boolean, url and body conditions, any
+  condition with `negate: true`, and unknown condition types (which the
+  interpreted matcher treats as matching) — stays
   in the clause body and is delegated back to `RoutingRuleMatcher`, so
   compiled and interpreted evaluation agree by construction.
 
@@ -223,9 +223,18 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       request_transformations: rule["request_transformations"] || [],
       response_transformations: rule["response_transformations"] || [],
       metadata: %{},
-      overrides: overrides
+      overrides: overrides,
+      # Whether the rule reads the request body, so a codec that matched
+      # with the body assumed knows from the fired rules alone whether the
+      # body decides (`RoutingRules.BodyMatch`).
+      body_conditions: body_conditions?(rule["conditions"])
     }
   end
+
+  defp body_conditions?(conditions) when is_list(conditions),
+    do: Enum.any?(conditions, &RoutingRuleMatcher.body_condition?/1)
+
+  defp body_conditions?(_conditions), do: false
 
   defp build_entry(rule) do
     host_pattern = rule["host_pattern"]

@@ -319,6 +319,13 @@ expanded while still **Pending** spins until the response arrives.
 - **Response Content** — **Headers**, **Trailing Headers** and the
   response body.
 
+When a routing rule's [body transformation](writing-rules.md#body-transformations)
+rewrote a body, that body gets an **As sent** / **After rules** switch:
+**As sent** (shown first) is the body as the client or the upstream sent
+it, **After rules** the body the rules turned it into, masked the same
+way but without a peek button or **Raw**. A body after the rules that
+could not be stored says it could not be read.
+
 The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**
 (see [replaying an exchange](replay.md)) for HTTP exchanges, and, once

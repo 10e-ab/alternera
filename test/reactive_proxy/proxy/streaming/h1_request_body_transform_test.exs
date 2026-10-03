@@ -1,0 +1,381 @@
+defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
+  # Request body transformations of routing rules on the H1 codec: with the
+  # tenant's `body_transformations_enabled` on, the body of a request a rule
+  # with a `body` transformation fired for is read, rewritten and forwarded
+  # with a new Content-Length (`BodyRewrite`). Tests are matched on the body
+  # the client sent.
+  #
+  # async: false — the forwarder runs in a process of its own and reads the
+  # tenant's settings from the global cache.
+  use ReactiveProxy.DataCase, async: false
+
+  @moduletag :use_traffic_repo
+
+  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.Testing.{Test, TestMatcher}
+
+  @buffered_event [:reactive_proxy, :streaming, :body_inspection, :buffered]
+  @skipped_event [:reactive_proxy, :streaming, :body_inspection, :skipped]
+
+  setup do
+    test_pid = self()
+    handler_id = {:h1_request_body_transform, System.unique_integer()}
+
+    :telemetry.attach_many(
+      handler_id,
+      [@buffered_event, @skipped_event],
+      fn [_, _, _, kind], _measurements, metadata, _config ->
+        send(test_pid, {kind, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+    {:ok, tenant: create_tenant()}
+  end
+
+  defp update_settings(tenant, attrs) do
+    tenant =
+      tenant
+      |> Ash.Changeset.for_update(:update, attrs, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    tenant
+  end
+
+  defp path_condition(path),
+    do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
+
+  defp body_condition(needle),
+    do: %{"type" => "request_body", "operator" => "contains", "value" => needle}
+
+  defp create_rule(tenant, conditions, transformations) do
+    insert_routing_rule(%{
+      tenant_id: tenant.id,
+      name: "rewrite #{System.unique_integer([:positive])}",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      continue: true,
+      conditions: conditions,
+      request_transformations: transformations
+    })
+
+    RoutingRuleEngine.clear_cache(tenant.id)
+    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+  end
+
+  defp create_mock(tenant, conditions, response) do
+    Test
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "mock #{response}",
+      type: :mock,
+      enabled: true,
+      priority: 100,
+      conditions: conditions,
+      status_code: 200,
+      response_text_body: response
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+  end
+
+  defp start_upstream do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+
+    spawn_link(fn ->
+      case :gen_tcp.accept(listener, 5_000) do
+        {:ok, sock} ->
+          send(parent, {:upstream_request, read_request(sock)})
+
+          :gen_tcp.send(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nupstream"
+          )
+
+          :gen_tcp.close(sock)
+
+        {:error, _} ->
+          :ok
+      end
+    end)
+
+    port
+  end
+
+  defp read_request(sock, acc \\ <<>>) do
+    case :gen_tcp.recv(sock, 0, 2_000) do
+      {:ok, bytes} ->
+        acc = acc <> bytes
+        if request_complete?(acc), do: acc, else: read_request(sock, acc)
+
+      _ ->
+        acc
+    end
+  end
+
+  defp request_complete?(bytes) do
+    case :binary.split(bytes, "\r\n\r\n") do
+      [head, body] ->
+        cond do
+          head =~ ~r/transfer-encoding:\s*chunked/i ->
+            String.ends_with?(body, "0\r\n\r\n")
+
+          match = Regex.run(~r/content-length:\s*(\d+)/i, head) ->
+            byte_size(body) >= String.to_integer(Enum.at(match, 1))
+
+          true ->
+            true
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp request(tenant, raw) do
+    upstream_port = start_upstream()
+
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+    ref = make_ref()
+
+    spawn_link(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    inbound =
+      receive do
+        {^ref, sock} -> sock
+      after
+        2_000 -> raise "inbound accept timeout"
+      end
+
+    task =
+      Task.async(fn ->
+        H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
+      end)
+
+    :ok = :gen_tcp.send(client, String.replace(raw, "{upstream}", "127.0.0.1:#{upstream_port}"))
+    response = recv_all(client)
+    assert Task.await(task, 3_000) == :ok
+
+    [_head, body] = :binary.split(response, "\r\n\r\n")
+    body
+  end
+
+  defp recv_all(sock, acc \\ <<>>) do
+    case :gen_tcp.recv(sock, 0, 2_000) do
+      {:ok, bytes} -> recv_all(sock, acc <> bytes)
+      {:error, _} -> acc
+    end
+  end
+
+  defp post(tenant, path, body) do
+    request(
+      tenant,
+      "POST #{path} HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: #{byte_size(body)}\r\n" <>
+        "Connection: close\r\n\r\n" <> body
+    )
+  end
+
+  defp upstream_request do
+    assert_receive {:upstream_request, request}, 2_000
+    request
+  end
+
+  defp allow_transformations(tenant, attrs \\ %{}),
+    do: update_settings(tenant, Map.merge(%{body_transformations_enabled: true}, attrs))
+
+  defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
+
+  defp split(upstream) do
+    [head, body] = :binary.split(upstream, "\r\n\r\n")
+    {head, body}
+  end
+
+  defp declared_length(head) do
+    [_, n] = Regex.run(~r/\r\ncontent-length:\s*(\d+)/i, head)
+    String.to_integer(n)
+  end
+
+  defp await_recorded_exchange(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        """
+        SELECT request_text_body, response_text_body, rewritten_bodies
+        FROM http_exchanges WHERE tenant_id = $1 ORDER BY requested_at DESC LIMIT 1
+        """,
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[request_body, response_body, rewritten]]}} when not is_nil(rewritten) ->
+        %{request: request_body, response: response_body, rewritten: rewritten}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_recorded_exchange(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange with rewritten bodies: #{inspect(other)}")
+    end
+  end
+
+  describe "body transformations off (the default)" do
+    test "the body goes through untouched; the rule's other transformations apply", %{
+      tenant: tenant
+    } do
+      create_rule(tenant, [path_condition("/orders")], [
+        %{"type" => "headers", "add" => %{"x-ruled" => "yes"}},
+        body_op("append", %{"value" => "!"})
+      ])
+
+      assert post(tenant, "/orders", "hello") == "upstream"
+
+      {head, body} = split(upstream_request())
+      assert head =~ "x-ruled: yes"
+      assert body == "hello"
+      refute_receive {:buffered, _}, 50
+    end
+  end
+
+  describe "body transformations on" do
+    test "a text transformation is forwarded with a new Content-Length", %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => " world"})])
+
+      tenant = allow_transformations(tenant)
+
+      assert post(tenant, "/orders", "hello") == "upstream"
+
+      {head, body} = split(upstream_request())
+      assert body == "hello world"
+      assert declared_length(head) == byte_size("hello world")
+      # The client's header name keeps its case.
+      assert head =~ "Content-Length: 11"
+
+      # The recording keeps the body the client sent, and the rewritten one
+      # next to it.
+      recorded = await_recorded_exchange(tenant.id)
+      assert recorded.request == "hello"
+
+      assert %{
+               "request" => %{
+                 "storage_type" => "inline_text",
+                 "text" => "hello world",
+                 "size" => 11
+               }
+             } =
+               recorded.rewritten
+    end
+
+    test "a chunked body is forwarded with a Content-Length instead", %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders")], [
+        body_op("json_set", %{"field" => "kind", "value" => ~s("rewritten")})
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+                 "Connection: close\r\n\r\n" <>
+                 "8\r\n{\"kind\":\r\n6\r\n\"old\"}\r\n0\r\n\r\n"
+             ) == "upstream"
+
+      {head, body} = split(upstream_request())
+      refute head =~ ~r/transfer-encoding/i
+      assert body == ~s({"kind":"rewritten"})
+      assert declared_length(head) == byte_size(body)
+    end
+
+    test "a compressed body is decoded, rewritten and compressed again", %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders")], [
+        body_op("json_remove", %{"field" => "secret"})
+      ])
+
+      tenant = allow_transformations(tenant)
+      gzipped = :zlib.gzip(~s({"keep":1,"secret":"s"}))
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Encoding: gzip\r\n" <>
+                 "Content-Length: #{byte_size(gzipped)}\r\nConnection: close\r\n\r\n" <> gzipped
+             ) == "upstream"
+
+      {head, body} = split(upstream_request())
+      assert head =~ ~r/content-encoding: gzip/i
+      assert declared_length(head) == byte_size(body)
+      assert :zlib.gunzip(body) == ~s({"keep":1})
+    end
+
+    test "a body over the cap goes through untouched", %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      assert post(tenant, "/orders", body) == "upstream"
+
+      {head, forwarded} = split(upstream_request())
+      assert forwarded == body
+      assert declared_length(head) == 32
+    end
+
+    test "a JSON transformation of a body that is not JSON leaves it as it is", %{
+      tenant: tenant
+    } do
+      create_rule(tenant, [path_condition("/orders")], [
+        body_op("json_set", %{"field" => "a", "value" => "1"})
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      assert post(tenant, "/orders", "plain text") == "upstream"
+      assert {_head, "plain text"} = split(upstream_request())
+    end
+
+    test "a request the rule does not match is not read", %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+
+      assert post(tenant, "/invoices", "hello") == "upstream"
+      assert {_head, "hello"} = split(upstream_request())
+    end
+
+    test "tests are matched on the body the client sent", %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders")], [body_op("replace", %{"value" => "other"})])
+
+      create_mock(
+        tenant,
+        %{"1" => path_condition("/orders"), "2" => body_condition("needle")},
+        "mock"
+      )
+
+      tenant =
+        allow_transformations(tenant, %{body_matching_enabled: true, body_match_max_bytes: 1_024})
+
+      assert post(tenant, "/orders", "a needle") == "mock"
+      assert post(tenant, "/orders", "hay") == "upstream"
+      assert {_head, "other"} = split(upstream_request())
+    end
+  end
+end

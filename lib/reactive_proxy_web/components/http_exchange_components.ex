@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   # Import expandable table component
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
+  import ReactiveProxyWeb.Components.RewrittenBodyComponents, only: [exchange_body_versions: 1]
 
   # Collapsible field groups in expanded exchange details, as rendered by the
   # details_subsection calls in http_exchange_details/1. Single source of truth
@@ -1028,13 +1029,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               peek_ref={@peek && http_peek_ref(@full_exchange, "query_param")}
             />
 
-            <.body_display
-              :if={has_request_body?(@full_exchange)}
-              record={@full_exchange}
+            <%!-- With a body a rule rewrote, an "As sent" / "After rules"
+                  switch; otherwise the plain body. --%>
+            <.exchange_body_versions
+              exchange={@full_exchange}
+              side={:request}
+              has_body={has_request_body?(@full_exchange)}
               tenant_id={@tenant_id}
               peek={@peek}
               peek_ref={@peek && http_peek_ref(@full_exchange, "request_body")}
-              body_type="probe"
               id={"request-body-container-#{@request.id}"}
               target={@target}
             />
@@ -1204,13 +1207,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 peek_ref={@peek && http_peek_ref(@full_exchange, "response_trailer")}
               />
 
-              <.body_display
-                :if={has_response_body?(@full_exchange)}
-                record={@full_exchange}
+              <.exchange_body_versions
+                exchange={@full_exchange}
+                side={:response}
+                has_body={has_response_body?(@full_exchange)}
                 tenant_id={@tenant_id}
                 peek={@peek}
                 peek_ref={@peek && http_peek_ref(@full_exchange, "response_body")}
-                body_type="response"
                 id={"response-body-container-#{@response.id || @request.id}"}
                 target={@target}
               />

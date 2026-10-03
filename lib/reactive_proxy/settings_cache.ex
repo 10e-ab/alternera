@@ -623,16 +623,24 @@ defmodule ReactiveProxy.SettingsCache do
       allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
       allowed_inbound_protocols_set: MapSet.new(allowed_inbound),
       allowed_outbound_protocols_set: MapSet.new(allowed_outbound),
-      # Spec 023-streaming-proxy: inspection cap + explicit body-matching switch
-      body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
-      body_matching_enabled: tenant.body_matching_enabled || false,
-      body_match_max_bytes: tenant.body_match_max_bytes || 65_536,
       # T109: Bridge operator controls (FR-013). Nil from DB → :auto/:error default.
       streaming_bridge_h2_to_h1: tenant.streaming_bridge_h2_to_h1 || :auto,
       streaming_bridge_h1_to_h2: tenant.streaming_bridge_h1_to_h2 || :auto,
       bridge_refusal_action: tenant.bridge_refusal_action || :error
     }
     |> Map.merge(reverse_proxy_settings(tenant))
+    |> Map.merge(body_settings(tenant))
+  end
+
+  # Spec 023-streaming-proxy: the inspection cap, the explicit body-matching
+  # switch and its cap, and the body-transformations switch.
+  defp body_settings(tenant) do
+    %{
+      body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
+      body_matching_enabled: tenant.body_matching_enabled || false,
+      body_transformations_enabled: tenant.body_transformations_enabled || false,
+      body_match_max_bytes: tenant.body_match_max_bytes || 65_536
+    }
   end
 
   # Feature 026: reverse-proxy gating layer 3 (tenant enable switch) +

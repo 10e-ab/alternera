@@ -1,0 +1,165 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
+  @moduledoc """
+  An exchange whose body a routing rule rewrote shows, in the monitor's
+  details, an "As sent" / "After rules" switch on that side: the body as the
+  client (or upstream) sent it first, the body after the rules beside it,
+  hidden until the switch is pressed. The body after the rules is masked like
+  the original, and one that cannot be read says so.
+  """
+
+  # async: false — the LiveView process reads the application-wide settings
+  # cache, so the tenant's mask patterns have to be in the global one.
+  use ReactiveProxyWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SettingsCache
+
+  @mask ReactiveProxy.Settings.default_mask_value()
+  @card "4111-2222-3333"
+
+  setup %{conn: conn} do
+    tenant =
+      create_tenant(%{
+        mask_body_patterns: [~s("card":\\s*"[^"]*")],
+        allow_filter_on_masked_data: false
+      })
+
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    viewer = MaskingFixtures.member(tenant, "log_viewer")
+
+    {:ok, conn: log_in_user(conn, viewer), tenant: tenant}
+  end
+
+  defp exchange(tenant, rewritten_bodies) do
+    request = ~s({"note": "as-sent-marker"})
+    response = ~s({"ok": true})
+
+    HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "POST",
+      url: "https://rewrite.example.test/pay",
+      status_code: 200,
+      response_time_us: 1_000,
+      client_ip: "127.0.0.1",
+      client_protocol: "HTTP/1.1",
+      upstream_protocol: "HTTP/1.1",
+      direction: :forward,
+      request_headers: %{"content-type" => "application/json"},
+      response_headers: %{"content-type" => "application/json"},
+      query_params: %{},
+      request_storage_type: :inline_text,
+      request_text_body: request,
+      request_body_size: byte_size(request),
+      request_content_type: "application/json",
+      response_storage_type: :inline_text,
+      response_text_body: response,
+      response_body_size: byte_size(response),
+      response_content_type: "application/json",
+      requested_at: DateTime.utc_now(),
+      responded_at: DateTime.utc_now()
+    })
+    |> Ash.Changeset.force_change_attribute(:rewritten_bodies, rewritten_bodies)
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp inline(text) do
+    %{
+      "size" => byte_size(text),
+      "content_type" => "application/json",
+      "storage_type" => "inline_text",
+      "text" => text
+    }
+  end
+
+  defp expand(view, id) do
+    view |> element("[data-row-id='#{id}'] .main-row-content") |> render_click()
+  end
+
+  defp text_of(view, selector) do
+    view |> element(selector) |> render()
+  end
+
+  # The JS commands a button runs, as `[[op, args], ...]`.
+  defp js_ops(view, selector) do
+    view
+    |> element(selector)
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.attribute("phx-click")
+    |> hd()
+    |> Jason.decode!()
+  end
+
+  test "the request side switches between the body as sent and after the rules", ctx do
+    after_body = ~s({"note": "after-rules-marker", "card": "#{@card}"})
+    ex = exchange(ctx.tenant, %{"request" => inline(after_body)})
+
+    {:ok, view, _html} = live(ctx.conn, "/monitor")
+    expand(view, ex.id)
+
+    base = "#request-body-container-#{ex.id}"
+
+    # "As sent" shows first; the body after the rules is rendered, hidden.
+    assert has_element?(view, "#{base}-show-as-sent[aria-pressed='true']")
+    assert has_element?(view, "#{base}-show-after-rules[aria-pressed='false']")
+    assert has_element?(view, "#{base}-after-rules.hidden")
+    refute has_element?(view, "#{base}-as-sent.hidden")
+
+    as_sent = text_of(view, "#{base}-as-sent")
+    assert as_sent =~ "as-sent-marker"
+    refute as_sent =~ "after-rules-marker"
+
+    after_rules = text_of(view, "#{base}-after-rules")
+    assert after_rules =~ "after-rules-marker"
+    refute after_rules =~ "as-sent-marker"
+
+    # Masked like the original: the card never reaches the page.
+    refute after_rules =~ @card
+    assert after_rules =~ @mask
+
+    # The switch: "After rules" shows its pane and hides the other, and
+    # the other way round.
+    ops = js_ops(view, "#{base}-show-after-rules")
+    assert ["remove_class", %{"to" => "#{base}-after-rules"}] in Enum.map(ops, &drop_extra/1)
+    assert ["add_class", %{"to" => "#{base}-as-sent"}] in Enum.map(ops, &drop_extra/1)
+
+    ops = js_ops(view, "#{base}-show-as-sent")
+    assert ["remove_class", %{"to" => "#{base}-as-sent"}] in Enum.map(ops, &drop_extra/1)
+    assert ["add_class", %{"to" => "#{base}-after-rules"}] in Enum.map(ops, &drop_extra/1)
+
+    # The pane after the rules has no Prettify / Raw buttons: they re-read
+    # the stored body, which is the one before the rules.
+    refute has_element?(view, "#{base}-after-rules [phx-click='show_raw_body']")
+    refute has_element?(view, "#{base}-after-rules [phx-click='prettify_body']")
+
+    # The response was left alone: no switch on that side.
+    refute has_element?(view, "#response-body-container-#{ex.id}-versions")
+    assert has_element?(view, "#response-body-container-#{ex.id}")
+  end
+
+  test "a body after the rules that cannot be read says so", ctx do
+    ex =
+      exchange(ctx.tenant, %{
+        "response" => %{
+          "size" => 10,
+          "content_type" => "application/json",
+          "storage_type" => "capture_failed"
+        }
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/monitor")
+    expand(view, ex.id)
+
+    base = "#response-body-container-#{ex.id}"
+    assert has_element?(view, "#{base}-show-after-rules")
+    assert text_of(view, "#{base}-after-rules") =~ "could not be read"
+    refute has_element?(view, "#request-body-container-#{ex.id}-versions")
+  end
+
+  defp drop_extra([op, args]), do: [op, Map.take(args, ["to"])]
+end
