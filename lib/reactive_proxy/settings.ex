@@ -252,6 +252,23 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Whether `tenant_id` has enabled routing-rule body transformations.
+
+  Operator setting (`body_transformations_enabled`): when true, a rule that
+  rewrites a request or response body is applied — the body is buffered up
+  to `body_inspect_max_bytes`, decoded, transformed and re-encoded. When
+  false (the default) such transformations are skipped and bodies stream
+  untouched. Returns `false` for a `nil` tenant or a settings-cache miss.
+  """
+  @spec body_transformations_enabled?(binary() | nil) :: boolean()
+  def body_transformations_enabled?(nil), do: false
+
+  def body_transformations_enabled?(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :body_transformations_enabled, false) == true
+  end
+
+  @doc """
   Get the `body_match_max_bytes` cap for a tenant.
 
   Largest request body, in bytes, the proxy buffers before matching a test

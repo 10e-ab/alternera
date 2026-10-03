@@ -9,7 +9,7 @@ verified: "0.1.0"
 A **routing rule** pairs a host pattern and a set of conditions with a
 list of transformations. When a request matches, the transformations run
 before the request is forwarded; response transformations run on the
-upstream's headers on the way back. A rule never answers a request
+upstream's response on the way back. A rule never answers a request
 itself — for that, use a [mock](mocks.md#mock-responses). Rules are
 evaluated before mock and spy matching, so a rule that rewrites the host
 or path changes what a mock sees.
@@ -49,7 +49,7 @@ case-insensitively against the request host without its port:
 | `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex; one that does not compile is treated as a wildcard pattern |
 | `api.example.com:8443`    | The host, and only requests on port 8443; works with wildcard and regex patterns too |
 
-The [editor](app:/routing-rules/new) offers eight condition types:
+The [editor](app:/routing-rules/new) offers eleven condition types:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
@@ -61,6 +61,9 @@ The [editor](app:/routing-rules/new) offers eight condition types:
 | Port             | The request port                                                     |
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex** or **In List** (comma-separated, each entry an exact address) |
 | Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The rules list names the user by id |
+| Request Body     | The request body with **Contains**, **Equals** or **Regex** (see [Body conditions](#body-conditions)) |
+| Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
+| Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
 
 Headers and Query Parameters conditions test presence only: the header
 or parameter has to be there, whatever its value. A condition on the
@@ -84,6 +87,30 @@ holds for the condition on a mock or spy.
 
 Conditions see the request as earlier rules left it, so a rule with
 **Continue Processing** can feed a later one.
+
+### Body conditions
+
+The three body conditions work as they do on a
+[mock or spy](tests.md#body-conditions), and like those they hold only
+while the tenant's **Allow body matching** is on in
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
+it is off a rule with one never applies, and the editor says so under
+the conditions.
+
+A rule runs before the request body has arrived, so the proxy first
+applies the rules to the request head. Only when a rule whose other
+conditions hold has a body condition does it read the request body into
+memory, up to the tenant's **Body matching cap**, and apply the rules
+again with it; mocks and spies are then matched on the same body. That
+request reaches the upstream only after the client has sent all of it.
+Every other request streams as before. A body over the cap, or on HTTP/2
+one without a `Content-Length` or in a content coding the proxy cannot
+decode, is not read: the rule's body conditions do not hold for it.
+
+A negated body condition (`negate: true` through the API) holds when the
+body does not match. A rule whose only conditions are body conditions is
+refused unless its host pattern names one host: one under `*` or a regex
+host could match every request and have every body read.
 
 ## Actions
 
@@ -128,9 +155,56 @@ Through the API, an MCP tool or an import a rule can also carry
 `prefix`, `strip_prefix` or `rewrite`, and a header `set`, which replaces
 a header case-insensitively.
 
-**Response transformations** offer Header Manipulation only, applied to
-the header list as it arrives so duplicate headers such as `Set-Cookie`
-survive.
+**Response transformations** offer Header Manipulation, applied to the
+header list as it arrives so duplicate headers such as `Set-Cookie`
+survive, and Body.
+
+### Body transformations
+
+A **Body** transformation, on the request or the response side, rewrites
+the body:
+
+| Action        | Fields | Effect |
+|---------------|--------|--------|
+| Replace       | Value  | The body becomes the value |
+| Append, Prepend | Value | The value goes after, or before, the body |
+| Regex replace | Pattern, replacement | Every match of the pattern is replaced |
+| JSON set      | Field, value | Sets the field of a JSON object body. The field is a dot path, `user.address.city`, where a number addresses an array element (`items.0.price`); missing (or null) objects along it are created, and a string, number or boolean in the way makes the action skip rather than be replaced. The value is JSON: `42` is a number, `"42"` a string, and text that is not JSON is set as a string |
+| JSON remove   | Field  | Removes the field |
+| JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
+
+Keys keep their order and only what the transformation names changes in
+meaning, but a JSON action writes the whole body again: whitespace goes,
+numbers are written in a canonical form (`1e3` becomes `1.0e3`, `1.50`
+becomes `1.5`) and escaped characters are written out (`\u00e9` becomes
+`é`). A key that appears twice in one object stays twice; JSON set
+changes the first one and JSON remove removes both. A
+JSON action on a body that is not a JSON object is skipped, and the other
+actions of the rule still run. A rule with an action that could never
+work (a pattern that does not compile, a JSON action without a field, a
+merge value that is not an object) is refused when you save it.
+
+Body transformations are applied only while the tenant's **Allow body
+transformations** is on in
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and they
+are expensive: the request or response is held in memory, up to the
+tenant's **Body inspection cap**, decoded, rewritten, compressed again
+with its own coding and only then sent on with a new `Content-Length`,
+so the upstream or the client gets nothing until the whole body has
+arrived. A body over the cap, or one the rule would make larger than the
+cap, one in a coding the proxy cannot decode, a request without a body, a 206 partial response, a HEAD, 204 or 304
+response and a `text/event-stream` response go through untouched. The
+rule's [execution](#executions) records under **Transformations Applied**
+whether its body transformations were applied, left the body unchanged,
+or were skipped and why.
+
+Mocks and spies are matched, and the exchange is recorded, on the body as
+the client or the upstream sent it, not as the rule left it. The exchange
+keeps the body the rules produced as well: on the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab an expanded exchange whose body
+a rule rewrote has an **As sent** / **After rules** switch above that
+body, and the rule's execution shows the two side by side. Both are
+masked like any recorded body.
 
 **Configuration Overrides** replace three tenant settings for the
 requests a rule matches. They need the `rule_overrides` licence feature;
@@ -385,7 +459,13 @@ An expanded row shows the **Original URL** and **Transformed URL**,
 method, the **Evaluation Mode** badge, **Total Rule Engine Time** against
 **Rule Evaluation Time**, the execution, exchange and request IDs with
 copy buttons, the rule's priority, name and description, and any
-**Execution Error**. **View Exchange** opens the exchange in
+**Execution Error**. For a rule with body transformations, **Transformations
+Applied** lists per side whether they were **applied**, left the body
+**unchanged** or were **skipped** (with the reason), and any action that
+was skipped; **Show before and after** then reads the exchange and shows
+its body as sent beside the body after the rules, masked as on the
+monitor. An exchange that retention has removed is reported as no longer
+stored. **View Exchange** opens the exchange in
 [search](search.md#simple-search) and **Edit Rule** opens the editor. A
 rule that has since been deleted shows as `Rule 1234abcd...`. The same
 details open from the monitor's [HTTP](app:/monitor?monitor_tab=http) tab

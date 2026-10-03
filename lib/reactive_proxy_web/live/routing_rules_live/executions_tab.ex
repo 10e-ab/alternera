@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
@@ -56,6 +57,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
      |> assign(:filters_collapsed, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:loaded_rows, [])
+     # Per execution id, the exchange read for the body before / after the
+     # rules: `{:ok, exchange}`, `:gone` or `:error`. Read when the user asks
+     # (`toggle_body_views`), pruned to the page on every load.
+     |> assign(:body_views, %{})
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:scan_capped_from, nil)
@@ -222,6 +227,33 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       end
 
     {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  # The body before and after the rules for an execution with a body
+  # transformation: the exchange is read on demand, the first click loads it
+  # and the second drops it. The row is re-inserted so it re-renders.
+  def handle_event("toggle_body_views", %{"id" => execution_id}, socket) do
+    case find_execution(socket, execution_id) do
+      nil ->
+        {:noreply, socket}
+
+      execution ->
+        body_views =
+          if Map.has_key?(socket.assigns.body_views, execution_id) do
+            Map.delete(socket.assigns.body_views, execution_id)
+          else
+            Map.put(
+              socket.assigns.body_views,
+              execution_id,
+              load_body_exchange(socket, execution.exchange_id)
+            )
+          end
+
+        {:noreply,
+         socket
+         |> assign(:body_views, body_views)
+         |> stream_insert(:rule_executions, execution)}
+    end
   end
 
   def handle_event("toggle_pause", _params, socket) do
@@ -608,7 +640,59 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     # Toggling has to re-insert the row into the stream, which is cheaper from
     # the page already in memory than from a fresh single-row query.
     |> assign(:loaded_rows, executions)
+    |> update(:body_views, &Map.take(&1, MapSet.to_list(loaded)))
   end
+
+  # An execution on the page: from the last load, or (one inserted live)
+  # read by id.
+  defp find_execution(socket, execution_id) do
+    case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == execution_id)) do
+      nil ->
+        case ReactiveProxy.RoutingRules.get_execution(execution_id,
+               actor: socket.assigns.current_user,
+               tenant: socket.assigns.tenant_id,
+               load: [:routing_rule]
+             ) do
+          {:ok, execution} ->
+            execution
+
+          {:error, error} ->
+            Logger.warning("Rule execution #{execution_id} could not be read: #{inspect(error)}")
+            nil
+        end
+
+      execution ->
+        execution
+    end
+  end
+
+  # The exchange an execution belongs to, read the way the monitor reads an
+  # expanded row (`Ash.get/3` as the viewer, in the tenant). `:gone` once
+  # retention has removed it.
+  defp load_body_exchange(_socket, nil), do: :gone
+
+  defp load_body_exchange(socket, exchange_id) do
+    case Ash.get(HttpExchange, exchange_id,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      {:error, error} ->
+        if not_found?(error) do
+          Logger.info("Exchange #{exchange_id} of a rule execution is no longer stored")
+          :gone
+        else
+          Logger.error("Failed to read exchange #{exchange_id} for its bodies: #{inspect(error)}")
+          :error
+        end
+    end
+  end
+
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
+  defp not_found?(_error), do: false
 
   # Data loading functions
 

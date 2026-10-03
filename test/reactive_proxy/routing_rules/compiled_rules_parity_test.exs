@@ -724,6 +724,58 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
     end
   end
 
+  describe "body condition parity" do
+    @body_contains %{"type" => "request_body", "operator" => "contains", "value" => "needle"}
+
+    test "a body condition reads the body" do
+      condition_parity(
+        @body_contains,
+        base_request(%{method: "POST", body: "a needle"}),
+        base_request(%{method: "POST", body: "hay"})
+      )
+    end
+
+    test "the markers decide a body condition without the body" do
+      rules = [rule(%{"conditions" => [@body_contains]})]
+
+      assert_parity(rules, [
+        {base_request(%{body: <<>>, body_match: :assumed}), :match},
+        {base_request(%{body: "a needle", body_match: :unavailable}), :no_match}
+      ])
+    end
+
+    test "a negated body condition under the markers" do
+      rules = [rule(%{"conditions" => [Map.put(@body_contains, "negate", true)]})]
+
+      assert_parity(rules, [
+        {base_request(%{body: <<>>, body_match: :assumed}), :match},
+        {base_request(%{body: "hay", body_match: :unavailable}), :no_match}
+      ])
+    end
+
+    test "the compiled payload says which rules read the body" do
+      rules = [
+        rule(%{"id" => "with-body", "conditions" => [@body_contains]}),
+        rule(%{"id" => "without", "priority" => 200, "continue" => true})
+      ]
+
+      {:ok, result} = RulesCompiler.compile_rules(Ecto.UUID.generate(), rules, version: 1)
+
+      {_request, matched} =
+        result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
+
+      assert [%{rule_id: "with-body", body_conditions: true}] = matched
+
+      rules = [Map.put(hd(rules), "continue", true) | tl(rules)]
+      {:ok, result} = RulesCompiler.compile_rules(Ecto.UUID.generate(), rules, version: 1)
+
+      {_request, matched} =
+        result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
+
+      assert [%{body_conditions: true}, %{rule_id: "without", body_conditions: false}] = matched
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # cascade behavior
   # ---------------------------------------------------------------------------

@@ -123,6 +123,45 @@ defmodule ReactiveProxy.RegexCache do
     safe_match(pattern, string, [:caseless])
   end
 
+  @doc """
+  Replaces every match of `pattern` in `string`, with the same ReDoS
+  protection as `match?/2`.
+
+  `:re.replace/4` cannot report a match that hit `match_limit` — it treats
+  one as no match and returns the subject unchanged, so a catastrophic
+  pattern would look like a pattern that simply did not match. The matches
+  are therefore walked once with `:re.run/3` under `match_limit` and
+  `:report_errors`; only when that completes is the replacement made, with
+  `Regex.replace/3` and its replacement syntax (`\\1`, `\\g{1}`).
+
+  Returns `{:ok, result}`, or `{:error, reason}` for a pattern that does not
+  compile or that exceeded the match or recursion limit (logged).
+  """
+  @spec safe_replace(String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  def safe_replace(pattern, string, replacement)
+      when is_binary(pattern) and is_binary(string) and is_binary(replacement) do
+    with {:ok, regex} <- compile(pattern) do
+      opts = [:global, {:capture, :none}, {:match_limit, @match_limit}, :report_errors]
+
+      case :re.run(string, regex.re_pattern, opts) do
+        result when result in [:match, :nomatch] ->
+          {:ok, Regex.replace(regex, string, replacement)}
+
+        {:error, reason} when reason in [:match_limit, :match_limit_recursion] ->
+          Logger.warning(
+            "ReDoS protection triggered in a replacement: pattern exceeded #{reason} " <>
+              "(pattern=#{inspect(truncate(pattern, 100))}, " <>
+              "input_length=#{byte_size(string)})"
+          )
+
+          {:error, reason}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
   # Performs regex matching with ReDoS protection via match_limit.
   # Uses Erlang's :re module directly for access to match_limit option.
   defp safe_match(pattern, string, extra_opts) do

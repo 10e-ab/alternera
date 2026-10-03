@@ -880,7 +880,7 @@
               <p class="text-xs text-gray-500 dark:text-gray-300">
                 Two independent caps. The <strong>body matching cap</strong>
                 limits the request body read <em>before</em>
-                a test is chosen, to evaluate a body condition. The
+                routing rules are applied and a test is chosen, to evaluate a body condition. The
                 <strong>body inspection cap</strong>
                 limits the bodies read <em>after</em>
                 a test has matched, for assertions, and the response bodies recorded on bridged exchanges. Changing one does not change the other.
@@ -901,7 +901,7 @@
                   </span>
                 </label>
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
-                  Off (the default): no request body is held back for matching. A body condition on a mock or spy never matches, so a test that has one never matches. On: the proxy first matches a request on method, host, path, headers and query, and reads the whole request body into memory before matching only when the body decides which test matches. All other requests stream to the upstream as before. A request without a body is matched against the empty body.
+                  Off (the default): no request body is held back for matching. A body condition on a routing rule, mock or spy never holds, so a rule or test that has one never matches. On: the proxy first matches a request on method, host, path, headers and query, and reads the whole request body into memory before applying the rules or matching a test only when the body decides which rules fire or which test matches. All other requests stream to the upstream as before. A request without a body is matched against the empty body.
                 </p>
                 <div
                   id="tenant-settings-body-matching-cost"
@@ -915,8 +915,48 @@
                       />
                     </div>
                     <p class="ml-3 text-xs text-yellow-800 dark:text-yellow-300">
-                      What it costs: a body that is read for matching is held in memory, up to the body matching cap, and the upstream does not see the request until the client has finished sending the body. Every request that matches the other conditions of a test with a body condition is held this way, so give such a test a method, host and path that are as narrow as possible.
+                      What it costs: a body that is read for matching is held in memory, up to the body matching cap, and the upstream does not see the request until the client has finished sending the body. Every request that matches the other conditions of a routing rule or test with a body condition is held this way, so give such a rule or test a method, host and path that are as narrow as possible.
                     </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    id="tenant-settings-body-transformations-enabled"
+                    name="form[body_transformations_enabled]"
+                    value="true"
+                    checked={@form_data["body_transformations_enabled"] == "true"}
+                    class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                  />
+                  <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Allow body transformations
+                  </span>
+                </label>
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
+                  Off (the default): body transformations in routing rules (text replace, append, prepend and regex; JSON set, remove and merge) are skipped and every body streams as before. The other transformations of a rule still apply. On: a request or response that such a rule applies to is read into memory, rewritten and sent on with a new Content-Length, up to the body inspection cap.
+                </p>
+                <div
+                  id="tenant-settings-body-transformations-cost"
+                  class="mt-2 ml-6 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+                >
+                  <div class="flex">
+                    <div class="flex-shrink-0">
+                      <.icon
+                        name="hero-exclamation-triangle"
+                        class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+                      />
+                    </div>
+                    <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+                      <p>
+                        What it costs: a request or response that a rule with a body transformation applies to is held in memory, up to the body inspection cap, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange.
+                      </p>
+                      <p>
+                        A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD, 204 or 304 response or a text/event-stream response is forwarded untouched, and the rule execution records that the transformation was skipped.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -960,7 +1000,7 @@
                 />
                 <div class="text-xs text-gray-500 dark:text-gray-300 mt-1 space-y-1">
                   <p>
-                    Does not affect body conditions; those use the body matching cap above. This cap limits three things:
+                    Does not affect body conditions; those use the body matching cap above. This cap limits four things, and it is also the cap for body transformations:
                   </p>
                   <ul class="list-disc pl-5 space-y-0.5">
                     <li>
@@ -968,7 +1008,10 @@
                     </li>
                     <li>how much of a response body a spy buffers for its assertions,</li>
                     <li>
-                      how much of a response body is recorded on an exchange bridged between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with its full size.
+                      how much of a response body is recorded on an exchange bridged between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with its full size,
+                    </li>
+                    <li>
+                      how large a request or response body can be for a routing-rule body transformation (see Allow body transformations); a larger body is forwarded untransformed.
                     </li>
                   </ul>
                   <p>
@@ -1527,6 +1570,20 @@
                 do:
                   "Request bodies are read into memory before matching when a body condition decides which test matches.",
                 else: "No request body is held back for matching; body conditions never match."}
+            </p>
+          </:item>
+          <:item label="Body transformations">
+            <.reactive_badge
+              color={if @tenant.body_transformations_enabled, do: "purple", else: "gray"}
+              variant="small"
+            >
+              {if @tenant.body_transformations_enabled, do: "On", else: "Off"}
+            </.reactive_badge>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              {if @tenant.body_transformations_enabled,
+                do:
+                  "Bodies that a rule with a body transformation applies to are buffered, rewritten and re-sent.",
+                else: "Body transformations in rules are skipped; bodies stream untouched."}
             </p>
           </:item>
           <:item label="Body matching cap">

@@ -46,16 +46,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.ProxyHelpers
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
   alias ReactiveProxy.Proxy.Streaming.RetryPolicy
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.UpstreamFailure
+  alias ReactiveProxy.RoutingRules.BodyMatch, as: RulesBodyMatch
+  alias ReactiveProxy.RoutingRules.BodyTransform
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.ClientIdentityStore
 
   alias ReactiveProxy.Proxy.Streaming.{
+    BodyRewrite,
     H1ChunkedDecoder,
     H1Connection,
     H1ConnectionPool,
@@ -455,8 +457,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # `dispatch_new_stream/4` ordering (T010 before T009). On
     # `{:transformed, parsed}` the mutated headers are threaded into
     # both mock dispatch and upstream forwarding.
-    {_rule_outcome, parsed} = run_rule_engine(state, parsed)
-    dispatch_after_rules(apply_request_overrides(state, parsed), parsed)
+    #
+    # A rule with a body condition can need the body before it can be
+    # decided (`RoutingRules.BodyMatch`): it is read off the socket here,
+    # still before any upstream is dialled, and the test match reuses it.
+    case run_rule_engine(state, parsed) do
+      {:read_body, parsed} ->
+        read_body_for_rules(state, parsed)
+
+      {_rule_outcome, parsed} ->
+        dispatch_after_rules(apply_request_overrides(state, parsed), parsed)
+    end
   end
 
   # Per-request configuration overrides from the matched routing rules
@@ -491,6 +502,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # / auto-mock fallbacks return before forward/2 dispatches and get
   # re-counted by the legacy handler.
   defp forward_after_mock_check(state, parsed) do
+    case transform_request_body(state, parsed) do
+      {:ok, state, parsed} -> forward_transformed(state, parsed)
+      :failed -> :ok
+    end
+  end
+
+  defp forward_transformed(state, parsed) do
     case forward(state, parsed) do
       {:ok, :keep_alive, state} ->
         incr_counter(state, @ctr_requests, 1)
@@ -683,6 +701,89 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # replays it to upstream verbatim — retry-safe, since the bytes live in
   # the captured `parsed` rather than on the (already-consumed) socket.
   defp inspect_body_then_forward(state, parsed) do
+    case prebuffer_for_match(state, parsed) do
+      {:ok, state, parsed, raw_body, match_body} ->
+        parsed = run_body_match(state, parsed, match_body)
+        serve_or_forward_read_body(state, parsed, raw_body)
+
+      {:over_cap, state} ->
+        dispatch_url_header_mock(state, Map.put(parsed, :skip_body_inspection, true))
+
+      :failed ->
+        :ok
+    end
+  end
+
+  # A routing rule's body condition decides (`RoutingRules.BodyMatch`): read
+  # the body as `inspect_body_then_forward/2` does, apply the rules again with
+  # it, and match the tests on the same body. A body that is not read (over
+  # the cap) fails the body conditions of rules and tests alike.
+  defp read_body_for_rules(state, parsed) do
+    cap = body_match_cap(state)
+
+    if body_within_cap?(parsed, cap) do
+      case prebuffer_for_match(state, parsed) do
+        {:ok, state, parsed, raw_body, match_body} ->
+          {_rule_outcome, parsed} = apply_rules_with_body(state, parsed, match_body)
+          state = apply_request_overrides(state, parsed)
+
+          if TestMatcher.auto_mock_mutation?(parsed.headers) do
+            # See `dispatch_after_rules/2`: never served from a mock.
+            forward_after_mock_check(state, Map.put(parsed, :prebuffered_body, raw_body))
+          else
+            parsed = run_body_match(state, parsed, match_body)
+            serve_or_forward_read_body(state, parsed, raw_body)
+          end
+
+        {:over_cap, state} ->
+          rules_without_body(state, Map.put(parsed, :skip_body_inspection, true))
+
+        :failed ->
+          :ok
+      end
+    else
+      emit_body_inspection_skipped(state, parsed, declared_body_size(parsed), :over_cap, cap)
+      rules_without_body(state, parsed)
+    end
+  end
+
+  defp rules_without_body(state, parsed) do
+    {_rule_outcome, parsed} = apply_rules_with_body(state, parsed, :unavailable)
+    state = apply_request_overrides(state, parsed)
+
+    if TestMatcher.auto_mock_mutation?(parsed.headers),
+      do: forward_after_mock_check(state, parsed),
+      else: dispatch_url_header_mock(state, parsed)
+  end
+
+  # After the body was read for matching: serve the mock the match stashed
+  # on `parsed`, or forward with the buffered body for replay.
+  defp serve_or_forward_read_body(state, parsed, raw_body) do
+    case Map.get(parsed, :body_mock) do
+      nil ->
+        # No mock — forward with the buffered body for replay.
+        forward_after_mock_check(state, Map.put(parsed, :prebuffered_body, raw_body))
+
+      mock_response ->
+        # Mock fired: serve it on the inbound socket with no upstream
+        # contact. The body is already consumed (in `raw_body`), so the
+        # URL/header serve path's drain step is skipped here.
+        decision = serve_body_matcher_mock(state, parsed, mock_response, raw_body)
+        incr_counter(state, @ctr_requests, 1)
+        if decision == :keep_alive, do: loop(state), else: :ok
+    end
+  end
+
+  # Read the request body for matching, up to `body_match_max_bytes`.
+  #
+  #   * `{:ok, state, parsed, raw_body, match_body}` — `raw_body` is the wire
+  #     bytes for replay, `match_body` the decoded body (`{:ok, decoded}`) or
+  #     `:unavailable` when the buffer could not decode it.
+  #   * `{:over_cap, state}` — a chunked body passed the cap while being read;
+  #     the consumed prefix is back in `recv_buffer` and the skip reported.
+  #   * `:failed` — the body could not be read; the failed exchange is
+  #     recorded, the error answered, and the connection is to be closed.
+  defp prebuffer_for_match(state, parsed) do
     cap = body_match_cap(state)
     encoding = inspection_content_encoding(parsed)
     buf = InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
@@ -695,21 +796,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `capture_request_data` sites downstream pass this stamp instead
         # of their own (much later) call time.
         parsed = Map.put(parsed, :body_received_mono, System.monotonic_time(:microsecond))
-        parsed = maybe_run_body_inspection(state, parsed, fed_buf)
-
-        case Map.get(parsed, :body_mock) do
-          nil ->
-            # No mock — forward with the buffered body for replay.
-            forward_after_mock_check(state, Map.put(parsed, :prebuffered_body, raw_body))
-
-          mock_response ->
-            # Mock fired: serve it on the inbound socket with no upstream
-            # contact. The body is already consumed (in `raw_body`), so the
-            # URL/header serve path's drain step is skipped here.
-            decision = serve_body_matcher_mock(state, parsed, mock_response, raw_body)
-            incr_counter(state, @ctr_requests, 1)
-            if decision == :keep_alive, do: loop(state), else: :ok
-        end
+        {:ok, state, parsed, raw_body, complete_match_body(state, parsed, fed_buf)}
 
       {:over_cap, state, prefix_raw} ->
         # Body exceeded the inspection cap — body matchers can't run, but a
@@ -722,26 +809,215 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `:skip_body_inspection` stops the assertion capture reading it again.
         _ = InspectionBuffer.release(buf)
         emit_body_inspection_skipped(state, parsed, byte_size(prefix_raw), :over_cap, cap)
-        state = %{state | recv_buffer: prefix_raw <> state.recv_buffer}
-        dispatch_url_header_mock(state, Map.put(parsed, :skip_body_inspection, true))
+        {:over_cap, %{state | recv_buffer: prefix_raw <> state.recv_buffer}}
 
       {:error, reason, state, partial_body} ->
         # Couldn't read the full request body off inbound (client closed /
         # timed out mid-body), or a chunked body exceeded the inspection cap.
         # No upstream was contacted; record the failed exchange and close.
         # `:body_too_large` → 413; a floor expiry → 408; everything else → 400.
-        status = prebuffer_failure_status(reason)
         _ = InspectionBuffer.release(buf)
-        acc = recording_for_failed_body(state, parsed, partial_body)
+        fail_request_body_read(state, parsed, reason, partial_body)
+    end
+  end
 
-        emit_failure_recording(state, parsed, acc, status, nil,
-          termination: body_read_termination(reason),
-          termination_phase: :request_body
+  # The request body could not be read off the inbound socket before any
+  # upstream was contacted: record the failed exchange, answer the error and
+  # leave the connection to be closed. Returns `:failed`.
+  defp fail_request_body_read(state, parsed, reason, partial_body) do
+    status = prebuffer_failure_status(reason)
+    acc = recording_for_failed_body(state, parsed, partial_body)
+
+    emit_failure_recording(state, parsed, acc, status, nil,
+      termination: body_read_termination(reason),
+      termination_phase: :request_body
+    )
+
+    send_error_safe(state, status, prebuffer_failure_body(reason))
+    incr_counter(state, @ctr_requests, 1)
+    :failed
+  end
+
+  ## ── Request body transformations (RoutingRules.BodyTransform) ─────────
+
+  # A rule that fired carries a body transformation for the request. With
+  # the tenant's `body_transformations_enabled` on, the body is read off the
+  # socket (or taken from `:prebuffered_body` when matching already read it),
+  # up to `body_inspect_max_bytes`, rewritten (`BodyRewrite`), and forwarded
+  # with a new Content-Length in place of its original framing. Tests have
+  # already been matched on the client's own body, and the recording keeps
+  # it (`:original_request_body`). A body that cannot be rewritten is
+  # forwarded as it came; either way the rule execution says what happened.
+  #
+  # Returns `{:ok, state, parsed}`, or `:failed` when the body could not be
+  # read at all (answered and recorded by `fail_request_body_read/4`).
+  defp transform_request_body(state, parsed) do
+    applied = get_in(parsed, [:rule_meta, :applied_rules]) || []
+
+    case BodyTransform.for_rules(applied, :request) do
+      [] ->
+        {:ok, state, parsed}
+
+      transformations ->
+        if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
+          rewrite_request_body(state, parsed, transformations)
+        else
+          outcome = {:skipped, "body transformations are off for this tenant"}
+          {:ok, state, record_request_body_outcome(parsed, outcome)}
+        end
+    end
+  end
+
+  defp rewrite_request_body(state, parsed, transformations) do
+    cap = inspection_buf_cap(state)
+
+    case read_request_entity(state, parsed, cap) do
+      {:ok, state, parsed, entity} ->
+        encoding = header_value(parsed.headers, "content-encoding")
+
+        case BodyRewrite.rewrite(entity, encoding, cap, transformations) do
+          {:ok, new_entity, rewritten, skipped} ->
+            content_type = header_value(parsed.headers, "content-type")
+
+            parsed =
+              parsed
+              |> put_rewritten_request_body(entity, new_entity)
+              |> record_request_body_outcome({:applied, skipped})
+              |> put_rewritten_meta(:request, rewritten, content_type)
+
+            {:ok, state, parsed}
+
+          {:unchanged, skipped} ->
+            {:ok, state, record_request_body_outcome(parsed, {:unchanged, skipped})}
+
+          {:skip, reason} ->
+            {:ok, state, skip_request_body_rewrite(parsed, reason)}
+        end
+
+      {:skip, state, reason} ->
+        {:ok, state, skip_request_body_rewrite(parsed, reason)}
+
+      :failed ->
+        :failed
+    end
+  end
+
+  defp skip_request_body_rewrite(parsed, "request has no body" = reason),
+    do: record_request_body_outcome(parsed, {:skipped, reason})
+
+  defp skip_request_body_rewrite(parsed, reason) do
+    Logger.info(
+      "[H1PoolForwarder] request body transformation skipped " <>
+        "(#{parsed.method} #{parsed.host}): #{reason}"
+    )
+
+    record_request_body_outcome(parsed, {:skipped, reason})
+  end
+
+  # Forward `new_entity` in place of the body the client sent, framed by a
+  # Content-Length: Transfer-Encoding goes, Content-Length is set (its name
+  # keeps the client's case when it sent one), and the parse fields the
+  # send path frames by follow. The recording keeps the client's own body.
+  defp put_rewritten_request_body(parsed, original_entity, new_entity) do
+    case_map = original_header_case_map(parsed.headers_block)
+    length = Integer.to_string(byte_size(new_entity))
+
+    kept =
+      parsed.headers
+      |> Enum.reject(fn {k, _v} ->
+        String.downcase(k) in ["transfer-encoding", "content-length"]
+      end)
+      |> Enum.map(fn {k, v} -> {Map.get(case_map, String.downcase(k), k), v} end)
+
+    headers = kept ++ [{Map.get(case_map, "content-length", "Content-Length"), length}]
+
+    Map.merge(parsed, %{
+      headers: headers,
+      headers_block: rebuild_headers_block(headers),
+      body_mode: :content_length,
+      content_length: byte_size(new_entity),
+      prebuffered_body: new_entity,
+      original_request_body: original_entity
+    })
+  end
+
+  # The rewritten body, decoded, for the recording (`BodyRewrite.put_rewritten/4`).
+  defp put_rewritten_meta(parsed, side, body, content_type) do
+    case Map.get(parsed, :rule_meta) do
+      %{} = rule_meta ->
+        Map.put(
+          parsed,
+          :rule_meta,
+          BodyRewrite.put_rewritten(rule_meta, side, body, content_type)
         )
 
-        send_error_safe(state, status, prebuffer_failure_body(reason))
-        incr_counter(state, @ctr_requests, 1)
-        :ok
+      nil ->
+        parsed
+    end
+  end
+
+  defp record_request_body_outcome(parsed, outcome),
+    do: record_body_outcome(parsed, :request, outcome)
+
+  defp record_body_outcome(parsed, side, outcome) do
+    case Map.get(parsed, :rule_meta) do
+      %{} = rule_meta ->
+        rule_meta =
+          rule_meta
+          |> Map.update(:applied_rules, [], &BodyRewrite.record_outcome(&1, side, outcome))
+          |> Map.update(:matching_rules, [], &BodyRewrite.record_outcome(&1, side, outcome))
+
+        Map.put(parsed, :rule_meta, rule_meta)
+
+      nil ->
+        parsed
+    end
+  end
+
+  # The request's entity body (chunked framing removed, content coding
+  # kept). Already read for matching, or read now, up to `cap`.
+  defp read_request_entity(state, %{prebuffered_body: raw} = parsed, _cap),
+    do: {:ok, state, parsed, recordable_request_body(parsed, raw)}
+
+  # A transformation rewrites a body the client sent; it does not give a
+  # request without one a body (the H2 codec could not, without reframing
+  # a stream the client already ended).
+  defp read_request_entity(state, %{body_mode: :none}, _cap),
+    do: {:skip, state, "request has no body"}
+
+  defp read_request_entity(state, %{body_mode: :content_length, content_length: n}, cap)
+       when is_integer(n) and n > cap,
+       do: {:skip, state, "body over the cap"}
+
+  defp read_request_entity(state, parsed, cap) do
+    result =
+      case parsed.body_mode do
+        :content_length ->
+          read_n_raw(start_body_floor(state), parsed.content_length, [])
+
+        :chunked ->
+          state = start_body_floor(state)
+          read_chunked_raw(state, H1ChunkedDecoder.new(), state.recv_buffer, [], 0, cap)
+      end
+
+    case result do
+      {:ok, state, raw} ->
+        parsed =
+          parsed
+          |> Map.put(:prebuffered_body, raw)
+          |> Map.put(:body_received_mono, System.monotonic_time(:microsecond))
+
+        {:ok, state, parsed, recordable_request_body(parsed, raw)}
+
+      {:over_cap, state, prefix_raw} ->
+        # Put the consumed prefix back; the body streams on unread.
+        {:skip, %{state | recv_buffer: prefix_raw <> state.recv_buffer}, "body over the cap"}
+
+      {:error, reason, state, partial_raw} ->
+        partial =
+          if parsed.body_mode == :chunked, do: unwrap_chunked_body(partial_raw), else: partial_raw
+
+        fail_request_body_read(state, parsed, reason, partial)
     end
   end
 
@@ -1563,24 +1839,65 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #                                   parsed.headers_block; proceed
   #   {:unchanged, parsed}         — no mutation; proceed with original
 
+  #   {:read_body, parsed}         — a rule's body condition decides; the
+  #                                   body must be read and the rules
+  #                                   applied again (`apply_rules_with_body/3`)
+
   defp run_rule_engine(%{tenant_id: nil}, parsed), do: {:unchanged, parsed}
 
   defp run_rule_engine(state, parsed) do
     rule_request = build_rule_request(state, parsed)
+    body? = parsed.body_mode != :none
 
-    # Per-proxy-user rule-version override (FR: proxy_user.rule_version):
-    # pin the compiled version this user resolves to, or force interpreted
-    # mode with `0`. Mirrors the legacy `apply_routing_rules/2`
-    # (`http_proxy_server.ex`), which threads `auth_info.rule_version`
-    # into the engine as `:rule_version_override`. Without this the pool
-    # always uses the tenant's active compiled version.
-    rule_opts =
-      case get_in(state.auth_info || %{}, [:rule_version]) do
-        nil -> []
-        override -> [rule_version_override: override]
-      end
+    case RulesBodyMatch.decide(rule_request, state.tenant_id, body?, rule_opts(state)) do
+      {:head, decision} -> handle_rule_decision(state, parsed, decision)
+      :read_body -> {:read_body, parsed}
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] RoutingRuleEngine error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
 
-    case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id, rule_opts) do
+      {:unchanged, parsed}
+  end
+
+  # The rules again, once the body was read for them: `match_body` is
+  # `{:ok, decoded}`, or `:unavailable` when it could not be (over the cap,
+  # an unsupported coding), and then their body conditions fail.
+  defp apply_rules_with_body(state, parsed, match_body) do
+    rule_request = build_rule_request(state, parsed)
+
+    decision =
+      RulesBodyMatch.with_body(rule_request, state.tenant_id, match_body, rule_opts(state))
+
+    handle_rule_decision(state, parsed, decision)
+  rescue
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] RoutingRuleEngine error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:unchanged, parsed}
+  end
+
+  # Per-proxy-user rule-version override (FR: proxy_user.rule_version):
+  # pin the compiled version this user resolves to, or force interpreted
+  # mode with `0`. Mirrors the legacy `apply_routing_rules/2`
+  # (`http_proxy_server.ex`), which threads `auth_info.rule_version`
+  # into the engine as `:rule_version_override`. Without this the pool
+  # always uses the tenant's active compiled version.
+  defp rule_opts(state) do
+    case get_in(state.auth_info || %{}, [:rule_version]) do
+      nil -> []
+      override -> [rule_version_override: override]
+    end
+  end
+
+  defp handle_rule_decision(state, parsed, decision) do
+    case decision do
       {:transformed, mutated_req, applied} ->
         emit_rule_applied_telemetry(state, parsed, :transformed, length(applied))
 
@@ -1598,14 +1915,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # apply `response_transformations`.
         {:unchanged, stash_rule_meta(parsed, tracked, applied)}
     end
-  rescue
-    e ->
-      Logger.warning(
-        "[H1PoolForwarder] RoutingRuleEngine error: " <>
-          Exception.format(:error, e, __STACKTRACE__)
-      )
-
-      {:unchanged, parsed}
   end
 
   # Rebuild `parsed` from a (possibly mutated) rule_request. Updates:
@@ -4437,6 +4746,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
+    # The translator applied the rules' response body transformations in its
+    # own process; what became of them rides home on the summary.
+    parsed =
+      case Map.get(summary, :response_body_rewrite) do
+        nil -> parsed
+        outcome -> record_body_outcome(parsed, :response, outcome)
+      end
+
+    parsed =
+      case Map.get(summary, :response_rewritten_body) do
+        %{body: body, content_type: content_type} ->
+          put_rewritten_meta(parsed, :response, body, content_type)
+
+        _ ->
+          parsed
+      end
+
     # nil when the client left before any head existed (feature 038): the
     # translator sent nothing, so nothing is recorded as sent.
     status = summary.status
@@ -5300,35 +5626,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Complete the InspectionBuffer `inspect_body_then_forward/2` fed and run
-  # TestExecutor against the decoded body. Returns the (possibly updated)
-  # `parsed` map: `spy_info` set when a spy matched, and a mock's response
-  # stashed in `parsed.body_mock` for `inspect_body_then_forward/2` to serve
-  # before any upstream contact.
-  #
-  # A body the buffer could not decode (over the cap once decompressed, an
-  # unsupported encoding, out of time) was not read as far as matching goes:
-  # body conditions fail rather than being evaluated against nothing.
-  defp maybe_run_body_inspection(state, parsed, inspection_buf) do
+  # Complete the InspectionBuffer `prebuffer_for_match/2` fed: the decoded
+  # body, or `:unavailable` for a body the buffer could not decode (over the
+  # cap once decompressed, an unsupported encoding, out of time). Such a body
+  # was not read as far as matching goes: body conditions fail rather than
+  # being evaluated against nothing.
+  defp complete_match_body(state, parsed, inspection_buf) do
     # Snapshot wire_size BEFORE complete/1, which releases the decompressor
     # and may discard internal state. Used for the :over_cap telemetry event.
     wire_size = inspection_buf.wire_size
 
-    body =
-      case InspectionBuffer.complete(inspection_buf) do
-        {:ok, decoded} ->
-          {:ok, decoded}
+    case InspectionBuffer.complete(inspection_buf) do
+      {:ok, decoded} ->
+        {:ok, decoded}
 
-        {:skip, :over_cap} ->
-          # Cap exceeded once decoded — emit overflow telemetry (mirrors
-          # `H2HolderCodec.emit_spy_body_truncated/3`).
-          emit_spy_body_truncated(state, parsed, wire_size)
-          :unavailable
+      {:skip, :over_cap} ->
+        # Cap exceeded once decoded — emit overflow telemetry (mirrors
+        # `H2HolderCodec.emit_spy_body_truncated/3`).
+        emit_spy_body_truncated(state, parsed, wire_size)
+        :unavailable
 
-        {:skip, _} ->
-          :unavailable
-      end
+      {:skip, _} ->
+        :unavailable
+    end
+  end
 
+  # Run TestExecutor against the body `complete_match_body/3` produced.
+  # Returns the (possibly updated) `parsed` map: `spy_info` set when a spy
+  # matched, and a mock's response stashed in `parsed.body_mock` for
+  # `serve_or_forward_read_body/3` to serve before any upstream contact.
+  defp run_body_match(state, parsed, body) do
     exchange_record_id = exchange_record_id(parsed)
 
     rule_request =
@@ -5341,7 +5668,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
           # Body-matcher mock fired. Stash on parsed for
-          # `inspect_body_then_forward/2` to serve pre-upstream.
+          # `serve_or_forward_read_body/3` to serve pre-upstream.
           parsed
           |> Map.put(:body_mock, mock_response)
           |> Map.put(:mock_exchange_record_id, exchange_record_id)
@@ -5388,8 +5715,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # head, buffer the decoded body (to the per-tenant cap), then
         # evaluate against the real bytes — mirrors H2HolderCodec's
         # `begin_spy_buffering`/`flush_spy_buffer` path.
-        if spy_needs_response_body?(parsed, conn, status, parsed.method) do
-          recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers)
+        #
+        # A rule's response body transformation holds the body the same way
+        # (`response_body_rewrite/5`): the spy, if any, still evaluates the
+        # upstream's own body, and the client gets the rewritten one.
+        {parsed, rewrite} = response_body_rewrite(state, parsed, conn, status, resp_headers)
+
+        if rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) do
+          recv_spy_buffered_body(
+            state,
+            conn,
+            Map.put(parsed, :response_rewrite, rewrite),
+            acc,
+            status,
+            resp_headers
+          )
         else
           # T103: a spy matched but asserts only on URL/headers (or no
           # spy at all). Inject the `reactive-proxy-test-*` result headers
@@ -5520,7 +5860,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # — so `response_body`/`response_body_size` stay accurate without ever
   # buffering the full body for the recording.
   defp recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers) do
-    spy_info = Map.fetch!(parsed, :spy_info)
     cap = SpyInjection.body_cap(state.tenant_id)
 
     # One fold accumulator for both callbacks: the sink maintains the
@@ -5532,7 +5871,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # body is being buffered for the spy nothing reaches `send_inbound/2`.
     collector = fn bytes, fold ->
       touch_tracker_activity()
-      spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, bytes, fold)
+      spy_collect_chunk(state, parsed, resp_headers, status, cap, bytes, fold)
     end
 
     # `unwrap_chunked: true` means the tee sees the DECODED view — exactly
@@ -5555,7 +5894,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case recv do
       {:ok, _total, fold, conn} ->
         acc = append_response_trailers(fold.rec, conn.response_trailers)
-        finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, fold)
+        finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, fold)
 
       {:error, reason, fold, _conn} ->
         # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that the
@@ -5606,7 +5945,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `<<>>`, emit the truncation telemetry, send the chunked head plus the
   # buffered-and-current bytes, and stream every subsequent chunk straight
   # through so no upstream bytes are dropped.
-  defp spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, bytes, fold) do
+  defp spy_collect_chunk(state, parsed, resp_headers, status, cap, bytes, fold) do
     cond do
       fold.head_sent? ->
         # Already overflowed and emitted the head — stream the tail.
@@ -5617,25 +5956,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       fold.size + byte_size(bytes) > cap ->
         new_size = fold.size + byte_size(bytes)
-        emit_spy_body_truncated(state, parsed, new_size)
+        if spied?(parsed), do: emit_spy_body_truncated(state, parsed, new_size)
 
-        {spy_status, results} =
-          SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, <<>>)
+        {head_headers, rec, _spied?} =
+          evaluate_buffered_spy(parsed, fold.rec, resp_headers, status, <<>>)
 
-        rec = stash_spy_result(fold.rec, spy_info, spy_status, results)
-
-        head =
-          build_buffered_response_head(
-            status,
-            SpyInjection.finalize_response_headers(
-              resp_headers,
-              spy_info,
-              spy_status,
-              results,
-              request_test_seq(parsed)
-            ),
-            parsed.keep_alive?
-          )
+        head = build_buffered_response_head(status, head_headers, parsed.keep_alive?)
 
         buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
@@ -5669,8 +5995,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #     terminate the chunked stream.
   #   * buffered leg — full body in hand: evaluate against the real bytes,
   #     then send head + single chunk + terminator in one write.
-  defp finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, bufstate) do
+  defp finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, bufstate) do
     if bufstate.head_sent? do
+      parsed = skip_response_body_rewrite(parsed, "body over the cap")
+
       case send_inbound(state, "0\r\n\r\n") do
         :ok ->
           finalize_exchange(state, conn, parsed, resp_headers, acc, status)
@@ -5690,32 +6018,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     else
       body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
-      {spy_status, results} =
-        SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, body)
+      {head_headers, acc, spied?} =
+        evaluate_buffered_spy(parsed, acc, resp_headers, status, body)
 
-      acc = stash_spy_result(acc, spy_info, spy_status, results)
+      {parsed, payload} =
+        case rewrite_response_body(state, parsed, resp_headers, body) do
+          {:rewritten, parsed, new_body} ->
+            head =
+              build_buffered_response_head(status, head_headers, parsed.keep_alive?,
+                content_length: byte_size(new_body)
+              )
 
-      head =
-        build_buffered_response_head(
-          status,
-          SpyInjection.finalize_response_headers(
-            resp_headers,
-            spy_info,
-            spy_status,
-            results,
-            request_test_seq(parsed)
-          ),
-          parsed.keep_alive?
-        )
+            {parsed, [head, new_body]}
 
-      payload =
-        [head] ++
-          if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
-          ["0\r\n\r\n"]
+          {:as_is, parsed} ->
+            head = build_buffered_response_head(status, head_headers, parsed.keep_alive?)
+
+            {parsed,
+             [head] ++
+               if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
+               ["0\r\n\r\n"]}
+        end
 
       case send_inbound(state, payload) do
         :ok ->
-          _ = emit_spy_eval_telemetry(state, parsed)
+          if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
           finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
         {:error, reason} ->
@@ -5729,11 +6056,132 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  ## ── Response body transformations (RoutingRules.BodyTransform) ────────
+
+  # The response body transformations of the rules that fired, when they
+  # are to be applied to this response: `{parsed, transformations}`, with
+  # `[]` when there are none or the response is not rewritten (the setting
+  # is off; no body; a 206, whose body is a part of a representation; an
+  # event stream, which never ends). A skip is noted on the rule execution.
+  defp response_body_rewrite(state, parsed, conn, status, resp_headers) do
+    applied = get_in(parsed, [:rule_meta, :applied_rules]) || []
+
+    case BodyTransform.for_rules(applied, :response) do
+      [] ->
+        {parsed, []}
+
+      transformations ->
+        skip_reason =
+          cond do
+            not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+              "body transformations are off for this tenant"
+
+            not response_carries_body?(conn, status, parsed.method) ->
+              "response has no body"
+
+            status == 206 ->
+              "partial content"
+
+            event_stream?(resp_headers) ->
+              "event stream"
+
+            true ->
+              nil
+          end
+
+        if skip_reason,
+          do: {record_body_outcome(parsed, :response, {:skipped, skip_reason}), []},
+          else: {parsed, transformations}
+    end
+  end
+
+  defp event_stream?(headers) do
+    case header_value(headers, "content-type") do
+      nil -> false
+      value -> value |> String.downcase() |> String.starts_with?("text/event-stream")
+    end
+  end
+
+  # Rewrite a buffered response body: `{:rewritten, parsed, new_body}`, or
+  # `{:as_is, parsed}` when no transformation applies or the body cannot be
+  # rewritten. `body` still carries its Content-Encoding.
+  defp rewrite_response_body(state, parsed, resp_headers, body) do
+    case Map.get(parsed, :response_rewrite, []) do
+      [] ->
+        {:as_is, parsed}
+
+      transformations ->
+        encoding = header_value(resp_headers, "content-encoding")
+
+        case BodyRewrite.rewrite(body, encoding, inspection_buf_cap(state), transformations) do
+          {:ok, new_body, rewritten, skipped} ->
+            parsed =
+              parsed
+              |> record_body_outcome(:response, {:applied, skipped})
+              |> put_rewritten_meta(
+                :response,
+                rewritten,
+                header_value(resp_headers, "content-type")
+              )
+
+            {:rewritten, parsed, new_body}
+
+          {:unchanged, skipped} ->
+            {:as_is, record_body_outcome(parsed, :response, {:unchanged, skipped})}
+
+          {:skip, reason} ->
+            {:as_is, skip_response_body_rewrite(parsed, reason)}
+        end
+    end
+  end
+
+  defp skip_response_body_rewrite(parsed, reason) do
+    if Map.get(parsed, :response_rewrite, []) == [] do
+      parsed
+    else
+      Logger.info(
+        "[H1PoolForwarder] response body transformation skipped " <>
+          "(#{parsed.method} #{parsed.host}): #{reason}"
+      )
+
+      record_body_outcome(parsed, :response, {:skipped, reason})
+    end
+  end
+
+  defp spied?(parsed), do: match?(%{} = info when map_size(info) > 0, Map.get(parsed, :spy_info))
+
+  # Evaluate the matched spy, if any, against a buffered response body:
+  # returns the head's headers (with the spy lines when one ran), the
+  # recording acc, and whether a spy ran.
+  defp evaluate_buffered_spy(parsed, acc, resp_headers, status, body) do
+    if spied?(parsed) do
+      spy_info = parsed.spy_info
+
+      {spy_status, results} =
+        SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, body)
+
+      headers =
+        SpyInjection.finalize_response_headers(
+          resp_headers,
+          spy_info,
+          spy_status,
+          results,
+          request_test_seq(parsed)
+        )
+
+      {headers, stash_spy_result(acc, spy_info, spy_status, results), true}
+    else
+      {resp_headers, acc, false}
+    end
+  end
+
   # Rebuild an HTTP/1.1 response head with chunked framing + spy headers.
   # Strips the upstream framing/connection headers (we own them now) and
   # any pseudo-headers, preserves the rest in order (FR-020).
   # `resp_headers` already carries the spy lines (`SpyInjection.finalize_response_headers/5`).
-  defp build_buffered_response_head(status, resp_headers, keep_alive?) do
+  # With `content_length: n` the head frames the body by a Content-Length
+  # instead (a body a rule rewrote, sent whole).
+  defp build_buffered_response_head(status, resp_headers, keep_alive?, opts \\ []) do
     filtered =
       Enum.reject(resp_headers, fn {k, _} ->
         dk = String.downcase(to_string(k))
@@ -5757,8 +6205,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         "#{k}: #{v}\r\n"
       end)
 
+    framing =
+      case Keyword.fetch(opts, :content_length) do
+        {:ok, length} -> "Content-Length: #{length}\r\n"
+        :error -> "Transfer-Encoding: chunked\r\n"
+      end
+
     "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
-      "Transfer-Encoding: chunked\r\n" <>
+      framing <>
       "Connection: #{conn_header}\r\n" <>
       block <> "\r\n"
   end
@@ -6725,6 +7179,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #
   # Public (`@doc false`) for the unit tests.
   @doc false
+  # A body a rule rewrote is recorded as the client sent it
+  # (`put_rewritten_request_body/3`).
+  def recordable_request_body(%{original_request_body: original}, _raw_body), do: original
+
   def recordable_request_body(%{body_mode: :chunked}, raw_body),
     do: unwrap_chunked_body(raw_body)
 

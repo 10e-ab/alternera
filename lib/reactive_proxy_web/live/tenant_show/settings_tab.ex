@@ -499,6 +499,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       # switch that allows body conditions to be evaluated at all.
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
       "body_matching_enabled" => to_string(tenant.body_matching_enabled || false),
+      "body_transformations_enabled" => to_string(tenant.body_transformations_enabled || false),
       "body_match_max_bytes" => to_string(tenant.body_match_max_bytes || 65_536)
     }
   end
@@ -626,6 +627,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576,
       # An unticked box submits nothing, which reads as off.
       body_matching_enabled: params["body_matching_enabled"] == "true",
+      body_transformations_enabled: params["body_transformations_enabled"] == "true",
       body_match_max_bytes: parse_integer_field(params["body_match_max_bytes"]) || 65_536,
       # T112: Bridge operator controls (FR-013).
       streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),

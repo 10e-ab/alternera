@@ -568,7 +568,8 @@ defmodule ReactiveProxyWeb.SystemController do
       # Streaming proxy (feature 023) operator setting. Tests need to flip
       # it via API; allowlist it so the param-drop allowlist doesn't
       # silently swallow it.
-      "body_matching_enabled"
+      "body_matching_enabled",
+      "body_transformations_enabled"
     ]
 
     # Integer/numeric fields that should be passed through as-is (already numbers from JSON)

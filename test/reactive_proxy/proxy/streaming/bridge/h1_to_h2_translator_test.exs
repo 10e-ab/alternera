@@ -296,6 +296,103 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     end
   end
 
+  describe "response body transformations" do
+    defp transforming_tenant do
+      tenant =
+        ReactiveProxy.TestHelpers.create_tenant()
+        |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+          authorize?: false
+        )
+        |> Ash.update!(authorize?: false)
+
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      tenant
+    end
+
+    defp start_rewriting_translator(tenant, transformations) do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit()
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      rule = %{
+        id: Ecto.UUID.generate(),
+        request_transformations: [],
+        response_transformations: transformations
+      }
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          {"GET", "/rewrite", "HTTP/1.1"},
+          [{"host", "127.0.0.1:#{upstream_port}"}],
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: tenant.id,
+          request_end_stream?: true,
+          owner_pid: self(),
+          applied_rules: [rule]
+        )
+
+      {test_sock, handle.ref}
+    end
+
+    test "the upstream body is rewritten and framed by its new length" do
+      tenant = transforming_tenant()
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [
+          %{"type" => "body", "action" => "replace", "value" => "rewritten"}
+        ])
+
+      raw = recv_until(sock, "rewritten", 5_000)
+      [head, body] = :binary.split(raw, "\r\n\r\n")
+
+      assert head =~ "Content-Length: 9\r\n"
+      refute head =~ ~r/transfer-encoding/i
+      assert body == "rewritten"
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done,
+                       %{
+                         status: 200,
+                         reason: :complete,
+                         response_body_rewrite: {:applied, []},
+                         response_rewritten_body: %{body: "rewritten"}
+                       }}},
+                     5_000
+
+      :gen_tcp.close(sock)
+    end
+
+    test "with the setting off the body streams untouched and the skip is reported" do
+      {sock, ref} =
+        start_rewriting_translator(ReactiveProxy.TestHelpers.create_tenant(), [
+          %{"type" => "body", "action" => "replace", "value" => "rewritten"}
+        ])
+
+      raw = recv_until(sock, "h2-upstream-echoed:", 5_000)
+      refute raw =~ "rewritten"
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:skipped, reason}}}},
+                     5_000
+
+      assert reason =~ "off"
+      :gen_tcp.close(sock)
+    end
+  end
+
   describe "spy body-buffer abort preserves the evaluated spy_result" do
     test "inbound close during the buffered spy flush still records spy_result" do
       Process.flag(:trap_exit, true)

@@ -7,6 +7,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.ValidateConditions do
   """
   use Ash.Resource.Change
 
+  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.RoutingRules.Condition
 
   # Validates only what this changeset WRITES. `get_attribute/2` falls back to
@@ -18,10 +19,13 @@ defmodule ReactiveProxy.RoutingRules.Changes.ValidateConditions do
   # change being made. What is already stored is the previous write's
   # business; this action answers for its own.
   def change(changeset, _opts, _context) do
-    case Ash.Changeset.fetch_change(changeset, :conditions) do
-      {:ok, conditions} -> validate(changeset, conditions)
-      :error -> changeset
-    end
+    changeset =
+      case Ash.Changeset.fetch_change(changeset, :conditions) do
+        {:ok, conditions} -> validate(changeset, conditions)
+        :error -> changeset
+      end
+
+    validate_body_narrowing(changeset)
   end
 
   defp validate(changeset, conditions) do
@@ -33,6 +37,45 @@ defmodule ReactiveProxy.RoutingRules.Changes.ValidateConditions do
         Ash.Changeset.add_error(changeset, field: :conditions, message: message)
     end
   end
+
+  # A rule whose head can match every request reads the body of every
+  # request with one, when the tenant matches on bodies at all
+  # (`RoutingRules.BodyMatch`). So a body condition needs something that
+  # narrows the head: another condition, or a host pattern naming one host.
+  # Checked when this write changes either half, as above.
+  defp validate_body_narrowing(changeset) do
+    if Ash.Changeset.changing_attribute?(changeset, :conditions) or
+         Ash.Changeset.changing_attribute?(changeset, :host_pattern) do
+      conditions = Ash.Changeset.get_attribute(changeset, :conditions)
+      host_pattern = Ash.Changeset.get_attribute(changeset, :host_pattern)
+
+      if body_only?(conditions) and not single_host?(host_pattern) do
+        Ash.Changeset.add_error(changeset,
+          field: :conditions,
+          message:
+            "a body condition needs another condition (method, path, header, query…) or a " <>
+              "host pattern naming one host, so the proxy only reads the bodies of requests " <>
+              "the rule can match"
+        )
+      else
+        changeset
+      end
+    else
+      changeset
+    end
+  end
+
+  defp body_only?(conditions) when is_list(conditions) do
+    {body, other} = Enum.split_with(conditions, &RoutingRuleMatcher.body_condition?/1)
+    body != [] and other == []
+  end
+
+  defp body_only?(_conditions), do: false
+
+  defp single_host?(pattern) when is_binary(pattern),
+    do: not String.starts_with?(pattern, "^") and not String.contains?(pattern, "*")
+
+  defp single_host?(_pattern), do: false
 
   defp validate_conditions_format(nil), do: :ok
 

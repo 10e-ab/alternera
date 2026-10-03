@@ -693,8 +693,12 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   # `overrides` is the rule's configuration overrides, parsed at compile
   # time by `RulesCompiler`; a module compiled before the field existed has
   # none and its rules contribute no overrides until the tenant recompiles.
+  #
+  # `body_conditions` says whether the rule reads the request body. A module
+  # compiled before the payload carried it has no answer, and the key is
+  # left out rather than guessed (`RoutingRules.BodyMatch.body_conditions?/1`).
   defp normalize_compiled_rule(rule_map) when is_map(rule_map) do
-    %{
+    normalized = %{
       id: get_rule_field(rule_map, :rule_id),
       name: get_rule_field(rule_map, :rule_name),
       priority: get_rule_field(rule_map, :priority, 100),
@@ -704,6 +708,11 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
       metadata: get_rule_field(rule_map, :metadata, %{}),
       overrides: get_rule_field(rule_map, :overrides, %{})
     }
+
+    case Map.fetch(rule_map, :body_conditions) do
+      {:ok, body_conditions} -> Map.put(normalized, :body_conditions, body_conditions)
+      :error -> normalized
+    end
   end
 
   defp normalize_compiled_rule(nil), do: nil

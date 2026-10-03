@@ -10,8 +10,9 @@ forwarding path. All live on `ReactiveProxy.Accounts.Tenant`.
 **Min:** `0`
 
 Per-tenant cap on how much of a request or response body the streaming forwarder
-will buffer in memory for recording, spy buffering, and inline body assertions.
-It does **not** govern body-condition matching for tests — that is
+will buffer in memory for recording, spy buffering, inline body assertions, and
+routing-rule body transformations (when `body_transformations_enabled` is on).
+It does **not** govern body-condition matching for rules and tests — that is
 `body_match_max_bytes`, below, gated by the separate `body_matching_enabled`
 switch.
 
@@ -62,13 +63,15 @@ A non-positive `body_inspect_max_bytes` falls back to
 **Type:** `:boolean`
 **Default:** `false`
 
-When `true`, a test (mock or spy) may match on the request body: the
-proxy buffers a request body, up to `body_match_max_bytes`, before matching,
-for a request whose method, host, path, headers and query already satisfy a
-test that has a body condition (`request_body`, `request_body_json`,
-`request_body_xml`) and whose body decides which test matches
-(`ReactiveProxy.Testing.BodyMatch`). When `false` (the default), no request
-body is buffered for matching and body conditions never match.
+When `true`, a routing rule or a test (mock or spy) may match on the request
+body: the proxy buffers a request body, up to `body_match_max_bytes`, before
+applying the rules, for a request whose method, host, path, headers and query
+already satisfy a rule or test that has a body condition (`request_body`,
+`request_body_json`, `request_body_xml`) and whose body decides which rules
+fire (`ReactiveProxy.RoutingRules.BodyMatch`) or which test matches
+(`ReactiveProxy.Testing.BodyMatch`). A body read for the rules is the one the
+tests are matched on. When `false` (the default), no request body is buffered
+for matching and body conditions never match.
 
 Turning this on costs memory and latency: every such request body is held in
 memory until matching completes, and the upstream does not see the request
@@ -81,7 +84,9 @@ A `ReactiveProxy.Testing.Test` create/update is validated
 (`Testing.Validations.BodyConditionNeedsOtherCondition`) so a mock or spy
 cannot be body-only: an enabled body condition needs at least one other
 enabled condition (method, host, path, header or query), so buffering only
-ever happens for requests that can otherwise already be narrowed down.
+ever happens for requests that can otherwise already be narrowed down. A
+routing rule whose conditions are body conditions only is refused unless its
+host pattern names one host (`RoutingRules.Changes.ValidateConditions`).
 
 ## `body_match_max_bytes` *(operator-tunable)*
 
@@ -96,6 +101,28 @@ conditions fail for that request, and it is matched on the rest of its head.
 Over HTTP/2 a body without a `content-length` is not buffered for matching
 either. Distinct from `body_inspect_max_bytes` above, which governs
 recording on bridged exchanges, spy buffering and body assertions.
+
+## `body_transformations_enabled` *(operator-tunable)*
+
+**Type:** `:boolean`
+**Default:** `false`
+
+When `true`, a routing rule's `body` transformations
+(`ReactiveProxy.RoutingRules.BodyTransform`) are applied. The request or
+response a rule with one fired for is held in memory, up to
+`body_inspect_max_bytes`, decoded (gzip, deflate, br, zstd), rewritten,
+re-compressed with its original coding and sent with a new `Content-Length`
+(`ReactiveProxy.Proxy.Streaming.BodyRewrite`). This is the most expensive
+setting on this page: every such exchange loses streaming, and the upstream
+(for a request) or the client (for a response) sees nothing until the whole
+body has arrived.
+
+A body over the cap (or one the rule would make larger than it), one in a
+coding the proxy cannot decode, a request without a body, a 206 response, a HEAD/204/304 response or a `text/event-stream`
+response is forwarded untouched. The rule execution records what became of
+the transformations under `transformations_applied.body`. When `false`, body
+transformations are skipped and bodies stream; the rules' other
+transformations still apply.
 
 ## `streaming_bridge_h1_to_h2` and compression
 

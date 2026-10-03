@@ -1156,6 +1156,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # along so the row (and the monitor badge) can say "mocked, assertions
       # failed" instead of looking like a clean mock hit.
       |> maybe_put(:test_assertion_failed, Map.get(ctx, :test_assertion_failed))
+      # The bodies a rule rewrote, decoded, so the exchange can show the body
+      # before and after the rules; the recorder stores them next to the
+      # originals (`HttpExchangeRecorder`, `rewritten_bodies`).
+      |> maybe_put(:rewritten_bodies, rewritten_bodies(rule_meta, ctx))
 
     response_struct =
       build_response_struct(
@@ -1480,6 +1484,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     do: CredentialRedaction.redact_headers(headers)
 
   defp redact_credential_headers(headers, _ctx), do: headers
+
+  # An exchange whose bodies carry credentials has them redacted field by
+  # field (`CredentialRedaction`); a rewritten copy would carry them in the
+  # clear, so none is kept.
+  defp rewritten_bodies(_rule_meta, %{redact_credentials: true}), do: nil
+
+  defp rewritten_bodies(rule_meta, _ctx) do
+    case Map.get(rule_meta, :rewritten_bodies) do
+      %{} = bodies when map_size(bodies) > 0 -> bodies
+      _ -> nil
+    end
+  end
 
   defp redact_credential_body(result, %{redact_credentials: true}, headers),
     do: CredentialRedaction.redact_recorded_body(result, headers)

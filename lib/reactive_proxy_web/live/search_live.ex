@@ -2800,6 +2800,21 @@ defmodule ReactiveProxyWeb.SearchLive do
     :ok
   end
 
+  defp boundary_lower({:ok, lower}), do: lower
+  defp boundary_lower(:error), do: nil
+
+  defp next_chunk_size(chunk_size, elapsed_ms, true = _result_limited),
+    do: min(adapt_chunk_size(chunk_size, elapsed_ms), chunk_size)
+
+  defp next_chunk_size(chunk_size, elapsed_ms, false),
+    do: adapt_chunk_size(chunk_size, elapsed_ms)
+
+  defp chunk_log_suffix(chunk_size, next_chunk_size, result_limited, is_last_chunk) do
+    if(next_chunk_size != chunk_size, do: ", next chunk: #{next_chunk_size}", else: "") <>
+      if(result_limited, do: " (result-limited, continuing below the last row kept)", else: "") <>
+      if is_last_chunk, do: " (last chunk)", else: ""
+  end
+
   defp handle_successful_chunk(
          socket,
          ref,
@@ -2826,11 +2841,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # A failed boundary lookup reads as "last chunk" (the chunk query then ran
     # down to the bottom of the range), same as one that found fewer than
     # chunk_size rows remaining.
-    chunk_lower =
-      case boundary do
-        {:ok, lower} -> lower
-        :error -> nil
-      end
+    chunk_lower = boundary_lower(boundary)
 
     # Take up to the result limit from this chunk. load_exchanges/7 fetches one
     # row past it, and that row's presence says the window holds more matches
@@ -2889,22 +2900,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     # matches from 25,000 to the maximum in six chunks, after which every
     # step of a few hundred rows began with a boundary lookup a million rows
     # deep.
-    next_chunk_size =
-      if result_limited do
-        min(adapt_chunk_size(chunk_size, elapsed_ms), chunk_size)
-      else
-        adapt_chunk_size(chunk_size, elapsed_ms)
-      end
+    next_chunk_size = next_chunk_size(chunk_size, elapsed_ms, result_limited)
 
     Logger.info(
       "[Search] Chunk #{chunk_index + 1} (#{chunk_size} rows, #{elapsed_ms}ms): " <>
         "found #{length(chunk_results)} matches, #{length(accumulated)} total, ~#{rows_scanned} rows scanned" <>
-        if(next_chunk_size != chunk_size,
-          do: ", next chunk: #{next_chunk_size}",
-          else: ""
-        ) <>
-        if(result_limited, do: " (result-limited, continuing below the last row kept)", else: "") <>
-        if(is_last_chunk, do: " (last chunk)", else: "")
+        chunk_log_suffix(chunk_size, next_chunk_size, result_limited, is_last_chunk)
     )
 
     per_page = page_size(socket)
@@ -3659,6 +3660,25 @@ defmodule ReactiveProxyWeb.SearchLive do
   # `table` is interpolated into the SQL as a source name, so it is checked
   # against the same allow-list `ScanCap` uses; it comes from the target, never
   # from a parameter.
+  defp bound_chunk_upper(query, {:before_id, cursor_id}) do
+    import Ecto.Query
+    from(e in query, where: e.id < type(^cursor_id, :binary_id))
+  end
+
+  defp bound_chunk_upper(query, %DateTime{} = chunk_upper) do
+    import Ecto.Query
+    upper_id = UUIDv7.upper_bound(chunk_upper)
+    from(e in query, where: e.id <= type(^upper_id, :binary_id))
+  end
+
+  defp bound_from_date(query, nil), do: query
+
+  defp bound_from_date(query, from_date) do
+    import Ecto.Query
+    from_id = UUIDv7.from_datetime(from_date)
+    from(e in query, where: e.id >= type(^from_id, :binary_id))
+  end
+
   defp find_chunk_lower_boundary(table, tenant_id, from_date, chunk_upper, chunk_size) do
     import Ecto.Query
 
@@ -3684,22 +3704,9 @@ defmodule ReactiveProxyWeb.SearchLive do
           )
 
         query =
-          case chunk_upper do
-            {:before_id, cursor_id} ->
-              from(e in query, where: e.id < type(^cursor_id, :binary_id))
-
-            %DateTime{} ->
-              upper_id = UUIDv7.upper_bound(chunk_upper)
-              from(e in query, where: e.id <= type(^upper_id, :binary_id))
-          end
-
-        query =
-          if from_date do
-            from_id = UUIDv7.from_datetime(from_date)
-            from(e in query, where: e.id >= type(^from_id, :binary_id))
-          else
-            query
-          end
+          query
+          |> bound_chunk_upper(chunk_upper)
+          |> bound_from_date(from_date)
 
         case search_repo().one(query, timeout: 30_000) do
           nil ->

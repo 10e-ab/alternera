@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.SSL.ClientIdentityStore
 
   alias ReactiveProxy.Proxy.Streaming.{
+    BodyRewrite,
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
@@ -46,13 +47,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.ReverseProxy.SiteCache
+  alias ReactiveProxy.RoutingRules.BodyMatch, as: RulesBodyMatch
+  alias ReactiveProxy.RoutingRules.BodyTransform
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.BodyMatch
@@ -974,7 +976,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:unchanged, rule_meta} ->
         state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, decoded, end_stream?)
+
+      :read_body ->
+        state = stash_pending_rule_meta(state, sid, nil, nil, decoded, arrival)
+        dispatch_rules_body(state, sid, decoded)
     end
+  end
+
+  # A rule's body condition decides. Hold the stream for its body when it can
+  # be held, and apply the rules at END_STREAM (`dispatch_deferred_end_stream/3`);
+  # nothing is matched or dialled before then. A body that cannot be held (no
+  # `content-length`, over the cap, a coding the buffer cannot decode) is not
+  # read: the rules are applied with body conditions failing, and the stream
+  # carries on as one whose body was never wanted, tests included.
+  defp dispatch_rules_body(state, sid, decoded) do
+    cap = BodyMatch.cap_bytes(state.tenant_id)
+
+    if body_deferrable?(decoded, false, cap) and request_encoding(decoded) != :unsupported do
+      defer_phase_b(state, sid, decoded, cap, :rules)
+    else
+      emit_body_match_skipped(state, decoded, cap)
+      {headers, state} = apply_rules_without_body(state, sid, decoded, false)
+      original_decoded = pending_meta_for(state, sid).original_decoded
+      match = match_without_body(state, headers, original_decoded)
+      dispatch_match(state, sid, headers, false, match)
+    end
+  end
+
+  # The rules for a stream whose body is not read: body conditions fail.
+  # Updates the rule meta stashed at HEADERS time and returns the headers the
+  # stream goes on with.
+  defp apply_rules_without_body(state, sid, decoded, end_stream?) do
+    put_rule_outcome(
+      state,
+      sid,
+      decoded,
+      rules_with_body(state, decoded, end_stream?, :unavailable)
+    )
+  end
+
+  defp put_rule_outcome(state, sid, decoded, outcome) do
+    {headers, rule_meta} =
+      case outcome do
+        {:transformed, new_decoded, rule_meta} -> {new_decoded, rule_meta}
+        {:unchanged, rule_meta} -> {decoded, rule_meta}
+      end
+
+    entry = %{pending_meta_for(state, sid) | rule_meta: rule_meta}
+    {headers, %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}}
   end
 
   defp dispatch_after_rules(state, sid, decoded, end_stream?) do
@@ -1007,9 +1056,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
 
     case match do
-      :read_body ->
-        dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
+      :read_body -> dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
+      match -> dispatch_match(state, sid, decoded, end_stream?, match)
+    end
+  end
 
+  # A stream matched on its head: `{:matched, test, matched}` or `:no_match`.
+  defp dispatch_match(state, sid, decoded, end_stream?, match) do
+    case match do
       {:matched, test, matched} ->
         cap = inspection_cap_bytes(state)
 
@@ -1097,19 +1151,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # The head match of a stream whose body is there but will not be read: body
   # conditions fail.
   defp match_head_without_body(state, decoded, original_decoded) do
-    exchange_record_id = Uniq.UUID.uuid7()
-
-    rule_request =
-      state
-      |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
-      |> put_has_body(decoded, false)
-      |> BodyMatch.unavailable()
-
-    {result, lookup_us} = TestExecutor.find_match_timed(rule_request, state.tenant_id)
-
-    case head_match_result(result, rule_request, exchange_record_id, lookup_us) do
+    case match_without_body(state, decoded, original_decoded) do
       {:matched, _test, matched} -> matched
       :no_match -> :no_match
+    end
+  end
+
+  # The same, answered as `match_before_dispatch/4` answers, for a stream that
+  # goes through `dispatch_match/5`. An auto-mock mutation never matches.
+  defp match_without_body(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
+
+  defp match_without_body(state, decoded, original_decoded) do
+    if TestMatcher.auto_mock_mutation?(original_decoded || decoded) do
+      :no_match
+    else
+      exchange_record_id = Uniq.UUID.uuid7()
+
+      rule_request =
+        state
+        |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
+        |> put_has_body(decoded, false)
+        |> BodyMatch.unavailable()
+
+      {result, lookup_us} = TestExecutor.find_match_timed(rule_request, state.tenant_id)
+      head_match_result(result, rule_request, exchange_record_id, lookup_us)
     end
   rescue
     e ->
@@ -1166,11 +1231,138 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           Map.put(spy_info, :request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
 
         state = put_spy_info(state, sid, spy_info)
-        open_upstream_stream(state, sid, decoded, end_stream?)
+        open_upstream_or_hold(state, sid, decoded, end_stream?)
 
       :no_mock ->
-        open_upstream_stream(state, sid, decoded, end_stream?)
+        open_upstream_or_hold(state, sid, decoded, end_stream?)
     end
+  end
+
+  ## ── Request body transformations (RoutingRules.BodyTransform) ─────────
+
+  # A rule that fired carries a body transformation for the request. With
+  # the tenant's `body_transformations_enabled` on, the stream is held until
+  # END_STREAM, up to `body_inspect_max_bytes` (`body_match: :transform`),
+  # and `flush_deferred_to_upstream/5` sends the rewritten body. Otherwise
+  # the upstream stream opens now, as for any stream.
+  defp open_upstream_or_hold(state, sid, decoded, end_stream?) do
+    case request_transformations(state, sid) do
+      [] ->
+        open_upstream_stream(state, sid, decoded, end_stream?)
+
+      _transformations when end_stream? ->
+        state = record_request_body_outcome(state, sid, {:skipped, "request has no body"})
+        open_upstream_stream(state, sid, decoded, end_stream?)
+
+      _transformations ->
+        if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
+          defer_phase_b(state, sid, decoded, inspection_cap_bytes(state), :transform)
+        else
+          outcome = {:skipped, "body transformations are off for this tenant"}
+          state = record_request_body_outcome(state, sid, outcome)
+          open_upstream_stream(state, sid, decoded, end_stream?)
+        end
+    end
+  end
+
+  defp request_transformations(state, sid) do
+    applied = get_in(pending_meta_for(state, sid), [:rule_meta, :applied_rules]) || []
+    BodyTransform.for_rules(applied, :request)
+  end
+
+  # Rewrite a held body before it is flushed: returns the headers and body to
+  # send. The recording keeps the body the client sent. A body that cannot be
+  # rewritten goes as it came. Either way the rule execution says what
+  # happened.
+  defp rewrite_held_request_body(state, sid, headers, buffered) do
+    case request_transformations(state, sid) do
+      [] ->
+        {state, headers, buffered}
+
+      transformations ->
+        if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
+          encoding = h2_header_value(headers, "content-encoding")
+
+          case BodyRewrite.rewrite(
+                 buffered,
+                 encoding,
+                 inspection_cap_bytes(state),
+                 transformations
+               ) do
+            {:ok, new_body, rewritten, skipped} ->
+              state =
+                state
+                |> record_request_body_outcome(sid, {:applied, skipped})
+                |> put_rewritten_request_meta(
+                  sid,
+                  rewritten,
+                  h2_header_value(headers, "content-type")
+                )
+
+              {state, put_content_length(headers, byte_size(new_body)), new_body}
+
+            {:unchanged, skipped} ->
+              {record_request_body_outcome(state, sid, {:unchanged, skipped}), headers, buffered}
+
+            {:skip, reason} ->
+              {skip_request_body_rewrite(state, sid, headers, reason), headers, buffered}
+          end
+        else
+          outcome = {:skipped, "body transformations are off for this tenant"}
+          {record_request_body_outcome(state, sid, outcome), headers, buffered}
+        end
+    end
+  end
+
+  defp skip_request_body_rewrite(state, sid, headers, reason) do
+    Logger.info(
+      "[H2HolderCodec] request body transformation skipped " <>
+        "(#{find_pseudo(headers, ":method")} #{find_pseudo(headers, ":authority")}): #{reason}"
+    )
+
+    record_request_body_outcome(state, sid, {:skipped, reason})
+  end
+
+  # A body sent with a different length must say so. A request without a
+  # `content-length` is framed by END_STREAM, and stays that way.
+  defp put_content_length(headers, length) do
+    Enum.map(headers, fn
+      {"content-length", _} -> {"content-length", Integer.to_string(length)}
+      header -> header
+    end)
+  end
+
+  # The rewritten bodies, decoded, ride in the rule meta the recorder reads
+  # (`BodyRewrite.put_rewritten/4`): the request side in the pending meta
+  # the stream entry is built from, the response side in the entry itself.
+  defp put_rewritten_request_meta(state, sid, body, content_type) do
+    entry = pending_meta_for(state, sid)
+    rule_meta = BodyRewrite.put_rewritten(entry.rule_meta, :request, body, content_type)
+    entry = %{entry | rule_meta: rule_meta}
+    %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
+  end
+
+  defp put_rewritten_response_meta(state, sid, body, content_type) do
+    case Map.get(state.streams, sid) do
+      %{rule_meta: %{} = rule_meta} = entry ->
+        rule_meta = BodyRewrite.put_rewritten(rule_meta, :response, body, content_type)
+        %{state | streams: Map.put(state.streams, sid, %{entry | rule_meta: rule_meta})}
+
+      _ ->
+        state
+    end
+  end
+
+  defp record_request_body_outcome(state, sid, outcome) do
+    entry = pending_meta_for(state, sid)
+
+    rule_meta =
+      entry.rule_meta
+      |> Map.update(:applied_rules, [], &BodyRewrite.record_outcome(&1, :request, outcome))
+      |> Map.update(:matching_rules, [], &BodyRewrite.record_outcome(&1, :request, outcome))
+
+    entry = %{entry | rule_meta: rule_meta}
+    %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
   end
 
   ## ── Feature 026: reverse-ingress per-stream authority gate ─────────────
@@ -1396,20 +1588,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The request body's coding, from Content-Encoding; :identity by default.
+  defp request_encoding(decoded) do
+    case h2_header_value(decoded, "content-encoding") do
+      nil -> :identity
+      v -> encoding_atom(v)
+    end
+  end
+
   # `body_match` says what the body is held for. `:evaluate`: it decides which
   # test matches, so body conditions are evaluated against it. `:unavailable`:
   # the match was made on the head and the body is only there for the matched
   # test's assertions, so body conditions keep failing as they did then.
+  # `:rules`: a routing rule's body condition decides, so nothing has been
+  # matched yet; `decoded` are the client's headers from before any rule ran,
+  # and the rules, then the tests, are applied to the body at END_STREAM.
+  #
+  # `:transform`: the stream was matched and is held only so a rule can
+  # rewrite its body. The buffer then only bounds the held bytes, as they
+  # arrive (`BodyRewrite` decodes and checks the decoded size itself), and
+  # has no time limit of its own: the body rate floor guards a slow upload.
+  defp defer_phase_b(state, sid, decoded, cap, :transform) do
+    buffer =
+      InspectionBuffer.allocate(cap, :identity, tenant_id: state.tenant_id, timeout_ms: :infinity)
+
+    hold_stream(state, sid, decoded, buffer, :transform)
+  end
+
   defp defer_phase_b(state, sid, decoded, cap, body_match) do
-    # encoding from Content-Encoding (if present); :identity by default.
-    encoding =
-      case h2_header_value(decoded, "content-encoding") do
-        nil -> :identity
-        v -> encoding_atom(v)
-      end
+    inspection_buffer =
+      InspectionBuffer.allocate(cap, request_encoding(decoded), tenant_id: state.tenant_id)
 
-    inspection_buffer = InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
+    hold_stream(state, sid, decoded, inspection_buffer, body_match)
+  end
 
+  defp hold_stream(state, sid, decoded, inspection_buffer, body_match) do
     %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
 
     # A stream is deferred precisely because its body is still to come, so
@@ -1456,20 +1669,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     body_received_mono = System.monotonic_time(:microsecond)
 
     case Map.fetch(state.streams, sid) do
-      {:ok, %{deferred?: true} = entry} ->
-        # A body the buffer could not decode was not read as far as matching
-        # goes: body conditions fail rather than being evaluated against
-        # nothing.
-        {body, body_match} =
-          case InspectionBuffer.complete(entry.inspection_buffer) do
-            {:ok, decoded} -> {decoded, Map.get(entry, :body_match, :evaluate)}
-            {:skip, _} -> {<<>>, :unavailable}
-          end
+      {:ok, %{deferred?: true, body_match: :transform} = entry} ->
+        # Matched before it was held: only the rewrite and the flush remain.
+        :ok = InspectionBuffer.release(entry.inspection_buffer)
+        flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
 
+      {:ok, %{deferred?: true} = entry} ->
+        {state, entry, body, body_match} = complete_held_body(state, sid, entry)
         headers = entry.deferred_headers
         original_decoded = pending_meta_for(state, sid).original_decoded
 
-        case run_deferred_executor(state, headers, body, original_decoded, body_match) do
+        deferred_result =
+          if TestMatcher.auto_mock_mutation?(original_decoded || headers),
+            do: :no_mock,
+            else: run_deferred_executor(state, headers, body, original_decoded, body_match)
+
+        case deferred_result do
           {:mock, mock_response} ->
             test_response = TestExecutor.create_response(mock_response)
             payload = response_to_mock_payload(test_response)
@@ -1518,9 +1733,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The held body, decoded, and how the tests are to treat it. A body the
+  # buffer could not decode was not read as far as matching goes: body
+  # conditions fail rather than being evaluated against nothing. A stream
+  # held for the rules has them applied here, and the tests are matched on
+  # the same body (`:evaluate`) unless it could not be read.
+  defp complete_held_body(state, sid, entry) do
+    {body, body_match} =
+      case InspectionBuffer.complete(entry.inspection_buffer) do
+        {:ok, decoded} -> {decoded, Map.get(entry, :body_match, :evaluate)}
+        {:skip, _} -> {<<>>, :unavailable}
+      end
+
+    case {entry.body_match, body_match} do
+      {:rules, :unavailable} ->
+        {state, entry} = apply_rules_to_held_stream(state, sid, entry, :unavailable)
+        {state, entry, body, :unavailable}
+
+      {:rules, _} ->
+        {state, entry} = apply_rules_to_held_stream(state, sid, entry, {:ok, body})
+        {state, entry, body, :evaluate}
+
+      _ ->
+        {state, entry, body, body_match}
+    end
+  end
+
+  # Apply the rules to a stream held for them (`body_match: :rules`), and
+  # carry on with the headers they leave and their meta.
+  defp apply_rules_to_held_stream(state, sid, entry, match_body) do
+    outcome = rules_with_body(state, entry.deferred_headers, false, match_body)
+    {headers, state} = put_rule_outcome(state, sid, entry.deferred_headers, outcome)
+
+    entry = %{
+      entry
+      | deferred_headers: headers,
+        rule_meta: pending_meta_for(state, sid).rule_meta
+    }
+
+    {%{state | streams: Map.put(state.streams, sid, entry)}, entry}
+  end
+
   defp flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
-    headers = entry.deferred_headers
-    buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+    received = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+
+    {state, headers, buffered} =
+      rewrite_held_request_body(state, sid, entry.deferred_headers, received)
+
     state = %{state | streams: Map.delete(state.streams, sid)}
     state = %{state | streams_total: state.streams_total - 1}
 
@@ -1533,7 +1792,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case Map.fetch(state.streams, sid) do
       {:ok, %{handle: handle}} when not is_nil(handle) ->
         send_deferred_via_holder(handle, sid, buffered, trailers)
-        record_deferred_request(state, sid, buffered, trailers, body_received_mono)
+        record_deferred_request(state, sid, received, trailers, body_received_mono)
 
       {:ok, %{bridge_translator: %{pid: pid} = translator}} when is_pid(pid) ->
         # The dispatch routed to the H2→H1 bridge (tenant has no H2
@@ -1543,7 +1802,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # branch the buffered request body was silently dropped and the
         # translator waited for a body that never came.
         send_deferred_via_bridge(translator, buffered, trailers)
-        record_deferred_request(state, sid, buffered, trailers, body_received_mono)
+        record_deferred_request(state, sid, received, trailers, body_received_mono)
 
       _ ->
         # open_upstream_stream already RST'd on failure; nothing to flush.
@@ -1618,33 +1877,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp run_rule_engine(%{tenant_id: nil}, _headers, _end_stream?),
     do: {:unchanged, empty_rule_meta()}
 
+  # Returns `{:unchanged, rule_meta}`, `{:transformed, headers, rule_meta}`,
+  # or `:read_body` when a rule's body condition decides
+  # (`RoutingRules.BodyMatch`): the stream is then held for its body and the
+  # rules applied at END_STREAM (`rules_with_body/4`).
   defp run_rule_engine(state, decoded_headers, end_stream?) do
-    rule_request =
-      state
-      |> build_rule_request(decoded_headers)
-      |> put_has_body(decoded_headers, end_stream?)
+    rule_request = rule_request_for(state, decoded_headers, end_stream?)
 
-    # Per-proxy-user rule-version override — parity with
-    # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
-    # `rule_version` must resolve to that compiled version (or interpreted
-    # mode with `0`) on H2 inbound connections too, not just H1.
-    rule_opts =
-      case get_in(state.auth_info || %{}, [:rule_version]) do
-        nil -> []
-        override -> [rule_version_override: override]
-      end
-
-    case RoutingRuleEngine.apply_with_decision(
-           rule_request,
-           state.tenant_id,
-           rule_opts
-         ) do
-      {:unchanged, tracked, applied} ->
-        {:unchanged, build_rule_meta(tracked, applied)}
-
-      {:transformed, mutated_req, applied} ->
-        {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
-         build_rule_meta(mutated_req, applied)}
+    case RulesBodyMatch.decide(rule_request, state.tenant_id, not end_stream?, rule_opts(state)) do
+      {:head, decision} -> rule_outcome(decision, decoded_headers)
+      :read_body -> :read_body
     end
   rescue
     e ->
@@ -1655,6 +1897,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:unchanged, empty_rule_meta()}
   end
+
+  # The rules again, for a stream held for its body: `match_body` is
+  # `{:ok, decoded}`, or `:unavailable` when the body could not be read, and
+  # then body conditions fail. `decoded_headers` are the client's own, from
+  # before any rule ran.
+  defp rules_with_body(%{tenant_id: nil}, _decoded_headers, _end_stream?, _match_body),
+    do: {:unchanged, empty_rule_meta()}
+
+  defp rules_with_body(state, decoded_headers, end_stream?, match_body) do
+    state
+    |> rule_request_for(decoded_headers, end_stream?)
+    |> RulesBodyMatch.with_body(state.tenant_id, match_body, rule_opts(state))
+    |> rule_outcome(decoded_headers)
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] RoutingRuleEngine error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:unchanged, empty_rule_meta()}
+  end
+
+  defp rule_request_for(state, decoded_headers, end_stream?) do
+    state
+    |> build_rule_request(decoded_headers)
+    |> put_has_body(decoded_headers, end_stream?)
+  end
+
+  # Per-proxy-user rule-version override — parity with
+  # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
+  # `rule_version` must resolve to that compiled version (or interpreted
+  # mode with `0`) on H2 inbound connections too, not just H1.
+  defp rule_opts(state) do
+    case get_in(state.auth_info || %{}, [:rule_version]) do
+      nil -> []
+      override -> [rule_version_override: override]
+    end
+  end
+
+  defp rule_outcome({:unchanged, tracked, applied}, _decoded_headers),
+    do: {:unchanged, build_rule_meta(tracked, applied)}
+
+  defp rule_outcome({:transformed, mutated_req, applied}, decoded_headers),
+    do:
+      {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
+       build_rule_meta(mutated_req, applied)}
 
   defp empty_rule_meta do
     %{
@@ -1813,13 +2102,126 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       end_stream? ->
         # No body coming — partial eval is exact. Fast path.
+        state = skip_response_rewrite_without_body(state, sid, decoded)
         do_emit_response_headers(state, sid, decoded, true)
 
-      spy_needs_body_buffering?(state, sid) ->
-        begin_spy_buffering(state, sid, decoded)
-
       true ->
-        do_emit_response_headers(state, sid, decoded, false)
+        # A rule's response body transformation holds the body the way a
+        # body-assertion spy does (`response_body_rewrite/3`); the spy, if
+        # any, still evaluates the upstream's own body.
+        {state, rewrite} = response_body_rewrite(state, sid, decoded)
+
+        if rewrite != [] or spy_needs_body_buffering?(state, sid),
+          do: begin_spy_buffering(state, sid, decoded, rewrite),
+          else: do_emit_response_headers(state, sid, decoded, false)
+    end
+  end
+
+  ## ── Response body transformations (RoutingRules.BodyTransform) ────────
+
+  # The response body transformations of the rules that fired, when they
+  # are to be applied to this response: `{state, transformations}`, with
+  # `[]` when there are none or the response is not rewritten (the setting
+  # is off; a 206, whose body is a part of a representation; an event
+  # stream, which never ends). A skip is noted on the rule execution.
+  defp response_body_rewrite(state, sid, decoded) do
+    case response_transformations(state, sid) do
+      [] ->
+        {state, []}
+
+      transformations ->
+        skip_reason =
+          cond do
+            not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+              "body transformations are off for this tenant"
+
+            find_pseudo(decoded, ":status") == "206" ->
+              "partial content"
+
+            String.starts_with?(
+              String.downcase(h2_header_value(decoded, "content-type") || ""),
+              "text/event-stream"
+            ) ->
+              "event stream"
+
+            true ->
+              nil
+          end
+
+        if skip_reason,
+          do: {record_response_body_outcome(state, sid, {:skipped, skip_reason}), []},
+          else: {state, transformations}
+    end
+  end
+
+  # A final response HEADERS with END_STREAM has no body to rewrite.
+  defp skip_response_rewrite_without_body(state, sid, decoded) do
+    if response_transformations(state, sid) != [] and find_pseudo(decoded, ":status") != nil,
+      do: record_response_body_outcome(state, sid, {:skipped, "response has no body"}),
+      else: state
+  end
+
+  defp response_transformations(state, sid) do
+    case Map.get(state.streams, sid) do
+      %{rule_meta: %{applied_rules: applied}} when is_list(applied) ->
+        BodyTransform.for_rules(applied, :response)
+
+      _ ->
+        []
+    end
+  end
+
+  # The rewritten body to send for a fully buffered response, with its
+  # headers: `{state, headers, body}`. A response that is not rewritten
+  # comes back as it was.
+  defp rewrite_buffered_response(state, sid, entry, headers, body) do
+    case Map.get(entry, :response_rewrite, []) do
+      [] ->
+        {state, headers, body}
+
+      transformations ->
+        encoding = h2_header_value(headers, "content-encoding")
+
+        case BodyRewrite.rewrite(body, encoding, inspection_cap_bytes(state), transformations) do
+          {:ok, new_body, rewritten, skipped} ->
+            state =
+              state
+              |> record_response_body_outcome(sid, {:applied, skipped})
+              |> put_rewritten_response_meta(
+                sid,
+                rewritten,
+                h2_header_value(headers, "content-type")
+              )
+
+            {state, put_content_length(headers, byte_size(new_body)), new_body}
+
+          {:unchanged, skipped} ->
+            {record_response_body_outcome(state, sid, {:unchanged, skipped}), headers, body}
+
+          {:skip, reason} ->
+            {skip_response_body_rewrite(state, sid, reason), headers, body}
+        end
+    end
+  end
+
+  defp skip_response_body_rewrite(state, sid, reason) do
+    Logger.info("[H2HolderCodec] response body transformation skipped (stream #{sid}): #{reason}")
+    record_response_body_outcome(state, sid, {:skipped, reason})
+  end
+
+  # The stream entry carries the rule meta the recorder reads.
+  defp record_response_body_outcome(state, sid, outcome) do
+    case Map.get(state.streams, sid) do
+      %{rule_meta: %{} = rule_meta} = entry ->
+        rule_meta =
+          rule_meta
+          |> Map.update(:applied_rules, [], &BodyRewrite.record_outcome(&1, :response, outcome))
+          |> Map.update(:matching_rules, [], &BodyRewrite.record_outcome(&1, :response, outcome))
+
+        %{state | streams: Map.put(state.streams, sid, %{entry | rule_meta: rule_meta})}
+
+      _ ->
+        state
     end
   end
 
@@ -1917,12 +2319,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp begin_spy_buffering(state, sid, decoded) do
+  defp begin_spy_buffering(state, sid, decoded, rewrite) do
     case Map.fetch(state.streams, sid) do
       {:ok, entry} ->
         new_entry =
           entry
           |> Map.put(:spy_buffering?, true)
+          |> Map.put(:response_rewrite, rewrite)
           |> Map.put(:buffered_headers, decoded)
           |> Map.put(:buffered_data, [])
           |> Map.put(:buffered_size, 0)
@@ -1969,7 +2372,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # the real `end_stream?` so the final case isn't split into a dangling
       # half-open stream.
       new_size > cap ->
-        emit_spy_body_truncated(state, sid, new_size, cap)
+        if spy_needs_body_buffering?(state, sid),
+          do: emit_spy_body_truncated(state, sid, new_size, cap)
+
+        state =
+          if Map.get(entry, :response_rewrite, []) != [],
+            do: skip_response_body_rewrite(state, sid, "body over the cap"),
+            else: state
+
         flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, end_stream?)
 
       end_stream? ->
@@ -2023,6 +2433,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     {state, decoded} = maybe_apply_spy_headers(state, sid, entry.buffered_headers, body_bin)
 
+    # A rule's response body transformation: the client gets the rewritten
+    # body; the spy above saw, and the recorder below keeps, the upstream's.
+    {state, decoded, sent_bin} =
+      if overflowed?,
+        do: {state, decoded, nil},
+        else: rewrite_buffered_response(state, sid, entry, decoded, body_bin)
+
+    # The rewrite (and the spy evaluation above) updated the stream entry in
+    # `state` — its rule meta now carries the outcome and the rewritten body
+    # for the recording. Carry on from that entry, not the one passed in, or
+    # the store below puts the stale one back.
+    entry = Map.get(state.streams, sid, entry)
+
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
         state = %{state | hpack: hpack}
@@ -2053,7 +2476,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state =
           if buffered_size > 0 do
             buffered_bin = IO.iodata_to_binary(buffered_iodata)
-            state = send_data_with_flow_control(state, sid, buffered_bin, end_stream?)
+            state = send_data_with_flow_control(state, sid, sent_bin || buffered_bin, end_stream?)
             capture_response_data_in_rec(state, sid, buffered_bin)
           else
             # Empty body — if end_stream, send an empty DATA frame
@@ -3632,9 +4055,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # the request body is still arriving, and the stream goes to the upstream.
   # Only a body whose DECODED size passes the cap gets here, since a declared
   # length over the cap is never deferred.
+  #
+  # A stream held for the rules (`body_match: :rules`) has had none applied
+  # yet: they are applied here with body conditions failing, and the stream
+  # goes to the target they leave. No test is matched, as above.
   defp flush_deferred_overcap(state, sid, end_stream?) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
+        # Held for a rule's body transformation: the body is forwarded as it
+        # came, and the rule execution says why.
+        {state, entry} =
+          case entry.body_match do
+            :rules ->
+              {state, entry} = apply_rules_to_held_stream(state, sid, entry, :unavailable)
+
+              if request_transformations(state, sid) == [],
+                do: {state, entry},
+                else:
+                  {skip_request_body_rewrite(
+                     state,
+                     sid,
+                     entry.deferred_headers,
+                     "body over the body matching cap"
+                   ), entry}
+
+            :transform ->
+              {skip_request_body_rewrite(state, sid, entry.deferred_headers, "body over the cap"),
+               entry}
+
+            _ ->
+              {state, entry}
+          end
+
         headers = entry.deferred_headers
 
         emit_phase_b_over_cap_dispatched(state, sid, :flush)
