@@ -181,24 +181,44 @@ connection and a reload started inside the transaction can still read the
 previous active row. Every other node picks up only on its scheduled
 refresh, so the new CA starts signing there a refresh interval later.
 
-`CertificateManager.get_certificate_for_domain/2` is the hot path. It
-checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
-GenServer, and only on a miss asks the GenServer to mint a leaf, so
-concurrent first requests for one host are generated once. One GenServer
-mints for every tenant, so it is built not to die on a request: it is a
-child of the application supervisor, the cache table is owned by the
-application process and survives its restart
-(<<boot-and-supervision>>), a hostname outside the `CONNECT` grammar
-(`H1Grammar.connect_host?/1`, optionally behind a leading `*.`) is
-answered `{:error, :invalid_hostname}` before anything reads it, and an
-exception while minting is logged and returned to the caller as
-`{:error, {:generation_failed, exception}}`. The hostname
-is first folded to a certificate name by `get_cert_name_for_host/1`: a
+`CertificateManager.get_certificate_for_domain/2` is the hot path. The
+hostname is lower-cased and loses a trailing dot, is refused with
+`{:error, :invalid_hostname}` if it is outside the `CONNECT` grammar
+(`H1Grammar.connect_host?/1`, optionally behind a leading `*.`), and is
+then folded to a certificate name by `get_cert_name_for_host/1`: a
 single-level subdomain collapses to one shared `wildcard.<base>` leaf
 covering `*.base`, `base` and `www.base`, while apex domains, IP
 addresses, `localhost` and multi-level subdomains (which `*.` cannot
-match) get an exact-hostname leaf. The ETS key is per host, but the file
-on disk is often shared by every sibling subdomain. Leaves are EC P-256
+match) get an exact-hostname leaf. The call checks an ETS cache keyed by
+`{certificate name, tenant_id}` without touching the GenServer, so every
+spelling of a name and every host one wildcard leaf covers is one row,
+and the table holds no more rows than there are leaves.
+
+Only on a miss is the GenServer asked, and it does not mint: it queues
+the job in an `SSL.MintQueue` and answers the caller when the job's
+process ends. The queue runs one mint per tenant at a time, in arrival
+order, and at most 4 tenants at once (`@max_concurrent_mints`); a tenant
+whose mint ends goes to the back of the line if it has more waiting. The
+hostname is the client's, so a client decides how much minting its tenant
+asks for, and these two rules keep the wait inside that tenant: another
+tenant's first request waits for a free slot, never for the backlog.
+Because a tenant's mints are serial and a leaf lives under its tenant's
+directory, concurrent first requests for one host are still generated
+once: the second job finds the file. Nothing is refused or dropped; a
+job whose caller has gone by the time its turn comes is skipped. Each
+mint is a monitored process that returns its result as its exit reason,
+so an exception while minting reaches the caller as
+`{:error, {:generation_failed, exception}}` and a mint that dies some
+other way as `{:error, {:generation_failed, reason}}`, and neither
+touches the manager. The manager itself is a
+child of the application supervisor, and the cache table is owned by the
+application process and survives its restart (<<boot-and-supervision>>).
+
+A CA keeps at most 5,000 leaves on disk (`@default_max_leaves`). When a
+mint takes the directory past that, `prune_leaves/2` removes the oldest
+by modification time, and 500 more with them so the directory is not
+sorted again on each of the next mints, and drops their cache rows; a
+removed leaf is minted again the next time it is asked for. Leaves are EC P-256
 server certificates generated through `openssl`, with validity capped at
 the smaller of the CA's remaining lifetime and 365 days, well under the
 398 days above which Apple's TLS stack rejects a server certificate. A
@@ -209,9 +229,9 @@ Every `openssl` run in the manager, in `SSL.CertificateHelper` and in
 `SSL.LeafCertificateMinter` goes through `SSL.OpenSSL.cmd/2`, which gives
 the program a deadline (15 s; 60 s for generating a CA, whose RSA key
 search is the one slow step) and kills it when the deadline passes,
-returning `:timeout` in place of the exit status. The manager signs inside
-its one process, so a run that never ended would stop minting for every
-tenant. The case that made this real is a passphrase-protected CA key:
+returning `:timeout` in place of the exit status. A tenant's mints run one
+at a time, so a run that never ended would stop minting for that tenant.
+The case that made this real is a passphrase-protected CA key:
 `openssl` prints a prompt and waits. The two signing calls therefore pass
 `-passin pass:`, which turns the prompt into a failed read, and the mint
 fails with `{:generation_failed, _}` like any other signing error. Such a
@@ -223,9 +243,9 @@ check runs; a row stored before it existed is what the deadline and
 `-passin` are for.
 
 Note what the cache key does not carry: leaves live on disk under the
-signing CA's id, but the key is only `{hostname, tenant_id}`, and the fast
-path never re-reads which CA is active — that check happens inside the
-GenServer, on a miss. Activating, deactivating and deleting a CA therefore
+signing CA's id, but the key is only `{certificate name, tenant_id}`, and
+the fast path never re-reads which CA is active — that check happens in
+the mint, on a miss. Activating, deactivating and deleting a CA therefore
 drop the tenant's entries explicitly, with
 `CertificateManager.invalidate_tenant/1` (a match-delete on the tenant half
 of the key) — from the activation change and from

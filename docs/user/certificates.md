@@ -116,9 +116,12 @@ are minted per name on disk under that CA, and the proxy collapses
 names: a host of exactly three labels such as `api.example.com` shares
 one wildcard certificate with every sibling and is listed as
 `*.example.com`; one- or two-label hosts and hosts of four labels or
-more get their own. Only certificates minted under the active CA are
+more get their own. Names are lower-cased first, so `API.Example.com`
+is the same certificate. Only certificates minted under the active CA are
 used for traffic, so generate them there; the on-demand path caches the
-same files. The table lists **Domain** and **Created** with a download
+same files. A CA keeps at most 5,000 leaf certificates: when a new one
+takes it past that, the oldest are removed, and a removed one is minted
+again the next time its host is requested. The table lists **Domain** and **Created** with a download
 (`<domain>.pem`, with `wildcard` in place of `*`) and a delete per row,
 and **Download Bundle** fetches every leaf under the chosen CA as one
 `domain-certificates-<8 characters of the CA id>.pem`. That link is a

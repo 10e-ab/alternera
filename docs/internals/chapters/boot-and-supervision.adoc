@@ -108,9 +108,10 @@ Three placements in this tree are deliberate and worth calling out.
 
 `SSL.CertificateManager` is a child here, right after PubSub, and does not
 own its leaf cache: `CertificateManager.init/0` creates `:ssl_cert_path_cache`
-in the application process before the tree starts. One process mints the
-leaf for every intercepted `CONNECT` of every tenant, so it has to come
-back after a crash with the cached leaves still readable. Started outside
+in the application process before the tree starts. One process schedules
+the minting of the leaf for every intercepted `CONNECT` of every tenant
+(the mints themselves run in processes it monitors, <<tls>>), so it has to
+come back after a crash with the cached leaves still readable. Started outside
 the tree and owning the table, as it once was, a crash was never restarted
 (the application master ignores the exit of anything but its top
 supervisor) and took the table with it, after which every lookup raised

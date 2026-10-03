@@ -11,6 +11,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CaNotifications
   alias ReactiveProxy.SSL.CertificateHelper
+  alias ReactiveProxy.SSL.MintQueue
   alias ReactiveProxy.SSL.OpenSSL
   alias ReactiveProxy.SSL.TenantCertificate
 
@@ -31,6 +32,18 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   @pdict_server_key :certificate_manager_server
   @pdict_table_key :certificate_manager_table
   @pdict_paths_key :certificate_manager_storage_paths
+  @pdict_max_leaves_key :certificate_manager_max_leaves
+
+  # How many tenants mint at once; each tenant mints one leaf at a time
+  # (`ReactiveProxy.SSL.MintQueue`). A mint is a few `openssl` runs, about
+  # one core for its duration.
+  @max_concurrent_mints 4
+
+  # How many leaves one CA keeps on disk. A leaf is minted for whatever
+  # hostname a client writes after `CONNECT`, so without a ceiling a client
+  # decides how many files a tenant leaves behind. Past it the oldest are
+  # removed (`prune_leaves/2`); a removed leaf is minted again when asked for.
+  @default_max_leaves 5_000
 
   # Cross-node leaf-cache invalidation (see `invalidate_tenant_everywhere/1`).
   @pubsub_topic "ssl:cert_cache"
@@ -64,6 +77,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         value = Process.get(key),
         do: {key, value}
   end
+
+  defp max_leaves, do: Process.get(@pdict_max_leaves_key, @default_max_leaves)
 
   # Storage path helper functions
   defp storage_paths do
@@ -123,7 +138,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   global singleton and share one `test/tmp/ssl` directory, which forced the
   entire file to be serial.
   """
-  def start_test_instance(storage_paths) when is_list(storage_paths) do
+  def start_test_instance(storage_paths, opts \\ []) when is_list(storage_paths) do
     # Neither the server nor its cache table is registered under a name: the pid
     # and the table reference ARE the identity. Both used to be atoms built from
     # `phash2({self(), monotonic_time})`, which minted two atoms per test and
@@ -142,6 +157,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       GenServer.start_link(__MODULE__,
         table_name: table,
         storage_paths: storage_paths,
+        max_leaves: Keyword.get(opts, :max_leaves),
         callers: [self() | Process.get(:"$callers", [])],
         inherit_pdict: ReactiveProxy.SettingsCache.instance_pdict_entries()
       )
@@ -176,6 +192,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       paths -> Process.put(@pdict_paths_key, paths)
     end
 
+    case Keyword.get(opts, :max_leaves) do
+      nil -> :ok
+      max_leaves -> Process.put(@pdict_max_leaves_key, max_leaves)
+    end
+
     case Keyword.get(opts, :callers) do
       nil -> :ok
       callers -> Process.put(:"$callers", callers)
@@ -208,7 +229,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       send(self(), {:subscribe_invalidations, 1})
     end
 
-    {:ok, %{}}
+    # `queue` orders the mints; `mints` maps the monitor of each running one
+    # to the tenant it runs for and the caller waiting on it.
+    {:ok, %{queue: MintQueue.new(@max_concurrent_mints), mints: %{}}}
   end
 
   @doc """
@@ -250,20 +273,31 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   def get_certificate_for_domain(hostname, tenant_id \\ nil) do
     start = System.monotonic_time(:microsecond)
-    cache_key = {hostname, tenant_id}
 
-    # Fast path: check ETS cache first (concurrent, no GenServer)
-    # Trust the cache - files won't disappear during normal operation
-    # If SSL handshake fails due to missing file, the error handling will recover
     {result, ets_hit} =
-      case :ets.lookup(cache_table(), cache_key) do
-        [{^cache_key, cert_file, key_file}] ->
-          # Cache hit - return immediately without file system checks
-          {{:ok, cert_file, key_file}, true}
+      case leaf_name(hostname) do
+        {:ok, normalized, cert_name} ->
+          # The key is the leaf's name, not the hostname as written: every
+          # spelling of a name, and every host one wildcard leaf covers, is
+          # one row. Keyed by the raw hostname the table grew by a row for
+          # each string a client could think of.
+          cache_key = {cert_name, tenant_id}
 
-        [] ->
-          # Cache miss - use GenServer for coordinated generation
-          {generate_and_cache_cert(hostname, tenant_id, cache_key), false}
+          # Fast path: check ETS cache first (concurrent, no GenServer)
+          # Trust the cache - files won't disappear during normal operation
+          # If SSL handshake fails due to missing file, the error handling will recover
+          case :ets.lookup(cache_table(), cache_key) do
+            [{^cache_key, cert_file, key_file}] ->
+              # Cache hit - return immediately without file system checks
+              {{:ok, cert_file, key_file}, true}
+
+            [] ->
+              # Cache miss - the manager schedules the mint
+              {generate_and_cache_cert(normalized, tenant_id, cache_key), false}
+          end
+
+        :error ->
+          {{:error, :invalid_hostname}, false}
       end
 
     duration = System.monotonic_time(:microsecond) - start
@@ -280,6 +314,27 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     )
 
     result
+  end
+
+  # The hostname a leaf is minted and cached for: lower case, without the
+  # root dot, and only if it is a hostname at all. `get_cert_name_for_host/1`
+  # raises on bytes that are not UTF-8, so the check comes first.
+  defp leaf_name(hostname) when is_binary(hostname) and hostname != "" do
+    normalized = normalize_hostname(hostname)
+
+    if valid_hostname?(normalized) do
+      {:ok, normalized, get_cert_name_for_host(normalized)}
+    else
+      :error
+    end
+  end
+
+  defp leaf_name(_hostname), do: :error
+
+  # DNS names compare without case and `example.com.` is `example.com`. Left
+  # as written, each spelling was a leaf of its own.
+  defp normalize_hostname(hostname) do
+    hostname |> String.downcase(:ascii) |> String.replace_suffix(".", "")
   end
 
   @doc """
@@ -313,7 +368,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     table = cache_table()
 
     if :ets.info(table, :size) != :undefined do
-      # Keys are `{hostname, tenant_id}`; the tenant id is the string UUID
+      # Keys are `{leaf_name, tenant_id}`; the tenant id is the string UUID
       # that `build_tenant_cert_directory/2` puts in the leaf path.
       :ets.match_delete(table, {{:_, normalize_tenant_id(tenant_id)}, :_, :_})
     end
@@ -425,17 +480,15 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   @invalid_hostname_chars ["/", "\\", ":", "?", "\"", "<", ">", "|"]
 
-  # GenServer callback for certificate retrieval
+  # GenServer callbacks for certificate retrieval. Neither mints here: the job
+  # is queued, a process of its own runs it, and the caller is answered from
+  # `handle_info/2` when that process ends. The manager only keeps the order,
+  # so a slow mint holds up nothing but the tenant it is for.
   @impl true
-  def handle_call({:get_certificate, hostname, tenant_id}, _from, state)
+  def handle_call({:get_certificate, hostname, tenant_id}, from, state)
       when is_binary(hostname) and hostname != "" do
     if valid_hostname?(hostname) do
-      result =
-        guard_generation(hostname, fn ->
-          get_or_generate_certificate(hostname, tenant_id, state)
-        end)
-
-      {:reply, result, state}
+      {:noreply, enqueue(state, tenant_id, from, {:active_ca, hostname, tenant_id})}
     else
       {:reply, {:error, :invalid_hostname}, state}
     end
@@ -447,15 +500,10 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   # Generate a domain certificate using a specific CA certificate (not necessarily active)
-  def handle_call({:get_certificate_for_cert, hostname, tenant_id, cert_id}, _from, state)
+  def handle_call({:get_certificate_for_cert, hostname, tenant_id, cert_id}, from, state)
       when is_binary(hostname) and hostname != "" do
     if valid_hostname?(hostname) do
-      result =
-        guard_generation(hostname, fn ->
-          get_or_generate_certificate_for_cert(hostname, tenant_id, cert_id, state)
-        end)
-
-      {:reply, result, state}
+      {:noreply, enqueue(state, tenant_id, from, {:for_cert, hostname, tenant_id, cert_id})}
     else
       {:reply, {:error, :invalid_hostname}, state}
     end
@@ -465,11 +513,67 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     {:reply, {:error, :invalid_hostname}, state}
   end
 
-  # One server mints for every tenant, and the hostname is whatever a client
-  # wrote after `CONNECT`. An exception here is the caller's problem, not a
-  # reason to take leaf minting down for everyone, so it becomes that
-  # caller's error. `valid_hostname?/1` keeps the known raising input out;
-  # this is for the input nobody thought of.
+  defp enqueue(state, tenant_id, from, job) do
+    dispatch(%{state | queue: MintQueue.push(state.queue, tenant_id, {from, job})})
+  end
+
+  # Starts every job the queue allows to start now.
+  defp dispatch(state) do
+    case MintQueue.pop(state.queue) do
+      {:ok, tenant_id, {from, job}, queue} ->
+        if caller_waiting?(from) do
+          {_pid, ref} = start_mint(job)
+          dispatch(%{state | queue: queue, mints: Map.put(state.mints, ref, {tenant_id, from})})
+        else
+          # The caller gave up (its call timed out, or its connection went
+          # away) while the job waited; nobody would use the leaf.
+          dispatch(%{state | queue: MintQueue.done(queue, tenant_id)})
+        end
+
+      :none ->
+        state
+    end
+  end
+
+  defp caller_waiting?({pid, _tag}), do: node(pid) != node() or Process.alive?(pid)
+
+  # The mint runs in a process of its own and hands its result back as its
+  # exit reason, so one `:DOWN` message says both that it ended and how. It
+  # is monitored, not linked: a mint that dies takes nothing with it.
+  defp start_mint(job) do
+    entries = mint_pdict_entries()
+
+    spawn_monitor(fn ->
+      for {key, value} <- entries, do: Process.put(key, value)
+      exit({:minted, run_mint(job)})
+    end)
+  end
+
+  # What the generation helpers resolve through the process dictionary; see
+  # the isolation notes at the top of the module.
+  defp mint_pdict_entries do
+    own =
+      for key <- [@pdict_table_key, @pdict_paths_key, @pdict_max_leaves_key, :"$callers"],
+          value = Process.get(key),
+          do: {key, value}
+
+    own ++ ReactiveProxy.SettingsCache.instance_pdict_entries()
+  end
+
+  defp run_mint({:active_ca, hostname, tenant_id}) do
+    guard_generation(hostname, fn -> get_or_generate_certificate(hostname, tenant_id, %{}) end)
+  end
+
+  defp run_mint({:for_cert, hostname, tenant_id, cert_id}) do
+    guard_generation(hostname, fn ->
+      get_or_generate_certificate_for_cert(hostname, tenant_id, cert_id, %{})
+    end)
+  end
+
+  # The hostname is whatever a client wrote after `CONNECT`. An exception
+  # here is the caller's problem, so it becomes that caller's error.
+  # `valid_hostname?/1` keeps the known raising input out; this is for the
+  # input nobody thought of.
   defp guard_generation(hostname, fun) do
     fun.()
   rescue
@@ -722,6 +826,27 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     invalidate_tenant(tenant_id)
     {:noreply, state}
+  end
+
+  # A mint ended. Its exit reason carries the result (`start_mint/1`); any
+  # other reason means it died before it had one.
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{mints: mints} = state)
+      when is_map_key(mints, ref) do
+    {{tenant_id, from}, mints} = Map.pop(mints, ref)
+
+    result =
+      case reason do
+        {:minted, result} ->
+          result
+
+        other ->
+          Logger.error("[cert] a mint ended without a result: #{inspect(other)}")
+          {:error, {:generation_failed, other}}
+      end
+
+    GenServer.reply(from, result)
+
+    {:noreply, dispatch(%{state | mints: mints, queue: MintQueue.done(state.queue, tenant_id)})}
   end
 
   @impl true
@@ -1161,7 +1286,63 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     File.rm(csr_file)
     File.rm(config_file)
 
+    prune_leaves(cert_dir, cert_name)
+
     load_domain_certificate(cert_name, cert_dir)
+  end
+
+  # Holds a CA's leaf directory to `max_leaves/0`. When a new leaf takes it
+  # past that, the oldest leaves go, and a tenth of the ceiling more with
+  # them so that the directory is not listed and sorted again on each of the
+  # next mints. `keep` is the leaf just minted. A tenant's mints run one at a
+  # time, so nothing else writes this directory meanwhile.
+  defp prune_leaves(cert_dir, keep) do
+    max_leaves = max_leaves()
+
+    leaves =
+      for file <- File.ls!(cert_dir),
+          String.ends_with?(file, "-key.pem"),
+          name = String.replace_suffix(file, "-key.pem", ""),
+          name != keep,
+          do: name
+
+    excess = length(leaves) + 1 - max_leaves
+
+    if excess > 0 do
+      doomed =
+        leaves
+        |> Enum.sort_by(&leaf_mtime(cert_dir, &1))
+        |> Enum.take(excess + div(max_leaves, 10))
+
+      Enum.each(doomed, &remove_leaf(cert_dir, &1))
+
+      Logger.info(
+        "[cert] #{cert_dir} passed #{max_leaves} leaves; removed the #{length(doomed)} oldest"
+      )
+    end
+
+    :ok
+  end
+
+  defp leaf_mtime(cert_dir, name) do
+    case File.stat(Path.join(cert_dir, "#{name}-key.pem"), time: :posix) do
+      {:ok, %{mtime: mtime}} -> mtime
+      {:error, _reason} -> 0
+    end
+  end
+
+  defp remove_leaf(cert_dir, name) do
+    cert_file = Path.join(cert_dir, "#{name}.pem")
+
+    for path <- [cert_file, Path.join(cert_dir, "#{name}-key.pem")] do
+      case File.rm(path) do
+        :ok -> :ok
+        {:error, :enoent} -> :ok
+        {:error, reason} -> Logger.warning("[cert] could not remove #{path}: #{inspect(reason)}")
+      end
+    end
+
+    invalidate_cert_file(cert_file)
   end
 
   defp build_san_entries("wildcard." <> base_domain, _hostname) do
