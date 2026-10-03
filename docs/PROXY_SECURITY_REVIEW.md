@@ -11,16 +11,19 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1, REV-3, FWD-3, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and
+> verified. REV-1, REV-3, FWD-1 to FWD-3, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and
 > INT-3 to INT-5 are fixed (see Remediation status, which also names what
-> each fix leaves); every other finding is open.
+> each fix leaves); REV-2 is fixed in part; every other finding is open.
 
 ## Remediation status
 
 | ID | Status | Fix |
 |---|---|---|
 | REV-1 | **FIXED** | `H1PoolForwarder` takes the h2c upgrade branch only on a connection with no reverse context; the reverse door ignores the offer and forwards the request as HTTP/1.1. Pinned by `test/integration/reverse_proxy_h1_test.exs`. |
+| REV-2 | **PARTLY FIXED** | Done: the reverse trust follows the dial target, not the connection. `H1PoolForwarder.reverse_trusted?/2` holds only when the request dials the site's fixed upstream host and port, so a target that a `rewrite_host` or `rewrite_url` rule chose goes through the client-SSRF guard and into the pool under an untrusted key. Pinned by `test/integration/reverse_proxy_h1_test.exs`. HTTP/2 and WebSocket needed no change: on a reverse connection both dial the fixed upstream whatever a rule rewrote. Not done, and waiting on a policy decision: the site's own upstream is still a free string that is never checked, at save or at dial, so a tenant admin can still point a site at loopback, a private address or the metadata address; `SelfLoopGuard` is still a literal string match. |
 | REV-3 | **FIXED** | `H1PoolForwarder.reverse_route_check/2` holds every request of a reverse connection to the route the ingress gave the first: `CONNECT` is 405, an absent `Host` is 400, and a `Host` or an absolute-form authority that does not resolve to the pinned site in `SiteCache` is 421, answered before rules, mocks or the upstream see the request, counted as a front-door refusal of the pinned site's tenant, and the connection is closed. Pinned by `test/integration/reverse_proxy_h1_test.exs`. The check reads the live table, so it also covers the HTTP/1.1 half of REV-8: a site disabled or deleted while a connection is open is refused at that connection's next request. An idle connection, and one a WebSocket relay has taken over, stay open. |
+| FWD-1 | **FIXED, with residuals** | `Authenticator.authenticate/2` evaluates a presented `Proxy-Authorization` before the source address. The credential names the user; the address counts only when it is that user's own; a credential from another user's address is served as the credential's user under that user's policy; a header that does not verify is refused and the address does not stand in for it. `HttpProxyServer.authenticate_for_streaming/2` no longer authenticates a partial head by address, since the credential may be in the unread bytes. Pinned by `test/unit/proxy/authenticator_test.exs` and `test/reactive_proxy/proxy/http_proxy_server_legacy_dispatch_test.exs`. **Residuals:** (1) an h2c prior-knowledge connection from a registered address, on the plain port or the TLS leg, is still authenticated by address before its first `HEADERS` is read; closing that sends every address-authenticated h2c connection through the first-`HEADERS` peek, which wants an h2spec-forward run. (2) A request that carries no credential is attributed by address as before. A client that sends its credential only after a 407 challenge, which is what browsers and most HTTP libraries do, never gets the challenge from an address another tenant has claimed: its first request is served as that tenant's user. The fix therefore protects clients that send the credential with the first request (`curl --proxy-user`, the relay) and no others. Closing the rest means deciding who may claim an address: claims are still open to `tenant_admin` and `test_admin`, nothing checks that the claimant controls the address, and the uniqueness error still says that some tenant holds it. **Behaviour change:** a client on a registered address that sends a `Proxy-Authorization` which does not verify used to be served by address and now gets 407. |
+| FWD-2 | **FIXED** | `SsrfProtection.resolve_connection/3` replaces `validate_connection/3`: it looks the name up once, checks every answer and returns the IPv4 addresses it checked, and `Connect.dial_passthrough/3`, `H1Connection`, `H2Connector`, `WebSocketUpgrade` and direct replay connect to those addresses (`SsrfProtection.connect_tcp/4`, `dial/3`), keeping the name for SNI, certificate verification and `Host`. The guard has no entry point that only answers yes or no. The hardening is in: 6to4 and Teredo addresses are checked as the IPv4 address they carry, and `64:ff9b:1::/48` is refused. Pinned by `test/reactive_proxy/proxy/ssrf_protection_test.exs`; `websocket_upgrade_test.exs` and `replay_executor_direct_test.exs` cover the two dials whose shape changed. Not changed: an allowlisted host is still not looked up by the guard and is dialed by name, and a reverse site's upstream is still not checked at all (REV-2). The dial sites cannot be made to see two different answers in a test, so what pins them is the API shape, not a reproduction. |
 | FWD-3 | **FIXED** | `HttpProxyServer.authenticate_for_streaming/2` and `tls_leg_require_password/6` ask `AuthRateLimiter.blocked?/1` before verifying a credential: a request that carries `Proxy-Authorization` from a blocked source is answered 429 with nothing verified. Pinned by `test/integration/forward_proxy_h1_auth_rate_limit_test.exs` and `test/integration/secure_ingress_cert_auth_test.exs`. A request with no credential is not gated on this path, so a client that authenticates by address alone is served while its address is blocked; `CONNECT` and h2c refuse every request from a blocked source. |
 | TLS-1 | **FIXED** | Both forward legs refuse a `CONNECT` host outside `H1Grammar.connect_host?/1` with 400; `CertificateManager` applies the same grammar, is a child of the application supervisor, no longer owns its cache table, and returns an exception while minting to the caller. Pinned by `test/integration/connect_authority_grammar_test.exs`, `test/unit/ssl/certificate_manager_test.exs` and `test/reactive_proxy/ssl/certificate_manager_supervision_test.exs`. The failing test reproduced the crash (`UnicodeConversionError` in the manager) before the fix. |
 | H1-1 | **FIXED** | `H1Connection.confirm_drain/1` returns `:discard` whenever `recv_buffer` is not empty, in every framing mode. Pinned by `test/reactive_proxy/proxy/streaming/h1_connection_test.exs`. |
@@ -76,13 +79,13 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 | 5 | H2-1…4 | **Fixed** (H2-2 with a residual). HTTP/2: no decoded header-list limit, no rapid-reset limit, no aggregate bound or deadline for a zero-window client | Anonymous on the reverse door | Traced twice |
 | 6 | INT-3 | **Fixed.** Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
 | 7 | INT-4 | **Fixed.** Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
-| 8 | FWD-1 | A tenant can claim any unregistered source address, and an IP match overrides explicit credentials | Tenant admin or test admin | Traced twice |
+| 8 | FWD-1 | **Fixed** for requests that present a credential; see Remediation status. A tenant can claim any unregistered source address, and an IP match overrides explicit credentials | Tenant admin or test admin | Traced twice |
 | 9 | INT-5 | **Fixed** on the reverse door. `REACTIVE-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
 | 10 | H1-1 | **Fixed.** Bytes after a `Content-Length` response stay buffered and the upstream connection is re-pooled | Needs an injection bug in the origin | Traced twice, reproduced in a test |
-| 11 | FWD-2 | The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
+| 11 | FWD-2 | **Fixed.** The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
 | 12 | FWD-3 | **Fixed.** The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
 | 13 | INT-6 | `compiler_options` from the test API is interpolated into generated source | Tenant admin, only with test mode on | Traced twice |
-| 14 | REV-2 | Reverse-site upstreams are unvalidated and exempt from the SSRF guard, rule rewrites included | Tenant admin | Traced once |
+| 14 | REV-2 | **Fixed for rule rewrites only.** Reverse-site upstreams are unvalidated and exempt from the SSRF guard, rule rewrites included | Tenant admin | Traced once |
 
 ---
 
@@ -90,6 +93,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### FWD-1. Source-address claims are unvalidated and IP authentication beats explicit credentials
 
+- **Status:** fixed for the credential half, with residuals: see Remediation status. Address claims are as described below.
 - **Severity:** high where tenant admins do not trust each other; not applicable to a single-organisation installation.
 - **Verified:** traced twice.
 - **Where:**
@@ -104,6 +108,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### FWD-2. The SSRF guard resolves the name, then the dial resolves it again
 
+- **Status:** fixed, hardening included. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium-high. Reaches loopback, private ranges and the metadata address from the node.
 - **Verified:** traced twice (found independently in three passes).
 - **Where:**
@@ -180,6 +185,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### REV-2. Site upstreams are unvalidated and reverse dials skip the SSRF guard
 
+- **Status:** partly fixed: a rule-rewritten target is dialed under the SSRF guard. The site's own upstream is as described below. See Remediation status.
 - **Severity:** high as a design exposure; a vulnerability wherever tenant admins are not trusted with the proxy host's network.
 - **Verified:** traced once (the rule-rewrite part was found independently in two passes).
 - **Where:**
