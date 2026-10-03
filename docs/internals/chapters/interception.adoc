@@ -50,15 +50,27 @@ on the request head first and read the body before matching only when it
 decides which rules fire or which test matches (<<body-matching>>); H1
 reads it off the socket before dialling, H2 holds the stream until
 END_STREAM. A body read for the rules is the one the tests are matched
-on, so it is never read twice. Nothing below
-applies to a WebSocket:
-the upgrade branch is taken before the rule engine runs, so a rule cannot
-retarget or rewrite a WebSocket handshake, no mock or spy is matched
-against it, and `WebSocketRelay` copies frames without consulting either
-family (<<streaming-path>>); a WebSocket session's only
-interception-adjacent behaviour is frame recording. Reading
-`H1PoolForwarder` top to bottom after the request head is parsed and the
-upgrade checks have passed:
+on, so it is never read twice.
+
+A WebSocket handshake goes through the same stages up to the forward. Any
+client can add the four handshake headers to a plain `GET`, and an
+upstream that does not speak WebSocket answers it as the request it also
+is, so the handshake is a request like any other until an upstream says
+`101`: the rules transform it, a mock that matches answers it and no
+upgrade happens, and only a request that no mock answered leaves for
+`WebSocketUpgrade`, at the point where the diagram says "forward"
+(`forward_after_mock_check/2`). On the forward door a rule that rewrites
+the host or the scheme moves the WebSocket dial, through the client-SSRF
+guard like any dial; on a reverse site `WebSocketUpgrade` pins the dial to
+the site's fixed upstream whatever a rule rewrote. What does not apply to
+a WebSocket is everything on the response side: a matched spy is not
+evaluated, response transformations do not run, the rule executions are
+not written, and `WebSocketRelay` copies frames without consulting either
+family (<<streaming-path>>). The upgrade's exchange row records the
+request as it was dialed, and when the upstream declines the upgrade the
+bytes of its answer that were relayed are recorded as the response body
+(`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
+request head is parsed and the h2c upgrade check has passed:
 
 ifdef::env-github[]
 image::images/interception-order.svg[interception order]

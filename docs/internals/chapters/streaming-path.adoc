@@ -126,10 +126,10 @@ ifndef::env-github[]
 ....
 flowchart TD
     RH["read_request_head<br/>(bounded, grammar-checked)"] --> UPG{"Upgrade?"}
-    UPG -->|websocket| WS["WebSocketUpgrade"]
     UPG -->|h2c| H2C["H2cUpgrade"]
-    UPG -->|no| INT["interception:<br/>rules · body inspection · mocks"]
+    UPG -->|"no, or websocket"| INT["interception:<br/>rules · body inspection · mocks"]
     INT -->|"mock answered"| REC1["record the mock exchange"]
+    INT -->|"websocket,<br/>no mock answered"| WS["WebSocketUpgrade"]
     REC1 -->|"next request"| RH
     INT --> OUT["resolve_outbound_protocol<br/>bridging? → h2/h2c, else http1/https1"]
     OUT --> POL["BridgePolicy.check_outbound_policy"]
@@ -757,8 +757,11 @@ and bridge streams both pass through.
 
 === WebSocket
 
-A request with `Connection: upgrade` and `Upgrade: websocket` leaves the
-pool path. `WebSocketUpgrade` re-validates the four RFC 6455 preconditions
+A request with `Connection: upgrade`, `Upgrade: websocket` and the two
+`Sec-WebSocket-*` handshake headers goes through the rules and the mock
+match like any request (<<interception>>) and, if no mock answered it,
+leaves the pool path. `WebSocketUpgrade` re-validates the four RFC 6455
+preconditions
 (answering 400 before touching the upstream), then runs two protocol
 gates: the tenant must allow `ws` or `wss` inbound for this transport, and
 its `allowed_outbound_protocols` must contain an HTTP/1.1 variant. The

@@ -162,6 +162,12 @@ Through the API, an MCP tool or an import a rule can also carry
 `prefix`, `strip_prefix` or `rewrite`, and a header `set`, which replaces
 a header case-insensitively.
 
+A WebSocket handshake is a request too, and request transformations
+apply to it before the upgrade: a rule can add a header to it or send it
+to another host. On a [reverse site](reverse-proxy.md) the WebSocket
+always goes to the site's upstream. Response transformations do not apply
+to a WebSocket.
+
 **Response transformations** offer Header Manipulation, applied to the
 header list as it arrives so duplicate headers such as `Set-Cookie`
 survive, and Body.

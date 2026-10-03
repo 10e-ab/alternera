@@ -511,13 +511,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp handle_parsed_request(state, parsed) do
     cond do
-      # No rule engine runs on the WS/h2c handoff branches, so the reverse
-      # dial baseline is resolved here (unconditionally — nothing could
-      # have rewritten the target yet). The forward branch resolves it in
-      # `forward/2`, AFTER rules/mocks matched the client-facing identity.
+      # A request with the WebSocket handshake headers is still a request:
+      # any client can add them to a plain GET, and an upstream that does not
+      # speak WebSocket answers it as the GET it also is. It therefore goes
+      # through the rule engine and the mock matcher like any other, and
+      # leaves for the WebSocket handoff where a request that matched no mock
+      # would be forwarded (`forward_after_mock_check/2`).
       parsed.ws_upgrade? ->
-        handoff_to_legacy_for_ws(state, apply_reverse_baseline(state, parsed))
+        forward_parsed_request(state, parsed)
 
+      # No rule engine runs on the h2c handoff branch, so the reverse dial
+      # baseline is resolved here (unconditionally — nothing could have
+      # rewritten the target yet). The forward branch resolves it in
+      # `forward/2`, AFTER rules/mocks matched the client-facing identity.
+      #
       # RFC 7540 §3.2: the h2c Upgrade mechanism is defined for CLEARTEXT
       # HTTP only — over TLS, HTTP/2 is negotiated via ALPN, never Upgrade.
       # `H1PoolForwarder` also serves CONNECT-MITM'd TLS inner requests, so
@@ -606,6 +613,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # completion (success OR proxy-synthesized 502 / 503 / 504); WS-upgrade
   # / auto-mock fallbacks return before forward/2 dispatches and get
   # re-counted by the legacy handler.
+  defp forward_after_mock_check(state, %{ws_upgrade?: true} = parsed) do
+    # Rules have run and no mock answered. The reverse dial baseline is
+    # resolved now, as `forward/2` does for a plain request; a rule that
+    # rewrote the scheme moves the WebSocket dial with it. On a reverse
+    # connection `WebSocketUpgrade` dials the site's fixed upstream whatever
+    # a rule rewrote.
+    state =
+      case Map.get(parsed, :rewritten_scheme) do
+        nil -> state
+        scheme -> %{state | upstream_scheme: scheme}
+      end
+
+    handoff_to_legacy_for_ws(state, apply_reverse_baseline(state, parsed))
+  end
+
   defp forward_after_mock_check(state, parsed) do
     case transform_request_body(state, parsed) do
       {:ok, state, parsed} -> forward_transformed(state, parsed)
@@ -2775,9 +2797,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Feature 026: `state.reverse` rides along inside the full state map
     # (T026 consumes it in WebSocketUpgrade for reverse-mode header
     # handling), and `parsed.host/port` carry the site's fixed upstream —
-    # `handle_parsed_request/2` applies `apply_reverse_baseline/2` before
-    # this handoff (no rules run on the WS branch), so the WS dial targets
-    # the configured origin without further threading.
+    # `forward_after_mock_check/2` applies `apply_reverse_baseline/2` before
+    # this handoff, and `WebSocketUpgrade` pins the dial to the fixed
+    # upstream again, so a rule cannot move a reverse site's WebSocket.
     case WebSocketUpgrade.upgrade_and_relay(state, parsed) do
       :ok ->
         # Relay completed; inbound is closed by the relay. Tell the

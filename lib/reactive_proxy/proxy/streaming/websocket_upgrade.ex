@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -425,13 +426,20 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     _ = send_to_inbound(state, head_bytes)
     _ = maybe_send_carryover(state, rest)
 
+    response_headers = parse_response_headers(head_bytes)
+
+    # What the client received is recorded with it. Any client can dress a
+    # plain request as an upgrade, and an upstream that does not speak
+    # WebSocket answers it in full: without the body the exchange row says a
+    # 200 came back and not what was in it.
     safe_record_upgrade_exchange(
       state,
       parsed,
       status,
-      parse_response_headers(head_bytes),
+      response_headers,
       requested_at,
-      started_us
+      started_us,
+      declined_body(response_headers, rest)
     )
 
     {:error, {:upstream_status, status}}
@@ -1410,6 +1418,50 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       )
 
       :ok
+  end
+
+  # The body bytes of a declined upgrade that were relayed: `rest` is what
+  # arrived with the response head, and the connection is closed after it, so
+  # a long body is cut for the client and here alike. The recorder stores a
+  # decoded body, never wire framing, so a chunked body is unwrapped and a
+  # declared length is honoured.
+  defp declined_body(_response_headers, <<>>), do: <<>>
+
+  defp declined_body(response_headers, rest) do
+    cond do
+      chunked?(response_headers) ->
+        unchunk(rest)
+
+      length = declared_length(response_headers) ->
+        binary_part(rest, 0, min(length, byte_size(rest)))
+
+      true ->
+        rest
+    end
+  end
+
+  defp chunked?(response_headers) do
+    case header_value_ci(response_headers, "transfer-encoding") do
+      value when is_binary(value) -> String.contains?(String.downcase(value), "chunked")
+      _ -> false
+    end
+  end
+
+  defp declared_length(response_headers) do
+    with value when is_binary(value) <- header_value_ci(response_headers, "content-length"),
+         {length, ""} when length >= 0 <- Integer.parse(String.trim(value)) do
+      length
+    else
+      _ -> nil
+    end
+  end
+
+  defp unchunk(bytes) do
+    case H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), bytes) do
+      {:done, decoded, _leftover, _trailers} -> decoded
+      {:more, decoded, _decoder} -> decoded
+      {:error, _reason} -> <<>>
+    end
   end
 
   defp parse_response_headers(head_bytes) do
