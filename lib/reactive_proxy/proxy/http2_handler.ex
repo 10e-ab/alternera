@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
@@ -277,17 +278,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # A plain-port h2c connection whose source address resolved no proxy user
-  # (`HttpProxyServer.handle_http2_connection/4` sets
-  # `authenticate_first_headers: true`). A preface carries no headers, so the
-  # first HEADERS frame is the earliest point a credential exists; it
-  # authenticates the connection, and later streams ride on it (as on the TLS
-  # leg, where the certificate does). Nothing has gone upstream yet, so
-  # every check the front door would have run for an IP-authenticated tenant
-  # runs here, in the same order: inbound protocol, codec path, quota, then
-  # the inbound row. A failure is refused with GOAWAY(HTTP_1_1_REQUIRED): a
-  # compliant client retries over HTTP/1.1 and gets the 407 (or 429) that
-  # carries the actual answer.
+  # An h2c connection whose source address resolved no proxy user and that
+  # has no other identity — on the plain port, or on the TLS leg without a
+  # client certificate or relay channel (`HttpProxyServer` sets
+  # `authenticate_first_headers: true` on both). A preface carries no
+  # headers, so the first HEADERS frame is the earliest point a credential
+  # exists; it authenticates the connection, and later streams ride on it
+  # (as a certificate does on the TLS leg). Nothing has gone upstream yet,
+  # so every check the front door would have run for an IP-authenticated
+  # tenant runs here, in the same order: inbound protocol, codec path,
+  # quota, then the inbound row. A failure is refused with
+  # GOAWAY(HTTP_1_1_REQUIRED): a compliant client retries over HTTP/1.1 and
+  # gets the 407 (or 429) that carries the actual answer.
   defp authenticate_first_headers(inbound_sock, transport, proxy_auth, opts) do
     client_ip = Keyword.get(opts, :client_ip)
     headers = if proxy_auth, do: %{"proxy-authorization" => proxy_auth}, else: %{}
@@ -318,6 +320,32 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       correct_advertised_max_streams(inbound_sock, transport, tenant_id)
 
       inbound_connection_id =
+        record_authenticated_inbound(inbound_sock, transport, tenant_id, auth_info, opts)
+
+      auth_info = Map.put(auth_info, :inbound_connection_id, inbound_connection_id)
+      {:ok, tenant_id, entry_point, inbound_connection_id, auth_info}
+    else
+      :refuse -> {:fallback, :path_selector_refused}
+      {:error, :tenant_quota_exceeded} -> {:fallback, :tenant_quota_exceeded}
+      {:fallback, _reason} = refused -> refused
+    end
+  end
+
+  # The TLS leg recorded its row's transport facts (TLS version, cipher, the
+  # endpoint certificate) at handshake and holds them as `{:pending, attrs}`
+  # until a tenant is known; materialize that row rather than record a second,
+  # bare one. The plain port has no pending row and records here.
+  defp record_authenticated_inbound(inbound_sock, transport, tenant_id, auth_info, opts) do
+    case Keyword.get(opts, :pending_inbound) do
+      {:pending, _attrs} = pending ->
+        ConnectionRecorder.materialize_pending_inbound(
+          pending,
+          tenant_id,
+          ProxyHelpers.auth_method_to_string(Map.get(auth_info, :method)),
+          auth_info
+        )
+
+      nil ->
         record_inbound_h2_connection(
           inbound_sock,
           transport,
@@ -326,13 +354,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           Keyword.get(opts, :connection_id),
           auth_info
         )
-
-      auth_info = Map.put(auth_info, :inbound_connection_id, inbound_connection_id)
-      {:ok, tenant_id, entry_point, inbound_connection_id, auth_info}
-    else
-      :refuse -> {:fallback, :path_selector_refused}
-      {:error, :tenant_quota_exceeded} -> {:fallback, :tenant_quota_exceeded}
-      {:fallback, _reason} = refused -> refused
     end
   end
 

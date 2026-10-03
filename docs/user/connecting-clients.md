@@ -274,9 +274,10 @@ closed. After 10 failures from one address the proxy answers
 `429 Too Many Requests` for 60 seconds before looking at credentials at
 all (`REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
 `REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
-counts as a failure. Cleartext HTTP/2 with prior knowledge has no
-request to answer with a 407: from an address that is not allow-listed,
-the proxy reads the credentials from the connection's first request, and
+counts as a failure. HTTP/2 with prior knowledge has no request to
+answer with a 407: without an allow-listed address (or, on the TLS leg,
+a client certificate), the proxy reads the credentials from the
+connection's first request, on the plain port and the TLS leg alike, and
 when they are missing or wrong it closes the connection with `GOAWAY`
 (`HTTP_1_1_REQUIRED`), so a client retries over HTTP/1.1 and gets the
 407 or 429 there. The first request's credentials cover the whole
