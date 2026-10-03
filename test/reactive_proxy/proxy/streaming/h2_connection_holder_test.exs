@@ -1351,6 +1351,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
                ])
     end
 
+    test "a holder whose upstream allows no streams is full, and counts against the cap" do
+      p = fake_pid()
+      zero = [{p, {:ok, %{open_streams: 0, max_streams: 0, draining?: false}}}]
+
+      # Under the cap another connection may be opened, under pressure.
+      assert {:spawn_new, true} = H2ConnectionHolder.select_from_capacities(zero)
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities(zero, max_holders: 2)
+
+      # At the cap there is nothing to reuse and nothing more to open.
+      assert {:exhausted, true} =
+               H2ConnectionHolder.select_from_capacities(zero, max_holders: 1)
+    end
+
     test "80% exactly is saturated (>= threshold)" do
       p = fake_pid()
 

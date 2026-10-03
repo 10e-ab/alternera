@@ -435,14 +435,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # Failing safe to `:spawn_new` is correct, but log it per the project's
     # error-logging rule: silently swallowing it would let a bug drive
     # uncontrolled holder proliferation with no trace. `saturated?: false` —
-    # a crashed scan is not a capacity-pressure signal.
+    # a crashed scan is not a capacity-pressure signal. The holder cap still
+    # applies: a scan that crashes on every request must not open a
+    # connection for every request.
     e ->
-      Logger.warning(
-        "[H2ConnectionHolder] pick_holder/1 crashed selecting a holder for " <>
-          "#{inspect(key)}: #{Exception.message(e)} — spawning a fresh holder"
-      )
+      if holders_at_cap?(key, selection) do
+        Logger.warning(
+          "[H2ConnectionHolder] pick_holder/1 crashed selecting a holder for " <>
+            "#{inspect(key)}: #{Exception.message(e)} — at the holder cap, opening none"
+        )
 
-      {:spawn_new, false}
+        {:exhausted, true}
+      else
+        Logger.warning(
+          "[H2ConnectionHolder] pick_holder/1 crashed selecting a holder for " <>
+            "#{inspect(key)}: #{Exception.message(e)} — spawning a fresh holder"
+        )
+
+        {:spawn_new, false}
+      end
+  end
+
+  # The cap on the rescue path of `pick_holder/2`, counted on what is
+  # registered rather than on what answered a capacity call: the scan that
+  # would tell a draining holder apart is the thing that crashed.
+  defp holders_at_cap?(key, selection) do
+    case Keyword.get(selection, :max_holders, :infinity) do
+      max_holders when is_integer(max_holders) ->
+        registered = Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
+        length(registered) >= max(max_holders, 1)
+
+      _ ->
+        false
+    end
+  rescue
+    ArgumentError -> false
   end
 
   # Pure selection over `[{pid, capacity_result}]` (capacity_result is
@@ -483,6 +510,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         {pid, open, :infinity}, {best, headroom, sat} ->
           {choose_best(best, pid, open, :infinity), choose_best(headroom, pid, open, :infinity),
            sat}
+
+        # An upstream that advertises MAX_CONCURRENT_STREAMS = 0 has a
+        # holder that is full with nothing open. It is neither reusable nor
+        # headroom, and it is pressure. The ratio below divides by `max`,
+        # and the crash that division raised took the rescue in
+        # `pick_holder/2`, which opened a connection per request.
+        {_pid, _open, 0}, {best, headroom, _sat} ->
+          {best, headroom, true}
 
         {pid, open, max}, {best, headroom, sat} ->
           headroom = if open < max, do: choose_best(headroom, pid, open, max), else: headroom

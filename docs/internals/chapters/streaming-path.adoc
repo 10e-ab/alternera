@@ -509,7 +509,9 @@ A key holds a *set* of holders, not one. `acquire/5` asks every holder
 registered under the key for its capacity and returns the least loaded of
 those still usable; a holder is skipped when it is draining, and it counts
 as full at the tenant's `http2_busy_threshold` (default 0.8) of the
-upstream's advertised `MAX_CONCURRENT_STREAMS`. When nothing is usable a
+upstream's advertised `MAX_CONCURRENT_STREAMS`. An upstream that advertises
+zero has holders that are full with nothing open: they are neither reused
+nor headroom, and they count against the cap below like any other. When nothing is usable a
 new holder is spawned for the same key, and if the reason was saturation
 rather than a cold start, that is genuine outbound pressure and is
 reported to the tenant's `StreamBudget`. The tenant's
