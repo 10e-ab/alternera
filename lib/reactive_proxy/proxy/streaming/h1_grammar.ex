@@ -308,6 +308,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   def version_token(_), do: nil
 
   @doc """
+  Returns the request-target of a raw request line as the client wrote it,
+  or `nil` when the line does not have three components.
+
+  RAW for the same reason as `version_token/1`: `:erlang.decode_packet`
+  hands an `http(s)://` target back in pieces and every other form in a
+  shape of its own, so the parsed view cannot say what form was sent.
+  """
+  @spec request_target(term) :: binary | nil
+  def request_target(raw_request_line) when is_binary(raw_request_line) do
+    raw_request_line
+    |> String.trim_trailing("\n")
+    |> String.trim_trailing("\r")
+    |> :binary.split(" ", [:global])
+    |> case do
+      [_method, target, _version] -> target
+      _ -> nil
+    end
+  end
+
+  def request_target(_), do: nil
+
+  @doc """
+  Whether a request-target is in a form the reverse door serves: origin-form,
+  `*` (which is `OPTIONS` only, checked elsewhere), or absolute-form with an
+  `http://` or `https://` scheme.
+
+  The reverse door checks the authority of an absolute-form target against
+  the site the connection is pinned to, and it can only read the authority
+  of the two schemes the forwarder recognises, spelled the way it recognises
+  them. A target in any other form (`ws://host/x`, `HTTP://host/x`,
+  `host:80`, `x`) carries no authority that check can see and would reach
+  the upstream verbatim, naming whatever host the client chose. `CONNECT`'s
+  authority-form never gets here: the method is refused first.
+  """
+  @spec reverse_request_target?(term) :: boolean
+  def reverse_request_target?("/" <> _), do: true
+  def reverse_request_target?("*"), do: true
+  def reverse_request_target?("http://" <> _), do: true
+  def reverse_request_target?("https://" <> _), do: true
+  def reverse_request_target?(_), do: false
+
+  @doc """
   True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.
 
   `ext` is the part of a chunk-size line AFTER the first `;` — the caller has

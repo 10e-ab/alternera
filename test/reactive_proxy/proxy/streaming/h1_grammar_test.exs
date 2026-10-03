@@ -146,6 +146,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
     end
   end
 
+  describe "request_target/1" do
+    test "returns the target as written, whatever its form" do
+      assert H1Grammar.request_target("GET /a?b=c HTTP/1.1") == "/a?b=c"
+
+      assert H1Grammar.request_target("GET http://h.example/a HTTP/1.1\r\n") ==
+               "http://h.example/a"
+
+      assert H1Grammar.request_target("OPTIONS * HTTP/1.1") == "*"
+    end
+
+    test "is nil when the line does not have three components" do
+      assert H1Grammar.request_target("GET /") == nil
+      assert H1Grammar.request_target("GET / a HTTP/1.1") == nil
+      assert H1Grammar.request_target(nil) == nil
+    end
+  end
+
+  describe "reverse_request_target?/1" do
+    test "admits origin-form, `*` and http(s) absolute-form" do
+      assert H1Grammar.reverse_request_target?("/")
+      assert H1Grammar.reverse_request_target?("/a?b=c")
+      assert H1Grammar.reverse_request_target?("*")
+      assert H1Grammar.reverse_request_target?("http://h.example/a")
+      assert H1Grammar.reverse_request_target?("https://h.example/a")
+    end
+
+    test "refuses every other form" do
+      refute H1Grammar.reverse_request_target?("ws://h.example/a")
+      refute H1Grammar.reverse_request_target?("HTTP://h.example/a")
+      refute H1Grammar.reverse_request_target?("h.example:80")
+      refute H1Grammar.reverse_request_target?("a")
+      refute H1Grammar.reverse_request_target?("")
+      refute H1Grammar.reverse_request_target?(nil)
+    end
+  end
+
   describe "forbidden_trailer_field?/1" do
     # One list, two answers: `H1ChunkedDecoder` REFUSES a message carrying one
     # of these in a trailer section (the H1 -> H1 path replays raw bytes, so

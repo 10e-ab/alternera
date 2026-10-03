@@ -143,6 +143,15 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
   `Host` did, else 421. Two hostnames of one site satisfy it; a foreign
   authority does not. This is what keeps the reverse door from being an
   open proxy.
+* The request target must be origin-form, `*`, or absolute-form with an
+  `http://` or `https://` scheme in lower case
+  (`H1Grammar.reverse_request_target?/1`), else 400. The cross-check
+  above can read the authority of those two schemes only, and the
+  forwarder relays any other target verbatim, so `ws://other.example/x`,
+  `HTTP://other.example/x` or a bare `other.example:80` would otherwise
+  pass the check unread and reach the upstream naming a host the client
+  chose. The forwarder applies the same rule to the later requests of a
+  keep-alive connection.
 * On TLS the `Host`-resolved site must also equal the SNI-pinned site,
   else 421.
 * No match at all is a generic 421. Disabled, unlicensed and unknown sites

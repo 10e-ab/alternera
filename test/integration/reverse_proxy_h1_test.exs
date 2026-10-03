@@ -380,6 +380,31 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert upstream_request_count(ctx.upstream) == 1
     end
 
+    # The foreign-authority check reads the authority of an `http(s)://`
+    # target. Any other target that is not origin-form passed it with no
+    # authority to compare, and went to the upstream as the client wrote it.
+    test "a target that is neither origin-form nor http(s) absolute-form is 400", ctx do
+      foreign = unique_hostname("foreign")
+
+      targets = [
+        {"another scheme", "ws://#{foreign}/x"},
+        {"a scheme this door does not read", "HTTP://#{foreign}/x"},
+        {"authority-form without CONNECT", "#{foreign}:80"},
+        {"no leading slash", "x"}
+      ]
+
+      for {label, target} <- targets do
+        request = "GET #{target} HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
+
+        assert {:ok, response} = raw_h1_request(ctx.http_port, request),
+               "#{label}: expected a response"
+
+        assert response.status == 400, "#{label}: expected 400, got #{response.status}"
+      end
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
     # The upgraded connection is served by the HTTP/2 codec, and the handoff
     # did not carry the reverse context — so the pinned site, its fixed
     # upstream and the per-stream authority check were all gone after the
@@ -469,6 +494,14 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
 
       assert {:ok, response} = second_request(ctx, request)
       assert response.status == 405
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a target that is neither origin-form nor http(s) absolute-form is 400", ctx do
+      request = "GET ws://#{unique_hostname("foreign")}/x HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 400
       assert upstream_request_count(ctx.upstream) == 1
     end
 

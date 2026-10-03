@@ -444,6 +444,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       parsed.method == "CONNECT" ->
         {:refuse, 405, :connect_refused, "CONNECT #{inspect(parsed.target)} is never tunneled"}
 
+      # See `H1Grammar.reverse_request_target?/1`: the authority check below
+      # reads `http(s)://` targets only.
+      not H1Grammar.reverse_request_target?(parsed.target) ->
+        {:refuse, 400, :invalid_request_target,
+         "request target #{inspect(parsed.target)} in a form this door does not serve"}
+
       # A malformed value was refused at parse (`validate_host_framing/2`).
       not is_binary(host_header) ->
         {:refuse, 400, :invalid_host_field, "absent Host field (RFC 9112 §3.2)"}

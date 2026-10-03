@@ -124,7 +124,8 @@ rather than a tunnel: `421 Misdirected Request` when the `Host` names
 an unknown site or a different site than the SNI selected, on the first
 request of a connection and on every later one, or when the
 request line names a foreign authority (the reverse listener is not an
-open proxy); `405` for `CONNECT`; `400` for a missing or invalid
+open proxy); `405` for `CONNECT`; `400` for a request target that is
+neither a path nor an `http://` or `https://` URL, and for a missing or invalid
 `Host` or a malformed request; `431` for a request head over the size
 limit; `408` when the head does not arrive within 30 seconds; `505` for
 an HTTP version other than 1.x; `503` when the tenant's connection
