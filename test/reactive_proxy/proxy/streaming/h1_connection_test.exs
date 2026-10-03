@@ -363,6 +363,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
       assert {:error, _, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
       assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
     end
+
+    test "bytes after the declared body → drain :discard (no pool reuse)" do
+      # The content-length twin of the chunked leftover test below: the
+      # upstream sent a second response in the same segment. Reusing the
+      # connection would hand that response to the next request on it.
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      response =
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc" <>
+          "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nSMUGGLED"
+
+      :ok = :gen_tcp.send(peer, response)
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, 3, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      # only the declared body reached the inbound client
+      assert {:ok, "abc"} = read_n(inbound_client, 3)
+      assert {:error, :timeout} = :gen_tcp.recv(inbound_client, 0, 50)
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+
+    test "bytes after a `Content-Length: 0` response → drain :discard" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _inbound_client} = inbound_pair()
+
+      response =
+        "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n" <>
+          "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nSMUGGLED"
+
+      :ok = :gen_tcp.send(peer, response)
+      {:ok, 302, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, 0, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
   end
 
   describe "recv_body_to + confirm_drain — chunked" do

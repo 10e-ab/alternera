@@ -442,10 +442,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── drain semantics ──────────────────────────────────────────────────
 
+  # A drained response with bytes still in `recv_buffer` means the upstream
+  # sent past the response boundary. The pool serializes one request per
+  # checkout, so nothing legitimate can be there: on reuse `do_read_headers`
+  # would parse those bytes as the next request's response head. The chunked
+  # path and `mark_response_bodyless/1` flag this themselves; checking the
+  # buffer here covers every framing mode (content-length and
+  # `Content-Length: 0` did not) and any added later.
   @spec confirm_drain(t()) :: :ok | :discard | {:error, :not_drained}
   def confirm_drain(%__MODULE__{drained?: false}), do: {:error, :not_drained}
   def confirm_drain(%__MODULE__{discard?: true}), do: :discard
-  def confirm_drain(%__MODULE__{}), do: :ok
+  def confirm_drain(%__MODULE__{recv_buffer: <<>>}), do: :ok
+
+  def confirm_drain(%__MODULE__{} = conn) do
+    Logger.warning(
+      "[H1Connection] #{byte_size(conn.recv_buffer)} bytes past the response boundary from " <>
+        "#{conn.host}:#{conn.port} — discarding the connection instead of pooling it"
+    )
+
+    :discard
+  end
 
   ## ── lifecycle ────────────────────────────────────────────────────────
 
