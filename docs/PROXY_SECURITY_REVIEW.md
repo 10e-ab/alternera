@@ -1,0 +1,597 @@
+# Proxy Security Review
+
+**Date:** 2026-10-03
+**Scope:** the data plane — forward proxy (:8888), reverse proxy (:8443 / :8080),
+TLS and certificate handling, HTTP/1.1 and HTTP/2 codecs, WebSocket, interception
+(rules, mocks, spies) and recording. The web application was covered by
+`docs/SECURITY_AUDIT.md` and is touched here only where the data plane reaches it.
+**Commit reviewed:** `a900935ee` (`main`). `file:line` references are as of that
+commit and will drift; treat them as pointers to the function, not the line.
+
+> **Status of this document:** a dated record of one review. Nothing here was
+> exercised against a running proxy: the findings are code traces, and memory,
+> rate and ratio figures are estimates. Each finding says how far it was
+> verified. REV-1, TLS-1 and H1-1 are fixed (see Remediation status); every
+> other finding is open.
+
+## Remediation status
+
+| ID | Status | Fix |
+|---|---|---|
+| REV-1 | **FIXED** | `H1PoolForwarder` takes the h2c upgrade branch only on a connection with no reverse context; the reverse door ignores the offer and forwards the request as HTTP/1.1. Pinned by `test/integration/reverse_proxy_h1_test.exs`. |
+| TLS-1 | **FIXED** | Both forward legs refuse a `CONNECT` host outside `H1Grammar.connect_host?/1` with 400; `CertificateManager` applies the same grammar, is a child of the application supervisor, no longer owns its cache table, and returns an exception while minting to the caller. Pinned by `test/integration/connect_authority_grammar_test.exs`, `test/unit/ssl/certificate_manager_test.exs` and `test/reactive_proxy/ssl/certificate_manager_supervision_test.exs`. The failing test reproduced the crash (`UnicodeConversionError` in the manager) before the fix. |
+| H1-1 | **FIXED** | `H1Connection.confirm_drain/1` returns `:discard` whenever `recv_buffer` is not empty, in every framing mode. Pinned by `test/reactive_proxy/proxy/streaming/h1_connection_test.exs`. |
+
+## Method
+
+Read-only code review, split by trust boundary into six passes: the forward
+door, the reverse door, HTTP/2, HTTP/1.1 with pooling and WebSocket, TLS and
+certificates, and interception with recording. Each pass started from the
+matching chapter of `docs/internals/` and verified against `lib/`.
+
+Threat model:
+
+1. unauthenticated network clients of the data-plane ports;
+2. an authenticated proxy user of one tenant attacking another tenant or the node;
+3. a hostile upstream server, or a network attacker between proxy and upstream;
+4. a tenant member acting above their role (`log_viewer` reads traffic masked,
+   `test_admin` authors tests, `tenant_admin` authors rules and settings).
+
+Verification levels used below:
+
+| Label | Meaning |
+|---|---|
+| **Traced twice** | Found in one pass and re-traced independently in the code. |
+| **Traced once** | Traced end to end in one pass; not re-checked. |
+| **Suspected** | The code gap is real; the outcome depends on behaviour that needs a runtime test. |
+
+Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
+`docs/SOBELOW_TRIAGE.md`, and the register in `docs/CONFORMANCE_FINDINGS.md`
+(open there: F6, F14, F24).
+
+## Priority list
+
+| # | ID | Finding | Who can trigger it | Verified |
+|---|---|---|---|---|
+| 1 | REV-1 | **Fixed.** h2c upgrade on the plain reverse listener drops the pinned-site context; :8080 becomes a forward proxy acting as the tenant | Anonymous | Traced twice |
+| 2 | TLS-1 | **Fixed.** A `CONNECT` with a non-UTF-8 host crashes the unsupervised certificate manager; interception stays broken for all tenants until restart | One proxy user | Traced twice, crash reproduced in a test |
+| 3 | REC-1 | Brotli and zstd decompression is capped on input, not output | Hostile upstream, on by default | Traced twice |
+| 4 | INT-1 | XML bodies are parsed with xmerl defaults: external DTD paths are read from disk and tag names become atoms | Hostile upstream or client | Options traced twice, crash suspected |
+| 5 | H2-1…4 | HTTP/2: no decoded header-list limit, no rapid-reset limit, no aggregate bound or deadline for a zero-window client | Anonymous on the reverse door | Traced twice |
+| 6 | INT-3 | Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
+| 7 | INT-4 | Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
+| 8 | FWD-1 | A tenant can claim any unregistered source address, and an IP match overrides explicit credentials | Tenant admin or test admin | Traced twice |
+| 9 | INT-5 | `REACTIVE-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
+| 10 | H1-1 | **Fixed.** Bytes after a `Content-Length` response stay buffered and the upstream connection is re-pooled | Needs an injection bug in the origin | Traced twice, reproduced in a test |
+| 11 | FWD-2 | The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
+| 12 | FWD-3 | The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
+| 13 | INT-6 | `compiler_options` from the test API is interpolated into generated source | Tenant admin, only with test mode on | Traced twice |
+| 14 | REV-2 | Reverse-site upstreams are unvalidated and exempt from the SSRF guard, rule rewrites included | Tenant admin | Traced once |
+
+---
+
+## Forward door
+
+### FWD-1. Source-address claims are unvalidated and IP authentication beats explicit credentials
+
+- **Severity:** high where tenant admins do not trust each other; not applicable to a single-organisation installation.
+- **Verified:** traced twice.
+- **Where:**
+  - `lib/reactive_proxy/accounts/proxy_ip_address.ex:40-56` — create accepts any syntactically valid address; the policy at `:95-103` admits `tenant_admin` and `test_admin`.
+  - `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.ex:546-564` — the UI passes the address straight through.
+  - `lib/reactive_proxy/proxy/authenticator.ex:153-185` — IP evidence is evaluated first; with `auth_match: :any` (or methods `[:ip]`) the `Proxy-Authorization` header is never read.
+  - `lib/reactive_proxy/proxy/http_proxy_server.ex:1442` — the streaming front door calls that path. The comment at `:1436` says a present header is validated on IP hits; that holds for `:all` only.
+- **Attack:** tenant A registers the egress address of tenant B's Basic-auth clients. Every request from that address now resolves to A's proxy user. B's plain-HTTP traffic is recorded under A and runs A's rules and mocks; B's `CONNECT` targets are visible to A, and B's HTTPS either fails (A's CA) or is tunnelled blind if A lists the hosts in `ignored_hosts`.
+- **Limits:** an address some tenant already registered cannot be claimed (unique index on `ip_address`, migration `20250820152747`). B's proxy credentials are not captured: the header is scrubbed before recording (`h1_pool_forwarder.ex:2428`, `connect.ex:2040`). The uniqueness error does tell A that some tenant holds the address.
+- **Related:** the same shape applies to the companion relay's or a fronting load balancer's address, and to loopback when a local front connects from 127.0.0.1.
+- **Fix:** evaluate a presented credential before ambient IP evidence, the way the relay channel already does (`Authenticator.resolve_credential_identity/1`); refuse, rather than override, when the credential names a different user. Consider restricting address claims to an operator role.
+
+### FWD-2. The SSRF guard resolves the name, then the dial resolves it again
+
+- **Severity:** medium-high. Reaches loopback, private ranges and the metadata address from the node.
+- **Verified:** traced twice (found independently in three passes).
+- **Where:**
+  - `lib/reactive_proxy/proxy/ssrf_protection.ex:67-119` — `validate_connection/3` resolves with `:inet.getaddrs/2` and checks the answers.
+  - Dials by hostname afterwards: `lib/reactive_proxy/proxy/connect.ex:482-487`, `lib/reactive_proxy/proxy/streaming/h1_connection.ex:740-742` then `:803` and `:1045`, `lib/reactive_proxy/proxy/streaming/h2_connector.ex:219-221` then `:290` and `:308`, `lib/reactive_proxy/proxy/streaming/websocket_upgrade.ex:983` then `:1007` and `:1036`, `lib/reactive_proxy/proxy/replay_executor.ex:184` then `:209`.
+- **Attack:** an authenticated proxy user (or, for direct replay, any tenant member) uses a name whose first answers are public and whose next answer, with TTL 0, is `127.0.0.1` or `169.254.169.254`.
+- **Fix:** resolve once, validate, and connect to the validated address tuple, keeping the name for SNI, hostname verification and the `Host` header.
+- **Hardening, same module:** `validate_ip/1` has no arms for 6to4 (`2002::/16`), Teredo (`2001::/32`) or the local-use NAT64 prefix (`64:ff9b:1::/48`). These matter only where a translating gateway exists.
+
+### FWD-3. The failed-auth limiter does not gate credential verification on HTTP/1.1 requests
+
+- **Severity:** medium.
+- **Verified:** traced twice.
+- **Where:**
+  - `lib/reactive_proxy/proxy/http_proxy_server.ex:1433-1464` — `authenticate_for_streaming/2` runs `Authenticator.authenticate/2` first.
+  - `:1616-1627` — `AuthRateLimiter.blocked?/1` is consulted only afterwards, to choose between 407 and 429.
+  - The same order on the TLS leg: `:1022-1034` and `:1137-1154`.
+  - Correct order elsewhere: `:2387` (`CONNECT`), `lib/reactive_proxy/proxy/http2_handler.ex:298` (h2c; its comment says it mirrors the H1 order), `lib/reactive_proxy/proxy/secure_ingress.ex:1284`.
+- **Effect:** a blocked source keeps getting its guesses checked, and a correct guess is admitted. Each guess against an existing username also costs a Bcrypt verification, and each guess against an unknown one a database read, both unmetered.
+- **Fix:** check `blocked?/1` before authenticating whenever the request carries a credential, in `authenticate_for_streaming/2` and `tls_leg_require_password/6`.
+
+### FWD-4. PROXY protocol v1 reader has no length bound and does not validate the address
+
+- **Severity:** low; applies only with `PROXY_PROTOCOL_ENABLED`, where the port must already be reachable from the load balancer alone.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/proxy/http_proxy_server.ex:3002-3024` reads one byte at a time into an accumulator until CRLF, with a per-byte timeout and no total size; `:3026-3041` returns the source field as an unparsed string.
+- **Effect:** a peer that sends `PROXY ` and then bytes without CRLF grows the accumulator without limit. The returned string becomes the client address used as an ETS key, in log lines and in recorded rows.
+- **Fix:** cap the line at 107 bytes (the v1 maximum) and parse the address with `:inet.parse_strict_address/1`.
+
+### FWD-5. Plain leg has no overall deadline for the request head
+
+- **Severity:** low; documented in `docs/internals/chapters/inbound-lifecycle.adoc`.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/proxy/http_proxy_server.ex:1830-1842` gives each `recv` a fresh `initial_request_timeout_ms` (30 s); the TLS leg carries one deadline for the whole head.
+- **Effect:** a pre-authentication connection lives until the tracker's idle sweep. With `max_connections_per_ip` 1,000 and `max_total_connections` 5,000 (`config/config.exs:228`, `:322`), five source addresses can hold every slot on the node with almost no traffic.
+- **Fix:** one head deadline on the plain leg, as on the TLS leg; consider a lower per-address cap for connections that have not authenticated.
+
+### FWD-6. Username enumeration by timing
+
+- **Severity:** low.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/proxy/authenticator.ex:589-619` — an unknown username returns without a Bcrypt verification.
+- **Fix:** call `Bcrypt.no_user_verify/0` on the miss path.
+
+### FWD-7. `ProxyIpAddress` create does not check that the proxy user belongs to the tenant
+
+- **Severity:** low.
+- **Verified:** suspected.
+- **Where:** `lib/reactive_proxy/accounts/proxy_ip_address.ex:42` accepts `proxy_user_id` and `tenant_id` independently; the policy checks membership in the row's tenant only. The foreign key references `proxy_users.id` alone. `Authenticator.active_ip_query/0` (`authenticator.ex:770-792`) takes the tenant from the address row and the user, methods and versions from the proxy user.
+- **Effect if reachable:** a tenant admin who knows another tenant's proxy-user id can satisfy that user's `:ip` factor under `auth_match: :all` for an address of their choice, and can fill that user's ten-address quota. The id is a UUID and not otherwise disclosed.
+- **Fix:** validate on create that the proxy user's `tenant_id` equals the row's.
+
+---
+
+## Reverse door
+
+### REV-1. h2c upgrade on the plain listener loses the reverse context
+
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
+- **Severity:** critical. Unauthenticated, default settings.
+- **Verified:** traced twice. No test covers h2c on the reverse door.
+- **Where:**
+  - `lib/reactive_proxy/proxy/streaming/h1_pool_forwarder.ex:428-437` — the h2c branch is taken on any cleartext inbound whose tenant allows `:h2c`.
+  - `lib/reactive_proxy/settings.ex:208` — `:h2c` is in the default inbound set.
+  - `h1_pool_forwarder.ex:3406-3422` — `do_handoff_to_h2c_upgrade/3` passes scheme, client address, connection id and `auth_info`, and no `reverse:`.
+  - `lib/reactive_proxy/proxy/streaming/h2c_upgrade.ex:153-169` — the holder options have no `:reverse` key.
+  - `lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex:369`, `:1199`, `:5136-5158` — with `reverse` nil the per-stream site check is a no-op and the upstream is the client's `:authority`.
+  - `lib/reactive_proxy/reverse_proxy/ingress.ex:475-480` — the ingress expects an h2c holder to take the socket.
+- **Attack:** an anonymous client sends one request on :8080 with a registered site's `Host`, `Connection: Upgrade, HTTP2-Settings`, `Upgrade: h2c` and `HTTP2-Settings`. After the 101, every later stream is dialled to whatever `:authority` it names.
+- **Effect:** forward-proxy authentication is bypassed. The traffic is attributed to and recorded under the site's tenant, and that tenant's rules and mocks run. One pass also reports that the tenant's upstream client certificate is attached (`h2_holder_codec.ex:5175-5183`); that part was not re-traced.
+- **Limits:** the client SSRF guard still applies, because the connection is not `reverse_trusted?`. :8443 is unaffected: the branch requires a cleartext socket.
+- **Fix:** refuse `Upgrade: h2c` when `state.reverse` is set, or thread `reverse:` through `H2cUpgrade.execute_upgrade/5` into the holder options. Add a test that a later stream with a foreign `:authority` gets 421.
+
+### REV-2. Site upstreams are unvalidated and reverse dials skip the SSRF guard
+
+- **Severity:** high as a design exposure; a vulnerability wherever tenant admins are not trusted with the proxy host's network.
+- **Verified:** traced once (the rule-rewrite part was found independently in two passes).
+- **Where:**
+  - `lib/reactive_proxy/proxy/reverse_site.ex:269-286` — `upstream_host` is a free string with a length limit only.
+  - `lib/reactive_proxy/proxy/streaming/h1_connection.ex:735-736`, `lib/reactive_proxy/proxy/streaming/h2_connector.ex:135-140`, `lib/reactive_proxy/proxy/streaming/websocket_upgrade.ex:973-977` — the guard is skipped for reverse dials.
+  - `lib/reactive_proxy/proxy/streaming/h1_pool_forwarder.ex:7018-7045` and `:3035-3064` — `reverse_trusted?` depends on the connection, not the target, and a `rewrite_host` / `rewrite_url` rule wins over the fixed upstream.
+  - `lib/reactive_proxy/proxy/streaming/self_loop_guard.ex:50-62` — the one remaining guard is a literal string match.
+- **Facts:** a tenant admin can store `127.0.0.1:4000`, `169.254.169.254:80` or any private address as a site upstream; any internet client then reaches it through the site's hostname and the responses are recorded for the admin to read. A rule that rewrites the host on reverse traffic is dialled unchecked as well. `SelfLoopGuard` does not catch the node's own non-loopback address, `localhost.`, non-dotted IPv4 forms, a name resolving to loopback, or port 4000.
+- **Fix:** validate the upstream host at save; add an operator-level deny/allow policy for reverse upstreams, resolved and checked at dial, with loopback, link-local, metadata and the node's own addresses denied by default; compute `reverse_trusted?` as "reverse and target not rewritten" (`reverse_rule_rewrote_target?/1` exists).
+
+### REV-3. HTTP/1.1 keep-alive requests are never re-matched against the pinned site
+
+- **Severity:** medium-high.
+- **Verified:** traced twice.
+- **Where:** `lib/reactive_proxy/reverse_proxy/ingress.ex:131-149` resolves the site from the first head. `h1_pool_forwarder.ex:362-382` runs later requests with no site check; the module has no reference to `SiteCache`. Rules and mocks match on the client's `Host` (`:1203-1221`); `:preserve` forwards it verbatim (`:3116`); `X-Forwarded-Host` carries it (`:3141-3146`).
+- **Attack:** the first request names the site; the second, on the same connection, carries any `Host`.
+- **Effect:** the origin receives an arbitrary `Host` (default `:preserve`) or `X-Forwarded-Host`. The tenant's host-conditioned rules and mocks become reachable by anonymous clients. `CONNECT` and a missing `Host` are refused on the first request only (`ingress.ex:211-214`, `:356-373`).
+- **Not cross-tenant:** the dial, the tenant, the quota and the recording stay the pinned site's.
+- **Fix:** when `state.reverse` is set, repeat the ingress route check per request: `Host` required and valid, `SiteCache.match/1` equal to `reverse.site_id`, `CONNECT` refused.
+
+### REV-4. Absolute-form target with a non-http(s) scheme bypasses the foreign-authority check
+
+- **Severity:** medium.
+- **Verified:** suspected (the proxy side is traced; the `decode_packet` shape and origin behaviour need a runtime test).
+- **Where:** `lib/reactive_proxy/proxy/streaming/http1_request_parser.ex:174-179`, `lib/reactive_proxy/reverse_proxy/ingress.ex:391-393`, `h1_pool_forwarder.ex:2699-2704`.
+- **Fix:** accept only origin-form, `*` for `OPTIONS`, and http(s) absolute-form on the reverse door.
+
+### REV-5. Slow keep-alive heads against shared quotas
+
+- **Severity:** medium.
+- **Verified:** traced once.
+- **Where:** `h1_pool_forwarder.ex:2347-2366` (per-`recv` timeout, no overall deadline), `:6889-6897` (each byte refreshes tracker activity), `ingress.ex:64` (the 30 s deadline covers the first head only), `lib/reactive_proxy/proxy/connection_admission.ex:289-333` (one tenant counter for both doors).
+- **Effect:** anonymous connections that send one request and then trickle the next head hold their slots indefinitely. That exhausts a tenant's `max_concurrent_connections` and refuses its authenticated forward-proxy users. There is no request-rate limit on the door, and every anonymous request writes rows and bodies into the tenant's storage.
+- **Fix:** the same overall deadline on every keep-alive head; consider a separate reverse-door share of the tenant quota or a per-site cap.
+
+### REV-6. Forwarded-header policy gaps on HTTP/1.1
+
+- **Severity:** medium-low.
+- **Verified:** traced once.
+- **Where:** `h1_pool_forwarder.ex:3171-3176`, `:3292-3306` (first matching line replaced, later ones kept), `:3149` (`forward_headers: false` strips nothing), `websocket_upgrade.ex:828-860`.
+- **Effect:** a client can send `X-Forwarded-Proto` twice and the origin sees both. `X-Forwarded-For` is appended to the client's chain, so the leftmost entry is client-controlled. `Forwarded`, `X-Real-IP` and similar pass through. The H2 path drops all client copies correctly (`h2_holder_codec.ex:5232-5254`).
+- **Fix:** remove every client instance before appending the proxy's own, whether or not `forward_headers` is on.
+
+### REV-7. Hostname claims
+
+- **Severity:** medium-low; depends on DNS.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/proxy/reverse_site/validations/hostname_syntax.ex:62-66`, `lib/reactive_proxy/proxy/reverse_site/changes/manage_hostnames.ex:74-90`, `lib/reactive_proxy/proxy/reverse_site.ex:113-116`.
+- **Facts:** `*.com`, single labels and IPv4 literals pass. There is no reserved list (the control plane's hostname, the node's addresses) and no cap on hostnames per site. The first tenant to claim a wildcard blocks every later claim under it.
+- **Fix:** reject wildcards over a public suffix or with fewer than two labels; an operator reserved list; a per-site cap.
+
+### REV-8. Disabling or deleting a site does not end established connections
+
+- **Severity:** low-medium.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/reverse_proxy/site_cache/refresh_change.ex:47-61`, `lib/reactive_proxy/proxy/connection_tracker.ex:307-322`, `h2_holder_codec.ex:1193-1195`.
+- **Effect:** HTTP/1.1 keep-alive and WebSocket connections keep serving; an H2 client that omits `:authority` keeps being served. Tenant `disabled` does close them.
+- **Fix:** tag connections with the site id and close on disable or delete; REV-3's per-request check covers HTTP/1.1.
+
+### REV-9. Smaller items
+
+- An H2 `host` header that contradicts `:authority` is not removed on the H2→H2 path under `:preserve` (`h2_holder_codec.ex:5280`). Suspected.
+- An IPv6-literal host with a transforming rule crashes `HttpUtils.parse_host_port/1` (`lib/reactive_proxy/proxy/http_utils.ex:146-157`); the rescue at `h1_pool_forwarder.ex:1601-1608` proceeds with all rules skipped. Traced once.
+
+---
+
+## HTTP/2
+
+Client-side findings are reachable without authentication on the reverse door
+and need an authenticated proxy user on the forward door. Several are made
+worse by conformance finding N5 (`MAX_CONCURRENT_STREAMS` advertised, not
+enforced).
+
+### H2-1. Zero-window client: response data buffered with no aggregate bound
+
+- **Severity:** high.
+- **Verified:** traced twice.
+- **Where:** `lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex:118` and `:6236-6267` — the cap is 16 MiB per stream. The stream-budget claim is released when the response's END_STREAM is produced, while the queue is still held (`:6389-6395`, `:6413-6422`).
+- **Attack:** `SETTINGS_INITIAL_WINDOW_SIZE=0`, many streams, no `WINDOW_UPDATE`, a `PING` under 30 s to defeat the idle timer. Held memory is streams × response size.
+- **Fix:** a per-connection cap on `pending_send_bytes` and a deadline for a queue that makes no progress.
+
+### H2-2. Zero-window client pins shared upstream resources
+
+- **Severity:** high.
+- **Verified:** bridge part traced twice; the cross-client effect on the holder path is suspected.
+- **Where:** `lib/reactive_proxy/proxy/streaming/bridge/h2_to_h1_translator.ex:918-935` — `block_until_flow_resumed/0` has no timeout. Holder side: `lib/reactive_proxy/proxy/streaming/h2_connection_holder.ex:1556-1564`, `:472-505`.
+- **Effect:** each stalled bridge stream holds one H1 pool worker (16 per key by default); sixteen of them make other visitors of the site get `pool_full`.
+- **Fix:** a stall deadline on window-queued responses (reset the stream and abort the upstream side).
+
+### H2-3. No limit on the decoded header list
+
+- **Severity:** high.
+- **Verified:** traced twice.
+- **Where:** `lib/reactive_proxy/proxy/streaming/h2_frame_router.ex:39`, `:275`, `:302` bound compressed bytes only (1 MiB). Nothing on the H2 path enforces a header-list size. `h2_holder_codec.ex:2393-2402` concatenates repeated names with `existing <> ", " <> v`, before `validate_request`.
+- **Attack:** one header block holding a 4 KB literal and about a million one-byte index references to it expands to gigabytes. The same applies to a hostile origin's response headers, decoded in the shared holder.
+- **Fix:** a decoded byte and count budget inside `H2HpackCodecPair.decode/2` on both hops; advertise `SETTINGS_MAX_HEADER_LIST_SIZE`.
+
+### H2-4. No rapid-reset mitigation (CVE-2023-44487)
+
+- **Severity:** high.
+- **Verified:** traced twice.
+- **Where:** `h2_holder_codec.ex:2726-2785` handles `RST_STREAM` with no counter.
+- **Effect:** each HEADERS + RST pair costs rule evaluation, a budget claim, an upstream HEADERS then RST on the shared holder, and a recorded row whose termination skips the recording rate limit. Concurrency never rises, so the stream budget does not react. The origin may `GOAWAY` the shared connection, resetting other clients' streams.
+- **Fix:** count client resets per connection and answer `GOAWAY(ENHANCE_YOUR_CALM)` past a threshold.
+
+### H2-5. Receive-side flow control is bookkeeping only
+
+- **Severity:** medium-high; needs a non-compliant peer.
+- **Verified:** the missing checks traced once; growth rates suspected.
+- **Where:** `lib/reactive_proxy/proxy/streaming/h2_flow_control.ex:168-236` subtracts and no caller checks for a negative window. DATA beyond the window is still forwarded (`h2_holder_codec.ex:3099`, `:3119`; `h2_connection_holder.ex:1546-1574`).
+- **Fix:** `FLOW_CONTROL_ERROR` when a receive window goes negative, on both hops.
+
+### H2-6. The dial target and the rule/recording identity can disagree
+
+- **Severity:** medium.
+- **Verified:** traced once.
+- **Where:** rules and test matching run on the raw head (`h2_holder_codec.ex:959-978`, `:2181-2209`); the absolute-URI rewrite of `:path` happens later (`:3820-3823`, `:5052-5092`). On h2c, a first-stream `host` that differs from `:authority` is pinned as the dial target for the connection (`lib/reactive_proxy/proxy/http2_handler.ex:627-634`).
+- **Effect:** an authenticated proxy user sends `:authority: x.example` with `:path: http://other.example/…`. Rules for `x.example` fire, including header injection, and the stream is dialled to `other.example`. The recorded URL is built from the original pseudo-headers.
+- **Fix:** resolve the effective target once, before rules, matching and recording; refuse a `host` that contradicts `:authority`.
+
+### H2-7. Field names are not checked against the token grammar
+
+- **Severity:** medium; a desync needs an upstream that tolerates whitespace before the colon.
+- **Verified:** traced twice.
+- **Where:** `lib/reactive_proxy/proxy/streaming/bridge/header_translator.ex:184-190` (lowercase only), `:278-286` (CR, LF, NUL and colon only), `:686-688` (serialised as `name: value`). Trailers: `:141-147`.
+- **Effect:** a name such as `transfer-encoding ` with a trailing space passes and is written to the HTTP/1.1 upstream.
+- **Fix:** require `H1Grammar.token?/1` on every non-pseudo name in `validate_request/1`, `validate_trailers/1` and both response translators.
+
+### H2-8. Upstream `MAX_CONCURRENT_STREAMS=0` bypasses the holder cap
+
+- **Severity:** medium; needs an origin the attacker controls.
+- **Verified:** traced twice.
+- **Where:** `h2_connection_holder.ex:981-983` keeps 0; `:490` evaluates `open / max`; the rescue at `:431-446` returns `{:spawn_new, false}`, skipping `max_holders`.
+- **Effect:** every request dials a new upstream connection that idles for 30 s.
+- **Fix:** treat `max == 0` as full without dividing; apply `max_holders` on the rescue path.
+
+### H2-9. `CONTINUATION`: bytes are bounded, frame count and time are not
+
+- **Severity:** medium.
+- **Verified:** traced twice.
+- **Where:** `h2_frame_router.ex:268-292` — a zero-length frame leaves the size unchanged and still nests the fragment list.
+- **Fix:** cap frames per header block, or reject empty non-final ones; a deadline on an open header block.
+
+### H2-10. Smaller items
+
+- Streams deferred for body inspection hold no budget claim (`h2_holder_codec.ex:1403-1443`). Low-medium, traced once.
+- The peer's `SETTINGS_HEADER_TABLE_SIZE` is applied to the encoder without a ceiling (`lib/reactive_proxy/proxy/streaming/h2_hpack_codec_pair.ex:143-147`). Low, traced once.
+- An upstream `GOAWAY` is relayed, once per stream, to client connections that may carry streams for other origins (`h2_holder_codec.ex:5650-5690`). Low.
+- Response HEADERS are never split to the peer's `MAX_FRAME_SIZE`. Low.
+- Holder selection makes a synchronous call to every holder of the key on every acquire (`h2_connection_holder.ex:427-430`); a holder blocked in a send stalls them. Low.
+- `parse_authority` accepts any integer port (`h2_holder_codec.ex:5349-5364`). Low.
+
+---
+
+## HTTP/1.1, pooling and WebSocket
+
+### H1-1. Leftover bytes after a `Content-Length` response are kept and the connection is re-pooled
+
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
+- **Severity:** medium-high. Response-queue poisoning on a pooled upstream connection.
+- **Verified:** traced twice.
+- **Where:**
+  - `lib/reactive_proxy/proxy/streaming/h1_connection.ex:1514-1541` with `forward_buffer_capped/5` at `:1687-1699` keeps the remainder in `recv_buffer` and never sets `discard?`.
+  - `:388-390` — the `:none` mode ignores `recv_buffer`.
+  - `:446-448` — `confirm_drain/1` looks at `drained?` and `discard?` only.
+  - The chunked path (`:1586`) and `mark_response_bodyless/1` (`:437`) do discard on leftover, with a comment naming response smuggling.
+  - The H2→H1 bridge shares the path (`bridge/h2_to_h1_translator.ex:887-893`).
+- **Attack:** the upstream emits a second response in the same segment as a `Content-Length` response. The next request on that worker receives it. A hostile origin gains nothing over what it already controls; the case that matters is a client driving a header-injection bug in someone else's origin.
+- **Fix:** `confirm_drain/1` returns `:discard` whenever `recv_buffer != <<>>`.
+
+### H1-2. Upstream response heads are relayed with no field-line validation
+
+- **Severity:** medium.
+- **Verified:** the proxy's parse behaviour traced once; client impact depends on the client.
+- **Where:** `h1_connection.ex:1391-1425`, `:1450-1454`; `lib/reactive_proxy/proxy/streaming/http1_head.ex:71-78`. `Http1Head.invalid_field_line?/1` is applied to requests only. The status is `Integer.parse` of the second token (`:1414-1420`). With both `Transfer-Encoding` and `Content-Length`, the first frames and the second is still relayed (`:1472-1474`).
+- **Effect:** a folded line (`X: a\r\n Transfer-Encoding: chunked`) is read by the proxy as its own header; a client that honours obs-fold frames by `Content-Length` instead.
+- **Fix:** validate every response line the same way as request lines, require a three-digit status, answer 502 otherwise; drop `Content-Length` when `Transfer-Encoding` is present.
+
+### H1-3. WebSocket message recording buffer has no watermark
+
+- **Severity:** medium-high.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/proxy/websocket_message_buffer.ex:71-74`, `:187-193`; `lib/reactive_proxy/proxy/websocket_recorder.ex:275-292`, `:740-791`. The only brake is the tenant rate limit, which is off by default.
+- **Note:** `docs/WS_RECORDER_DROP_RETHINK.md` §L4 parks this watermark as "measure first". This is the adversarial case for building it.
+- **Fix:** block the relay direction above a high-water mark, with a per-tenant share.
+
+### H1-4. A request dressed as a WebSocket upgrade skips rules, mocks, spies and the stream budget
+
+- **Severity:** medium.
+- **Verified:** traced once (partly documented design).
+- **Where:** `h1_pool_forwarder.ex:414-421` dispatches before the rule engine; `websocket_upgrade.ex:409-438` relays a non-101 head verbatim and records status and headers only.
+- **Effect:** adding the four WebSocket handshake headers to a bodyless request bypasses the tenant's rules and mocks, and the response body is not recorded.
+- **Fix:** run the rule engine and mock match before the handoff.
+
+### H1-5. Outbound TLS handshake gate is node-global
+
+- **Severity:** medium.
+- **Verified:** suspected (mechanism traced; impact needs a load test).
+- **Where:** `h1_connection.ex:861-862` (48 slots), `:1079-1087` (slot held for the whole `:ssl.connect`).
+- **Effect:** one tenant holding 48 handshakes against hosts that never answer makes every other tenant's new dials wait up to 20 s.
+- **Fix:** a per-tenant share of slots, or a short handshake-progress timeout.
+
+### H1-6. A WebSocket peer can switch frame recording off
+
+- **Severity:** low-medium.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy/proxy/websocket_frame_recorder.ex:167-173`, `:213-220` (mask-bit mismatch), `:324-331` (inflate past 16 MiB); the relay keeps copying (`lib/reactive_proxy/proxy/streaming/websocket_relay.ex:209-219`). The session records `recording_stopped_reason`.
+- **Fix:** a tenant option to close the session when recording stops.
+
+### H1-7. Absolute-form detection is case-sensitive and http(s)-only
+
+- **Severity:** low-medium.
+- **Verified:** the proxy side traced once.
+- **Where:** `h1_pool_forwarder.ex:2912`, `:2699-2705`, `:1255-1261`.
+- **Effect:** `GET HTTP://A/x` with `Host: B` is routed, matched and recorded as host B, and origin B receives an absolute-form target.
+- **Fix:** accept origin-form, `*` and case-insensitive http(s) absolute-form only.
+
+### H1-8. Smaller items
+
+- `body_inspect_max_bytes` and `body_match_max_bytes` have a minimum and no maximum (`lib/reactive_proxy/accounts/tenant.ex:830-852`). Suspected; depends on who may edit them.
+- A pool process is spawned per host and port before the SSRF check, with no cap on keys (`lib/reactive_proxy/proxy/streaming/h1_connection_pool.ex:84-90`). Low.
+- Response-rule transformations may change or remove framing headers while framing follows the original head (`lib/reactive_proxy/proxy/streaming/response_rule_transforms.ex:86-116`). Low, own tenant only.
+- No `send_timeout` on upstream sockets (`h1_connection.ex:792-798`). Low.
+
+---
+
+## TLS and certificates
+
+### TLS-1. One `CONNECT` with a non-UTF-8 host permanently breaks interception node-wide
+
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
+- **Severity:** high.
+- **Verified:** traced twice. `String.to_charlist(<<0xff, ".a.b.c">>)` was run in isolation and raises `UnicodeConversionError`; the rest is a code trace.
+- **Where:**
+  - `lib/reactive_proxy/proxy/http_proxy_server.ex:2142-2172` — the request line is split on spaces; the target is returned as is.
+  - `lib/reactive_proxy/proxy/connect.ex:195-231`, `:714-717` — the raw host goes to the certificate manager. The TLS leg does the same (`lib/reactive_proxy/proxy/secure_ingress.ex:1228-1245`, `:1565`).
+  - `lib/reactive_proxy/ssl/certificate_manager.ex:419-427` → `:480` → `:1045` — `String.to_charlist(hostname)` runs inside `handle_call` with no `try`.
+  - `:191-198` — the GenServer owns the named ETS table.
+  - `:223-232` and `lib/reactive_proxy/application.ex:62` — it is started with a bare `start_link` from `Application.start/2`, outside the supervision tree.
+  - OTP `application_master.erl` (`loop_it`) ignores exits from processes other than the top supervisor.
+- **Attack:** an authenticated proxy user of a tenant with an active CA sends `CONNECT \xff.a.b.c:443`. The manager crashes and is never restarted; its table dies with it. Every later intercepted `CONNECT`, on both legs and for all tenants, raises at `:ets.lookup` (`certificate_manager.ex:248`).
+- **Fix:** supervise `CertificateManager` and keep its table alive across restarts; validate the `CONNECT` authority against a hostname grammar at both doors; guard the `handle_call` work.
+
+### TLS-2. A passphrase-protected uploaded CA key can hang the certificate manager
+
+- **Severity:** medium.
+- **Verified:** suspected (missing validation and missing timeout are traced; the `openssl` prompt behaviour needs a runtime test).
+- **Where:** `lib/reactive_proxy_web/live/tenant_show/certificates_tab.ex:443-480`, `:522-528` (the key is stored as uploaded); `certificate_manager.ex:1229-1240` (`System.cmd("openssl", …)` with no timeout, inside the singleton).
+- **Fix:** decode and validate the uploaded key (unencrypted, matches the certificate, certificate is a CA); give every `openssl` call a timeout.
+
+### TLS-3. Unbounded, serialised leaf minting from client-chosen hostnames
+
+- **Severity:** medium.
+- **Verified:** traced once; rates are estimates.
+- **Where:** `connect.ex:714-722` (the leaf is minted before any dial), `certificate_manager.ex:401-413` (one `GenServer.call`), `:1034-1038`, `:1107-1123` (four `openssl` spawns per leaf), `:242-256` (the cache key is the raw hostname, unbounded).
+- **Effect:** a client looping `CONNECT` over unique hostnames delays other tenants' first-time hosts and leaves two files and a cache row per name until the CA is deleted.
+- **Fix:** normalise names, cap leaves per tenant with pruning, rate-limit cold mints per tenant, mint outside the singleton.
+
+### TLS-4. Internal `verify_none` clients fall through to a blind tunnel when the tenant has no usable CA
+
+- **Severity:** medium; needs an on-path attacker.
+- **Verified:** traced once.
+- **Where:** `connect.ex:319-333` forces interception for `method: "internal"` because those clients skip verification; `:744-759` falls back to passthrough on any certificate error regardless of method. Clients: `lib/reactive_proxy/proxy/internal_http_client.ex:178-180`, `lib/reactive_proxy/proxy/replay_executor.ex:266`, `lib/reactive_proxy/testing/auth_token_fetcher.ex:199`, `lib/reactive_proxy/testing/probe_executor.ex:245`.
+- **Effect:** a token fetch reaches the real upstream with verification off; a network attacker reads the client secret.
+- **Fix:** refuse with 502 when the method is internal and no leaf is available.
+
+### TLS-5. Custom-CA mode accepts a pinned leaf for any hostname
+
+- **Severity:** medium.
+- **Verified:** traced once (OTP sources read, not executed).
+- **Where:** `lib/reactive_proxy/ssl/certificate_verifier.ex:257-280`, `:383-402`, `:431-464`.
+- **Mechanism:** when the peer's own certificate is the trust anchor, OTP validates an empty path and the `valid_peer` event, the only place the hostname is checked, never fires. Uploaded anchors are not checked for `CA:TRUE`.
+- **Fix:** run `:public_key.pkix_verify_hostname/3` on the peer certificate when the anchor is the leaf; consider binding leaf pins to a host.
+
+### TLS-6. "Extract certificate from host" dials any host and port with no SSRF guard
+
+- **Severity:** medium.
+- **Verified:** traced once.
+- **Where:** `lib/reactive_proxy_web/live/tenant_show/ssl_verification_tab.ex:128-149` (no role check), `lib/reactive_proxy/ssl/certificate_extractor.ex:68-77`, `:92-125`, `:463-473` (the error text distinguishes refused, timeout and TLS alert).
+- **Fix:** `SsrfProtection.validate_connection/3` and `SelfLoopGuard` before the dial; require tenant admin; a generic failure message.
+
+### TLS-7. Smaller items
+
+- Tightening verification mode, the skip list or the custom CA does not retire pooled upstream connections (`h1_connection_pool.ex:76-77`, `h2_connection_holder.ex:382-386`). Low.
+- CA generation runs `openssl` with a caller-chosen key size before the constraint is applied (`certificates_tab.ex:93-98`, `lib/reactive_proxy/ssl/certificate_helper.ex:57-78`). Low.
+- Client-certificate fingerprints are globally unique with no proof of possession (`lib/reactive_proxy/ssl/proxy_client_certificate.ex:353`): a tenant can register a certificate another tenant just deleted, and the uniqueness error reveals registration. Low.
+- Any authenticated proxy user can offer ALPN `rpsr/1` and assert the recorded client address (`secure_ingress.ex:692-746`). IP allowlist checks still use the observed address. Low.
+- A decrypted upstream client key sits in `certs_keys` (`certificate_verifier.ex:129-130`) and dial failures are logged with `inspect(reason)`. Suspected.
+- A nil-tenant dial defaults to `verify_none` on H2 and WebSocket (`h2_connector.ex:540`, `websocket_upgrade.ex:1048`); no reachable nil-tenant dial was found. Suspected.
+- Any socket error in the session-ticket setup switches resumption off for the listener until restart (`lib/reactive_proxy/proxy/secure_ingress/session_tickets.ex:266-274`). Suspected.
+- The plain leg falls back to a blind tunnel after a failed inner handshake (`connect.ex:1057-1080`); the TLS leg deliberately does not. Suspected.
+- The CA key file is written, then `chmod`ed, without locking the directory first (`certificate_manager.ex:603-612`). Hardening.
+
+---
+
+## Interception and recording
+
+### REC-1. Brotli and zstd decompression is bounded by input, not output
+
+- **Severity:** high. Reachable by default from a hostile upstream.
+- **Verified:** traced twice (found independently in two passes). The achievable ratio needs a proof of concept.
+- **Where:**
+  - `lib/reactive_proxy/compression.ex:614-639` — the capped loop feeds 16 KiB input slices and checks the cap after each slice returns.
+  - `:560-585` and `deps/brotli/src/brotli_decoder.erl:42-63` — the brotli decoder loops until the input is consumed and returns all output.
+  - `:535-548`, `:590-598` and `deps/ezstd/src/ezstd.erl:157-172` — zstd allows 1000 × 128 KiB per frame segment.
+  - Callers: `lib/reactive_proxy/proxy/streaming/recording.ex:366-388`, `:532-557` (response recording, default on); `lib/reactive_proxy/body_storage.ex:902-935` (request recording); `lib/reactive_proxy/proxy/streaming/inspection_buffer.ex:168-222` (body matching and spy assertions); `lib/reactive_proxy/streaming_body_collector.ex:271-294` (no cap per network chunk).
+- **Fix:** bound output per call — stop taking brotli output once the budget is produced, cap zstd iterations to the budget — as `:zlib.safeInflate` already does in `websocket_frame_recorder.ex:412-434`.
+
+### INT-1. XML parsing of traffic bodies reads local files and creates atoms
+
+- **Severity:** high.
+- **Verified:** parser options traced twice; the crash outcome is suspected.
+- **Where:**
+  - Display: `lib/reactive_proxy_web/xml_formatter.ex:28` and `:83` call `:xmerl_scan.string(charlist, quiet: true)`. `xml_content?/2` runs the scan on any body starting with `<?xml` or `<letter` (`:55-70`).
+  - Matching: `lib/reactive_proxy/testing/condition_evaluator.ex:917-921` calls `SweetXml.parse/1`, whose default is `dtd: :all`.
+  - xmerl: the default fetch maps an absolute path or `file:` URI to `{file, Path}` with no regular-file check (`xmerl_scan.erl`, `fetch_URI` and `path_locate`), and names become atoms.
+- **Attack A:** a recorded body with `<!DOCTYPE r SYSTEM "/dev/zero">`. When a member expands the row, the LiveView process reads that path.
+- **Attack B:** bodies full of unique tag names. The atom table is never collected; exhausting it aborts the VM.
+- **Sound:** entity expansion is refused by xmerl's default `allow_entities = false` on OTP 27 and later.
+- **Fix:** parse untrusted XML with a parser that neither fetches nor creates atoms, or at minimum pass `dtd: :none` and a `fetch_fun` that fetches nothing.
+
+### INT-3. Replay sends masked values to a viewer-chosen URL
+
+- **Severity:** high. Masking bypass for a `log_viewer`.
+- **Verified:** traced twice.
+- **Where:** `lib/reactive_proxy_web/components/replay_modal.ex:335-360` (masked rows keep the recorded value server-side), `:638-680` (`send_replay`), `:988-995` (`effective_value/1`), `:1169-1197` (`outgoing_url/1` splices the real values onto the edited scheme, host and path), `:317-330` (a body with masked content is sent as recorded). Only the peek handler checks `MaskingAccess` (`:618`).
+- **Attack:** open Replay on an exchange with a masked `Authorization`, cookie or query parameter, change the host to one's own server, send.
+- **Fix:** for a viewer without `MaskingAccess.unmasked?/2`, drop masked rows and masked bodies unless overridden, or refuse a replay whose origin differs from the recorded one; consider gating replay on a role.
+
+### INT-4. Import preview returns stored test data unmasked
+
+- **Severity:** high.
+- **Verified:** the unauthorised read traced twice; the diff output traced once.
+- **Where:** `lib/reactive_proxy_web/controllers/import_controller.ex:12` (tenant reach only), `lib/reactive_proxy/export_import/importer.ex:341-353` (`Ash.read(TestResource, authorize?: false, …)`), `:773-787` (`%{from: existing, to: imported}`).
+- **Attack:** a `log_viewer` posts a YAML naming an existing test with different values to the import validate route in `update_existing` mode. The response's `from` values hold what `TestMasking` hides elsewhere.
+- **Fix:** mask existing records under the actor's scope before diffing; require the write role for preview.
+
+### INT-5. Test-control headers work for every client
+
+- **Severity:** medium to high.
+- **Verified:** the missing gate traced twice; not run on the reverse door.
+- **Where:** `h1_pool_forwarder.ex:6503-6522` and `h2_holder_codec.ex:6662` call `AutoMockDispatch.dispatch/4`; `lib/reactive_proxy/testing/auto_mock_dispatch.ex:45-66` checks only the three tenant toggles, which default to on (`lib/reactive_proxy/accounts/tenant.ex:1333-1350`). The reverse ingress strips no `REACTIVE-PROXY-*` header.
+- **Effect:** an anonymous client of a reverse site can create tests and body files without limit, delete tests with guessable ids (`lib/reactive_proxy/testing/auto_mock_creator.ex:371-411`), overwrite a mock's recorded response, and submit regexes that are compiled, matched with the default limit and cached with no eviction (`lib/reactive_proxy/regex_cache.ex:186-198`).
+- **Fix:** ignore mutation headers on `direction: :reverse`; make them opt-in per proxy user; do not cache client-supplied patterns.
+
+### INT-6. Code execution through `compiler_options` on the test API
+
+- **Severity:** medium; critical wherever `test_mode_enabled` is on. It is off by default (`config/config.exs:106`).
+- **Verified:** traced twice.
+- **Where:** `lib/reactive_proxy_web/controllers/test_controller.ex:1135-1142` passes the JSON map through; `lib/reactive_proxy/routing_rules/rules_compiler.ex:188-190` returns a string-keyed value as is; `:164` interpolates it (`def record_execution?, do: #{record_execution}`); `:69` compiles.
+- **Fix:** coerce to a boolean, never interpolate. This is the only raw interpolation of external data found in either compiler.
+- **Same controller:** `exchange_json` (`:980-1020`) returns headers and bodies unmasked to a key of any role. Traced once.
+- **Functional bug, same lines:** `false || Map.get(opts, "record_execution", true)` compiles an atom-keyed `record_execution: false` as `true`.
+
+### INT-7. Auth-profile credentials reach roles below `tenant_admin`
+
+- **Severity:** medium.
+- **Verified:** (b) and (c) traced once; (a) rests partly on `interception.adoc`.
+- (a) `redact_credentials` is honoured by exchange recording only. A `test_admin` mock or spy on the token endpoint with a body assertion stores the fetch's body (`lib/reactive_proxy/testing/assertions/request_body_assertion.ex:161-166`, `lib/reactive_proxy/testing/test_executor.ex:1641-1654`).
+- (b) Replay re-authorisation defaults on for any member when a profile matches (`replay_modal.ex:420-430`, `:488-497`), and the injected `Authorization` is recorded in clear unless the tenant masks it.
+- (c) A profile binds a hostname only (`lib/reactive_proxy/testing/auth_host_matcher.ex:104-110`), so `http://` or another port on that host gets the token.
+- **Fix:** redact in the test-execution recorder for `redact_credentials` requests; redact the injected header in the recording; require https and optionally a port on profiles; gate re-authorise on a role.
+
+### INT-8. Import archive is inflated in memory before the size check
+
+- **Severity:** medium.
+- **Verified:** zip path traced once; YAML alias expansion suspected.
+- **Where:** `lib/reactive_proxy/export_import/archive.ex:117-143` — `:zip.unzip(zip_binary, [:memory])` runs first; the 100 MB and entry-count limits apply to the result.
+- **Fix:** read sizes with `:zip.table/1` and extract entry by entry with a running budget.
+
+### INT-9. Rule transformations can change framing or inject into the upstream request
+
+- **Severity:** low to medium; the author and the affected traffic share a tenant.
+- **Verified:** traced once.
+- **Where:** `h1_pool_forwarder.ex:1697-1740` checks lowercase `content-length` and `transfer-encoding` only, while `lib/reactive_proxy/proxy/routing_rule_transformer.ex:306-334` inserts the authored casing. A `path` transformation's value goes unvalidated into the request line (`:1682`, `:1811-1822`).
+- **Fix:** downcase keys before the framing check; reject control characters and space in the rebuilt target; validate names as tokens at write time.
+
+### INT-10. The regex match limit covers `RegexCache.match?` only
+
+- **Severity:** low to medium.
+- **Verified:** suspected.
+- **Where:** `lib/reactive_proxy/regex_cache.ex:42`, `:131-133` sets the limit. These use the default: `condition_evaluator.ex:652`, `:694`, `:796`; the request-body and header assertions; `lib/reactive_proxy/body_patterns.ex:55-119`; `lib/reactive_proxy/routing_rules/transformer.ex:75-141`.
+- **Suspected side effect:** `Regex.replace` treats a limit error as no match, so `BodyPatterns.substitute` would return the body unmasked or unredacted.
+- **Fix:** one helper with `match_limit` and error reporting for every tenant- or client-authored pattern, failing closed for masking.
+
+### INT-11. Smaller items
+
+- Node-initiated clients buffer the whole response with no size cap (`internal_http_client.ex:250-255`, `replay_executor.ex:291-295`). Low.
+- Loaded compiled versions are never purged, and compile runs on the caller with no concurrency guard. Low.
+- `CompiledModule` and `CompiledTestModule` `:create` accept `beam_bytecode` under a tenant role policy. No external route exposes it today; make it system-only.
+- A `test_admin` can flip a variable's `is_secret` to false and read it (`lib/reactive_proxy/testing/variable.ex`). Confirm whether that is intended.
+- The recording rate limit bounds recording, not traffic: a proxy user can exhaust a window and then send unrecorded. By design; noted for tenants that rely on recording as an audit trail.
+
+---
+
+## Checked and found sound
+
+- **Tenant isolation of upstream connections.** H1 pool and H2 holder keys carry tenant, host, `reverse_trusted?`, client-certificate fingerprint and generation (`h1_connection_pool.ex:75-77`, `h2_connection_holder.ex:382-386`); the fingerprint is re-checked at dial. An upstream cannot address another client's stream.
+- **Upstream verification.** `verify_peer` by default with system roots and hostname match; the verified name is the dialled name; only tenant mode or the tenant skip list switch it off; there is no global flag; a failed handshake closes and answers 502 (`certificate_verifier.ex:147-225`).
+- **Internal tokens.** 32 random bytes, private ETS table, single use, 30 s lifetime, honoured from loopback only (`internal_auth.ex`, `authenticator.ex:384-440`).
+- **Basic-auth cache.** Every cached hit re-reads the proxy user's and tenant's status, so revocation is immediate; usernames are globally unique.
+- **Client-certificate authentication.** Fingerprint pin with proof of possession from the handshake; a presented but unmatched certificate is refused, never downgraded; session resumption re-runs identity resolution; early data is off.
+- **Leaf signing.** Only the authenticated tenant's active CA signs; the cache key includes the tenant; a nil tenant is refused; the test id on `CONNECT` is tenant-scoped.
+- **Reverse door routing.** No default certificate; the first request's `Host` must match the SNI-pinned site; each H2 stream's `:authority` must resolve to the pinned site; hostname uniqueness and overlap are enforced globally; the dial target is never client-derived (outside REV-1).
+- **HTTP/2 framing.** Frame size, `SETTINGS` ranges, `WINDOW_UPDATE` overflow and zero increment, `PUSH_PROMISE`, pseudo-header validation, content-length against DATA, HPACK decoder table size.
+- **HTTP/1.1 pooling otherwise.** Leftover after a chunked terminator, HEAD/204/304 with bytes, 101, close-delimited responses, errors, timeouts and aborted clients all drop the worker; response heads are capped at 64 KiB; interim responses at 8.
+- **Code generation.** Tenant data enters generated source through `inspect/2` literals only (apart from INT-6); no `binary_to_term`, `Code.eval_*` or EEx on tenant data.
+- **Files.** Body paths are UUID-cast and confined to the storage root; import writes no archive entry names to disk; export applies masking by scope.
+- **Proxy credentials.** `proxy-authorization` and `proxy-connection` are stripped before forwarding and before recording.
+
+## Not covered
+
+- Any runtime confirmation.
+- Masking per tool in MCP, GraphQL and JSON:API read actions; LiveView and `StreamBuffer` subscription authorisation; the body download controller.
+- `h1_to_h2_translator.ex` beyond response events and framing; mock serving and spy paths in the H2 codec; `PathSelector`; `BridgePolicy`.
+- `ConnectionAdmission` internals; the reverse door on a node started with `DISABLE_PROXY_SERVER=true`.
+- `server_certificate_validation.ex`, `x509.ex`, the CA key migration and backfill modules, most of the endpoint certificate provisioner, the MCP certificate tools.
+- `data_redactor.ex`, `exchange_buffer.ex`, `http_exchange_recorder.ex` internals; WebSocket message masking; symlinks inside the storage root.
+- The web application in general.
+
+## Suggested order
+
+1. **REV-1, TLS-1, H1-1** — done.
+2. **REC-1, INT-1** — node-wide memory exhaustion from traffic content, reachable by default.
+3. **H2-1 to H2-4** — the HTTP/2 resource limits, which the reverse door exposes to anonymous clients.
+4. **INT-3, INT-4, INT-5** — masking bypasses and anonymous test mutation.
+5. **FWD-1, FWD-2, FWD-3, REV-2, REV-3** — identity and destination control.
+6. The remaining medium items, then the low ones.
+
+Each fix should land with a test that fails on `a900935ee`, and the matching
+chapter of `docs/internals/` should be updated where the mechanism it
+describes changes.
