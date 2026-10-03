@@ -16,6 +16,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
 
+  # Largest YAML file that is parsed. The YAML parser holds some forty times a
+  # document's size in memory, and a single-file export inlines bodies of any
+  # size; a larger one has to travel as an archive, whose bodies are files of
+  # their own.
+  @max_yaml_bytes 10 * 1024 * 1024
+
   @modes %{
     "create_only" => :create_only,
     "update_existing" => :update_existing,
@@ -101,25 +107,44 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   # Parsing
 
+  # A ZIP starts with a local file header, or with the end-of-directory record
+  # when it holds no entries. Either signature carries control bytes no YAML
+  # document has, so input that starts with one is an archive and nothing
+  # else: a refused archive is reported as such and never handed, megabytes
+  # of it, to the YAML parser.
+  defp parse_input(<<"PK", 3, 4, _::binary>> = data), do: parse_archive(data)
+  defp parse_input(<<"PK", 5, 6, _::binary>> = data), do: parse_archive(data)
+
+  defp parse_input(data) when is_binary(data) and byte_size(data) > @max_yaml_bytes do
+    Logger.warning("Import: YAML file refused, #{byte_size(data)} bytes (max #{@max_yaml_bytes})")
+
+    {:error,
+     [
+       "YAML file too large: at most #{div(@max_yaml_bytes, 1024 * 1024)} MB. " <>
+         "Export as a ZIP archive instead, which carries large bodies as separate files."
+     ]}
+  end
+
   defp parse_input(data) when is_binary(data) do
-    # Try ZIP first, then YAML
-    case Archive.extract_archive(data) do
-      {:ok, contents} ->
-        {:ok, contents |> normalize_archive() |> check_documents()}
+    case YamlElixir.read_from_string(data) do
+      {:ok, parsed} ->
+        {:ok, parsed |> normalize_single() |> check_documents()}
 
-      {:error, _} ->
-        case YamlElixir.read_from_string(data) do
-          {:ok, parsed} ->
-            {:ok, parsed |> normalize_single() |> check_documents()}
-
-          {:error, reason} ->
-            Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
-            {:error, ["Failed to parse input: #{inspect(reason)}"]}
-        end
+      {:error, reason} ->
+        Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
+        {:error, ["Failed to parse input: #{inspect(reason)}"]}
     end
   end
 
   defp parse_input(_), do: {:error, ["Invalid input: expected binary data"]}
+
+  # `Archive.extract_archive/1` logs its own refusals.
+  defp parse_archive(data) do
+    case Archive.extract_archive(data) do
+      {:ok, contents} -> {:ok, contents |> normalize_archive() |> check_documents()}
+      {:error, reason} -> {:error, [reason]}
+    end
+  end
 
   defp normalize_archive(%{meta: meta, settings: settings, rules: rules, tests: tests} = archive) do
     bodies = Map.get(archive, :bodies, %{})

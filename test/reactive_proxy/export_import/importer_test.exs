@@ -74,6 +74,34 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     end
   end
 
+  describe "validate/3 - size of a YAML file" do
+    # The parser holds some forty times a document's size in memory.
+    @tag :capture_log
+    test "a YAML file over 10 MB is refused without being parsed", %{tenant: tenant} do
+      yaml = "format_version: 1\n# " <> String.duplicate("a", 10 * 1024 * 1024)
+
+      assert {:error, [message]} = Importer.validate(yaml, tenant.id)
+      assert message =~ "10 MB"
+      assert message =~ "ZIP"
+
+      assert {:error, [message]} = Importer.apply_import(yaml, tenant.id, :create_only)
+      assert message =~ "10 MB"
+    end
+  end
+
+  describe "validate/3 - ZIP input" do
+    test "a refused archive is reported with its reason, not read as YAML", %{tenant: tenant} do
+      entries = for n <- 1..10_001, do: {~c"rules/r#{n}.yaml", ""}
+      {:ok, {_name, zip}} = :zip.create(~c"import.zip", entries, [:memory])
+
+      assert {:error, [message]} = Importer.validate(zip, tenant.id)
+      assert message =~ "too many entries"
+
+      assert {:error, [message]} = Importer.apply_import(zip, tenant.id, :create_only)
+      assert message =~ "too many entries"
+    end
+  end
+
   describe "apply_import/4 - create_only mode" do
     test "creates new resources, skips existing", %{tenant: tenant, user: user} do
       {:ok, _existing} = create_test_resource(tenant, user, %{name: "Existing"})

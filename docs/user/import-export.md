@@ -159,7 +159,14 @@ for a Log Viewer the **Tests** checkbox is unticked and disabled, marked
 key without the role counts each test as failed. Drop a `.yaml`, `.yml` or `.zip`
 file, up to 50 MB; any other extension is refused with "Invalid file
 type. Use .yaml, .yml, or .zip" when you validate it. A ZIP may hold at
-most 10,000 entries and 100 MB uncompressed.
+most 10,000 entries and 100 MB uncompressed; both are read from the
+archive's own directory before anything is unpacked. An archive is also
+refused, with the entry's name, when an entry unpacks to more than the
+directory says, is encrypted, uses a compression other than deflate, or
+does not match its checksum. A YAML file is read up to 10 MB, and a YAML
+entry inside a ZIP up to 1 MB. A single-file export carries its bodies
+inline, so a test whose body takes the file past 10 MB has to travel in a
+ZIP export, where a large body is a file of its own under `bodies/`.
 
 **Validate & Preview** parses the file and shows four tiles — **New**,
 **Changed** and **Unchanged** for tests and rules together, and

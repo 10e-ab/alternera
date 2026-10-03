@@ -3,11 +3,29 @@ defmodule ReactiveProxy.ExportImport.Archive do
   Creates and extracts ZIP archives for bulk export/import.
   """
 
+  import Bitwise, only: [band: 2]
+
   require Logger
+  require Record
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ExportImport.{Exporter, Format}
   alias ReactiveProxy.Testing.TestMasking
+
+  Record.defrecordp(:zip_file, Record.extract(:zip_file, from_lib: "stdlib/include/zip.hrl"))
+  Record.defrecordp(:file_info, Record.extract(:file_info, from_lib: "kernel/include/file.hrl"))
+
+  # ZIP local file header and data descriptor signatures, the two
+  # general-purpose flag bits read here, and the two compression methods
+  # `:zip.create/3` writes.
+  @local_header 0x04034B50
+  @descriptor 0x08074B50
+  @encrypted 0x0001
+  @data_descriptor 0x0008
+  @stored 0
+  @deflated 8
+  # A ZIP entry is a raw deflate stream, with no zlib header.
+  @raw_deflate -15
 
   @doc """
   Creates a ZIP archive containing all exported resources.
@@ -112,38 +130,176 @@ defmodule ReactiveProxy.ExportImport.Archive do
   @max_extract_size 100 * 1024 * 1024
   # Maximum number of entries in a ZIP archive
   @max_entry_count 10_000
+  # Maximum size of one YAML entry. The YAML parser holds some forty times a
+  # document's size in memory while it parses. The exporter keeps these
+  # entries small (a text body over 64 KB and every binary body travel in
+  # `bodies/`), so the limit costs a real archive nothing.
+  @max_yaml_entry_size 1024 * 1024
 
+  # Both limits are checked against the archive's directory, which
+  # `:zip.table/1` reads without inflating anything. The sizes in it are what
+  # the archive claims, so each entry is then inflated here with its claimed
+  # size as a ceiling: `:zip.unzip/2` inflates whatever the data expands to
+  # and would only let the limits be checked afterwards.
   def extract_archive(zip_binary) when is_binary(zip_binary) do
-    case :zip.unzip(zip_binary, [:memory]) do
-      {:ok, entries} ->
-        entry_count = length(entries)
+    with {:ok, entries} <- list_entries(zip_binary),
+         :ok <- check_declared(entries),
+         :ok <- check_yaml_entries(entries),
+         {:ok, files} <- read_entries(zip_binary, entries) do
+      files |> Enum.reverse() |> parse_entries()
+    end
+  end
 
-        total_size =
-          Enum.reduce(entries, 0, fn {_name, content}, acc -> acc + byte_size(content) end)
-
-        cond do
-          entry_count > @max_entry_count ->
-            Logger.error(
-              "ZIP archive exceeds maximum entry count: #{entry_count} entries (max #{@max_entry_count})"
-            )
-
-            {:error, "Archive has too many entries: #{entry_count} (max #{@max_entry_count})"}
-
-          total_size > @max_extract_size ->
-            Logger.error(
-              "ZIP archive exceeds maximum size: #{total_size} bytes (max #{@max_extract_size})"
-            )
-
-            {:error,
-             "Archive too large: decompressed size exceeds #{div(@max_extract_size, 1024 * 1024)}MB limit"}
-
-          true ->
-            parse_entries(entries)
-        end
+  defp list_entries(zip_binary) do
+    case :zip.table(zip_binary) do
+      {:ok, table} ->
+        {:ok, for(zip_file() = entry <- table, do: entry)}
 
       {:error, reason} ->
         Logger.error("Failed to extract ZIP archive: #{inspect(reason)}")
         {:error, "Failed to extract archive: #{inspect(reason)}"}
+    end
+  end
+
+  defp check_declared(entries) do
+    entry_count = length(entries)
+    total_size = entries |> Enum.map(&declared_size/1) |> Enum.sum()
+
+    cond do
+      entry_count > @max_entry_count ->
+        Logger.error(
+          "ZIP archive exceeds maximum entry count: #{entry_count} entries (max #{@max_entry_count})"
+        )
+
+        {:error, "Archive has too many entries: #{entry_count} (max #{@max_entry_count})"}
+
+      total_size > @max_extract_size ->
+        Logger.error(
+          "ZIP archive exceeds maximum size: #{total_size} bytes (max #{@max_extract_size})"
+        )
+
+        {:error,
+         "Archive too large: decompressed size exceeds #{div(@max_extract_size, 1024 * 1024)}MB limit"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp declared_size(zip_file(info: info)), do: file_info(info, :size)
+
+  # On the declared size, like the limits above: an entry cannot inflate past
+  # it (`read_entry/2`).
+  defp check_yaml_entries(entries) do
+    oversized =
+      Enum.find(entries, fn zip_file(name: name) = entry ->
+        yaml_entry?(to_string(name)) and declared_size(entry) > @max_yaml_entry_size
+      end)
+
+    case oversized do
+      nil ->
+        :ok
+
+      zip_file(name: name) = entry ->
+        Logger.error(
+          "ZIP archive entry #{name} exceeds the YAML entry size: " <>
+            "#{declared_size(entry)} bytes (max #{@max_yaml_entry_size})"
+        )
+
+        {:error,
+         "Archive entry #{name} is too large: a YAML entry may be at most " <>
+           "#{div(@max_yaml_entry_size, 1024 * 1024)} MB"}
+    end
+  end
+
+  # The entries `classify_and_parse/3` hands to the YAML parser.
+  defp yaml_entry?("meta.yaml"), do: true
+  defp yaml_entry?("settings.yaml"), do: true
+
+  defp yaml_entry?(filename) do
+    (String.starts_with?(filename, "rules/") or String.starts_with?(filename, "tests/")) and
+      String.ends_with?(filename, ".yaml")
+  end
+
+  defp read_entries(zip_binary, entries) do
+    entries
+    |> Enum.reject(fn zip_file(name: name) -> List.last(name) == ?/ end)
+    |> Enum.reduce_while({:ok, []}, fn zip_file(name: name) = entry, {:ok, files} ->
+      case read_entry(zip_binary, entry) do
+        {:ok, content} ->
+          {:cont, {:ok, [{name, content} | files]}}
+
+        {:error, reason} ->
+          Logger.error("Failed to extract ZIP archive: entry #{name} #{reason}")
+          {:halt, {:error, "Failed to extract archive: entry #{name} #{reason}"}}
+      end
+    end)
+  end
+
+  # An entry is a local header, the file name and extra field that header
+  # sizes, then `comp_size` bytes of data. The compressed size and the offset
+  # come from the directory; a local header may carry zeros for the sizes and
+  # the checksum (flag bit 3) and put them in a descriptor after the data.
+  defp read_entry(zip_binary, zip_file(offset: offset, comp_size: comp_size) = entry) do
+    case zip_binary do
+      <<_::binary-size(^offset), @local_header::little-32, _version::16, flags::little-16,
+        method::little-16, _time::16, _date::16, crc::little-32, _sizes::64, name_len::little-16,
+        extra_len::little-16, _name::binary-size(name_len), _extra::binary-size(extra_len),
+        data::binary-size(^comp_size), rest::binary>> ->
+        with :ok <- check_readable(flags),
+             {:ok, content} <- decompress(method, data, declared_size(entry)) do
+          check_crc(content, entry_crc(flags, crc, rest))
+        end
+
+      _ ->
+        {:error, "lies outside the archive"}
+    end
+  end
+
+  defp check_readable(flags) when band(flags, @encrypted) != 0, do: {:error, "is encrypted"}
+  defp check_readable(_flags), do: :ok
+
+  defp decompress(@stored, data, limit) when byte_size(data) <= limit, do: {:ok, data}
+  defp decompress(@stored, _data, _limit), do: {:error, "is larger than its declared size"}
+
+  defp decompress(@deflated, data, limit) do
+    z = :zlib.open()
+
+    try do
+      :ok = :zlib.inflateInit(z, @raw_deflate)
+      inflate(z, :zlib.safeInflate(z, data), limit, 0, [])
+    rescue
+      ErlangError -> {:error, "is not valid compressed data"}
+    after
+      :zlib.close(z)
+    end
+  end
+
+  defp decompress(method, _data, _limit),
+    do: {:error, "uses unsupported compression method #{method}"}
+
+  # `:zlib.safeInflate/2` hands back a bounded piece at a time, so an entry
+  # that expands past its declared size is dropped a piece after it does.
+  defp inflate(z, {status, output}, limit, size, acc) do
+    size = size + IO.iodata_length(output)
+
+    cond do
+      size > limit -> {:error, "is larger than its declared size"}
+      status == :finished -> {:ok, IO.iodata_to_binary([acc, output])}
+      true -> inflate(z, :zlib.safeInflate(z, []), limit, size, [acc, output])
+    end
+  end
+
+  defp entry_crc(flags, crc, _rest) when band(flags, @data_descriptor) == 0, do: crc
+  defp entry_crc(_flags, _crc, <<@descriptor::little-32, crc::little-32, _::binary>>), do: crc
+  defp entry_crc(_flags, _crc, <<crc::little-32, _::binary>>), do: crc
+  defp entry_crc(_flags, _crc, _rest), do: nil
+
+  defp check_crc(content, crc) do
+    if :erlang.crc32(content) == crc do
+      {:ok, content}
+    else
+      {:error, "does not match its checksum"}
     end
   end
 
@@ -169,6 +325,8 @@ defmodule ReactiveProxy.ExportImport.Archive do
     %{acc | bodies: Map.put(acc.bodies, hash, content)}
   end
 
+  # A name that parses YAML here must also be one `yaml_entry?/1` knows, or
+  # its size goes unchecked.
   defp classify_and_parse(filename, content, acc) do
     cond do
       String.starts_with?(filename, "rules/") and String.ends_with?(filename, ".yaml") ->
