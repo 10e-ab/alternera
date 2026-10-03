@@ -1173,13 +1173,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tls_leg_require_password(ssl_socket, data, inbound_id, client_ip, entry, method) do
     case peek_request_headers(data) do
       {:ok, headers} ->
-        verified =
-          if credential_check_blocked?(headers, client_ip),
-            do: {:error, :rate_limited},
-            else: Authenticator.resolve_password_credentials(headers)
-
-        case verified do
-          {:ok, user_id} when user_id == entry.proxy_user_id ->
+        case tls_leg_password_check(headers, client_ip, entry) do
+          :ok ->
             dispatch_cert_authenticated(
               ssl_socket,
               data,
@@ -1189,19 +1184,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               method
             )
 
-          {:error, :rate_limited} ->
+          {:refuse, why} ->
             Logger.warning(
-              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: request " <>
-                "credentials from blocked IP #{client_ip} not checked (rate limited) — 429"
-            )
-
-            send_unauthenticated_streaming_response(ssl_socket, client_ip)
-            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
-
-          _other ->
-            Logger.warning(
-              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: request " <>
-                "credentials missing or resolving to a different user — 407"
+              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}"
             )
 
             send_unauthenticated_streaming_response(ssl_socket, client_ip)
@@ -1229,6 +1214,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:error, _reason} ->
         ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
         ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+    end
+  end
+
+  # The verdict on the request's credentials, and for a refusal the reason
+  # the log line gives. The wire answer is `send_unauthenticated_streaming_response/2`'s:
+  # 429 for a blocked source, 407 otherwise.
+  defp tls_leg_password_check(headers, client_ip, entry) do
+    if credential_check_blocked?(headers, client_ip) do
+      {:refuse,
+       "request credentials from blocked IP #{client_ip} not checked (rate limited) — 429"}
+    else
+      case Authenticator.resolve_password_credentials(headers) do
+        {:ok, user_id} when user_id == entry.proxy_user_id ->
+          :ok
+
+        _other ->
+          {:refuse, "request credentials missing or resolving to a different user — 407"}
+      end
     end
   end
 
