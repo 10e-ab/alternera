@@ -548,7 +548,8 @@ Frames are parsed by `H2FrameRouter`, which reassembles `HEADERS` and
 `CONTINUATION` into one logical frame and treats interleaving as a
 protocol error; a bad or oversized `CONTINUATION` sequence is answered
 with `GOAWAY` rather than mis-parsed. A reassembled header block may be
-256 KiB, four times the header list limit below. `H2HpackCodecPair` preserves header
+256 KiB, four times the header list limit below, and 256 frames, since an
+empty `CONTINUATION` adds no bytes for the size limit to count. `H2HpackCodecPair` preserves header
 order and wire byte forms at the field layer; the HPACK layer itself may
 choose Huffman and table encodings freely. `H2FlowControl` keeps
 connection-level and per-stream windows per side, with receive-side

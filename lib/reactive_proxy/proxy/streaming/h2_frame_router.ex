@@ -42,6 +42,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   # larger block.
   @max_header_block_size 4 * ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.max_header_list_size()
 
+  # Cap on the frames of one header block. The size cap counts bytes, and an
+  # empty CONTINUATION carries none: a peer could send them without end, each
+  # one a frame to parse and a fragment to hold. A block at the size cap in
+  # full-size frames is 64 of them, so the cap leaves a sender that splits
+  # its block four times as finely alone. Over it the block is refused with
+  # the size cap's error.
+  @max_header_block_frames 256
+
   # Frame type codes (RFC 7540 §6 + RFC 9218 PRIORITY_UPDATE).
   @data 0x0
   @headers 0x1
@@ -236,7 +244,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       end_stream?: end_stream?,
       promised_id: nil,
       fragments: block,
-      size: byte_size(block)
+      size: byte_size(block),
+      frames: 1
     })
   end
 
@@ -257,7 +266,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       end_stream?: false,
       promised_id: promised_id,
       fragments: block,
-      size: byte_size(block)
+      size: byte_size(block),
+      frames: 1
     })
   end
 
@@ -274,9 +284,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
          {:continuation, sid, end_headers?, block}
        ) do
     size = acc.size + byte_size(block)
+    frames = acc.frames + 1
 
     cond do
-      size > @max_header_block_size ->
+      size > @max_header_block_size or frames > @max_header_block_frames ->
         {:error, :header_block_too_large}
 
       end_headers? ->
@@ -292,7 +303,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
 
       true ->
         {:hold,
-         %__MODULE__{state | header_acc: %{acc | fragments: [acc.fragments, block], size: size}}}
+         %__MODULE__{
+           state
+           | header_acc: %{
+               acc
+               | fragments: [acc.fragments, block],
+                 size: size,
+                 frames: frames
+             }
+         }}
     end
   end
 

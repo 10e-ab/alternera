@@ -163,6 +163,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
 
       assert {:error, :header_block_too_large} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
     end
+
+    test "a header block of more frames than the cap is an error, however small they are" do
+      # An empty CONTINUATION adds no bytes, so the size cap never sees it.
+      empties = fn count ->
+        1..count
+        |> Enum.map(fn _ -> frame(@continuation, 0, 1, <<>>) end)
+        |> IO.iodata_to_binary()
+      end
+
+      flood = frame(@headers, 0, 1, <<0x82>>) <> empties.(300)
+      assert {:error, :header_block_too_large} = H2FrameRouter.feed(H2FrameRouter.new(), flood)
+
+      # A block split into many frames, under the cap, is still reassembled.
+      split =
+        frame(@headers, 0, 1, <<0x82>>) <>
+          empties.(100) <> frame(@continuation, @flag_end_headers, 1, <<0x83>>)
+
+      assert {:ok, [{:headers, 1, false, true, <<0x82, 0x83>>}], _router} =
+               H2FrameRouter.feed(H2FrameRouter.new(), split)
+    end
   end
 
   describe "encode_headers_with_continuation/4" do
