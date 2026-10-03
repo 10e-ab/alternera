@@ -59,7 +59,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.BodyMatch
   alias ReactiveProxy.Testing.TestExecutor
-  alias ReactiveProxy.Testing.TestMatcher
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -1136,7 +1135,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     #
     # Every other stream is answered or forwarded here, unbuffered.
     match =
-      if TestMatcher.auto_mock_mutation?(original_decoded || decoded),
+      if AutoMockDispatch.mutation?(original_decoded || decoded, state.reverse),
         do: :no_match,
         else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
 
@@ -7321,7 +7320,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           view,
           rec.request_headers,
           state.tenant_id,
-          auto_mock_request_data(state, stream)
+          auto_mock_request_data(state, stream),
+          state.reverse
         )
 
         result

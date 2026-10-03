@@ -73,7 +73,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
 
-  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor, TestMatcher}
+  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor}
 
   @recv_timeout_default 30_000
   # One source for the cap — `Http1Head` exists so the peek and the serving
@@ -559,8 +559,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # never short-circuit them on an existing mock (an UPDATE would
       # otherwise re-record the stale mock, and the upstream route would
       # never be hit). Mirrors the legacy path skipping `TestExecutor` when
-      # `auto_mock_action != nil` (`http_proxy_server.ex`).
-      TestMatcher.auto_mock_mutation?(parsed.headers) ->
+      # `auto_mock_action != nil` (`http_proxy_server.ex`). A reverse client's
+      # headers are not acted on, so its request is matched like any other.
+      AutoMockDispatch.mutation?(parsed.headers, state.reverse) ->
         forward_after_mock_check(state, parsed)
 
       is_nil(state.tenant_id) ->
@@ -6980,7 +6981,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       exchange_view,
       parsed.headers,
       state.tenant_id,
-      request_data
+      request_data,
+      state.reverse
     )
   end
 

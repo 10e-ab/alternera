@@ -746,7 +746,14 @@ Each of the three actions is a per-tenant toggle
 (`auto_mock_create_enabled` and its update and delete siblings, all on by
 default), checked in `AutoMockDispatch` before anything is scheduled: a
 tenant can accept the headers for matching and refuse to let traffic
-write tests. The work itself runs in a task under
+write tests. The three headers act for a client of the forward door only,
+which is one of the tenant's proxy users. A client of a reverse site is
+whoever can reach it, so there `AutoMockDispatch` creates, updates and
+deletes nothing and logs the attempt: the headers are ordinary request
+headers, forwarded and recorded, and such a request is matched against
+mocks like any other (`AutoMockDispatch.mutation?/2`, which both codecs
+ask with their reverse context). `REACTIVE-PROXY-TEST-ID` still selects
+tests on both doors. The work itself runs in a task under
 `ReactiveProxy.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE
@@ -786,7 +793,9 @@ test.
 
 | `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
 | Which calls get a test: URL regexes (exclude wins) and a cap on the
-  nesting depth of the sequence.
+  nesting depth of the sequence. The regexes are a client's, so they are
+  matched through `RegexCache.match_untrusted/2`: under the match limit,
+  and never compiled into the cache, which has no eviction.
 
 | `REACTIVE-PROXY-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
 | When both types are requested, which calls become mocks and which spies,

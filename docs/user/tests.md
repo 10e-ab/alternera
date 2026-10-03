@@ -238,7 +238,11 @@ everything it touched.
 
 Every control header needs `REACTIVE-PROXY-TEST-ID` alongside it — that
 id names the test being written, becomes a header condition on it, and
-later selects it. Without the id the control headers are ignored. The
+later selects it. Without the id the control headers are ignored. They
+act on requests through the forward proxy only: on a
+[reverse proxy](reverse-proxy.md) site, whose clients are not the
+tenant's proxy users, a request carrying them is forwarded and recorded
+like any other and no test is created, updated or deleted. The
 three actions are switched per tenant under
 [Testing](tenant-settings.md#testing) and are all on by default:
 

@@ -162,6 +162,27 @@ defmodule ReactiveProxy.RegexCache do
     end
   end
 
+  @doc """
+  Matches a pattern that came from traffic: a request header, say.
+
+  Such a pattern is never compiled into the cache, which has no eviction
+  and would grow by one entry for every pattern a client cares to send, and
+  it runs under the same match limit as `match?/2`. The error is returned
+  for the caller to log, since only the caller knows where the pattern came
+  from: a compile error, `:match_limit` or `:match_limit_recursion`.
+  """
+  @spec match_untrusted(String.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def match_untrusted(pattern, string) when is_binary(pattern) and is_binary(string) do
+    case :re.run(string, pattern, [{:match_limit, @match_limit}, :report_errors, capture: :none]) do
+      :match -> {:ok, true}
+      :nomatch -> {:ok, false}
+      {:error, reason} -> {:error, reason}
+    end
+  rescue
+    # `:re.run/3` raises `badarg` for a pattern it cannot compile.
+    e in ArgumentError -> {:error, {:invalid_pattern, Exception.message(e)}}
+  end
+
   # Performs regex matching with ReDoS protection via match_limit.
   # Uses Erlang's :re module directly for access to match_limit option.
   defp safe_match(pattern, string, extra_opts) do

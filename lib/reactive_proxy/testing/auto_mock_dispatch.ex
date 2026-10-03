@@ -17,6 +17,16 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
   Contract: pure delegation to `AutoMockCreator.*_from_view/4` (and
   `delete_mocks/3`). All work runs under the `ReactiveProxy.TaskSupervisor`
   so the caller process isn't blocked on DB writes.
+
+  ## Who may send the headers
+
+  The three headers write to the tenant's tests, so they act only for a
+  client of the forward door, which is one of the tenant's proxy users. A
+  client of a reverse site is whoever can reach it: there the headers are
+  ordinary request headers, forwarded and recorded, and they create, update
+  and delete nothing (`client_may_mutate?/1`). Both codecs ask
+  `mutation?/2` and pass their reverse context to `dispatch/5`, so the two
+  doors cannot disagree about it.
   """
 
   require Logger
@@ -25,9 +35,30 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
   alias ReactiveProxy.Testing.{AutoMockCreator, TestMatcher}
 
   @doc """
+  Whether the client of a connection may write tests with the control
+  headers: `reverse` is the connection's reverse-ingress context, `nil` on
+  the forward door.
+  """
+  @spec client_may_mutate?(map() | nil) :: boolean()
+  def client_may_mutate?(nil), do: true
+  def client_may_mutate?(_reverse), do: false
+
+  @doc """
+  Whether a request is an auto-mock mutation the proxy will act on: it
+  carries a CREATE, UPDATE or DELETE header (`TestMatcher.auto_mock_mutation?/1`)
+  and its client may send one. The codecs forward such a request to the
+  upstream instead of answering it from a mock.
+  """
+  @spec mutation?([{String.t(), String.t()}] | map(), map() | nil) :: boolean()
+  def mutation?(headers, reverse),
+    do: client_may_mutate?(reverse) and TestMatcher.auto_mock_mutation?(headers)
+
+  @doc """
   Inspect `headers` for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` and,
   if present, schedule the matching `AutoMockCreator` action against
-  `exchange_view`. No-op otherwise.
+  `exchange_view`. No-op otherwise, and for a client that may not send
+  them (`reverse` is the connection's reverse-ingress context, `nil` on the
+  forward door).
 
   `headers` accepts either a list of `{k, v}` pairs (as carried on
   `parsed.headers` in the streaming pool) or a pre-built map.
@@ -36,13 +67,26 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
           map(),
           [{String.t(), String.t()}] | %{optional(String.t()) => String.t()},
           String.t() | nil,
+          map() | nil,
           map() | nil
         ) :: :ok
-  def dispatch(exchange_view, headers, tenant_id, request_data \\ nil)
+  def dispatch(exchange_view, headers, tenant_id, request_data, reverse)
 
-  def dispatch(_exchange_view, _headers, nil, _request_data), do: :ok
+  def dispatch(_exchange_view, _headers, nil, _request_data, _reverse), do: :ok
 
-  def dispatch(exchange_view, headers, tenant_id, request_data) when is_binary(tenant_id) do
+  def dispatch(_exchange_view, headers, tenant_id, _request_data, reverse)
+      when is_binary(tenant_id) and not is_nil(reverse) do
+    if TestMatcher.auto_mock_mutation?(to_headers_map(headers)) do
+      Logger.info(
+        "[AutoMockDispatch] ignored a test-control header from a reverse client " <>
+          "(tenant #{tenant_id}, site #{inspect(Map.get(reverse, :site_id))})"
+      )
+    end
+
+    :ok
+  end
+
+  def dispatch(exchange_view, headers, tenant_id, request_data, nil) when is_binary(tenant_id) do
     headers_map = to_headers_map(headers)
 
     case TestMatcher.check_test_header(headers_map) do

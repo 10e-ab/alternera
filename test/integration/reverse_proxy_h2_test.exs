@@ -170,6 +170,33 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  describe "test-control headers from a reverse client" do
+    test "a CREATE header over h2 creates no test", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-ctl-create"},
+          {"reactive-proxy-test-id", "rev-client"},
+          {"reactive-proxy-test-create", "true"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+      :ssl.close(sock)
+
+      # The header would have acted when the stream ended; the test it would
+      # have written follows within moments.
+      Process.sleep(1_500)
+
+      assert Ash.read!(ReactiveProxy.Testing.Test, authorize?: false, tenant: ctx.tenant.id) == []
+    end
+  end
+
   describe "forwarded headers (forward_headers: true)" do
     # The H2 door carries its own forwarded-header injection
     # (`inject_reverse_forwarded_headers/4` in H2HolderCodec), separate from
