@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Testing.RequestIdentityTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Testing.RequestIdentity
+  alias ReactiveProxy.Testing.{RequestIdentity, TestIdHeader}
 
   defp build_exchange(attrs \\ %{}) do
     Map.merge(
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
     end
   end
 
-  describe "evaluate/3 — generated test ids" do
+  describe "evaluate/3 — test-id conditions" do
     @test_id "11111111-2222-4333-8444-555555555555"
     @test_id_condition %{
       "type" => "header",
@@ -104,10 +104,10 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
       "value" => @test_id
     }
 
-    # A mock created from an exchange that sent no test id: the id was minted
-    # at creation, the condition and stored request carry it, the snapshot's
-    # request headers (the exchange's own) do not.
-    defp generated_id_mock(extra_conditions \\ %{}) do
+    # A mock addressed by a test id. The stored request carries the id (creation
+    # writes it there, minted or adopted); live traffic that reached the
+    # upstream does not.
+    defp test_id_mock(extra_conditions \\ %{}) do
       build_mock(%{
         request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => @test_id},
         conditions:
@@ -122,12 +122,7 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
               "2" => @test_id_condition
             },
             extra_conditions
-          ),
-        source_exchange_snapshot: %{
-          "method" => "GET",
-          "url" => "https://api.example.com/person/1",
-          "request_headers" => %{"Accept" => "application/json"}
-        }
+          )
       })
     end
 
@@ -135,14 +130,12 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
       request = RequestIdentity.build_request(build_exchange(), never_loaded())
 
       assert {:adoptable, explanation} =
-               RequestIdentity.evaluate(generated_id_mock(), request,
-                 test_body_loader: never_loaded()
-               )
+               RequestIdentity.evaluate(test_id_mock(), request, test_body_loader: never_loaded())
 
       assert explanation["conditions"] == ["method", "url"]
     end
 
-    test "a request that started sending the generated id is adoptable too" do
+    test "a request sending this mock's id is adoptable too" do
       exchange =
         build_exchange(%{
           request_headers: %{"Accept" => "application/json", "reactive-proxy-test-id" => @test_id}
@@ -151,9 +144,7 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
       request = RequestIdentity.build_request(exchange, never_loaded())
 
       assert {:adoptable, _} =
-               RequestIdentity.evaluate(generated_id_mock(), request,
-                 test_body_loader: never_loaded()
-               )
+               RequestIdentity.evaluate(test_id_mock(), request, test_body_loader: never_loaded())
     end
 
     test "a request addressed to a different test id still fails the gate" do
@@ -165,14 +156,12 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
       request = RequestIdentity.build_request(exchange, never_loaded())
 
       assert {:drift, :conditions} =
-               RequestIdentity.evaluate(generated_id_mock(), request,
-                 test_body_loader: never_loaded()
-               )
+               RequestIdentity.evaluate(test_id_mock(), request, test_body_loader: never_loaded())
     end
 
     test "the other conditions are still enforced" do
       mock =
-        generated_id_mock(%{
+        test_id_mock(%{
           "3" => %{
             "type" => "header",
             "field" => "REACTIVE-PROXY-TEST-SEQ",
@@ -188,7 +177,7 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
 
       assert {:drift, :query_values} =
                RequestIdentity.evaluate(
-                 generated_id_mock(),
+                 test_id_mock(),
                  RequestIdentity.build_request(
                    build_exchange(%{query_params: %{"full" => "true"}}),
                    never_loaded()
@@ -197,73 +186,43 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
                )
     end
 
-    test "an adopted id (the recorded request carried it) is enforced as written" do
-      mock =
-        generated_id_mock()
-        |> put_in(
-          [:source_exchange_snapshot, "request_headers"],
-          %{"Accept" => "application/json", "Reactive-Proxy-Test-Id" => @test_id}
-        )
-
+    test "the rule does not depend on how the id was obtained" do
+      # The gate used to read a `"generated"` stamp on the condition, then the
+      # source snapshot's request headers, to tell a minted id from an adopted
+      # one. Rows written back then still carry the stamp, snapshots still
+      # record whether the source request sent the id — neither changes the
+      # verdict now.
       request = RequestIdentity.build_request(build_exchange(), never_loaded())
 
-      assert {:drift, :conditions} =
-               RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
-    end
+      stamped =
+        put_in(test_id_mock(), [:conditions, "2"], Map.put(@test_id_condition, "generated", true))
 
-    test "without a source snapshot the condition is enforced as written" do
-      for snapshot <- [nil, %{}, %{"request_headers" => nil}] do
-        mock = Map.put(generated_id_mock(), :source_exchange_snapshot, snapshot)
-        request = RequestIdentity.build_request(build_exchange(), never_loaded())
+      adopted =
+        Map.put(test_id_mock(), :source_exchange_snapshot, %{
+          "request_headers" => %{
+            "Accept" => "application/json",
+            "Reactive-Proxy-Test-Id" => @test_id
+          }
+        })
 
-        assert {:drift, :conditions} =
+      minted =
+        Map.put(test_id_mock(), :source_exchange_snapshot, %{
+          "request_headers" => %{"Accept" => "application/json"}
+        })
+
+      for mock <- [stamped, adopted, minted] do
+        assert {:adoptable, %{"conditions" => ["method", "url"]}} =
                  RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
       end
     end
 
-    test "a condition stamped `generated` at creation is relaxed without any snapshot" do
-      # The stamp travels with the test through export/import, where the
-      # source exchange and its snapshot do not — an imported generated-id
-      # mock must not fall back to being permanently unadoptable.
-      mock =
-        generated_id_mock()
-        |> Map.put(:source_exchange_snapshot, nil)
-        |> put_in([:conditions, "2"], Map.put(@test_id_condition, "generated", true))
-
-      request = RequestIdentity.build_request(build_exchange(), never_loaded())
-
-      assert {:adoptable, explanation} =
-               RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
-
-      assert explanation["conditions"] == ["method", "url"]
-
-      # Addressed to another test: still a miss, stamp or no stamp.
-      other =
-        RequestIdentity.build_request(
-          build_exchange(%{
-            request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => "x"}
-          }),
-          never_loaded()
-        )
-
-      assert {:drift, :conditions} =
-               RequestIdentity.evaluate(mock, other, test_body_loader: never_loaded())
-    end
-
-    test "the stamp is what `TestIdHeader.condition/2` writes" do
-      alias ReactiveProxy.Testing.TestIdHeader
-
-      assert TestIdHeader.condition(@test_id, generated: true) ==
-               Map.put(@test_id_condition, "generated", true)
-
+    test "`TestIdHeader.condition/1` writes exactly the condition the gate recognises" do
       assert TestIdHeader.condition(@test_id) == @test_id_condition
-      assert TestIdHeader.generated_condition?(TestIdHeader.condition(@test_id, generated: true))
-      refute TestIdHeader.generated_condition?(TestIdHeader.condition(@test_id))
     end
 
     test "only an equality condition on the test-id header is relaxed" do
       mock =
-        generated_id_mock()
+        test_id_mock()
         |> put_in([:conditions, "2", "operator"], "contains")
 
       request = RequestIdentity.build_request(build_exchange(), never_loaded())

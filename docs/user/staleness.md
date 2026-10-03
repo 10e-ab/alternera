@@ -67,25 +67,11 @@ body must be the same request — byte-equal, JSON-equal or at least the
 same JSON key structure. A body-carrying request whose body was not
 stored can never become an update; for other methods the body is not
 looked at. The `REACTIVE-PROXY-TEST-ID` condition is read with one nuance:
-an id the mock *generated* at creation is satisfied by traffic that
-carries no test id at all, while an id it *adopted* from the source
-request, or any test id the live request does send, is enforced as
-written. Whether the id was generated is recorded on the condition when
-the mock is created, so it travels with the mock through
-[export and import](import-export.md); a mock created before that was
-recorded is judged by its stored source exchange instead. The mark
-describes how the mock was made, not how clients address it today: if a
-client later starts sending the generated id, traffic on the same URL
-that carries no test id still passes the gate and can raise update
-candidates. They stay proposals until you accept them, and
-**Dismiss** settles each one. The [editor](tests.md#the-test-editor)
-neither shows the mark nor offers a way to clear it: saving a mock keeps
-it, even when you change the id in the condition, and it goes only when
-you remove the condition itself. A header condition you add by hand
-carries no mark, but as long as the mock still has the stored copy of
-the exchange it was made from, and that request carried no test id, the
-check reads a hand-added `REACTIVE-PROXY-TEST-ID` equals condition the
-same way.
+traffic that carries no test id at all satisfies it. The id says which
+mock answers a request, and a request that sends it is answered by the
+mock, so the traffic that shows what the upstream returns today is the
+traffic without one. A request that sends a *different* test id is
+addressed to another mock and fails the gate.
 
 One check can leave four kinds of entry in the list:
 

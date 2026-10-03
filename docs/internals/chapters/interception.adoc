@@ -885,37 +885,20 @@ confirmation that says so. Finally,
 two live samples that disagree on a value mark it volatile and suppress
 the diff instead of producing two candidates.
 
-The test-id condition is read differently by the gate when the id was
-minted rather than adopted. `TestIdHeader.condition/2` stamps
-`"generated" => true` on the `REACTIVE-PROXY-TEST-ID` condition of a test
-created from a request that carried no test id, and `RequestIdentity`
-sets such a condition aside: a live request without a test id satisfies
-it, a request that does carry one must still carry this one.
-`ConditionEvaluator` and the compiler ignore the key, so serving is
-unaffected. The stamp lives on the condition because a condition travels
-with the test through export and import, where the source exchange and
-its snapshot do not. A test with no stamp falls back to its
-`source_exchange_snapshot`, whose request headers are the recorded ones,
-and with neither the condition is enforced as written. The stamp records
-how the test was created, not how clients address it now: once a client
-sends the minted id, traffic without an id still passes the gate and can
-raise candidates, which remain proposals someone has to accept.
-
-Only an `equals` condition on that header is set aside; one with any
-other operator is evaluated as written. The snapshot fallback is not
-limited to old tests: whenever the stored snapshot's request headers
-carry no test id, every `equals` condition on the header is treated as
-generated, stamped or not, so taking the stamp off a test that still has
-such a snapshot changes nothing. Nothing in the proxy takes it off. The
-test editor edits a condition by putting single fields into the stored
-map and saves the map whole, so the stamp survives a save, including one
-that changes the id's value, and the editor has no control that shows or
-clears it; removing the condition removes the stamp with it, and a header
-condition added by hand has none. The MCP `update_test` tool replaces
-`conditions` with the map it is given, so the stamp stays only if the
-caller sends it back. A header-driven UPDATE keeps the conditions, stamp
-included, and replaces the snapshot with the updating exchange, whose
-request necessarily carries the id, so an unstamped test is enforced as
-written from its first UPDATE while a stamped one is not. Export writes the conditions as stored and import
-reads them as written, and neither carries the snapshot, so on an
-imported test the stamp is the only evidence there is.
+The test-id condition is read differently by the gate. A
+`REACTIVE-PROXY-TEST-ID equals <id>` condition names the mock that answers
+a request, not the request itself, and a request that carries a mock's id
+is answered by the mock, so it never reaches the upstream: the traffic
+that can show what the upstream returns today is the traffic that sends no
+id. `RequestIdentity` therefore sets such a condition aside for every
+test, whatever the id's origin: a live request without a test id satisfies
+it, a request that does carry one must still carry this one, evaluated by
+the serving-time rules. Only an `equals` condition on that header is set
+aside; one with any other operator is evaluated as written, and serving
+is unaffected. Until 2026-10 the gate told a minted id from an adopted one
+(`"generated" => true` stamped on the condition by `TestIdHeader`, with
+the `source_exchange_snapshot` request headers as the fallback) and
+enforced an adopted id as written, which left tests created with
+`REACTIVE-PROXY-TEST-CREATE` without live samples; conditions stored or
+exported before then may still carry the key, and `ConditionEvaluator`,
+the compiler and the gate all ignore it.

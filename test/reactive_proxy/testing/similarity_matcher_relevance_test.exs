@@ -147,15 +147,15 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
     end
   end
 
-  describe "generated test ids (relevance gate)" do
-    @generated_id "11111111-2222-4333-8444-555555555555"
+  describe "test-id conditions (relevance gate)" do
+    @test_id "11111111-2222-4333-8444-555555555555"
 
-    # A mock created from an exchange that sent no test id: creation minted the
-    # id into the condition and the stored request, and snapshotted the
-    # exchange's own headers, which carry none.
-    defp generated_id_mock(tenant) do
+    # A mock addressed by a test id. Live traffic that reached the upstream
+    # does not carry it — whether the id was minted at creation or adopted
+    # from the request, the gate reads the condition the same way.
+    defp test_id_mock(tenant) do
       mock_map(tenant, %{
-        request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => @generated_id},
+        request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => @test_id},
         conditions: %{
           "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
           "1" => %{
@@ -167,22 +167,17 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
             "type" => "header",
             "field" => "REACTIVE-PROXY-TEST-ID",
             "operator" => "equals",
-            "value" => @generated_id
+            "value" => @test_id
           }
-        },
-        source_exchange_snapshot: %{
-          "method" => "GET",
-          "url" => "https://api.example.com/users/123",
-          "request_headers" => %{"host" => "api.example.com"}
         }
       })
     end
 
-    test "the traffic the mock was built from is adoptable", %{tenant: tenant} do
+    test "traffic without a test id is adoptable", %{tenant: tenant} do
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
       assert [%{exchange: matched, explanation: explanation}] =
-               analyze(tenant, generated_id_mock(tenant)).matches
+               analyze(tenant, test_id_mock(tenant)).matches
 
       assert matched.id == exchange.id
       assert explanation["conditions"] == ["method", "url"]
@@ -195,7 +190,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
           request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "other"}
         })
 
-      analysis = analyze(tenant, generated_id_mock(tenant))
+      analysis = analyze(tenant, test_id_mock(tenant))
 
       assert analysis.matches == []
 
@@ -204,21 +199,23 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
              end)
     end
 
-    test "an adopted id keeps the header condition as written", %{tenant: tenant} do
+    test "a snapshot that carried the id (an adopted id) changes nothing", %{tenant: tenant} do
       mock =
         tenant
-        |> generated_id_mock()
-        |> put_in(
-          [:source_exchange_snapshot, "request_headers"],
-          %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => @generated_id}
-        )
+        |> test_id_mock()
+        |> Map.put(:source_exchange_snapshot, %{
+          "method" => "GET",
+          "url" => "https://api.example.com/users/123",
+          "request_headers" => %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => @test_id
+          }
+        })
 
-      create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      analysis = analyze(tenant, mock)
-
-      assert analysis.matches == []
-      assert Enum.any?(analysis.drift_pool, &(&1.reason == :conditions))
+      assert [%{exchange: matched}] = analyze(tenant, mock).matches
+      assert matched.id == exchange.id
     end
   end
 

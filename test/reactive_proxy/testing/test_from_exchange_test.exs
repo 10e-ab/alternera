@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.Testing.TestFromExchange
+  alias ReactiveProxy.Testing.{TestFromExchange, TestIdHeader}
 
   doctest ReactiveProxy.Testing.TestFromExchange, import: true
 
@@ -495,21 +495,20 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
   end
 
   describe "params/4 test-id condition" do
-    test "a minted id is stamped `generated` on its condition" do
-      params = TestFromExchange.params(full_exchange(), :mock, "tenant-1")
+    test "minted and adopted ids get the same condition" do
+      minted = TestFromExchange.params(full_exchange(), :mock, "tenant-1").conditions["2"]
 
-      assert %{"2" => %{"type" => "header", "generated" => true}} = params.conditions
-    end
-
-    test "an adopted id is not" do
-      params =
+      adopted =
         full_exchange(%{
           request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
         })
         |> TestFromExchange.params(:mock, "tenant-1")
+        |> Map.fetch!(:conditions)
+        |> Map.fetch!("2")
 
-      assert %{"2" => %{"type" => "header", "value" => "cart-42"} = condition} = params.conditions
-      refute Map.has_key?(condition, "generated")
+      assert adopted == TestIdHeader.condition("cart-42")
+      assert Map.delete(minted, "value") == Map.delete(adopted, "value")
+      refute Map.has_key?(minted, "generated")
     end
   end
 
@@ -520,14 +519,11 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       # mock would be bound to an id other than the one displayed and copied.
       params = TestFromExchange.params(full_exchange(), :mock, "tenant-1", test_id: "shown-id")
 
-      # Pinned or not, the request sent no id of its own, so the id shown and
-      # bound here was minted — the condition says so.
       assert params.conditions["2"] == %{
                "type" => "header",
                "field" => "REACTIVE-PROXY-TEST-ID",
                "operator" => "equals",
-               "value" => "shown-id",
-               "generated" => true
+               "value" => "shown-id"
              }
 
       assert params.request_headers["REACTIVE-PROXY-TEST-ID"] == "shown-id"
