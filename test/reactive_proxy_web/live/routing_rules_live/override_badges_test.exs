@@ -1,8 +1,8 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.OverrideBadgesTest do
   @moduledoc """
   The configuration-override badges on the rules list: one per stored
-  override, muted with the reason when the `rule_overrides` feature is
-  not licensed, and an "invalid" badge for a value the parser cannot read.
+  override, none at all when the `rule_overrides` feature is not
+  licensed, and an "invalid" badge for a value the parser cannot read.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -52,19 +52,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.OverrideBadgesTest do
     refute html =~ "not licensed"
   end
 
-  test "unlicensed: the badges are muted with the reason", %{conn: conn} do
+  test "unlicensed: no badges are shown", %{conn: conn} do
     Licensing.put_test_override(:features, %{rule_overrides: false})
 
     try do
       {:ok, _view, html} = live(conn, "/routing-rules?rules_view=table")
 
-      assert html =~ "retry: safe"
-      assert html =~ "line-through"
-
-      assert html =~
-               ~s|title="Retry policy override: safe (not applied: the rule_overrides feature is not licensed)"|
-
-      refute html =~ "bg-orange-100"
+      assert html =~ "Badged rule"
+      refute html =~ "retry: safe"
+      refute html =~ "3000ms"
+      refute html =~ "Retry policy override"
+      refute html =~ "not licensed"
     after
       Licensing.delete_test_override(:features)
     end

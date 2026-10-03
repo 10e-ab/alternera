@@ -2324,7 +2324,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
       <.label_filter_chips labels={@rule.labels} />
 
-      <div :if={@rule.metadata && map_size(@rule.metadata) > 0}>
+      <div :if={@rule.metadata && map_size(@rule.metadata) > 0 && Overrides.licensed?()}>
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Metadata:</span>
         <.rule_metadata_badges rule={@rule} />
       </div>
@@ -3536,55 +3536,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   # The rule's configuration overrides (`RoutingRules.Overrides`) as badges.
-  # Muted with the reason in the title when the `rule_overrides` feature is
-  # not licensed, since a stored override does nothing then; a value the
-  # parser cannot read is shown as such instead of being echoed as if it
-  # applied.
+  # Nothing is rendered when the `rule_overrides` feature is not licensed,
+  # since a stored override does nothing then; a value the parser cannot
+  # read is shown as such instead of being echoed as if it applied.
   attr :rule, :map, required: true
 
   def rule_metadata_badges(assigns) do
     {overrides, invalid} = Overrides.parse(assigns.rule.metadata)
-    licensed? = Overrides.licensed?()
-
-    title_suffix =
-      if licensed?,
-        do: "",
-        else: " (not applied: the #{Overrides.feature()} feature is not licensed)"
 
     assigns =
       assign(assigns,
         overrides: overrides,
         invalid: invalid,
-        licensed?: licensed?,
-        title_suffix: title_suffix
+        licensed?: Overrides.licensed?()
       )
 
     ~H"""
-    <div class="flex flex-wrap gap-1 mt-2">
+    <div :if={@licensed?} class="flex flex-wrap gap-1 mt-2">
       <.reactive_badge
         :if={@overrides[:retry_policy]}
         variant="small"
-        color={if @licensed?, do: "orange", else: "gray"}
-        class={if !@licensed?, do: "line-through"}
-        title={"Retry policy override: #{@overrides[:retry_policy]}#{@title_suffix}"}
+        color="orange"
+        title={"Retry policy override: #{@overrides[:retry_policy]}"}
       >
         <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> retry: {@overrides[:retry_policy]}
       </.reactive_badge>
       <.reactive_badge
         :if={@overrides[:timeout_ms]}
         variant="small"
-        color={if @licensed?, do: "blue", else: "gray"}
-        class={if !@licensed?, do: "line-through"}
-        title={"Timeout override: #{@overrides[:timeout_ms]}ms#{@title_suffix}"}
+        color="blue"
+        title={"Timeout override: #{@overrides[:timeout_ms]}ms"}
       >
         <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {@overrides[:timeout_ms]}ms
       </.reactive_badge>
       <.reactive_badge
         :if={@overrides[:protocol_preference]}
         variant="small"
-        color={if @licensed?, do: "purple", else: "gray"}
-        class={if !@licensed?, do: "line-through"}
-        title={"Protocol override: #{@overrides[:protocol_preference]}#{@title_suffix}"}
+        color="purple"
+        title={"Protocol override: #{@overrides[:protocol_preference]}"}
       >
         <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {@overrides[:protocol_preference]}
       </.reactive_badge>

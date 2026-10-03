@@ -240,15 +240,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       refute html =~ ~s(name="routing_rule[metadata][websocket_enabled]")
     end
 
-    test "unlicensed: the fields are disabled with the reason and a save keeps the overrides",
+    test "unlicensed: the section is hidden and a save keeps the overrides",
          %{conn: conn, rule: rule, tenant: tenant} do
       Licensing.put_test_override(:features, %{rule_overrides: false})
 
       {:ok, view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
-      assert html =~ "rule-overrides-gate"
-      assert html =~ "rule_overrides"
-      assert html =~ ~s(name="routing_rule[metadata][timeout_ms]" value="2000" min=)
+      refute html =~ "Configuration Overrides"
+      refute html =~ "rule_overrides"
+      refute html =~ "rule-override-retry-policy"
+      refute html =~ ~s(name="routing_rule[metadata][timeout_ms]" value="2000" min=)
       # The hidden inputs carry the canonical stored form: the 2025-10
       # spellings `safe_methods` and `http2_only` become `safe` and `http2`.
       assert html =~ ~s(type="hidden" name="routing_rule[metadata][retry_policy]" value="safe")
@@ -260,16 +261,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       refute html =~ ~s(value="safe_methods")
       refute html =~ ~s(value="http2_only")
 
-      # The disabled controls are not submitted; the hidden inputs are
-      # (`form/3` picks them up from the rendered form, so `retry_policy`
-      # travels through the hidden input alone).
+      # Only the hidden inputs carry the overrides; `form/3` picks them up
+      # from the rendered form.
       view
       |> form("form[phx-submit='save']", %{
         "routing_rule" => %{
           "name" => "renamed",
           "host_pattern" => rule.host_pattern,
-          "priority" => "50",
-          "metadata" => %{"timeout_ms" => "2000", "protocol_preference" => "http2"}
+          "priority" => "50"
         }
       })
       |> render_submit()
