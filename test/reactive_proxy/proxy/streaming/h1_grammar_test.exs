@@ -196,4 +196,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
       refute H1Grammar.forbidden_trailer_field?(:content_length)
     end
   end
+
+  describe "connect_host?/1" do
+    test "accepts DNS names and IP literals" do
+      assert H1Grammar.connect_host?("example.com")
+      assert H1Grammar.connect_host?("Example.COM")
+      assert H1Grammar.connect_host?("mq-eu-central-1.eu1.platform.example.com")
+      assert H1Grammar.connect_host?("under_score.example.com")
+      assert H1Grammar.connect_host?("example.com.")
+      assert H1Grammar.connect_host?("localhost")
+      assert H1Grammar.connect_host?("xn--bcher-kva.example")
+      assert H1Grammar.connect_host?("127.0.0.1")
+      # An IPv6 literal arrives with its brackets already peeled.
+      assert H1Grammar.connect_host?("::1")
+      assert H1Grammar.connect_host?("2001:db8::8a2e:370:7334")
+    end
+
+    test "refuses bytes no hostname carries" do
+      # Not valid UTF-8: `String.to_charlist/1` raises on it, which is what
+      # took the certificate manager down.
+      refute H1Grammar.connect_host?(<<0xFF, ".a.b.c">>)
+      refute H1Grammar.connect_host?("bücher.example")
+      refute H1Grammar.connect_host?("a b.example")
+      refute H1Grammar.connect_host?("a\0b.example")
+      refute H1Grammar.connect_host?("a\r\nb.example")
+      refute H1Grammar.connect_host?("user@example.com")
+      refute H1Grammar.connect_host?("example.com/path")
+      refute H1Grammar.connect_host?("*.example.com")
+      refute H1Grammar.connect_host?("fe80::1%eth0")
+      refute H1Grammar.connect_host?("not:an:address")
+    end
+
+    test "refuses empty, dots-only, overlong and non-binary input" do
+      refute H1Grammar.connect_host?("")
+      refute H1Grammar.connect_host?(".")
+      refute H1Grammar.connect_host?("..")
+      refute H1Grammar.connect_host?(String.duplicate("a", 254))
+      assert H1Grammar.connect_host?(String.duplicate("a", 253))
+      refute H1Grammar.connect_host?(nil)
+      refute H1Grammar.connect_host?(~c"example.com")
+    end
+  end
 end

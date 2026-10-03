@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Proxy.Connect do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.Forwarder
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.PathSelector
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
@@ -168,28 +169,43 @@ defmodule ReactiveProxy.Proxy.Connect do
     auth_info = Map.get(request_data, :auth_info, %{})
     {host, port} = parse_connect_target(request_data.uri)
 
-    # Combined log line with all relevant info (connection_id comes from Logger metadata)
-    auth_method = Map.get(auth_info, :method, "unknown")
-    display_name = Map.get(auth_info, :display_name, "-")
-    tenant_id = Map.get(auth_info, :tenant_id) || "-"
-    user_display = user_id || "-"
-    client_ip = request_data.client_ip
+    # The host is dialed, resolved and minted a certificate for, and each of
+    # those converts it with `String.to_charlist/1`, which raises on bytes
+    # that are not valid UTF-8. Refuse a target that is not a hostname or an
+    # IP literal here, before anything downstream reads it. The TLS leg does
+    # the same in `SecureIngress.parse_connect_head/1`.
+    if H1Grammar.connect_host?(host) do
+      # Combined log line with all relevant info (connection_id comes from Logger metadata)
+      auth_method = Map.get(auth_info, :method, "unknown")
+      display_name = Map.get(auth_info, :display_name, "-")
+      tenant_id = Map.get(auth_info, :tenant_id) || "-"
+      user_display = user_id || "-"
+      client_ip = request_data.client_ip
 
-    # auth_method flows via auth_info to record_inbound_connection_open
+      # auth_method flows via auth_info to record_inbound_connection_open
 
-    Logger.debug(
-      "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (ip: #{client_ip}, user: #{user_display}, tenant: #{tenant_id})"
-    )
+      Logger.debug(
+        "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (ip: #{client_ip}, user: #{user_display}, tenant: #{tenant_id})"
+      )
 
-    route_connect_request(
-      socket,
-      request_data,
-      host,
-      port,
-      request_start_time,
-      user_id,
-      auth_info
-    )
+      route_connect_request(
+        socket,
+        request_data,
+        host,
+        port,
+        request_start_time,
+        user_id,
+        auth_info
+      )
+    else
+      Logger.warning(
+        "[CONNECT] refused: target host #{inspect(host)} is not a hostname or an IP literal " <>
+          "(from #{request_data.client_ip})"
+      )
+
+      ProxyHelpers.send_error_response(socket, 400, "Bad Request")
+      ProxyHelpers.close_socket(socket)
+    end
   end
 
   defp parse_connect_target({_scheme, host, port}) when is_integer(port), do: {host, port}

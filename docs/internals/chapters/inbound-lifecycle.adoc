@@ -537,7 +537,14 @@ machine:
 
 `Connect.handle_connect_request/3` runs once a `CONNECT` has been
 authenticated. It parses the target authority, including bracketed IPv6,
-and routes on two decisions.
+and refuses with 400 a host that is not a DNS name (letters, digits, `-`,
+`.` and `_`) or an IP literal (`H1Grammar.connect_host?/1`). The host is
+resolved, dialed and minted a certificate for, and each of those converts
+it with `String.to_charlist/1`, which raises on bytes that are not valid
+UTF-8; an internationalised name arrives in its `xn--` form and passes.
+The TLS leg applies the same check in `SecureIngress.parse_connect_head/1`,
+before it authenticates the `CONNECT`. A target that passes is routed on
+two decisions.
 
 First, a *test header* on the `CONNECT` (`TestMatcher.check_test_header/1`)
 sends the tunnel to the mocked island, where the proxy terminates TLS with

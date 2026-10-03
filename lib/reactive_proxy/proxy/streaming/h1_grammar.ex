@@ -235,6 +235,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
   defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
 
+  # RFC 1035 §2.3.4: a name is at most 253 octets on the wire form clients
+  # write (255 with the length octets).
+  @max_connect_host_bytes 253
+
+  @doc """
+  True when `host` is something a `CONNECT` authority may name: a DNS name
+  (letters, digits, `-`, `.` and `_`, with at least one that is not a dot) or
+  an IP literal. An IPv6 literal is given with its brackets already removed.
+
+  The host of a `CONNECT` is dialed, resolved and minted a certificate for,
+  and every one of those converts it with `String.to_charlist/1`, which
+  raises on bytes that are not valid UTF-8. Anything outside this grammar is
+  also a name no resolver answers, so the doors refuse it with `400` instead
+  of handing it on. An internationalised name arrives in its `xn--` form and
+  passes; a raw non-ASCII one, whitespace, a control character, a wildcard,
+  userinfo, a path and a zone id (`fe80::1%eth0`) do not.
+  """
+  @spec connect_host?(term) :: boolean
+  def connect_host?(host)
+      when is_binary(host) and byte_size(host) in 1..@max_connect_host_bytes do
+    cond do
+      dns_name?(host) -> true
+      ipv6_chars?(host) -> match?({:ok, _}, :inet.parse_ipv6strict_address(to_charlist(host)))
+      true -> false
+    end
+  end
+
+  def connect_host?(_), do: false
+
+  defp dns_name?(host), do: dns_name?(host, false)
+
+  defp dns_name?(<<>>, label_char?), do: label_char?
+  defp dns_name?(<<?., rest::binary>>, label_char?), do: dns_name?(rest, label_char?)
+
+  defp dns_name?(<<c, rest::binary>>, _label_char?)
+       when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?- or c == ?_,
+       do: dns_name?(rest, true)
+
+  defp dns_name?(_, _label_char?), do: false
+
+  # ASCII only, so the charlist conversion in `connect_host?/1` cannot raise.
+  defp ipv6_chars?(<<>>), do: true
+
+  defp ipv6_chars?(<<c, rest::binary>>)
+       when c in ?0..?9 or c in ?a..?f or c in ?A..?F or c == ?: or c == ?.,
+       do: ipv6_chars?(rest)
+
+  defp ipv6_chars?(_), do: false
+
   @doc """
   Returns the `HTTP-version` token of a raw request line, or `nil`.
 

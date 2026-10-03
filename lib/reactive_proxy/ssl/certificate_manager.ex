@@ -7,6 +7,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   require Logger
   use GenServer
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CaNotifications
   alias ReactiveProxy.SSL.CertificateHelper
@@ -183,19 +184,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       Process.put(key, value)
     end
 
-    # Create the ETS table for concurrent cert path lookups: :set for unique
-    # keys, :public for access from any process, :named_table for global
-    # access, :read_concurrency for fast concurrent reads. A test instance is
-    # handed its table ready-made — a reference rather than a name — and the
-    # guard leaves that one alone.
-    if is_atom(table_name) do
-      :ets.new(table_name, [
-        :set,
-        :public,
-        :named_table,
-        {:read_concurrency, true}
-      ])
-    end
+    # The production table is created by `init/0`, in the application process,
+    # so it outlives this server. A server started on its own (no `init/0`
+    # before it) still gets one; a test instance is handed its table
+    # ready-made — a reference rather than a name — and is left alone.
+    if is_atom(table_name), do: ensure_cache_table(table_name)
 
     # Ensure the SSL base + leaf-cert directories exist (tenant CA/leaf dirs
     # live under the same base). No system CA is created here anymore.
@@ -207,9 +200,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # react to (or be counted in) another test's announcement — those tests
     # drive `handle_info/2` directly.
     #
-    # `Application.start/2` calls `init/0` BEFORE the supervision tree starts
-    # Phoenix.PubSub, so the subscription cannot be taken here; it is retried
-    # from `handle_info/2` until the registry exists.
+    # Taken from `handle_info/2` rather than here, and retried there until the
+    # registry exists: the supervisor starts this server after Phoenix.PubSub,
+    # but a server started on its own has no such guarantee.
     if table_name == @default_cert_cache_table do
       send(self(), {:subscribe_invalidations, 1})
     end
@@ -218,18 +211,35 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   @doc """
-  Initialize the certificate manager (backward compatibility)
+  Creates the leaf cache table. Called once from `Application.start/2`, before
+  the supervision tree, so the table is owned by the application process and
+  not by the manager.
+
+  The manager itself is a child of `ReactiveProxy.Supervisor`. It used to be
+  started here with a bare `start_link` and to own the table: a crash was
+  never restarted (the application master ignores the exit of anything but
+  its top supervisor) and took the table with it, after which every
+  `get_certificate_for_domain/2` raised in `:ets.lookup/2` — no interception
+  for any tenant until the node was restarted.
   """
   def init do
-    # Start the GenServer if not already started
-    case GenServer.whereis(server_name()) do
-      nil ->
-        {:ok, _pid} = start_link()
-        :ok
+    ensure_cache_table(@default_cert_cache_table)
+    :ok
+  end
 
-      _pid ->
-        :ok
+  # :set for unique keys, :public for access from any process, :named_table
+  # for global access, :read_concurrency for fast concurrent reads.
+  defp ensure_cache_table(table_name) do
+    if :ets.whereis(table_name) == :undefined do
+      :ets.new(table_name, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true}
+      ])
     end
+
+    :ok
   end
 
   @doc """
@@ -419,7 +429,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   def handle_call({:get_certificate, hostname, tenant_id}, _from, state)
       when is_binary(hostname) and hostname != "" do
     if valid_hostname?(hostname) do
-      result = get_or_generate_certificate(hostname, tenant_id, state)
+      result =
+        guard_generation(hostname, fn ->
+          get_or_generate_certificate(hostname, tenant_id, state)
+        end)
+
       {:reply, result, state}
     else
       {:reply, {:error, :invalid_hostname}, state}
@@ -435,7 +449,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   def handle_call({:get_certificate_for_cert, hostname, tenant_id, cert_id}, _from, state)
       when is_binary(hostname) and hostname != "" do
     if valid_hostname?(hostname) do
-      result = get_or_generate_certificate_for_cert(hostname, tenant_id, cert_id, state)
+      result =
+        guard_generation(hostname, fn ->
+          get_or_generate_certificate_for_cert(hostname, tenant_id, cert_id, state)
+        end)
+
       {:reply, result, state}
     else
       {:reply, {:error, :invalid_hostname}, state}
@@ -446,13 +464,35 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     {:reply, {:error, :invalid_hostname}, state}
   end
 
-  defp valid_hostname?(hostname) do
-    if String.starts_with?(hostname, "*.") do
-      rest = String.slice(hostname, 2..-1//1)
-      not String.contains?(rest, @invalid_hostname_chars ++ ["*"])
-    else
-      not String.contains?(hostname, @invalid_hostname_chars ++ ["*"])
-    end
+  # One server mints for every tenant, and the hostname is whatever a client
+  # wrote after `CONNECT`. An exception here is the caller's problem, not a
+  # reason to take leaf minting down for everyone, so it becomes that
+  # caller's error. `valid_hostname?/1` keeps the known raising input out;
+  # this is for the input nobody thought of.
+  defp guard_generation(hostname, fun) do
+    fun.()
+  rescue
+    e ->
+      Logger.error(
+        "[cert] certificate generation for #{inspect(hostname)} raised: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:error, {:generation_failed, e}}
+  end
+
+  # A leading `*.` is a wildcard request; what follows it must be a hostname.
+  # The grammar is the one the CONNECT doors apply (`H1Grammar.connect_host?/1`),
+  # which among other things refuses bytes that are not valid UTF-8 — those
+  # raise in `String.to_charlist/1` further down. The explicit list stays for
+  # `:`, which the grammar admits in an IPv6 literal and a file name cannot
+  # carry.
+  defp valid_hostname?("*." <> rest), do: plain_hostname?(rest)
+  defp valid_hostname?(hostname), do: plain_hostname?(hostname)
+
+  defp plain_hostname?(hostname) do
+    not String.contains?(hostname, @invalid_hostname_chars ++ ["*"]) and
+      H1Grammar.connect_host?(hostname)
   end
 
   defp get_or_generate_certificate(hostname, tenant_id, state) do

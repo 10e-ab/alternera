@@ -184,7 +184,15 @@ refresh, so the new CA starts signing there a refresh interval later.
 `CertificateManager.get_certificate_for_domain/2` is the hot path. It
 checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
 GenServer, and only on a miss asks the GenServer to mint a leaf, so
-concurrent first requests for one host are generated once. The hostname
+concurrent first requests for one host are generated once. One GenServer
+mints for every tenant, so it is built not to die on a request: it is a
+child of the application supervisor, the cache table is owned by the
+application process and survives its restart
+(<<boot-and-supervision>>), a hostname outside the `CONNECT` grammar
+(`H1Grammar.connect_host?/1`, optionally behind a leading `*.`) is
+answered `{:error, :invalid_hostname}` before anything reads it, and an
+exception while minting is logged and returned to the caller as
+`{:error, {:generation_failed, exception}}`. The hostname
 is first folded to a certificate name by `get_cert_name_for_host/1`: a
 single-level subdomain collapses to one shared `wildcard.<base>` leaf
 covering `*.base`, `base` and `www.base`, while apex domains, IP

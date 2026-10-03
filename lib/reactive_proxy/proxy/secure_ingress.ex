@@ -50,6 +50,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.SecureIngress.Preamble
   alias ReactiveProxy.Proxy.SecureIngress.SessionTickets
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TLSConfig
@@ -1229,7 +1230,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     [request_line | header_lines] = String.split(head, "\r\n", trim: true)
 
     with ["CONNECT", authority, _version] <- String.split(request_line, " ", parts: 3),
-         {:ok, host, port} <- split_authority(authority) do
+         {:ok, host, port} <- split_authority(authority),
+         # Same refusal as the plain leg's `Connect.handle_connect_request/3`:
+         # the host is dialed, resolved and minted a certificate for, and a
+         # host that is not valid UTF-8 raises in each of those.
+         true <- H1Grammar.connect_host?(host) || {:error, :bad_connect_host} do
       headers =
         Map.new(header_lines, fn line ->
           case String.split(line, ":", parts: 2) do
@@ -1240,6 +1245,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
       {:ok, host, port, headers}
     else
+      {:error, :bad_connect_host} = error -> error
       _ -> {:error, :bad_connect_line}
     end
   end

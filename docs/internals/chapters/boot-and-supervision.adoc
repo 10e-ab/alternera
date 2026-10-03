@@ -70,7 +70,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · Email.OAuthToken<br/>PubSub · Licensing.Loader<br/>Oban · DNSCluster"]
+        A2["Vault · Email.OAuthToken<br/>PubSub · SSL.CertificateManager<br/>Licensing.Loader · Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>TaskSupervisor<br/>ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4
@@ -104,7 +104,19 @@ flowchart LR
 ....
 endif::[]
 
-Two placements in this tree are deliberate and worth calling out.
+Three placements in this tree are deliberate and worth calling out.
+
+`SSL.CertificateManager` is a child here, right after PubSub, and does not
+own its leaf cache: `CertificateManager.init/0` creates `:ssl_cert_path_cache`
+in the application process before the tree starts. One process mints the
+leaf for every intercepted `CONNECT` of every tenant, so it has to come
+back after a crash with the cached leaves still readable. Started outside
+the tree and owning the table, as it once was, a crash was never restarted
+(the application master ignores the exit of anything but its top
+supervisor) and took the table with it, after which every lookup raised
+and no tenant was intercepted until the node restarted. It sits after
+PubSub because it subscribes there for other nodes' cache invalidations,
+and ahead of everything that can ask for a leaf (<<tls>>).
 
 `InstanceHeartbeat` lives at the top level, not inside the proxy tree. In a
 multi-instance deployment a peer that stops seeing this node's heartbeat

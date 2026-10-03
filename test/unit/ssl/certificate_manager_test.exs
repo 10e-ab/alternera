@@ -133,6 +133,48 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
                CertificateManager.get_certificate_for_domain("test*.com", tenant_id)
     end
 
+    # The hostname is whatever a client wrote after `CONNECT`. One that is not
+    # valid UTF-8 reached `String.to_charlist/1` inside the manager and raised
+    # there, taking the process — and the leaf cache it served — down for
+    # every tenant.
+    test "refuses a hostname that is not a hostname, and keeps serving", %{tenant_id: tenant_id} do
+      manager = GenServer.whereis(CertificateManager.server_name())
+
+      for hostname <- [<<0xFF, ".a.b.c">>, "bücher.example", "a b.example", "a\0b.example"] do
+        assert {:error, :invalid_hostname} =
+                 CertificateManager.get_certificate_for_domain(hostname, tenant_id)
+      end
+
+      assert Process.alive?(manager)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("after.example.com", tenant_id)
+    end
+
+    # One server mints for every tenant, so an exception while minting is the
+    # caller's error and never the server's death. A plain file where the
+    # tenant's leaf directory belongs makes `File.mkdir_p!/1` raise.
+    @tag :capture_log
+    test "an exception while minting is returned to the caller, not fatal to the manager", %{
+      tenant_id: tenant_id,
+      domains_dir: domains_dir
+    } do
+      manager = GenServer.whereis(CertificateManager.server_name())
+
+      File.rm_rf!(domains_dir)
+      File.write!(domains_dir, "")
+
+      assert {:error, {:generation_failed, %File.Error{}}} =
+               CertificateManager.get_certificate_for_domain("blocked.example.com", tenant_id)
+
+      assert Process.alive?(manager)
+
+      File.rm!(domains_dir)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("blocked.example.com", tenant_id)
+    end
+
     test "handles concurrent certificate requests", %{tenant_id: tenant_id} do
       # Make multiple concurrent requests for different domains
       tasks =
