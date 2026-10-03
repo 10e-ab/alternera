@@ -36,6 +36,7 @@ import MermaidDiagram from "./hooks/mermaid_diagram";
 import DocsHash from "./hooks/docs_hash";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
+import { reindentJson } from "./json_reindent";
 
 // A ResizeObserver whose callback changes layout makes the browser skip the rest
 // of that frame's notifications and report them as an uncaught "ResizeObserver
@@ -1818,10 +1819,10 @@ const PrettifyJson = {
       }
 
       try {
-        // Try to parse and prettify JSON
-        const parsed = JSON.parse(content);
-        const prettified = JSON.stringify(parsed, null, 2);
-        this.el.value = prettified;
+        // JSON.parse only checks validity; the output is the original text
+        // re-indented, so numbers, escapes and key order are untouched.
+        JSON.parse(content);
+        this.el.value = reindentJson(content);
 
         // Trigger change event so LiveView knows the value changed
         this.el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1830,9 +1831,8 @@ const PrettifyJson = {
         try {
           // Remove trailing commas
           let fixed = content.replace(/,(\s*[}\]])/g, '$1');
-          const parsed = JSON.parse(fixed);
-          const prettified = JSON.stringify(parsed, null, 2);
-          this.el.value = prettified;
+          JSON.parse(fixed);
+          this.el.value = reindentJson(fixed);
           this.el.dispatchEvent(new Event('input', { bubbles: true }));
         } catch (e2) {
           // Not valid JSON, try XML or HTML
