@@ -76,6 +76,8 @@ H1 codec instead, by `Streaming.H2cUpgrade`, which answers 101, reads the
 preface, turns the upgrading request into stream 1 and hands the socket to
 the H2 codec. From there the connection is an h2c one like any other: the
 codec asks per stream whether to hold it for its body, stream 1 included.
+The upgrade is the forward door's alone. On a reverse connection the offer
+is ignored and the request is forwarded as HTTP/1.1 (<<reverse-ingress>>).
 
 `Forwarder.handle_connection/3` then dispatches on the codec, deriving the
 upstream scheme from the inbound transport (a TLS inbound socket means an

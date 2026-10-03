@@ -127,6 +127,14 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
 
 * `CONNECT` is answered 405 and closed. The reverse listener is never a
   tunnel.
+* An `Upgrade: h2c` offer on the plain listener is ignored, as RFC 9110
+  §7.8 allows, and the request is forwarded as the HTTP/1.1 request it
+  also is. `H1PoolForwarder` takes the upgrade branch only when the
+  connection carries no reverse context: the upgraded connection is served
+  by `H2HolderCodec`, and the handoff passes it none, so it would run as a
+  forward connection with no pinned site, no fixed upstream and no
+  per-stream `:authority` check. HTTP/2 on this door is the TLS
+  listener's, by ALPN.
 * Every request is routed by `Host`, origin-form and absolute-form alike.
   A request with no `Host`, or one whose value is not `uri-host [":" port]`,
   is 400.

@@ -427,7 +427,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # `H1PoolForwarder` also serves CONNECT-MITM'd TLS inner requests, so
       # gate on the inbound socket actually being plaintext; an `Upgrade:
       # h2c` inside a TLS tunnel falls through to plain H1 forwarding.
-      state.inbound_transport == :tcp and
+      #
+      # Never on the reverse door. The upgraded connection is served by
+      # `H2HolderCodec`, and this handoff carries no `:reverse` context: the
+      # codec would run it as a forward connection, with no pinned site, no
+      # fixed upstream and no per-stream `:authority` check, for a client
+      # that never authenticated. The plain reverse listener speaks
+      # HTTP/1.1 only (a prior-knowledge preface is answered 505), so the
+      # offer is ignored, which RFC 9110 §7.8 allows, and the request is
+      # forwarded as the HTTP/1.1 request it also is.
+      is_nil(state.reverse) and state.inbound_transport == :tcp and
         H2cUpgrade.detect_upgrade?(parsed.headers) and
           tenant_allows_h2c_inbound?(state.tenant_id) ->
         # Feature 024 Phase D (T058): h2c upgrade dispatch. The

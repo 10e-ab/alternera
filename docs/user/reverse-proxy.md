@@ -131,8 +131,9 @@ quota is full; `502` when the upstream cannot be reached. On the TLS
 listener a ClientHello whose SNI matches no served site, or a site with
 no certificate, gets the handshake cancelled — no certificate is ever
 presented for a name the proxy does not serve. HTTP/2 is negotiated by
-ALPN on the TLS listener; the plain listener speaks HTTP/1.1, with
-`h2c` only through an upgrade when the tenant allows it.
+ALPN on the TLS listener; the plain listener speaks HTTP/1.1 only, and
+serves a request that offers an `h2c` upgrade as an ordinary HTTP/1.1
+request.
 
 Rules and mocks see the request under the site's hostname, the identity
 the client used, while the dial goes to the site's fixed upstream; a

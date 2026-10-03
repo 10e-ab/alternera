@@ -376,6 +376,29 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert response.status == 200
       assert upstream_request_count(ctx.upstream) == 1
     end
+
+    # The upgraded connection is served by the HTTP/2 codec, and the handoff
+    # did not carry the reverse context — so the pinned site, its fixed
+    # upstream and the per-stream authority check were all gone after the
+    # 101. A server may ignore an Upgrade offer (RFC 9110 §7.8); this door
+    # does, and serves the request as the HTTP/1.1 request it also is.
+    test "an `Upgrade: h2c` offer is ignored and the request is served as HTTP/1.1", ctx do
+      request =
+        "GET /h2c-offer HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Connection: Upgrade, HTTP2-Settings\r\n" <>
+          "Upgrade: h2c\r\n" <>
+          "HTTP2-Settings: AAMAAABkAAQAAP__\r\n\r\n"
+
+      assert {:ok, response} = raw_h1_request(ctx.http_port, request)
+
+      refute response.status == 101,
+             "the reverse door must not switch to h2c: the upgraded connection is not pinned to the site"
+
+      assert response.status == 200
+      assert response.body =~ "upstream-ok"
+      assert upstream_request_count(ctx.upstream) == 1
+    end
   end
 
   describe "ConnectionTracker classification" do

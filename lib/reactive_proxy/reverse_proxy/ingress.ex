@@ -474,7 +474,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
         case Forwarder.handle_connection(socket, ctx, dispatch_opts) do
           :hijacked ->
-            # WS relay (or h2c holder) owns the socket now — closing it here
+            # The WS relay owns the socket now — closing it here
             # would tear down the live relay. Tenant slot is released by
             # ConnectionAdmission's monitor when this handler exits.
             :hijacked
