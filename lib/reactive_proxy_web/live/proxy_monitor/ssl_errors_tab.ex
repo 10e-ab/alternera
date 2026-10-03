@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
+  alias ReactiveProxyWeb.RuleWriteAccess
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "ssl_errors_expanded"
@@ -63,6 +64,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
+     |> assign(:can_extract_certificate, false)
      |> stream(:error_exchanges, [])}
   end
 
@@ -151,6 +153,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   def update(assigns, socket) do
     socket =
       socket
+      |> assign_extract_access(assigns)
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
@@ -162,6 +165,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       |> maybe_initialize(assigns)
 
     {:ok, socket}
+  end
+
+  # Whether an expanded row offers Extract Cert from Host: the tenant admin
+  # role, the one saving the extracted certificate needs. This clause of
+  # update/2 runs on every parent render, so the role is read only when the
+  # tenant or the user changed, and before the first rows are streamed: a
+  # stream row keeps the markup it was inserted with. The event asks again.
+  defp assign_extract_access(socket, assigns) do
+    key = {assigns.tenant_id, assigns.current_user && assigns.current_user.id}
+
+    if socket.assigns[:extract_access_key] == key do
+      socket
+    else
+      access = RuleWriteAccess.check(assigns.current_user, assigns.tenant_id)
+
+      socket
+      |> assign(:extract_access_key, key)
+      |> assign(:can_extract_certificate, RuleWriteAccess.granted?(access))
+    end
   end
 
   defp maybe_initialize(socket, assigns) do
@@ -451,6 +473,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     port_int = String.to_integer(port)
 
     with {:ok, _} <- validate_tenant_id(tenant_id),
+         :ok <- authorize_extract(current_user, tenant_id),
          {:ok, cert_info} <- extract_certificate_from_host(host, port_int),
          {:ok, _ca_cert} <-
            create_upstream_ca_certificate(cert_info, tenant_id, host, port, current_user) do
@@ -984,6 +1007,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   defp notify_extract_cert_error(socket, :no_tenant, _host, _port),
     do: notify_error(socket, "No tenant selected")
 
+  defp notify_extract_cert_error(socket, {:refused, access}, _host, _port) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    RuleWriteAccess.log_refusal("SSLErrorsTab extract_certificate", user, tenant_id, access)
+
+    notify_error(
+      socket,
+      RuleWriteAccess.refusal_message(access, "extract a certificate from a host")
+    )
+  end
+
   defp notify_extract_cert_error(socket, {:extraction_failed, reason}, host, port) do
     Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
     notify_error(socket, "Failed to extract certificate from host: #{reason}")
@@ -1028,6 +1061,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
       {:error, reason} ->
         Logger.warning("Failed to delete certificate error #{error_id}: #{inspect(reason)}")
+    end
+  end
+
+  # Extracting opens a connection from the proxy host to the row's host and
+  # port, and what it finds is saved as an upstream CA certificate, so it
+  # needs the role that save needs, settled before anything is dialled. The
+  # role is read again rather than taken from the assigns: leaving the menu
+  # item out stops nobody from pushing its event, and a role can change
+  # while the page is open.
+  defp authorize_extract(user, tenant_id) do
+    case RuleWriteAccess.check(user, tenant_id) do
+      :granted -> :ok
+      access -> {:error, {:refused, access}}
     end
   end
 

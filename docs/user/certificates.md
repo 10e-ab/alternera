@@ -168,7 +168,10 @@ own host, so it is held to the rule for upstream connections: a host
 that resolves to a loopback, private or link-local address is answered
 "Destination not permitted" unless whoever runs the installation has
 allow-listed it (`SSRF_CONNECT_ALLOWLIST`), and so is the proxy's own
-port. The monitor's
+port. For the same reason it needs the `tenant_admin` role, the one
+that saves the certificate: without it the panel is not offered, and
+the monitor answers "You don't have permission to extract a certificate
+from a host". The monitor's
 [SSL errors tab](monitor-tabs.md#ssl-errors) offers the same two steps
 per failed upstream from its own rows, and the
 [HTTP](app:/monitor?monitor_tab=http) tab's **Extract cert from host**

@@ -137,14 +137,20 @@
           </p>
         </div>
         <div class="flex space-x-3">
+          <%!-- Extract from Host makes the proxy host dial a host the user
+                names, so the button and its form are rendered only for a
+                user who may manage the tenant. --%>
           <button
+            :if={@can_manage_tenant_data}
+            id={"ca-cert-extract-toggle-#{@id}"}
             onclick={"document.getElementById('ca-cert-extract-form-#{@id}').classList.toggle('hidden'); document.getElementById('ca-cert-upload-form-#{@id}').classList.add('hidden')"}
             class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
           >
             Extract from Host
           </button>
+          <%!-- `?.`: the extract form is not on the page for everyone. --%>
           <button
-            onclick={"document.getElementById('ca-cert-upload-form-#{@id}').classList.toggle('hidden'); document.getElementById('ca-cert-extract-form-#{@id}').classList.add('hidden')"}
+            onclick={"document.getElementById('ca-cert-upload-form-#{@id}').classList.toggle('hidden'); document.getElementById('ca-cert-extract-form-#{@id}')?.classList.add('hidden')"}
             class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
           >
             Upload CA Certificate
@@ -154,6 +160,7 @@
 
       <%!-- Extract from Host Form --%>
       <div
+        :if={@can_manage_tenant_data}
         id={"ca-cert-extract-form-#{@id}"}
         class={[
           "mb-6 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg",

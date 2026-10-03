@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
   alias ReactiveProxyWeb.Live.Shared.Pagination
+  alias ReactiveProxyWeb.RuleWriteAccess
 
   # A `"a\nb"` string literal in a HEEx attribute is rewritten to a plain
   # attribute by the formatter, which renders the backslash-n verbatim, so
@@ -42,6 +43,10 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      # The page's own answer to "tenant admin or licensed super admin",
+      # read once at its mount. Here it decides whether Extract from Host is
+      # rendered; the event asks again.
+      |> assign(:can_manage_tenant_data, assigns[:can_manage_tenant_data] || false)
       |> assign(:show_extract_form, assigns[:show_extract_form] || false)
       |> assign(:extract_form_data, assigns[:extract_form_data] || %{})
 
@@ -125,25 +130,31 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
     end
   end
 
+  # Extracting opens a connection from the proxy host to a host and port the
+  # user names, and its result is only of use to someone who may save an
+  # upstream CA certificate, so it needs the role that save needs. The role
+  # is read again rather than taken from the assigns: leaving the form out
+  # stops nobody from pushing its event, and a role can change while the page
+  # is open. Nothing is dialled before it is granted.
   def handle_event("extract_certificate_from_host", %{"extract" => params}, socket) do
-    host = params["host"]
-    port = String.to_integer(params["port"] || "443")
+    %{current_user: user, tenant: tenant} = socket.assigns
 
-    case CertificateExtractor.extract_from_host(host, port) do
-      {:ok, cert_info} ->
-        extracted_cert = Map.put(cert_info, :extracted_from, "#{host}:#{port}")
+    case RuleWriteAccess.check(user, tenant.id) do
+      :granted ->
+        extract_certificate_from_host(socket, params)
 
-        socket =
-          socket
-          |> assign(:extracted_cert_info, extracted_cert)
-          |> assign(:show_extracted_cert_review, true)
+      access ->
+        RuleWriteAccess.log_refusal(
+          "SslVerificationTab extract_certificate_from_host",
+          user,
+          tenant.id,
+          access
+        )
 
-        notify_parent({:success, "Certificate extracted successfully from #{host}"})
-        {:noreply, socket}
+        message =
+          RuleWriteAccess.refusal_message(access, "extract a certificate from a host")
 
-      {:error, reason} ->
-        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
-        notify_parent({:error, "Failed to extract certificate: #{reason}"})
+        notify_parent({:error, message})
         {:noreply, socket}
     end
   end
@@ -254,6 +265,29 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
   defp notify_parent(msg) do
     send(self(), {:ssl_verification_tab_notify, msg})
+  end
+
+  defp extract_certificate_from_host(socket, params) do
+    host = params["host"]
+    port = String.to_integer(params["port"] || "443")
+
+    case CertificateExtractor.extract_from_host(host, port) do
+      {:ok, cert_info} ->
+        extracted_cert = Map.put(cert_info, :extracted_from, "#{host}:#{port}")
+
+        socket =
+          socket
+          |> assign(:extracted_cert_info, extracted_cert)
+          |> assign(:show_extracted_cert_review, true)
+
+        notify_parent({:success, "Certificate extracted successfully from #{host}"})
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+        notify_parent({:error, "Failed to extract certificate: #{reason}"})
+        {:noreply, socket}
+    end
   end
 
   defp load_ca_certificates(socket) do

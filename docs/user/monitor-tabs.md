@@ -331,7 +331,8 @@ tab (tenant admins) is rarely needed:
   an upstream CA named "<host> CA Certificate", described "Imported from
   SSL error". Offered only when the certificate was captured.
 - **Extract Cert from Host** connects to the host again, fetches its
-  certificate and saves it the same way.
+  certificate and saves it the same way. Offered only to a `tenant_admin`
+  of the tenant, since the connection leaves from the proxy's own host.
 
 The two that save a certificate only help a tenant that verifies with
 its own list: upstream CAs are consulted in **Verify with Custom CA

@@ -3,14 +3,26 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
   Extract from Host on the SSL Verification tab, end to end against a local
   TLS listener. Save Certificate used to raise a KeyError: the tab read
   `cert_pem` from the extracted map while the extractor returns it as `pem`.
+
+  Extracting makes the proxy host open a connection to a host and port the
+  user names, and what comes back is only of use to someone who may save an
+  upstream CA certificate, so it needs the tenant admin role: without it the
+  form is not rendered, and the event is refused before anything is dialled.
+  A `log_viewer` cannot open `/tenants/:id` at all, so the refusal is driven
+  here by a member whose role changes while the page is open, and the
+  missing form by rendering the tab the way the page would for such a user.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.MaskingFixtures
   alias ReactiveProxy.ReverseProxyTestHelpers
   alias ReactiveProxy.SSL.UpstreamCaCertificate
+  alias ReactiveProxyWeb.TenantShow.SslVerificationTab
+
+  @extract_form "form[phx-submit='extract_certificate_from_host']"
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -41,7 +53,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
       )
 
     {:ok, {_addr, port}} = :ssl.sockname(lsock)
-    acceptor = spawn(fn -> accept_loop(lsock) end)
+    test_pid = self()
+    acceptor = spawn(fn -> accept_loop(lsock, test_pid) end)
 
     on_exit(fn ->
       :ssl.close(lsock)
@@ -57,8 +70,11 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
      fingerprint: cert.fingerprint_sha256}
   end
 
-  defp accept_loop(lsock) do
+  # Every connection that reaches the listener is reported to the test, so a
+  # test can tell a dial that failed from a dial that was never made.
+  defp accept_loop(lsock, test_pid) do
     with {:ok, tsock} <- :ssl.transport_accept(lsock),
+         _ = send(test_pid, :tls_connection_accepted),
          {:ok, ssock} <- :ssl.handshake(tsock, 5_000) do
       # Hold the connection open and let the client hang up. The extractor
       # reads the peer certificate AFTER :ssl.connect/4 has returned, so
@@ -70,7 +86,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
       :ssl.close(ssock)
     end
 
-    accept_loop(lsock)
+    accept_loop(lsock, test_pid)
   end
 
   test "an extracted certificate can be reviewed and saved", %{
@@ -86,11 +102,12 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=ssl_verification")
 
     view
-    |> form("form[phx-submit='extract_certificate_from_host']", %{
+    |> form(@extract_form, %{
       "extract" => %{"host" => "localhost", "port" => Integer.to_string(port)}
     })
     |> render_submit()
 
+    assert_receive :tls_connection_accepted
     assert has_element?(view, "#extracted-cert-form")
     assert render(view) =~ "Extracted from localhost:#{port}"
 
@@ -105,5 +122,54 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
     assert cert.fingerprint_sha256 == fingerprint
     assert cert.cert_pem =~ "BEGIN CERTIFICATE"
     refute has_element?(view, "#extracted-cert-form")
+  end
+
+  test "a member who is no longer a tenant admin is refused before anything is dialled", %{
+    conn: conn,
+    tenant: tenant,
+    admin: admin,
+    port: port
+  } do
+    conn = log_in_user(conn, admin)
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=ssl_verification")
+
+    MaskingFixtures.set_role(admin, tenant, "log_viewer")
+
+    view
+    |> form(@extract_form, %{
+      "extract" => %{"host" => "localhost", "port" => Integer.to_string(port)}
+    })
+    |> render_submit()
+
+    assert_push_event(view, "notification", %{
+      type: "error",
+      message: "You don't have permission to extract a certificate from a host"
+    })
+
+    refute_receive :tls_connection_accepted, 200
+    refute has_element?(view, "#extracted-cert-form")
+  end
+
+  test "the extract form is not rendered for a user who may not manage the tenant", %{
+    tenant: tenant
+  } do
+    viewer = MaskingFixtures.member(tenant, "log_viewer")
+
+    html =
+      render_component(SslVerificationTab,
+        id: "ssl-verification-tab",
+        tenant: tenant,
+        current_user: viewer,
+        can_manage_tenant_data: false
+      )
+
+    document = LazyHTML.from_fragment(html)
+
+    assert Enum.empty?(LazyHTML.query(document, @extract_form))
+    assert Enum.empty?(LazyHTML.query(document, "#ca-cert-extract-toggle-ssl-verification-tab"))
+
+    # Uploading a PEM dials nothing and is refused by the resource policy,
+    # so its form is not part of this.
+    refute Enum.empty?(LazyHTML.query(document, "form[phx-submit='upload_ca_certificate']"))
   end
 end
