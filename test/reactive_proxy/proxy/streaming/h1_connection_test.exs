@@ -257,6 +257,69 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
       :ok = :gen_tcp.close(peer)
       assert {:error, _, _conn} = H1Connection.recv_response_head(conn, 500)
     end
+
+    # The head is relayed to the client as the upstream wrote it, so a line
+    # this side reads one way and a client could read another is not relayed
+    # at all: the same field-line rules a request head is held to.
+    test "a response head with a field line that is not `name: value` is refused" do
+      for bad <- [
+            # obs-fold: this side reads a header of its own, a client that
+            # honours folding reads a continuation of the line above.
+            "X-A: a\r\n Transfer-Encoding: chunked\r\n",
+            "No colon here\r\n",
+            "Content-Length : 5\r\n",
+            "X-A: a\0b\r\n"
+          ] do
+        {conn, peer} = loopback_pair_with_conn()
+        :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\n" <> bad <> "\r\n")
+
+        assert {:error, {:invalid_response_framing, :invalid_field_line}, %H1Connection{}} =
+                 H1Connection.recv_response_head(conn, 1_000),
+               "accepted a head with #{inspect(bad)}"
+      end
+    end
+
+    test "a status that is not three digits is refused" do
+      for status_line <- [
+            "HTTP/1.1 2000 OK",
+            "HTTP/1.1 20 OK",
+            "HTTP/1.1 200x OK",
+            "HTTP/1.1 +20 OK"
+          ] do
+        {conn, peer} = loopback_pair_with_conn()
+        :ok = :gen_tcp.send(peer, status_line <> "\r\nContent-Length: 0\r\n\r\n")
+
+        assert {:error, :invalid_status_line, %H1Connection{}} =
+                 H1Connection.recv_response_head(conn, 1_000),
+               "accepted #{inspect(status_line)}"
+      end
+    end
+
+    test "a response with both Transfer-Encoding and Content-Length is refused" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n"
+        )
+
+      assert {:error, {:invalid_response_framing, :transfer_encoding_and_content_length},
+              %H1Connection{}} = H1Connection.recv_response_head(conn, 1_000)
+    end
+
+    test "obs-text in a value and an empty value are still relayed" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.1 200 OK\r\nX-Name: caf\xE9\r\nX-Empty:\r\nContent-Length: 0\r\n\r\n"
+        )
+
+      assert {:ok, 200, _headers, _raw, %H1Connection{}} =
+               H1Connection.recv_response_head(conn, 1_000)
+    end
   end
 
   describe "non-keep-alive responses never re-enter the pool (W8.7)" do

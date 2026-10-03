@@ -227,6 +227,17 @@ runs the caller's function in the caller's own process. Every operation on
 the connection is a plain function doing socket I/O. This is deliberate
 and measured: the first version wrapped each connection in a GenServer and
 paid five to seven call round-trips per request, about 17% of throughput.
+The response head is relayed to the client as the upstream wrote it, so
+a head this side would have to read leniently is not relayed at all and
+the exchange ends in a 502. The status has to be three digits. Every field
+line has to pass `Http1Head.invalid_field_line?/1`, the request side's
+rule: a colon, a token before it with no whitespace, no control character
+in the value. That refuses a folded line, which this side reads as a
+header of its own and a client honouring obs-fold reads as part of the
+line above. A head with both `Transfer-Encoding` and `Content-Length` is
+refused as well, as it is on a request, rather than relayed for the client
+to choose between.
+
 Per response the connection derives its body framing from the headers:
 none for 1xx, 204, 304 and `Content-Length: 0`; exactly N bytes;
 chunked to the terminator; or close-delimited. Close-delimited marks the

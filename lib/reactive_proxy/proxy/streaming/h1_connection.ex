@@ -1484,7 +1484,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                 rest
               end
 
-            {:ok, status, version, parse_headers(headers_bin)}
+            # The raw head is relayed to the client verbatim, so a line this
+            # side reads one way and the client another is a framing split:
+            # a folded line is a header of its own here and a continuation
+            # of the line above to a client that honours obs-fold. The rules
+            # are the request side's (`Http1Head.invalid_field_line?/1`).
+            # The values are trimmed of OWS only, not of `String.trim/1`'s
+            # Unicode set: a `Content-Length: 5\u00A0` would otherwise frame
+            # as 5 bytes here while the client reads the raw field its own
+            # way. `Http1Head` owns that rule for both doors and directions.
+            lines = Http1Head.header_lines(headers_bin)
+
+            if Enum.any?(lines, &Http1Head.invalid_field_line?/1) do
+              {:error, {:invalid_response_framing, :invalid_field_line}}
+            else
+              {:ok, status, version, Http1Head.parse_header_lines(lines)}
+            end
 
           err ->
             err
@@ -1495,13 +1510,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # status-code = 3DIGIT (RFC 9112 §4). `Integer.parse/1` read `2000`,
+  # `200x` and `+20` as codes of its own choosing, while the client received
+  # the line as it was written.
   defp parse_status_line(line) do
     case String.split(line, " ", parts: 3) do
-      ["HTTP/" <> version, code | _] ->
-        case Integer.parse(code) do
-          {n, _} -> {:ok, n, version}
-          _ -> {:error, :invalid_status_line}
-        end
+      ["HTTP/" <> version, <<a, b, c>> = code | _]
+      when a in ?0..?9 and b in ?0..?9 and c in ?0..?9 ->
+        {:ok, String.to_integer(code), version}
 
       _ ->
         {:error, :invalid_status_line}
@@ -1527,16 +1543,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  # OWS only, not `String.trim/1`'s Unicode set — a response
-  # `Content-Length: 5\u00A0` would otherwise frame as 5 bytes here while the
-  # client receives the raw field and reads it differently. `Http1Head` owns
-  # that rule for both doors and both directions.
-  defp parse_headers(bin) do
-    bin
-    |> String.split("\r\n", trim: true)
-    |> Http1Head.parse_header_lines()
-  end
-
   defp determine_response_body(status, _headers)
        when status in 100..199
        when status == 204
@@ -1554,6 +1560,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     cl_values = for {k, v} <- headers, k == "content-length", do: v
 
     cond do
+      # Transfer-Encoding overrides Content-Length (RFC 9112 §6.3), and an
+      # intermediary that forwards such a message has to remove the
+      # Content-Length first. This one relays the head as it arrived, so the
+      # client would get both and choose; the request side refuses the pair
+      # with 400, and this is the same refusal.
+      te_values != [] and cl_values != [] -> {:error, :transfer_encoding_and_content_length}
       te_values != [] -> response_te_body_mode(te_values)
       cl_values != [] -> response_cl_body_mode(cl_values)
       true -> {:close_delimited, 0}
