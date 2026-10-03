@@ -84,6 +84,88 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       assert message =~ "TLS alert"
     end
 
+    # Alert texts below are verbatim OTP 29.1.1 output for the MITM leg.
+
+    test "certificate_unknown received from the client (Java) is a Client: Unknown CA" do
+      reason =
+        {:tls_alert,
+         {:certificate_unknown,
+          ~c"TLS server: In state wait_finished received CLIENT ALERT: Fatal - Certificate Unknown"}}
+
+      assert {:alert_unknown_ca, message} = CertificateError.classify_ssl_error(reason)
+      assert message =~ "certificate_unknown"
+      assert message =~ "does not trust the proxy's CA certificate"
+    end
+
+    test "certificate_unknown raised by the proxy itself is not blamed on the client's trust" do
+      reason =
+        {:tls_alert,
+         {:certificate_unknown,
+          ~c"TLS server: In state certify at ssl_handshake.erl:2100 generated SERVER ALERT: Fatal - Certificate Unknown\n"}}
+
+      assert {:unknown, "TLS alert raised by the proxy: :certificate_unknown"} =
+               CertificateError.classify_ssl_error(reason)
+    end
+
+    test "TLS 1.3 bad_record_mac on a plaintext alert in wait_finished (curl) is a Client: Unknown CA" do
+      reason =
+        {:tls_alert,
+         {:bad_record_mac,
+          ~c"TLS server: In state wait_finished at tls_record_1_3.erl:223 generated SERVER ALERT: Fatal - Bad Record MAC\n {record_type_mismatch,21}"}}
+
+      assert {:alert_unknown_ca, message} = CertificateError.classify_ssl_error(reason)
+      assert message =~ "TLS 1.3"
+      assert message =~ "could not be read (bad_record_mac)"
+      assert message =~ "does not trust the proxy's CA certificate"
+    end
+
+    test "bad_record_mac without the plaintext-alert marker stays unknown" do
+      reason =
+        {:tls_alert,
+         {:bad_record_mac,
+          ~c"TLS server: In state wait_finished at tls_record_1_3.erl:200 generated SERVER ALERT: Fatal - Bad Record MAC\n decryption_failed"}}
+
+      assert {:unknown, "TLS alert raised by the proxy: :bad_record_mac"} =
+               CertificateError.classify_ssl_error(reason)
+    end
+
+    test "bad_record_mac outside wait_finished stays unknown" do
+      reason =
+        {:tls_alert,
+         {:bad_record_mac,
+          ~c"TLS server: In state connection at tls_record_1_3.erl:223 generated SERVER ALERT: Fatal - Bad Record MAC\n {record_type_mismatch,21}"}}
+
+      assert {:unknown, _} = CertificateError.classify_ssl_error(reason)
+    end
+
+    test "unrecognised alerts name the side that raised them" do
+      received =
+        {:tls_alert,
+         {:decode_error,
+          ~c"TLS server: In state hello received CLIENT ALERT: Fatal - Decode Error\n"}}
+
+      assert {:unknown, "TLS alert received from the client: :decode_error"} =
+               CertificateError.classify_ssl_error(received)
+
+      assert {:unknown, "TLS alert: :some_unknown_alert"} =
+               CertificateError.classify_ssl_error({:tls_alert, {:some_unknown_alert, "details"}})
+    end
+
+    test "alert text that is not valid chardata stays unknown instead of raising" do
+      for text <- [[{:not, :chardata}], [0xD800], [-1]] do
+        assert {:unknown, "TLS alert: :certificate_unknown"} =
+                 CertificateError.classify_ssl_error({:tls_alert, {:certificate_unknown, text}})
+
+        assert {:unknown, "TLS alert: :bad_record_mac"} =
+                 CertificateError.classify_ssl_error({:tls_alert, {:bad_record_mac, text}})
+      end
+    end
+
+    test "a close with no alert stays unknown" do
+      assert {:unknown, "Connection closed during SSL handshake"} =
+               CertificateError.classify_ssl_error(:closed)
+    end
+
     test "classifies generic unknown errors" do
       assert {:unknown, message} = CertificateError.classify_ssl_error(:some_random_error)
       assert message =~ "SSL handshake failed"
@@ -442,6 +524,13 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         {:tls_alert, {:handshake_failure, "details"}},
         {:tls_alert, {:insufficient_security, "details"}},
         {:tls_alert, {:some_future_alert, "details"}},
+        {:tls_alert,
+         {:certificate_unknown, ~c"received CLIENT ALERT: Fatal - Certificate Unknown"}},
+        {:tls_alert, {:certificate_unknown, ~c"generated SERVER ALERT"}},
+        {:tls_alert,
+         {:bad_record_mac,
+          ~c"In state wait_finished generated SERVER ALERT {record_type_mismatch,21}"}},
+        {:tls_alert, {:bad_record_mac, "details"}},
         :timeout,
         {:timeout, "details"},
         :protocol_version,
