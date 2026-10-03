@@ -88,29 +88,16 @@ defmodule ReactiveProxy.Testing.TestIdHeader do
   @doc """
   The routing condition that binds a test to `test_id`.
 
-  `generated: true` stamps the condition as carrying an id the proxy MINTED
-  for a request that sent none — a suggestion nobody sends yet — as opposed to
-  one adopted from the request. The stamp is recorded here, at the one moment
-  the fact is known, because the staleness gate (`RequestIdentity`) reads the
-  condition differently for a generated id, and a condition travels with the
-  test through export/import where the source exchange and its snapshot do
-  not. `ConditionEvaluator` and the compiler ignore the extra key.
+  The condition carries no record of whether the id was adopted or minted:
+  the staleness gate (`RequestIdentity`) reads a test-id equality condition
+  the same way for every test. Conditions written before 2026-10 may carry a
+  `"generated" => true` key from when it did not; `ConditionEvaluator`, the
+  compiler and the gate all ignore it.
   """
-  @generated_key "generated"
-
-  @spec condition(String.t(), keyword()) :: map()
-  def condition(test_id, opts \\ []) do
-    base = %{"type" => "header", "field" => @header, "operator" => "equals", "value" => test_id}
-
-    if Keyword.get(opts, :generated, false),
-      do: Map.put(base, @generated_key, true),
-      else: base
+  @spec condition(String.t()) :: map()
+  def condition(test_id) do
+    %{"type" => "header", "field" => @header, "operator" => "equals", "value" => test_id}
   end
-
-  @doc "True when `condition` was stamped by `condition/2` as carrying a generated id."
-  @spec generated_condition?(map()) :: boolean()
-  def generated_condition?(%{@generated_key => true}), do: true
-  def generated_condition?(_condition), do: false
 
   @doc """
   Writes `test_id` into `headers` unless the header already carries it.

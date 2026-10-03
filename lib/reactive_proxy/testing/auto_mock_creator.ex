@@ -1269,13 +1269,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         "operator" => "equals_without_query",
         "pattern" => strip_query_string(exchange.url || "/")
       },
-      # Stamped `generated` when the request sent no id of its own, so the
-      # staleness gate can tell a minted suggestion from an adopted identity
-      # (see `TestIdHeader.condition/2`).
-      "2" =>
-        TestIdHeader.condition(test_id,
-          generated: not TestIdHeader.adopted?(exchange.request_headers)
-        )
+      "2" => TestIdHeader.condition(test_id)
     }
 
     conditions =
