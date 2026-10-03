@@ -68,6 +68,16 @@ defmodule ReactiveProxy.RoutingRules.BodyTransformTest do
                {~s({"a":1,"b":{"c":true}}), []}
     end
 
+    test "skips rather than replace a value in the way, and fills a null one" do
+      input = ~s({"a":"keep","n":null})
+
+      assert {^input, [%{action: "json_set", reason: "b is not inside an object or array"}]} =
+               run(input, [body("json_set", %{"field" => "a.b", "value" => "1"})])
+
+      assert run(input, [body("json_set", %{"field" => "n.b", "value" => "1"})]) ==
+               {~s({"a":"keep","n":{"b":1}}), []}
+    end
+
     test "addresses array elements by index" do
       input = ~s({"items":[{"p":1},{"p":2}]})
 

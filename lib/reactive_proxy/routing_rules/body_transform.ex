@@ -22,7 +22,8 @@ defmodule ReactiveProxy.RoutingRules.BodyTransform do
   `field` is a dot-separated path of object keys (`user.address.city`); a
   leading `$.` is accepted and ignored. A segment that names an array
   element by index (`items.0.price`) addresses that element. `json_set`
-  creates missing objects along the path; its `value` is read as JSON
+  creates missing (or null) objects along the path, and skips when a string,
+  number or boolean is in the way; its `value` is read as JSON
   (`"42"` is a number, `"\\"42\\""` a string, `"{\\"a\\": 1}"` an object), and
   a value that is not valid JSON is set as a string. `json_merge` merges a
   JSON object into the body's top-level object, recursively for nested
@@ -249,11 +250,15 @@ defmodule ReactiveProxy.RoutingRules.BodyTransform do
   defp set_path(%OrderedObject{} = object, [key], value), do: {:ok, put_key(object, key, value)}
 
   defp set_path(%OrderedObject{} = object, [key | rest], value) do
+    # A missing or null key gets an object to set into. A key holding any
+    # other value is walked into as it is, so a string or a number in the
+    # way skips the action (the scalar clause below) instead of being
+    # replaced, the same as an array index that does not exist.
     child =
       case get_key(object, key) do
-        {:ok, %OrderedObject{} = nested} -> nested
-        {:ok, nested} when is_list(nested) -> nested
-        _ -> %OrderedObject{values: []}
+        {:ok, nil} -> %OrderedObject{values: []}
+        {:ok, nested} -> nested
+        :error -> %OrderedObject{values: []}
       end
 
     with {:ok, child} <- set_path(child, rest, value), do: {:ok, put_key(object, key, child)}

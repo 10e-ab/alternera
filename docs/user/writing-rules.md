@@ -169,7 +169,7 @@ the body:
 | Replace       | Value  | The body becomes the value |
 | Append, Prepend | Value | The value goes after, or before, the body |
 | Regex replace | Pattern, replacement | Every match of the pattern is replaced |
-| JSON set      | Field, value | Sets the field of a JSON object body. The field is a dot path, `user.address.city`, where a number addresses an array element (`items.0.price`); missing objects along it are created. The value is JSON: `42` is a number, `"42"` a string, and text that is not JSON is set as a string |
+| JSON set      | Field, value | Sets the field of a JSON object body. The field is a dot path, `user.address.city`, where a number addresses an array element (`items.0.price`); missing (or null) objects along it are created, and a string, number or boolean in the way makes the action skip rather than be replaced. The value is JSON: `42` is a number, `"42"` a string, and text that is not JSON is set as a string |
 | JSON remove   | Field  | Removes the field |
 | JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
 
