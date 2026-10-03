@@ -28,7 +28,8 @@ defmodule ReactiveProxyWeb.FeatureCase do
   `assert_path/3`. Many of these pages patch the URL from a message a
   component sends its parent, which can land after the action has returned,
   and one action can patch more than once while PhoenixTest records only the
-  first. `assert_url/3` waits for both.
+  first. `assert_url/3` waits for both, and for a patch that still lands
+  after it has read the others.
   """
 
   defmacro __using__(opts) do
@@ -49,12 +50,43 @@ defmodule ReactiveProxyWeb.FeatureCase do
   @doc """
   Asserts on the session's URL once every patch the last action caused has
   arrived. Takes the same options as `PhoenixTest.assert_path/3`.
+
+  `settle_path/1` reads every patch the view has sent by the time it runs.
+  When the URL still does not match, this keeps reading patches until one
+  matches or `assert_receive_timeout` runs out, and only then fails. A patch
+  sent after the settle has been seen once, under a full parallel run: the
+  pools table's second header click showed its rows descending while the
+  URL read back `pools_sort_dir=asc` (`MonitorPoolsTest`, 2026-10-03). The
+  timeout is an upper bound: a URL that already matches costs nothing.
   """
   def assert_url(session, path, opts \\ []) do
+    deadline = System.monotonic_time(:millisecond) + assert_receive_timeout()
+
     session
     |> settle_path()
-    |> PhoenixTest.assert_path(path, opts)
+    |> assert_url_by(path, opts, deadline)
   end
+
+  defp assert_url_by(session, path, opts, deadline) do
+    PhoenixTest.assert_path(session, path, opts)
+  rescue
+    error in ExUnit.AssertionError ->
+      case next_patch(session.view, deadline - System.monotonic_time(:millisecond)) do
+        nil -> reraise error, __STACKTRACE__
+        patched -> assert_url_by(%{session | current_path: patched}, path, opts, deadline)
+      end
+  end
+
+  # The next patch within `remaining` ms, followed by any already behind it.
+  defp next_patch(_view, remaining) when remaining <= 0, do: nil
+
+  defp next_patch(view, remaining) do
+    drain_patches(view, Phoenix.LiveViewTest.assert_patch(view, remaining))
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp assert_receive_timeout, do: Keyword.fetch!(ExUnit.configuration(), :assert_receive_timeout)
 
   @doc """
   Moves the session's path to the last patch the view has sent.
