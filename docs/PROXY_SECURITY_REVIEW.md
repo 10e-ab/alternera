@@ -11,8 +11,9 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1, TLS-1, H1-1, REC-1 and INT-1 are fixed (see Remediation
-> status); every other finding is open.
+> verified. REV-1, TLS-1, H1-1, REC-1, INT-1 and H2-1 to H2-4 are fixed (see
+> Remediation status, which also names what each fix leaves); every other
+> finding is open.
 
 ## Remediation status
 
@@ -23,6 +24,14 @@ commit and will drift; treat them as pointers to the function, not the line.
 | H1-1 | **FIXED** | `H1Connection.confirm_drain/1` returns `:discard` whenever `recv_buffer` is not empty, in every framing mode. Pinned by `test/reactive_proxy/proxy/streaming/h1_connection_test.exs`. |
 | REC-1 | **FIXED** | `Compression.streaming_decompress_chunk_capped/3` hands the output budget to the brotli and zstd decoders, which are driven step by step through their NIFs and stop within one brotli window (16 MiB at most) or one 128 KiB zstd buffer of it. `InspectionBuffer` and `StreamingBodyCollector` decode through it too, so no caller decodes `br` or `zstd` traffic unbounded. Pinned by `test/unit/compression_test.exs`, `test/reactive_proxy/streaming_body_collector_test.exs` and `test/reactive_proxy/proxy/streaming/inspection_buffer_test.exs`. The failing test measured the ratio: under 16 KiB of either coding returned 32 MiB against a 1 MiB budget. |
 | INT-1 | **FIXED, with a residual** | Every `:xmerl_scan` of traffic goes through `ReactiveProxy.SafeXml.scan/2`: a first read with `:xmerl_sax_parser` (no atoms, nothing fetched) refuses any `DOCTYPE` and any document that would create more than 1,000 new atoms, and new atoms must fit a node-wide budget of half the atom table. Pinned by `test/reactive_proxy/safe_xml_test.exs`, `test/reactive_proxy_web/xml_formatter_test.exs` and `test/reactive_proxy/testing/condition_evaluator_xml_safety_test.exs`. **Residual:** the budget can still be spent by traffic, about 500 documents of 1,000 new names each; after that XML with unseen names is neither matched nor prettified until the node restarts. The node no longer stops. Removing the residual means matching and formatting without xmerl's atom-named tree. |
+| H2-1 | **FIXED** | `H2HolderCodec` resets a stream whose window-queued response has sent no byte for the inbound send timeout (30 s) and aborts its upstream side, and caps the queues of one connection at 64 MiB together; the stream that would cross the cap is reset. Pinned by `test/reactive_proxy/proxy/streaming/h2_holder_codec_send_stall_test.exs`. A client that drains a little within every timeout is not reset; it holds at most the cap per connection. |
+| H2-2 | **FIXED, with a residual** | The same deadline ends the wait of a paused bridge translator: the codec kills it, which returns its HTTP/1.1 pool worker, and resets a stalled upstream HTTP/2 stream. Pinned by the same test file (the upstream connection is seen to close). **Residual:** the hold is now 30 seconds per stream, not unlimited, but a client that keeps opening and stalling streams can still occupy a site's sixteen pool workers; closing that needs a per-client share of the pool. |
+| H2-3 | **FIXED** | `H2HpackCodecPair.decode/2` refuses a decoded header list over 64 KiB (RFC 9113 §6.5.2 accounting) on both hops, answered with `GOAWAY(ENHANCE_YOUR_CALM)`; both hops advertise it as `SETTINGS_MAX_HEADER_LIST_SIZE`; the reassembled header block is capped at 256 KiB, which bounds the decode that precedes the measurement. Pinned by `test/reactive_proxy/proxy/streaming/h2_hpack_codec_pair_test.exs`, `h2_holder_codec_protocol_error_test.exs` and `h2_connection_holder_test.exs`. |
+| H2-4 | **FIXED** | `H2HolderCodec` counts client resets of streams it is still working on against a per-connection allowance (burst 1,000, refilled at 33 a second) and ends the connection with `GOAWAY(ENHANCE_YOUR_CALM)` past it. Pinned by `test/reactive_proxy/proxy/streaming/h2_holder_codec_reset_limit_test.exs`. The allowance is per connection, so the tenant's connection quota is what bounds the total. |
+
+The four HTTP/2 fixes were not run against the h2spec conformance suites or
+the load tests, which need a live proxy; they change hot-path code in
+`H2HolderCodec`.
 
 ## Method
 
@@ -59,7 +68,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 | 2 | TLS-1 | **Fixed.** A `CONNECT` with a non-UTF-8 host crashes the unsupervised certificate manager; interception stays broken for all tenants until restart | One proxy user | Traced twice, crash reproduced in a test |
 | 3 | REC-1 | **Fixed.** Brotli and zstd decompression is capped on input, not output | Hostile upstream, on by default | Traced twice |
 | 4 | INT-1 | **Fixed, with a residual.** XML bodies are parsed with xmerl defaults: external DTD paths are read from disk and tag names become atoms | Hostile upstream or client | Options traced twice, crash suspected |
-| 5 | H2-1…4 | HTTP/2: no decoded header-list limit, no rapid-reset limit, no aggregate bound or deadline for a zero-window client | Anonymous on the reverse door | Traced twice |
+| 5 | H2-1…4 | **Fixed** (H2-2 with a residual). HTTP/2: no decoded header-list limit, no rapid-reset limit, no aggregate bound or deadline for a zero-window client | Anonymous on the reverse door | Traced twice |
 | 6 | INT-3 | Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
 | 7 | INT-4 | Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
 | 8 | FWD-1 | A tenant can claim any unregistered source address, and an IP match overrides explicit credentials | Tenant admin or test admin | Traced twice |
@@ -240,6 +249,7 @@ enforced).
 
 ### H2-1. Zero-window client: response data buffered with no aggregate bound
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** high.
 - **Verified:** traced twice.
 - **Where:** `lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex:118` and `:6236-6267` — the cap is 16 MiB per stream. The stream-budget claim is released when the response's END_STREAM is produced, while the queue is still held (`:6389-6395`, `:6413-6422`).
@@ -248,6 +258,7 @@ enforced).
 
 ### H2-2. Zero-window client pins shared upstream resources
 
+- **Status:** fixed, with a residual: see Remediation status. The description below is the behaviour at the reviewed commit.
 - **Severity:** high.
 - **Verified:** bridge part traced twice; the cross-client effect on the holder path is suspected.
 - **Where:** `lib/reactive_proxy/proxy/streaming/bridge/h2_to_h1_translator.ex:918-935` — `block_until_flow_resumed/0` has no timeout. Holder side: `lib/reactive_proxy/proxy/streaming/h2_connection_holder.ex:1556-1564`, `:472-505`.
@@ -256,6 +267,7 @@ enforced).
 
 ### H2-3. No limit on the decoded header list
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** high.
 - **Verified:** traced twice.
 - **Where:** `lib/reactive_proxy/proxy/streaming/h2_frame_router.ex:39`, `:275`, `:302` bound compressed bytes only (1 MiB). Nothing on the H2 path enforces a header-list size. `h2_holder_codec.ex:2393-2402` concatenates repeated names with `existing <> ", " <> v`, before `validate_request`.
@@ -264,6 +276,7 @@ enforced).
 
 ### H2-4. No rapid-reset mitigation (CVE-2023-44487)
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** high.
 - **Verified:** traced twice.
 - **Where:** `h2_holder_codec.ex:2726-2785` handles `RST_STREAM` with no counter.
@@ -591,7 +604,7 @@ enforced).
 
 1. **REV-1, TLS-1, H1-1** — done.
 2. **REC-1, INT-1** — done. INT-1 leaves a residual, described under Remediation status.
-3. **H2-1 to H2-4** — the HTTP/2 resource limits, which the reverse door exposes to anonymous clients.
+3. **H2-1 to H2-4** — done. H2-2 leaves a residual, described under Remediation status.
 4. **INT-3, INT-4, INT-5** — masking bypasses and anonymous test mutation.
 5. **FWD-1, FWD-2, FWD-3, REV-2, REV-3** — identity and destination control.
 6. The remaining medium items, then the low ones.
