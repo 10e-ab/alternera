@@ -83,6 +83,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # used in guards.
   @max_request_head_size Http1Head.max_head_bytes()
 
+  # First byte to last of a request head. The same 30 s the reverse ingress
+  # gives the first head of a connection (`ReverseProxy.Ingress`).
+  @head_deadline_ms 30_000
+
   # Proxy-control request headers that MUST NOT be forwarded to the upstream
   # origin. The proxy is the sole consumer: `proxy-authorization` carries the
   # client's proxy credentials (or an internal replay token), `proxy-connection`
@@ -334,6 +338,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recording path attributes exchanges to the
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
+      # How long a request head may take from its first byte to its last
+      # (see `keep_reading_head/3`).
+      head_deadline_ms: Keyword.get(opts, :head_deadline_ms, @head_deadline_ms),
       # Per-tenant inbound read timeout (`read_timeout_ms`), resolved once.
       # Used for all inbound-client recv calls; falls back to the 30s default
       # when the tenant has no override. Previously these reads ignored the
@@ -418,6 +425,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        do: 431
 
   defp head_failure_status(:unsupported_http_version), do: 505
+  defp head_failure_status(:head_deadline_exceeded), do: 408
   defp head_failure_status(_), do: 400
 
   # Feature 026. `ReverseProxy.Ingress` routes the request that OPENS a
@@ -2826,13 +2834,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── request head reading ──────────────────────────────────────────────
 
   defp read_request_head(state) do
-    do_read_request_head(state, state.recv_buffer)
+    do_read_request_head(state, state.recv_buffer, nil)
   end
 
-  defp do_read_request_head(state, buffer) do
+  # `deadline` is when the head that is arriving has to be complete, in
+  # monotonic milliseconds; `nil` while no byte of it has arrived.
+  defp do_read_request_head(state, buffer, deadline) do
     case :binary.match(buffer, "\r\n\r\n") do
       {pos, 4} -> serve_complete_head(state, buffer, pos)
-      :nomatch -> keep_reading_head(state, buffer)
+      :nomatch -> keep_reading_head(state, buffer, deadline)
     end
   end
 
@@ -2875,7 +2885,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp keep_reading_head(state, buffer) do
+  # A head has one overall deadline from its first byte, the one the reverse
+  # ingress gives a connection's first head. The read timeout alone restarts
+  # with every read, so a client sending a byte now and then held its
+  # connection, and the tenant's connection slot, for as long as it liked. A
+  # connection that has sent nothing yet is idle between requests, which is
+  # the read timeout's to end, so the clock starts with the first byte.
+  defp keep_reading_head(state, buffer, deadline) do
     cond do
       # HTTP/0.9 style "GET <uri>\r\n" — only one CRLF, never the
       # second one. Detect by checking the first line: if it doesn't
@@ -2890,10 +2906,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, head_too_large_reason(buffer)}
 
       true ->
-        case do_recv_inbound(state, 0, state.read_timeout_ms) do
-          {:ok, bytes} -> do_read_request_head(state, buffer <> bytes)
+        deadline = head_deadline(state, buffer, deadline)
+
+        case recv_head_bytes(state, deadline) do
+          {:ok, bytes} -> do_read_request_head(state, buffer <> bytes, deadline)
           {:error, _} = err -> err
         end
+    end
+  end
+
+  defp head_deadline(_state, <<>>, nil), do: nil
+
+  defp head_deadline(state, _buffer, nil),
+    do: System.monotonic_time(:millisecond) + state.head_deadline_ms
+
+  defp head_deadline(_state, _buffer, deadline), do: deadline
+
+  defp recv_head_bytes(state, nil), do: do_recv_inbound(state, 0, state.read_timeout_ms)
+
+  defp recv_head_bytes(state, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, :head_deadline_exceeded}
+    else
+      case do_recv_inbound(state, 0, min(state.read_timeout_ms, remaining)) do
+        {:error, :timeout} when remaining <= state.read_timeout_ms ->
+          {:error, :head_deadline_exceeded}
+
+        other ->
+          other
+      end
     end
   end
 

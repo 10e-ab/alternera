@@ -2261,6 +2261,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  # A head that has started has to finish within one overall deadline. The
+  # per-read timeout alone restarts with every byte, so a client that sends a
+  # byte now and then held its connection, and the tenant's connection slot,
+  # for as long as it liked.
+  describe "request head deadline" do
+    test "a head that keeps trickling is answered 408 when the deadline passes" do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-deadline-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http,
+          head_deadline_ms: 300
+        )
+
+      :ok = :gen_tcp.send(client_sock, "GET /slow HTTP/1.1\r\nHost: 127.0.0.1:9\r\nX-Slow: ")
+
+      # A byte every 100 ms: each read succeeds, the head never completes.
+      trickler =
+        spawn(fn ->
+          Enum.each(1..30, fn _ ->
+            Process.sleep(100)
+            :gen_tcp.send(client_sock, "a")
+          end)
+        end)
+
+      assert {:ok, response} = :gen_tcp.recv(client_sock, 0, 2_000)
+      assert String.starts_with?(response, "HTTP/1.1 408 ")
+
+      Process.exit(trickler, :kill)
+      Task.await(task, 3_000)
+    end
+
+    test "a connection that sends nothing is not on the head's deadline" do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-idle-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http,
+          head_deadline_ms: 100
+        )
+
+      # Idle between requests is the read timeout's business, not the head's.
+      assert {:error, :timeout} = :gen_tcp.recv(client_sock, 0, 400)
+
+      :gen_tcp.close(client_sock)
+      Task.await(task, 3_000)
+    end
+  end
+
   # The REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE headers write to the tenant's
   # tests, so they act only for a proxy user that has `test_control_headers`
   # set. A request the proxy acts on bypasses a matching mock and reaches the

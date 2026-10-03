@@ -249,7 +249,9 @@ that timeout holds the connection until it exceeds the cap. The TLS leg is
 stricter: `read_more_request_head_ssl/2` carries one deadline for the
 whole head phase, as does `SecureIngress.read_connect_head/2` for a
 `CONNECT` head, so a trickling client there is bounded in time as well as
-in bytes. If the head is complete and nothing resolves, the
+in bytes. The later heads of a keep-alive connection, on either leg, are
+`H1PoolForwarder`'s, which gives each one 30 seconds from its first byte
+and answers 408 when it runs out. If the head is complete and nothing resolves, the
 connection is definitively unauthenticated: an IP already over the failure
 threshold gets 429, everyone else gets 407 with `Proxy-Authenticate` and a
 failure recorded against their IP. `AuthRateLimiter` blocks a source after
