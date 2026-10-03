@@ -157,14 +157,17 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   end
 
   # Wire-input slice size. A single `feed/2` call can hand us the WHOLE request
-  # body as one chunk (the H1 prebuffer path does), and `Compression.feed`
-  # decompresses its entire input in one shot — so a gzip bomb whose WIRE size
-  # fits under the cap (e.g. 1 MiB) would inflate ~1000:1 to ~1 GiB in the
+  # body as one chunk (the H1 prebuffer path does) — so a gzip bomb whose WIRE
+  # size fits under the cap (e.g. 1 MiB) would inflate ~1000:1 to ~1 GiB in the
   # forwarder process BEFORE the cap check below ever runs. Feed the wire bytes
   # in bounded slices and re-check the cap between slices so the buffer trips
   # `:over_cap` and stops decompressing; peak decoded memory is bounded to
   # cap + one slice's inflation instead of the whole bomb. Matches the H2 path's
   # per-DATA-frame granularity.
+  #
+  # Slicing bounds gzip and deflate only. A brotli or zstd slice has no such
+  # ratio, so `feed_slice/2` also tells the decoder how much room is left
+  # under the cap and the decoder stops there (`Compression.feed/3`).
   @feed_slice_bytes 16_384
 
   defp do_feed(buf, chunk) when byte_size(chunk) <= @feed_slice_bytes do
@@ -184,8 +187,10 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   end
 
   defp feed_slice(%__MODULE__{decompressor: decomp} = buf, chunk) do
+    room = max(buf.cap_bytes - buf.decoded_size, 1)
+
     {decompression_ns, result} =
-      :timer.tc(fn -> Compression.feed(decomp, chunk) end, :native)
+      :timer.tc(fn -> Compression.feed(decomp, chunk, room) end, :native)
 
     decompression_ns =
       decompression_ns
@@ -215,6 +220,16 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
 
           {:ok, new_buf}
         end
+
+      {:capped, _decoded_prefix, next_decomp} ->
+        new_buf = %{
+          buf
+          | decompressor: next_decomp,
+            wire_size: buf.wire_size + byte_size(chunk),
+            decompression_ns: buf.decompression_ns + decompression_ns
+        }
+
+        {:over_cap, transition_to(new_buf, :over_cap)}
 
       {:error, _reason} ->
         {:encoding_unsupported, transition_to(buf, :encoding_unsupported)}

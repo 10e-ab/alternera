@@ -206,6 +206,38 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
       assert match?({:over_cap, _}, result)
       assert {:skip, :over_cap} = InspectionBuffer.complete(elem(result, 1))
     end
+
+    for {encoding, coding, opts} <- [{:br, "br", [brotli_quality: 1]}, {:zstd, "zstd", []}] do
+      test "#{encoding}: one small chunk that inflates far past the cap trips :over_cap" do
+        # Smaller than one wire slice, so slicing does not bound it: the
+        # decoder is told the room left under the cap and stops there.
+        {:ok, compressed} =
+          ReactiveProxy.Compression.compress(
+            :binary.copy(<<0>>, 32 * 1024 * 1024),
+            unquote(coding),
+            unquote(opts)
+          )
+
+        assert byte_size(compressed) < 16 * 1024
+
+        buf = InspectionBuffer.allocate(1024 * 1024, unquote(encoding), tenant_id: "t1")
+
+        assert {:over_cap, buf} = InspectionBuffer.feed(buf, compressed)
+        assert {:skip, :over_cap} = InspectionBuffer.complete(buf)
+      end
+
+      test "#{encoding}: a body under the cap decodes whole" do
+        plain = String.duplicate("inspect me ", 20_000)
+
+        {:ok, compressed} =
+          ReactiveProxy.Compression.compress(plain, unquote(coding), unquote(opts))
+
+        buf = InspectionBuffer.allocate(1024 * 1024, unquote(encoding), tenant_id: "t1")
+
+        assert {:ok, buf} = InspectionBuffer.feed(buf, compressed)
+        assert {:ok, ^plain} = InspectionBuffer.complete(buf)
+      end
+    end
   end
 
   describe "unsupported encoding" do

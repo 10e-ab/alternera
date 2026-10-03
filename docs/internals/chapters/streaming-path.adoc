@@ -806,7 +806,15 @@ fixed 4 MiB per-stream window to the client, followed by a stream-0
 size, so a compressed body that inflates past the cap exceeds it even when
 its wire bytes fit; the decompressor runs incrementally and stops the
 moment the cap is crossed. `gzip`, `deflate`, `br` and `zstd` are
-supported, anything else is `:encoding_unsupported`. A buffer that goes
+supported, anything else is `:encoding_unsupported`. Each step goes through
+`Compression.streaming_decompress_chunk_capped/3` with the room left under
+the cap, which bounds what one step can decode in two ways. The wire bytes
+are fed in 16 KiB slices, and a `gzip` or `deflate` slice inflates at most
+about 1032 times, some 16 MiB. A `br` or `zstd` slice has no such ratio, a
+few bytes of either decode to megabytes, so those two decoders are driven
+step by step and stop taking output once past the room they were given:
+one brotli window later (16 MiB at most, 4 MiB from the usual encoders) or
+one 128 KiB zstd buffer later. A buffer that goes
 over cap, over its five-second budget, or hits an unsupported encoding
 drops its decoded bytes and releases the decompressor; the exchange is
 still forwarded, only the inspection is skipped, and a telemetry event

@@ -372,6 +372,20 @@ When it goes back, what happens depends on the tee's result:
   bytes the upstream sent. A truncated *compressed* prefix is kept as-is
   for a related reason: it cannot be inflated, so it cannot be searched.
 
+Every decode of a recorded body is bounded on its *output*.
+`Compression.decompress_capped/3` and
+`streaming_decompress_chunk_capped/3` feed the compressed bytes in 16 KiB
+slices and stop once the decoded size passes the ceiling they were given:
+`max_decompressed_body_bytes` at commit time, and the room left under the
+inline threshold when `Streaming.Recording` decodes a `:truncate` capture
+as it arrives. Slicing the input is enough for `gzip` and `deflate`, whose
+ratio tops out near 1032. It is not for `br` and `zstd`, where a few bytes
+decode to megabytes, so those decoders take the ceiling themselves and
+stop within one brotli window (16 MiB at most) or one 128 KiB zstd buffer
+of it. At commit time a body over the ceiling is stored as the bytes that
+arrived; a `:truncate` capture keeps the decoded prefix and is marked
+truncated.
+
 WebSocket message payloads follow the same split. `WebSocketRecorder`
 runs `DataRedactor.redact_body/2` over a printable (text) payload once,
 in `record_message_async/7`, before the `payload_preview` prefix is cut
