@@ -630,6 +630,18 @@ which is not the same as never having been opened. Treating a forgotten
 stream as idle would let a stale frame open a phantom upstream stream and
 burn a `StreamBudget` claim.
 
+==== Client resets
+
+A stream the client opens and resets at once costs a rule evaluation, a
+`StreamBudget` claim, an upstream request and a recorded row, and it never
+raises concurrency, so neither the budget nor the advertised stream limit
+reacts to a client doing it as fast as it can write. The codec therefore
+gives each connection an allowance for resets of streams it is still
+working on: a burst of 1,000, refilled at 33 a second, the figures nghttp2
+uses. A reset of a stream that has already finished is not counted. The
+reset that finds the allowance empty still releases its stream, and then
+the connection ends with `GOAWAY(ENHANCE_YOUR_CALM)`.
+
 ==== Header list size
 
 HPACK is a compression format, and a header block of a few kilobytes can

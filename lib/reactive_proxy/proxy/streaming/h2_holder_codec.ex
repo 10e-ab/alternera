@@ -95,6 +95,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # for every closed stream before this.
   @max_closed_sids 256
   @idle_timeout_ms 30_000
+
+  # How many streams a client may reset while the codec is still working on
+  # them: a burst, refilled at a steady rate, per connection. A stream that is
+  # opened and reset at once costs a rule evaluation, a StreamBudget claim, an
+  # upstream request and a recorded row, and it never raises concurrency, so
+  # nothing else here reacts to a client doing that as fast as it can write
+  # (CVE-2023-44487). Past the allowance the connection ends with
+  # GOAWAY(ENHANCE_YOUR_CALM). The numbers are the ones nghttp2 ships with:
+  # the burst covers a client cancelling everything it has in flight several
+  # times over, the rate one that cancels as a habit.
+  @reset_burst 1_000
+  @reset_refill_per_second 33
+  @h2_enhance_your_calm 0xB
   # RFC 7540 §7 / §11.4 registry: HTTP_1_1_REQUIRED = 0xD (13 decimal).
   # RST_STREAM with this code signals the client to retry on HTTP/1.1.
   # Per RFC 7540 §9.1.1 compliant H2 clients (curl 7.66+) will retry;
@@ -161,6 +174,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Optional:
 
     * `:idle_timeout_ms` — defaults to 30_000.
+    * `:reset_burst`, `:reset_refill_per_second` — the allowance for client
+      resets of open streams (see `reset_allowance/0`); tests pass small
+      values.
     * `:prefix_bytes` — bytes already consumed from the inbound socket
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
@@ -348,6 +364,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       idle_timeout_ms:
         Keyword.get(opts, :idle_timeout_ms) ||
           resolve_idle_timeout_ms(Keyword.get(opts, :tenant_id)),
+      # Client-reset allowance, a token bucket counted in thousandths of a
+      # reset so the refill needs no floats (see `spend_reset_allowance/1`).
+      reset_burst_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
+      reset_refill_per_second:
+        Keyword.get(opts, :reset_refill_per_second, @reset_refill_per_second),
+      reset_tokens_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
+      reset_tokens_at: System.monotonic_time(:millisecond),
       # Per-stream request-body floor for the streams this codec reads itself
       # (see `arm_body_floor/4`): idle bound = the tenant's read timeout, as
       # the bridge translator uses; rate floor = the tenant's setting.
@@ -529,6 +552,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       resolve_inbound_max_concurrent_streams(tenant_id)
     )
   end
+
+  @doc """
+  The allowance a connection gives its client for resetting streams that are
+  still open: `burst` resets at once, refilled at `refill_per_second`.
+  """
+  @spec reset_allowance() :: %{burst: pos_integer(), refill_per_second: pos_integer()}
+  def reset_allowance, do: %{burst: @reset_burst, refill_per_second: @reset_refill_per_second}
 
   @doc """
   Returns the iodata for the proxy's initial server SETTINGS + the
@@ -3159,56 +3189,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # whether the client had finished uploading decides the recorded abort
     # phase (feature 038).
     request_done? = MapSet.member?(state.inbound_done_sids, sid)
+    open? = Map.has_key?(state.streams, sid)
 
-    state =
-      if Map.has_key?(state.streams, sid),
-        do: remember_closed_sid(state, sid, :peer_reset),
-        else: state
+    state = if open?, do: remember_closed_sid(state, sid, :peer_reset), else: state
 
-    case Map.fetch(state.streams, sid) do
-      {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
-        # Bridge-served stream — the translator is blocked inside
-        # `H1Connection.recv_response_head` (or similar), waiting on a
-        # slow upstream. `:abort` alone would only be processed once
-        # that recv returns naturally, which for a 5-second sleep handler
-        # means the upstream worker (and TestServer's GenServer) is
-        # blocked the full duration. Kill the translator outright; the
-        # link is severed first so the EXIT message lands in our mailbox
-        # for the trap-exit handler to drain. NimblePool sees the caller
-        # die mid-checkout and drops the worker, which closes the H1
-        # socket — Bandit upstream sees TCP RST and aborts the in-flight
-        # Plug invocation.
-        kill_bridge_translator(translator)
-
-        state = %{
-          state
-          | dying_translators: MapSet.put(state.dying_translators, translator.pid)
-        }
-
-        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
-
-      {:ok, %{handle: nil}} ->
-        # Mock-served stream — no upstream to reset.
-        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
-
-      {:ok, %{handle: handle}} ->
-        H2ConnectionHolder.reset_stream(handle, code)
-        # The CLIENT cancelled (feature 038): its reset code is the reason,
-        # and the termination is what keeps this row out of rate-limit
-        # sampling (FR-007).
-        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
-
-      :error ->
-        if idle_stream?(state, sid) do
-          # RFC 9113 §5.1 / §6.4: RST_STREAM on a stream that has never been
-          # opened is a connection PROTOCOL_ERROR (h2spec `5.1/2`, `6.4/2`).
-          idle_stream_goaway(state, sid, :rst_stream)
-        else
-          # A stream we already released — the peer resetting something we
-          # finished with is the §5.1 race, not an error.
-          state
-        end
-    end
+    state
+    |> release_reset_stream(sid, code, request_done?)
+    |> then(&if(open?, do: spend_reset_allowance(&1), else: &1))
   end
 
   defp handle_inbound_frame({:settings, false, settings_kw}, state) do
@@ -3503,6 +3490,77 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_inbound_frame(_other, state), do: state
+
+  defp release_reset_stream(state, sid, code, request_done?) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
+        # Bridge-served stream — the translator is blocked inside
+        # `H1Connection.recv_response_head` (or similar), waiting on a
+        # slow upstream. `:abort` alone would only be processed once
+        # that recv returns naturally, which for a 5-second sleep handler
+        # means the upstream worker (and TestServer's GenServer) is
+        # blocked the full duration. Kill the translator outright; the
+        # link is severed first so the EXIT message lands in our mailbox
+        # for the trap-exit handler to drain. NimblePool sees the caller
+        # die mid-checkout and drops the worker, which closes the H1
+        # socket — Bandit upstream sees TCP RST and aborts the in-flight
+        # Plug invocation.
+        kill_bridge_translator(translator)
+
+        state = %{
+          state
+          | dying_translators: MapSet.put(state.dying_translators, translator.pid)
+        }
+
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
+
+      {:ok, %{handle: nil}} ->
+        # Mock-served stream — no upstream to reset.
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
+
+      {:ok, %{handle: handle}} ->
+        H2ConnectionHolder.reset_stream(handle, code)
+        # The CLIENT cancelled (feature 038): its reset code is the reason,
+        # and the termination is what keeps this row out of rate-limit
+        # sampling (FR-007).
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
+
+      :error ->
+        if idle_stream?(state, sid) do
+          # RFC 9113 §5.1 / §6.4: RST_STREAM on a stream that has never been
+          # opened is a connection PROTOCOL_ERROR (h2spec `5.1/2`, `6.4/2`).
+          idle_stream_goaway(state, sid, :rst_stream)
+        else
+          # A stream we already released — the peer resetting something we
+          # finished with is the §5.1 race, not an error.
+          state
+        end
+    end
+  end
+
+  # One reset of an open stream out of the allowance. The stream itself is
+  # released first, like any other; what ends is the connection, once the
+  # bucket is empty.
+  defp spend_reset_allowance(%{open?: false} = state), do: state
+
+  defp spend_reset_allowance(state) do
+    now = System.monotonic_time(:millisecond)
+    refill = (now - state.reset_tokens_at) * state.reset_refill_per_second
+    tokens = min(state.reset_tokens_milli + refill, state.reset_burst_milli)
+
+    if tokens >= 1_000 do
+      %{state | reset_tokens_milli: tokens - 1_000, reset_tokens_at: now}
+    else
+      Logger.warning(
+        "[H2HolderCodec] client #{state.client_ip} reset more open streams than the " <>
+          "allowance of #{div(state.reset_burst_milli, 1_000)} plus " <>
+          "#{state.reset_refill_per_second}/s — GOAWAY(ENHANCE_YOUR_CALM)"
+      )
+
+      state = send_inbound_goaway(state, @h2_enhance_your_calm)
+      close(state, {:protocol_error, :reset_allowance_spent})
+    end
+  end
 
   # ── handle_inbound_frame HEADERS/DATA branch helpers ────────────────────
 
