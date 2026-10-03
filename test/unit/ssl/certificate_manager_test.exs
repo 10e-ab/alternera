@@ -72,6 +72,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     %{
       tenant_id: tenant.id,
       ca_cert: Path.join(cert_base, "ca.pem"),
+      ca_key: Path.join(cert_base, "ca-key.pem"),
       domains_dir: Path.join(cert_base, "domains")
     }
   end
@@ -173,6 +174,29 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       assert {:ok, _cert, _key} =
                CertificateManager.get_certificate_for_domain("blocked.example.com", tenant_id)
+    end
+
+    # A CA stored before uploads were checked can carry a passphrase-protected
+    # key. `openssl` asks for the passphrase and waits; inside the manager that
+    # wait would hold up every tenant's minting.
+    @tag :capture_log
+    test "a passphrase-protected CA key fails the mint instead of holding the manager", %{
+      tenant_id: tenant_id,
+      ca_key: ca_key
+    } do
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("before.example.com", tenant_id)
+
+      {encrypted, 0} =
+        System.cmd("openssl", ["pkcs8", "-topk8", "-in", ca_key, "-passout", "pass:test"])
+
+      File.write!(ca_key, encrypted)
+
+      assert {:error, {:generation_failed, _}} =
+               CertificateManager.get_certificate_for_domain("locked.example.org", tenant_id)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("before.example.com", tenant_id)
     end
 
     test "handles concurrent certificate requests", %{tenant_id: tenant_id} do

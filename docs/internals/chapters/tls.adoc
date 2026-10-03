@@ -205,6 +205,23 @@ the smaller of the CA's remaining lifetime and 365 days, well under the
 certificate file that turns out unusable at handshake time is invalidated
 from the cache so the next request regenerates it.
 
+Every `openssl` run in the manager, in `SSL.CertificateHelper` and in
+`SSL.LeafCertificateMinter` goes through `SSL.OpenSSL.cmd/2`, which gives
+the program a deadline (15 s; 60 s for generating a CA, whose RSA key
+search is the one slow step) and kills it when the deadline passes,
+returning `:timeout` in place of the exit status. The manager signs inside
+its one process, so a run that never ended would stop minting for every
+tenant. The case that made this real is a passphrase-protected CA key:
+`openssl` prints a prompt and waits. The two signing calls therefore pass
+`-passin pass:`, which turns the prompt into a failed read, and the mint
+fails with `{:generation_failed, _}` like any other signing error. Such a
+key is also refused at the door: `SSL.CaUploadValidation` checks an
+uploaded CA before it is stored (the certificate carries `CA:TRUE`; the
+key, when given, is unencrypted, RSA or EC, and the certificate's own).
+The Certificates tab is the only way to upload a CA, so that is where the
+check runs; a row stored before it existed is what the deadline and
+`-passin` are for.
+
 Note what the cache key does not carry: leaves live on disk under the
 signing CA's id, but the key is only `{hostname, tenant_id}`, and the fast
 path never re-reads which CA is active — that check happens inside the

@@ -5,6 +5,13 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
   require Logger
 
+  alias ReactiveProxy.SSL.OpenSSL
+
+  # Generating an RSA key is the one openssl call here whose duration depends
+  # on luck (the prime search) and on the key size, so it gets more room than
+  # `OpenSSL.cmd/2`'s default.
+  @ca_generation_timeout_ms 60_000
+
   # Generate a unique temporary directory path using UUID to prevent TOCTOU race conditions
   defp unique_temp_dir(prefix) do
     temp_dir = System.tmp_dir!()
@@ -55,8 +62,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
       # Generate certificate using OpenSSL
       {output, exit_code} =
-        System.cmd(
-          "openssl",
+        OpenSSL.cmd(
           [
             "req",
             "-x509",
@@ -74,7 +80,8 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
             "-subj",
             "/C=#{country}/ST=#{state}/L=#{city}/O=#{organization}/CN=#{common_name}"
           ],
-          stderr_to_stdout: true
+          stderr_to_stdout: true,
+          timeout_ms: @ca_generation_timeout_ms
         )
 
       if exit_code != 0 do
@@ -121,7 +128,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
       # Get subject
       {subject_output, _} =
-        System.cmd("openssl", [
+        OpenSSL.cmd([
           "x509",
           "-in",
           cert_file,
@@ -135,7 +142,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
       # Get issuer
       {issuer_output, _} =
-        System.cmd("openssl", [
+        OpenSSL.cmd([
           "x509",
           "-in",
           cert_file,
@@ -149,7 +156,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
       # Get validity dates
       {dates_output, _} =
-        System.cmd("openssl", [
+        OpenSSL.cmd([
           "x509",
           "-in",
           cert_file,
@@ -161,7 +168,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
       # Get fingerprint
       {fingerprint_output, _} =
-        System.cmd("openssl", [
+        OpenSSL.cmd([
           "x509",
           "-in",
           cert_file,
@@ -174,7 +181,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
       # Get serial number
       {serial_output, _} =
-        System.cmd("openssl", [
+        OpenSSL.cmd([
           "x509",
           "-in",
           cert_file,

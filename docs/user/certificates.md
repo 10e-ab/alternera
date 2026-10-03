@@ -71,10 +71,15 @@ domain certificate minted under it.
   when the clients trust it.
 - **Upload Existing** takes a **Name**, the CA certificate, optionally
   its private key, both PEM, and a description. Input that is not a
-  certificate is refused as "Invalid certificate format". Without the
-  key the proxy cannot sign leaf certificates with it, so such a CA can
-  be listed and downloaded but not activated: **Activate** answers
-  "this CA was uploaded without its private key and cannot sign".
+  certificate is refused as "Invalid certificate format", and so is a
+  certificate that is not a CA (no `CA:TRUE` basic constraint). Without
+  the key the proxy cannot sign leaf certificates with it, so such a CA
+  can be listed and downloaded but not activated: **Activate** answers
+  "this CA was uploaded without its private key and cannot sign". A key
+  has to be an RSA or EC key, the certificate's own, and without a
+  passphrase: the proxy signs unattended and cannot be asked for one.
+  Remove it first with
+  `openssl pkey -in ca-key.pem -out ca-key-plain.pem`.
 
 The private key is stored encrypted, with a key derived from the
 installation secret and the tenant id, and only ever used to sign.

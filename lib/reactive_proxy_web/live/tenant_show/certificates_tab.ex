@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   require Logger
 
   alias ReactiveProxy.SSL.{
+    CaUploadValidation,
     CertificateHelper,
     CertificateManager,
     TenantCertificate
@@ -452,6 +453,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     # temp dir) and a CA stored with no validity dates and no fingerprint is
     # one the expiry checker cannot warn about and the tab cannot render.
     with true <- certificate_pem?(cert_pem),
+         :ok <- signing_material(cert_pem, key_pem),
          {:ok, metadata} <- readable_metadata(cert_pem) do
       # The subject map is keyed by the DN attribute names openssl prints.
       organization = get_in(metadata, [:subject_info, "O"])
@@ -485,6 +487,17 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
       {:error, message} ->
         {:error, message}
+    end
+  end
+
+  # What is stored here is later handed to openssl to sign with, unattended:
+  # a passphrase-protected key makes it prompt and wait, and a key that is
+  # not this certificate's, or a certificate that is not a CA, signs leaves
+  # no client accepts. See `CaUploadValidation`.
+  defp signing_material(cert_pem, key_pem) do
+    with {:error, reason} <- CaUploadValidation.validate(cert_pem, key_pem) do
+      Logger.warning("Uploaded CA refused: #{reason}")
+      {:error, CaUploadValidation.message(reason)}
     end
   end
 

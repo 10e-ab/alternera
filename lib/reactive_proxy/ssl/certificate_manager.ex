@@ -11,6 +11,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CaNotifications
   alias ReactiveProxy.SSL.CertificateHelper
+  alias ReactiveProxy.SSL.OpenSSL
   alias ReactiveProxy.SSL.TenantCertificate
 
   # Isolation knobs (see `start_test_instance/1`). Everything global about this
@@ -1212,8 +1213,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # creation). The root CA stays RSA so already-imported CAs remain valid.
     # genpkey emits PKCS#8 ("BEGIN PRIVATE KEY"), which decode_private_key!
     # and :ssl both accept.
-    System.cmd(
-      "openssl",
+    OpenSSL.cmd(
       [
         "genpkey",
         "-algorithm",
@@ -1231,7 +1231,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # Escape DN special characters to prevent injection
     escaped_cn = escape_dn_value(cn)
 
-    System.cmd("openssl", [
+    OpenSSL.cmd([
       "req",
       "-new",
       "-key",
@@ -1266,10 +1266,15 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   # the CertificateManager GenServer (serialized), so no concurrency guard is
   # needed. A failure now means a genuine problem (e.g. an unusable CA key),
   # which is raised rather than papered over by re-signing with a different CA.
+  #
+  # Because it runs inside the GenServer, this call must end: a
+  # passphrase-protected CA key makes openssl prompt and wait, which would
+  # stop minting for every tenant. `OpenSSL.no_passphrase/0` turns the prompt
+  # into a failed read, and `OpenSSL.cmd/2` kills whatever else overruns.
   defp sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file) do
     sign_args = build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file)
 
-    case System.cmd("openssl", sign_args, stderr_to_stdout: true) do
+    case OpenSSL.cmd(sign_args, stderr_to_stdout: true) do
       {_output, 0} ->
         :ok
 
@@ -1306,7 +1311,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       "v3_req",
       "-extfile",
       config_file
-    ]
+    ] ++ OpenSSL.no_passphrase()
   end
 
   # A random 128-bit certificate serial, replacing the shared `.srl` counter
@@ -1323,7 +1328,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp ca_remaining_validity_days(ca_cert_file) do
-    case System.cmd("openssl", ["x509", "-in", ca_cert_file, "-noout", "-enddate"],
+    case OpenSSL.cmd(["x509", "-in", ca_cert_file, "-noout", "-enddate"],
            stderr_to_stdout: true
          ) do
       {output, 0} ->
