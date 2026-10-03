@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBufferWatermarkTest do
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
 
   @table :websocket_message_buffer
+  @tenant_rows :websocket_message_buffer_tenant_rows
 
   setup do
     # The buffer under test is one this test started, with a flush interval
@@ -30,11 +31,13 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBufferWatermarkTest do
     on_exit(fn ->
       if pid = Process.whereis(WebSocketMessageBuffer), do: stop(pid)
       :ets.delete_all_objects(@table)
+      :ets.delete_all_objects(@tenant_rows)
       Application.put_env(:reactive_proxy, :websocket_message_buffer, previous)
       Supervisor.restart_child(RecordingAndCleanupSupervisor, WebSocketMessageBuffer)
     end)
 
     :ets.delete_all_objects(@table)
+    :ets.delete_all_objects(@tenant_rows)
     %{pid: start_buffer()}
   end
 
@@ -79,7 +82,92 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBufferWatermarkTest do
     assert Task.await(producer, 2_000) == :ok
   end
 
+  # The marks are node-wide and the buffer is shared, so between the two
+  # marks the room belongs to the tenants that are within their share of the
+  # high mark (the high mark divided by the tenants with rows buffered). A
+  # tenant above its share is held from low water; the others are held, as
+  # before, from high water.
+  describe "the tenant share" do
+    setup do
+      previous = Application.get_env(:reactive_proxy, :websocket_message_buffer, [])
+
+      Application.put_env(
+        :reactive_proxy,
+        :websocket_message_buffer,
+        Keyword.merge(previous, high_water_rows: 6, low_water_rows: 2)
+      )
+
+      :ok
+    end
+
+    test "a tenant alone is held only at high water" do
+      put_tenant_rows("tenant-a", 5)
+
+      assert :ok = record_as("tenant-a")
+      assert :ets.info(@table, :size) == 6
+    end
+
+    test "a tenant above its share is held from low water, the others are not", %{pid: pid} do
+      # Two tenants have rows buffered, so the share is three each.
+      put_tenant_rows("tenant-a", 3)
+      put_tenant_rows("tenant-b", 1)
+
+      {producer, row_id} = blocked_producer("tenant-a")
+
+      # Tenant B is within its share and under high water: not held.
+      assert :ok = record_as("tenant-b")
+
+      # A is let go once the drain has taken it well under its share.
+      :ets.delete(@table, row_id)
+      put_tenant_rows("tenant-a", 1)
+      drain(pid)
+      assert Task.await(producer, 1_000) == :ok
+    end
+
+    test "a tenant above its share stays held while it is still above it", %{pid: pid} do
+      put_tenant_rows("tenant-a", 3)
+      put_tenant_rows("tenant-b", 1)
+      {producer, _row_id} = blocked_producer("tenant-a")
+
+      drain(pid)
+      refute Task.yield(producer, 150)
+
+      :ets.delete_all_objects(@table)
+      :ets.delete_all_objects(@tenant_rows)
+      drain(pid)
+      assert Task.await(producer, 1_000) == :ok
+    end
+  end
+
   # ── helpers ────────────────────────────────────────────────────────────
+
+  # `count` rows buffered for `tenant`: fillers the drain leaves in place,
+  # and the per-tenant count the buffer keeps beside its rows.
+  defp put_tenant_rows(tenant, count) do
+    @table
+    |> :ets.match({{:filler, tenant, :"$1"}, :filler})
+    |> Enum.each(fn [ref] -> :ets.delete(@table, {:filler, tenant, ref}) end)
+
+    for _ <- 1..count//1, do: :ets.insert(@table, {{:filler, tenant, make_ref()}, :filler})
+    :ets.insert(@tenant_rows, {tenant, count})
+    :ok
+  end
+
+  defp record_as(tenant) do
+    WebSocketMessageBuffer.record_message_async(%{id: make_ref()}, %{tenant_id: tenant})
+  end
+
+  defp blocked_producer(tenant) do
+    row_id = make_ref()
+
+    producer =
+      Task.async(fn ->
+        WebSocketMessageBuffer.record_message_async(%{id: row_id}, %{tenant_id: tenant})
+      end)
+
+    refute Task.yield(producer, 150), "the producer of #{tenant} was not held"
+    {producer, row_id}
+  end
 
   defp start_buffer do
     {:ok, pid} = WebSocketMessageBuffer.start_link(flush_interval: 60_000)
@@ -124,7 +212,10 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBufferWatermarkTest do
     {producer, row_id}
   end
 
+  # A drain pass. The rows producers recorded in the test are removed first,
+  # as rows that have landed: their records are not ones the database takes.
   defp drain(pid) do
+    :ets.match_delete(@table, {:_, {:_, :_, :_}})
     send(pid, :flush_tick)
     _ = :sys.get_state(pid)
     :ok

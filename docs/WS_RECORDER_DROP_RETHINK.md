@@ -129,15 +129,21 @@ The design:
   stops reading its sockets and TCP windows fill; the HTTP/1.1 forwarder
   defers the next read; the HTTP/2 codec stops reading and withholds
   window updates. An idle tenant's traffic is untouched.
-- Per-tenant fairness is deferred until a noisy-neighbour problem is
-  observed. Reusing the `StreamBudget` admission governor as an adaptive
+- Per-tenant fairness was deferred until a noisy-neighbour problem is
+  observed; the message buffer has it (below), because its global
+  watermark is what creates the neighbour problem: without a share, one
+  tenant's flood holds every tenant's relays. Reusing the `StreamBudget` admission governor as an adaptive
   layer was considered and dropped: it cannot reach traffic already in
   flight, which is the case that matters.
 
 **The message buffer.** `WebSocketMessageBuffer` holds its producers above
 200,000 rows until the drain reaches 100,000 (`high_water_rows`,
 `low_water_rows` under `config :reactive_proxy,
-:websocket_message_buffer`), global, with an unbounded wait. It was built
+:websocket_message_buffer`), with an unbounded wait. Between the marks
+the room is divided per tenant: a tenant that holds more than its share
+of the high mark (the mark divided by the tenants with rows buffered) is
+held from low water, the others only from high water, and a tenant alone
+has the whole mark. It was built
 without waiting for a deployment to show the queue growing, because of
 who the producer is: one WebSocket peer, on either side of the relay, can
 produce rows at wire speed for as long as it likes, and the only other
