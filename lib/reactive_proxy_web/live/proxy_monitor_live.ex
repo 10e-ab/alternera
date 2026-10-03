@@ -8,7 +8,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   use ReactiveProxyWeb.PaletteAction
   require Logger
 
-  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.RateLimiting.RateLimitManager
@@ -660,7 +659,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
     {:memory, memory} = Process.info(self(), :memory)
 
-    buffer_queue_len = get_buffer_queue_length(socket)
     {rate, now} = calculate_message_rate(socket)
 
     emit_health_telemetry(socket, queue_len, memory, rate)
@@ -668,37 +666,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     rate_limit_stats = gather_rate_limit_stats(socket)
     memory_formatted = format_memory(memory)
-    active_connections = get_active_connections()
     pending_updates = count_pending_updates(socket)
 
-    # Process health keeps ticking while paused; only traffic-derived numbers freeze.
+    # Process health keeps ticking while paused.
     socket = assign(socket, :pending_updates, pending_updates)
 
     maybe_notify_http_tab(socket, %{
-      rate: rate,
-      buffer_queue_len: buffer_queue_len,
       queue_len: queue_len,
       memory_formatted: memory_formatted,
-      rate_limit_stats: rate_limit_stats,
-      active_connections: active_connections
+      rate_limit_stats: rate_limit_stats
     })
+
+    send_stats_tick(socket.assigns.active_tab)
 
     {:noreply,
      socket
-     |> assign_message_rate(rate)
-     |> assign(:buffer_queue_len, buffer_queue_len)
      |> assign(:message_queue_len, queue_len)
      |> assign(:memory_usage, navbar_memory(memory_formatted))
      |> assign(:rate_limit_stats, rate_limit_stats)
      |> assign(:message_count, 0)
      |> assign(:last_health_check_time, now)}
   end
-
-  # The rate is derived from batch arrivals, which stop entirely while paused.
-  # Letting it decay to 0.0 would read as "no traffic" rather than "frozen", so
-  # hold the last live value instead.
-  defp assign_message_rate(%{assigns: %{paused: true}} = socket, _rate), do: socket
-  defp assign_message_rate(socket, rate), do: assign(socket, :message_rate, rate)
 
   # Rows recorded since the freeze — the "N pending" badge. Counted from the
   # anchor rather than accumulated from broadcasts, which never arrive while
@@ -772,22 +760,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp get_buffer_queue_length(socket) do
-    case socket.assigns[:current_tenant_id] do
-      nil ->
-        0
-
-      tenant_id ->
-        # Use cached atom to avoid repeated String.to_atom calls
-        [stream_type | _] = SubscriptionHelpers.tenant_streams([:http_exchanges], tenant_id)
-
-        case ReactiveProxy.StreamBuffer.get_stats(stream_type) do
-          %{buffer_size: size} -> size
-          _ -> 0
-        end
-    end
-  end
-
   defp calculate_message_rate(socket) do
     now = System.system_time(:millisecond)
     time_since_last_check = now - socket.assigns.last_health_check_time
@@ -842,29 +814,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # Read the tracker's ETS table directly rather than asking HttpProxyServer for
-  # it. `handle_call(:status, ...)` answers this exact question by calling
-  # `ConnectionTracker.count/0` itself, so the round trip bought nothing and
-  # cost two things: it serialized every connected monitor's stats tick through
-  # one GenServer, and — because a `GenServer.call` to a missing process EXITS
-  # rather than returning — it took the LiveView down whenever the listener was
-  # absent. The `_ -> 0` fallback here could never catch that; it is a plain
-  # value now because `count/0` already returns 0 when the table does not exist,
-  # which is the case on a web-only node and under DISABLE_PROXY_SERVER=true.
-  defp get_active_connections, do: ConnectionTracker.count()
-
   defp maybe_notify_http_tab(%{assigns: %{active_tab: "http"}} = socket, stats) do
     send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
       id: "http-tab",
       stats_update: %{
-        message_rate: stats.rate,
-        buffer_queue_len: stats.buffer_queue_len,
         message_queue_len: stats.queue_len,
         dropped_messages: socket.assigns.dropped_messages,
         pending_updates: socket.assigns.pending_updates,
-        rate_limit_stats: stats.rate_limit_stats,
-        circuit_breaker_open: socket.assigns.circuit_breaker_open,
-        active_connections: stats.active_connections
+        rate_limit_stats: stats.rate_limit_stats
       }
     )
   end
@@ -883,7 +840,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Stream/buffer management functions removed - tabs handle their own streams and filtering
   # (ws session/message streaming, cert error streaming, buffered message processing,
-  # flush_proxy_messages, memory reset, circuit breaker functions)
+  # flush_proxy_messages, memory reset)
 
   # Clicking the tab that is already open changes nothing, unless it clears a
   # connection selection below. Patching anyway pushed a duplicate history
@@ -1235,6 +1192,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       nil -> :ok
     end
   end
+
+  # The tabs whose statistics panel is read from the database. Each health
+  # check hands the active one a tick, and the tab decides whether its
+  # statistics are old enough to read again (StatsRefresh). The tick carries
+  # its own monotonic time rather than leaving the tab to read the clock, so
+  # the decision is made against the moment the tick was sent.
+  @stats_tick_tabs ~w(http websocket connections)
+
+  defp send_stats_tick(active_tab) when active_tab in @stats_tick_tabs do
+    {module, id} = Map.fetch!(@all_tabs, active_tab)
+    send_update(module, id: id, stats_tick: System.monotonic_time(:millisecond))
+  end
+
+  defp send_stats_tick(_active_tab), do: :ok
 
   # SSL skip list helper functions moved to HttpTab
 
@@ -1615,15 +1586,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     now = System.system_time(:millisecond)
 
     socket
-    |> assign(:circuit_breaker_open, false)
     |> assign(:message_count, 0)
     |> assign(:mount_time, now)
     |> assign(:last_health_check_time, now)
-    |> assign(:message_rate, 0.0)
     |> assign(:dropped_messages, 0)
     |> assign(:ignore_dropped_for_streams, MapSet.new())
     |> assign(:drop_notification_state, %{})
-    |> assign(:buffer_queue_len, 0)
     |> assign(:message_queue_len, 0)
     |> assign(:memory_usage, navbar_memory("0 KB"))
   end

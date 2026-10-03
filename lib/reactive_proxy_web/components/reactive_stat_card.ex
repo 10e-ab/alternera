@@ -27,6 +27,15 @@ defmodule ReactiveProxyWeb.ReactiveStatCard do
       <.reactive_stat_card label="Rate" unit="msg/sec">
         {Float.round(@message_rate, 1)}
       </.reactive_stat_card>
+
+      # With a DOM id (for tests) and a hover tooltip
+      <.reactive_stat_card
+        id="queue-stat"
+        label="Queue"
+        value={@queue_length}
+        unit="pending"
+        tooltip="Rows waiting to be shown"
+      />
   """
   use Phoenix.Component
 
@@ -40,15 +49,21 @@ defmodule ReactiveProxyWeb.ReactiveStatCard do
     doc: "Value color variant"
 
   attr :class, :string, default: "", doc: "Additional CSS classes"
+  attr :id, :string, default: nil, doc: "DOM id of the card"
+  attr :tooltip, :string, default: nil, doc: "Hover text, rendered as the card's title attribute"
 
   slot :inner_block, doc: "Custom value content (alternative to value attr)"
 
   def reactive_stat_card(assigns) do
     ~H"""
-    <div class={[
-      "bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4",
-      @class
-    ]}>
+    <div
+      id={@id}
+      title={@tooltip}
+      class={[
+        "bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4",
+        @class
+      ]}
+    >
       <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
         {@label}
       </div>

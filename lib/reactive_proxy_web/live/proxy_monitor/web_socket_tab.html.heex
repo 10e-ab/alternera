@@ -6,12 +6,13 @@
   <.statistics_panel
     id="websocket_stats"
     title="WebSocket Statistics"
-    subtitle="Real-time session metrics and activity"
+    subtitle="Sessions in the selected time range and filters"
     collapsed={@stats_collapsed}
     grid_cols="4"
   >
     <:stat>
       <.reactive_stat_card
+        id="ws-stat-active"
         label="Active Sessions"
         value={Map.get(@ws_stats, :active_sessions, 0)}
         unit="sessions"
@@ -19,6 +20,7 @@
     </:stat>
     <:stat>
       <.reactive_stat_card
+        id="ws-stat-total"
         label="Total Sessions"
         value={Map.get(@ws_stats, :total_sessions, 0)}
         unit="sessions"
@@ -26,6 +28,7 @@
     </:stat>
     <:stat>
       <.reactive_stat_card
+        id="ws-stat-sent"
         label="Messages Sent"
         value={Map.get(@ws_stats, :messages_sent, 0)}
         unit="messages"
@@ -33,6 +36,7 @@
     </:stat>
     <:stat>
       <.reactive_stat_card
+        id="ws-stat-received"
         label="Messages Received"
         value={Map.get(@ws_stats, :messages_received, 0)}
         unit="messages"

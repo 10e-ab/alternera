@@ -36,31 +36,62 @@ range and the pause state, which live in the page URL: a reload, a shared
 link or the back button restores the same view. The monitor shows the
 current tenant's traffic only.
 
-### System Statistics
+### HTTP Statistics
 
-Rows stream in live through a buffer that batches them, so under heavy
-load they arrive a few hundred milliseconds apart rather than one at a
-time and the page stays responsive. The **System Statistics** panel at
-the top of the [HTTP](app:/monitor?monitor_tab=http) tab shows that
-buffer at work. It has six cards, refreshed every five seconds, and
-collapses with the chevron in its header (the collapsed state is kept in
-the URL):
+The **HTTP Statistics** panel at the top of the
+[HTTP](app:/monitor?monitor_tab=http) tab summarises the exchanges the
+list below it shows: the same time range and the same filters. It has
+four cards and collapses with the chevron in its header (the collapsed
+state is kept in the URL):
 
 | Card | Shows |
 |------|-------|
-| **Protection** | **Normal**, **Rate Limited (HTTP)**, **Rate Limited (WS)**, **Rate Limited (Both)** or **Circuit Active** — amber when a recording rate limit has flipped the tenant into passthrough, red when the circuit breaker is open |
-| **Connections** | Active proxy connections on the whole installation, not just this tenant; amber above 100, red above 1000 |
-| **Rate** | Messages per second arriving from the buffer |
-| **Queue** (in buffer) | Rows waiting in the buffer; amber above 100 |
-| **Skipped** (from display) | Rows dropped from the display, never from the database; resets to zero when a batch arrives with nothing dropped |
-| **Queue** (in inbox) | Rows waiting in the page's own inbox; amber above 100, red above 1000 |
+| **Requests** | Exchanges recorded in the range |
+| **Errors** | Share of those that answered 5xx or were terminated early, with the count below; amber when there is at least one. A 4xx is not counted |
+| **Avg response** | Average time to complete, over the exchanges that have one |
+| **Data transferred** | Request plus response body bytes |
 
-Above the cards a banner explains anything abnormal: **Circuit breaker
-activated**, **HTTP rate limit exceeded** or **WebSocket rate limit
+A card shows "-" when the read failed or there is nothing to compute
+from, and a share too small to print reads "<0.1%". On a busy tenant the
+cards cover the newest **Max Scan Rows** exchanges of the range rather
+than all of it (see [Monitor](tenant-settings.md#monitor)), and the line
+under **Requests** says so.
+
+#### How the cards refresh
+
+The cards are read from the database, not counted from the rows that
+stream into the list, so they are always what a reload would show. They
+are read:
+
+- when the list loads: on opening the tab, on a filter, time range or
+  page change, on **Clear**, on **Refresh** and on resuming from a
+  pause;
+- again every 30 seconds while the tab is open and the browser tab is
+  visible.
+
+Between two reads the list keeps moving and the cards do not, so they
+can be up to 30 seconds behind it. A read that takes long is repeated
+less often: the next one waits at least ten times as long as the last
+one took, so a five-second read comes back every 50 seconds rather than
+every 30. While the monitor is paused the cards stay frozen with the
+list. While the panel is collapsed nothing is read, and opening it
+brings them up to date.
+
+The [WebSocket Statistics](monitor-tabs.md#websocket-sessions) and
+[Connection Statistics](monitor-tabs.md#connections) panels refresh the
+same way, except that they are also read while collapsed whenever their
+list loads.
+
+Rows stream in live through a buffer that batches them, so under heavy
+load they arrive a few hundred milliseconds apart rather than one at a
+time and the page stays responsive. Below the cards a banner explains
+anything abnormal: **HTTP rate limit exceeded** or **WebSocket rate limit
 exceeded** ("Recording paused, traffic still proxied", with the current
-count against the threshold per window), **High message queue** when the
-inbox passes 1000, and "N messages not shown in UI (high load) - data is
-still recorded" while rows are being skipped. Recording rate limits are
+count against the threshold per window), "Live list is behind - pause to
+let it catch up" when the page has more than 1000 updates it has not
+processed, and "N rows not shown in the live list (high load) - they are
+still recorded" while the buffer is dropping rows from the live list.
+Recording rate limits are
 set on the gated [Rate Limiting](tenant-settings.md#rate-limits) card
 (`rate_limiting`); a tenant that never had the feature never sees the
 rate-limit states.

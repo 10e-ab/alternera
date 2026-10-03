@@ -1293,7 +1293,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     # Monitor settings
     attribute :monitor_max_scan_rows, :integer do
-      description "Maximum rows the monitor will scan when column filters are active (nil = global default 1,000,000)"
+      description "Maximum rows the monitor will scan when column filters are active, and the most the HTTP tab's statistics cards cover (nil = global default 1,000,000)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 10_000_000

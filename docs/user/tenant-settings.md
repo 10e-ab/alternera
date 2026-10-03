@@ -440,8 +440,10 @@ and stops at this many rows, showing "Filtered search limited to most
 recent N rows" with a link to the
 [search page](search.md#simple-search). It applies to the HTTP,
 WebSocket sessions, WebSocket messages, SSL errors and rule executions
-tabs, and caps the API's and MCP's reads of the same tables. Lower it on
-a busy tenant whose filtered monitor feels slow. Fields:
+tabs, and caps the API's and MCP's reads of the same tables. The HTTP
+tab's [statistics cards](recording.md#http-statistics) stop at the same
+number of rows, with or without a filter. Lower it on a busy tenant
+whose filtered monitor feels slow. Fields:
 [Monitor](reference-settings.md#monitor).
 
 ## Connection quota

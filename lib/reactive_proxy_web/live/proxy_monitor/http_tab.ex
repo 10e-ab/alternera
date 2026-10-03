@@ -32,9 +32,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.TestWriteAccess
 
@@ -95,6 +97,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # of rows since those columns aren't indexed. The cap works by finding the timestamp
   # at the Nth most recent row and using it to tighten the date range — the PK index
   # (tenant_id, id) makes this lookup fast.
+  # The statistics panel's aggregate reads every row in its window, so it is
+  # held to the same budget whether or not a filter is active (stats_window/2).
   # Configurable per tenant via Settings.get_monitor_max_scan_rows/1 (default: 1,000,000).
 
   @impl true
@@ -138,13 +142,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:deferred_pending_timer, nil)
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
-     # Statistics - received from parent since they're computed centrally
+     # Statistics panel: traffic figures over the listed rows. Read from the
+     # database with each list load (load_http_stats/4) and re-read on the
+     # parent's stats tick (refresh_http_stats/2); live rows never change
+     # them. nil means the last read failed.
+     |> assign(:http_stats, HttpTabStatistics.empty())
+     |> assign(:http_stats_cap_limit, nil)
+     |> assign(:http_stats_stale, false)
+     # When the last read finished and how long it took, in monotonic ms:
+     # what StatsRefresh.due?/3 decides the tick's re-read on.
+     |> assign(:http_stats_read_at, nil)
+     |> assign(:http_stats_read_ms, nil)
+     # The panel's alerts - received from parent since they're computed centrally
      |> assign(:dropped_messages, 0)
-     |> assign(:buffer_queue_len, 0)
      |> assign(:message_queue_len, 0)
-     |> assign(:message_rate, 0.0)
-     |> assign(:active_connections, 0)
-     |> assign(:circuit_breaker_open, false)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> assign(:loading, false)
      |> assign(:error_message, nil)
@@ -174,6 +185,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def update(%{stats_update: stats}, socket) do
     {:ok, assign(socket, stats)}
+  end
+
+  def update(%{stats_tick: now_ms}, socket) do
+    {:ok, refresh_http_stats(socket, now_ms)}
   end
 
   def update(%{set_time_range: :custom}, socket) do
@@ -302,6 +317,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> sync_optional_assigns(assigns)
       |> maybe_initialize(assigns)
       |> reload_for_masking(reload?)
+      |> load_skipped_http_stats()
 
     {:ok, socket}
   end
@@ -319,6 +335,47 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       socket
     end
   end
+
+  # A list load while the statistics panel was collapsed skipped the figures.
+  # The parent passes `stats_collapsed` down with every render, so the first
+  # update after the panel is opened lands here and reads them, over the
+  # window the list would use now. The list itself is not reloaded.
+  defp load_skipped_http_stats(
+         %{assigns: %{http_stats_stale: true, stats_collapsed: false}} = socket
+       ) do
+    if socket.assigns.tenant_id && map_size(socket.assigns.filter_errors) == 0 do
+      reload_http_stats(socket)
+    else
+      socket
+    end
+  end
+
+  defp load_skipped_http_stats(socket), do: socket
+
+  # The re-read on the parent's stats tick, which arrives every 5s while this
+  # tab is the active one and the browser tab is visible: the figures are read
+  # again once StatsRefresh.due?/3 finds them old enough. Nothing else is
+  # reloaded: the list, its scan-cap notice and its loading state stay as
+  # they are.
+  #
+  # Not while the panel is collapsed (nothing to show, and the stale flag
+  # covers the reopening) and not while paused (the window is frozen, so the
+  # figures cannot change).
+  defp refresh_http_stats(
+         %{assigns: %{initialized: true, stats_collapsed: false, paused: false}} = socket,
+         now_ms
+       ) do
+    assigns = socket.assigns
+
+    if assigns.tenant_id && map_size(assigns.filter_errors) == 0 &&
+         StatsRefresh.due?(now_ms, assigns.http_stats_read_at, assigns.http_stats_read_ms) do
+      reload_http_stats(socket)
+    else
+      socket
+    end
+  end
+
+  defp refresh_http_stats(socket, _now_ms), do: socket
 
   # A file-stored body, masked unless the viewer may see the recorded
   # values (BodyDownload).
@@ -2075,24 +2132,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     filters = socket.assigns.filters
     page = socket.assigns.http_page
     per_page = socket.assigns.http_per_page
-    timezone = socket.assigns.timezone
 
-    # Calculate date range
-    {from_date, to_date} = calculate_date_range(socket, timezone)
+    window = list_window(socket)
 
-    # When column filters are active (URL, headers, body, etc.), cap the scan window
-    # to the configured max scan rows. This prevents slow full-partition scans
-    # since those columns aren't indexed — only (tenant_id, id) is.
-    {from_date, scan_capped_from, scan_cap_limit} =
-      ScanCap.maybe_tighten_date_range(
-        from_date,
-        to_date,
-        [
-          table: "http_exchanges",
-          active_filter_count: count_active_filters(filters)
-        ],
-        socket.assigns.tenant_id
-      )
+    %{
+      from_date: from_date,
+      to_date: to_date,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    } = window
 
     # One row past the page is read as the sentinel that says a next page
     # exists (no COUNT query needed); `load_http_exchanges/5` adds it.
@@ -2146,12 +2194,146 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if last_page && last_page < page do
       socket |> assign(:http_page, last_page) |> do_load_http_data(current_user)
     else
-      finish_load(socket, exchanges, has_next_page, error_message, %{
+      socket
+      |> load_http_stats(current_user, error_message, window)
+      |> finish_load(exchanges, has_next_page, error_message, %{
         page: page,
         current_user: current_user,
         scan_capped_from: scan_capped_from,
         scan_cap_limit: scan_cap_limit
       })
+    end
+  end
+
+  # The window the list reads: the tab's time range, its lower bound pulled
+  # forward by the scan cap when column filters are active (URL, headers,
+  # body, etc.). The cap prevents slow full-partition scans, since those
+  # columns aren't indexed, only (tenant_id, id) is.
+  defp list_window(socket) do
+    {from_date, to_date} = calculate_date_range(socket, socket.assigns.timezone)
+
+    {from_date, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        to_date,
+        [
+          table: "http_exchanges",
+          active_filter_count: count_active_filters(socket.assigns.filters)
+        ],
+        socket.assigns.tenant_id
+      )
+
+    %{
+      from_date: from_date,
+      to_date: to_date,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    }
+  end
+
+  # The statistics panel's figures, read over the rows the list is showing:
+  # the same query, before sort and paging. Read with every list load, when
+  # the panel is opened (load_skipped_http_stats/1) and on the parent's stats
+  # tick once they are old enough (refresh_http_stats/2). Live rows never
+  # change them.
+  #
+  # Skipped while the panel is collapsed (load_skipped_http_stats/1 catches up
+  # when it opens), and when the list itself failed: the figures would run the
+  # same filters into the same timeout.
+  defp load_http_stats(%{assigns: %{stats_collapsed: true}} = socket, _user, _error, _window),
+    do: assign(socket, :http_stats_stale, true)
+
+  defp load_http_stats(socket, _current_user, error_message, _window)
+       when is_binary(error_message) do
+    socket
+    |> assign(:http_stats, nil)
+    |> assign(:http_stats_cap_limit, nil)
+    |> assign(:http_stats_stale, false)
+  end
+
+  defp load_http_stats(socket, current_user, nil, window) do
+    put_http_stats(
+      socket,
+      StatsRefresh.timed(fn -> fetch_http_stats(socket, current_user, window) end)
+    )
+  end
+
+  # The figures on their own, without a list load: over the window the list
+  # would use now, since a relative range slides. The window is part of the
+  # read being timed, because with filters active it costs a scan-cap lookup.
+  defp reload_http_stats(socket) do
+    put_http_stats(
+      socket,
+      StatsRefresh.timed(fn ->
+        fetch_http_stats(socket, socket.assigns.current_user, list_window(socket))
+      end)
+    )
+  end
+
+  # `{figures, cap_limit}`, or `{nil, nil}` when the read failed.
+  defp fetch_http_stats(socket, current_user, window) do
+    {from_date, cap_limit} = stats_window(socket, window)
+
+    query =
+      exchange_list_query(from_date, window.to_date, socket.assigns.filters, current_user,
+        paused_at: socket.assigns[:paused_at],
+        search_scope: socket.assigns.search_scope
+      )
+
+    actor = current_user || :system
+
+    case HttpTabStatistics.load(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, stats} ->
+        {stats, cap_limit}
+
+      {:error, error} ->
+        Logger.error(
+          "[HTTP Tab] Failed to load statistics for tenant #{socket.assigns.tenant_id}: " <>
+            inspect(error)
+        )
+
+        {nil, nil}
+    end
+  end
+
+  # Every read is timed, the failed ones too: the tick's re-read is spaced by
+  # how long the last read took, and a query that timed out is the one that
+  # most needs spacing.
+  defp put_http_stats(socket, {{stats, cap_limit}, finished_at, duration_ms}) do
+    socket
+    |> assign(:http_stats, stats)
+    |> assign(:http_stats_cap_limit, cap_limit)
+    |> assign(:http_stats_stale, false)
+    |> assign(:http_stats_read_at, finished_at)
+    |> assign(:http_stats_read_ms, duration_ms)
+  end
+
+  # Lower bound and row budget of the figures. With column filters active the
+  # list has already capped its window and the figures share it. Without any,
+  # the list reads one page off the index and needs no cap, but an aggregate
+  # reads every row in the window, so it gets the same budget on its own. That
+  # cap is the figures' alone: the list's "limited to" notice stays off.
+  #
+  # A range that failed to parse is left alone, so exchange_list_query/5 falls
+  # back to the last hour exactly as it does for the list.
+  defp stats_window(_socket, %{from_date: nil, to_date: nil}), do: {nil, nil}
+
+  defp stats_window(socket, window) do
+    if count_active_filters(socket.assigns.filters) > 0 do
+      {window.from_date, window.scan_cap_limit}
+    else
+      tenant_id = socket.assigns.tenant_id
+
+      {from_date, _capped_from, cap_limit} =
+        ScanCap.scan_cap_cutoff(
+          window.from_date,
+          window.to_date,
+          tenant_id,
+          Settings.get_monitor_max_scan_rows(tenant_id),
+          table: "http_exchanges"
+        )
+
+      {from_date, cap_limit}
     end
   end
 
