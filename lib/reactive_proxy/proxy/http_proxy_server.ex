@@ -1265,11 +1265,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            initial_data
          ) do
       {:ok, remaining_data} ->
-        # T044 dispatch: route through PathSelector. For h2c prior-knowledge,
-        # IP-based auth gives us a tenant_id which lets PathSelector decide
-        # which codec serves it. We DO NOT propagate the authenticated
-        # auth_info into `Http2Handler` — h2c expects auth_info == %{}
-        # so its first-HEADERS auth flow runs (Http2Handler line 1394).
+        # T044 dispatch: route through PathSelector. A preface carries no
+        # headers, so the source IP is the only identity available here. When
+        # it resolves no proxy user, `Http2Handler` authenticates the
+        # connection from the `proxy-authorization` of its first HEADERS frame
+        # (`authenticate_first_headers: true`) and refuses it when that fails
+        # too — never serves it tenant-less.
         {tenant_id, ip_auth_info} =
           case Authenticator.authenticate(%{}, client_ip) do
             {:ok, _uid, %{tenant_id: tid} = info} -> {tid, info}
@@ -1303,10 +1304,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             connection_id: connection_id,
             client_ip: client_ip,
             user_id: nil,
-            # Connection-level attribution from the IP auth above; per-stream
-            # auth still runs at first HEADERS (auth_info stays %{} for that).
+            # Connection-level attribution from the IP auth above.
             ip_auth_info: ip_auth_info,
             auth_info: %{},
+            authenticate_first_headers: is_nil(tenant_id),
             socket_type: :gen_tcp,
             settings_sent: false
           )
@@ -1717,6 +1718,38 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :handled
 
       true ->
+        claim_slot_and_dispatch(
+          socket,
+          initial_data,
+          real_client_ip,
+          tenant_id,
+          user_id,
+          auth_info,
+          extra_ctx
+        )
+    end
+  end
+
+  # Tenant connection quota for streaming H1 — every authenticated plain-port
+  # request, the TLS leg's, and the plaintext inside a CONNECT tunnel funnel
+  # through here. Connections that already claimed (a cert or relay-channel
+  # identity at handshake, the CONNECT that opened the tunnel) claim again
+  # from the same handler pid, which `claim_tenant_slot/1` treats as a no-op.
+  # The slot is held by this process for the life of the connection,
+  # including a WebSocket session: `WebSocketRelay.relay/3` blocks here until
+  # the session ends. Released by `ProxyHelpers.close_socket/1`, with
+  # ConnectionAdmission's DOWN monitor as the backstop.
+  defp claim_slot_and_dispatch(
+         socket,
+         initial_data,
+         real_client_ip,
+         tenant_id,
+         user_id,
+         auth_info,
+         extra_ctx
+       ) do
+    case maybe_claim_tenant_slot(tenant_id) do
+      :ok ->
         dispatch_after_inbound_check(
           socket,
           initial_data,
@@ -1726,6 +1759,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           auth_info,
           extra_ctx
         )
+
+      {:error, :tenant_quota_exceeded} ->
+        Logger.warning(
+          "Tenant quota exceeded for #{tenant_id}, rejecting streaming connection " <>
+            "from #{real_client_ip}"
+        )
+
+        ProxyHelpers.send_error_response(
+          socket,
+          503,
+          "Service Unavailable - Connection quota exceeded"
+        )
+
+        ProxyHelpers.close_socket(socket)
+        :handled
     end
   end
 

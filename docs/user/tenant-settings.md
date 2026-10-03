@@ -449,11 +449,14 @@ a busy tenant whose filtered monitor feels slow. Fields:
 `max_concurrent_connections` caps the tenant's open proxy connections;
 empty is unlimited and the minimum is 1. The slot is claimed after
 authentication, once per connection, and released when the connection
-closes. A connection over the quota is closed after a 503: the plain
-forward proxy answers `503 Service Unavailable - Connection quota
-exceeded` with no body, a TLS or reverse-proxy listener a bare `503
-Service Unavailable` (an HTTP/2 reverse connection gets `GOAWAY`), and a
-relay channel nothing at all. There is no card — the
+closes; a WebSocket session keeps its slot until the session ends. A
+connection over the quota is closed after a 503: a forward-proxy
+request answers `503 Service Unavailable - Connection quota exceeded`
+with no body, a TLS connection refused at the handshake (client
+certificate) or a reverse-proxy listener a bare `503 Service
+Unavailable`, and a relay channel nothing at all. An HTTP/2 connection,
+forward or reverse, gets `GOAWAY` with `ENHANCE_YOUR_CALM` instead.
+There is no card — the
 [Connection Pool](app:/tenants/{tenant}?tenants_tab=settings) card's
 second help icon links here — set it with
 `update_tenant_connection_quota` or the API. Fields:
