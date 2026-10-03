@@ -1173,7 +1173,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tls_leg_require_password(ssl_socket, data, inbound_id, client_ip, entry, method) do
     case peek_request_headers(data) do
       {:ok, headers} ->
-        case Authenticator.resolve_password_credentials(headers) do
+        verified =
+          if credential_check_blocked?(headers, client_ip),
+            do: {:error, :rate_limited},
+            else: Authenticator.resolve_password_credentials(headers)
+
+        case verified do
           {:ok, user_id} when user_id == entry.proxy_user_id ->
             dispatch_cert_authenticated(
               ssl_socket,
@@ -1183,6 +1188,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               entry,
               method
             )
+
+          {:error, :rate_limited} ->
+            Logger.warning(
+              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: request " <>
+                "credentials from blocked IP #{client_ip} not checked (rate limited) — 429"
+            )
+
+            send_unauthenticated_streaming_response(ssl_socket, client_ip)
+            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
 
           _other ->
             Logger.warning(
@@ -1463,7 +1477,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # results:
   #   * `{tenant_id, user_id, info}` — authenticated.
   #   * `:unauthenticated` — the FULL request head was present and no tenant
-  #     resolved. Definitive: safe to reject with 407 at the front door.
+  #     resolved, or the head carries a credential and the source is over the
+  #     failed-auth threshold, in which case the credential was not verified.
+  #     Definitive: safe to reject at the front door, with the 407 or 429
+  #     `send_unauthenticated_streaming_response/2` picks.
   #   * `:incomplete` — the head wasn't fully present in `initial_data`, so a
   #     `Proxy-Authorization` tenant could not be read yet (IP-only auth also
   #     missed). NOT definitive — a valid header-authed tenant may still be in
@@ -1478,12 +1495,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # mode tenants.
     case peek_request_headers(initial_data) do
       {:ok, headers} ->
-        case Authenticator.authenticate(headers, real_client_ip) do
-          {:ok, user_id, %{tenant_id: tenant_id} = info} ->
-            {tenant_id, user_id, info}
+        if credential_check_blocked?(headers, real_client_ip) do
+          :unauthenticated
+        else
+          case Authenticator.authenticate(headers, real_client_ip) do
+            {:ok, user_id, %{tenant_id: tenant_id} = info} ->
+              {tenant_id, user_id, info}
 
-          _ ->
-            :unauthenticated
+            _ ->
+              :unauthenticated
+          end
         end
 
       :incomplete ->
@@ -1500,6 +1521,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # surface it so the dispatcher can refuse with 431 before auth.
         error
     end
+  end
+
+  # A source over the failed-auth threshold does not get the credential it
+  # presents verified: the answer would tell it whether a guess was right,
+  # and every check costs a Bcrypt round or a database read. `CONNECT`
+  # (`process_request/3`) and h2c (`Http2Handler`) refuse in the same order.
+  # Only a request that carries a credential is gated: one without verifies
+  # nothing, and an address-authenticated client may share its address with
+  # the source that failed.
+  defp credential_check_blocked?(headers, client_ip) do
+    Map.has_key?(headers, "proxy-authorization") and AuthRateLimiter.blocked?(client_ip)
   end
 
   @doc """
@@ -1628,7 +1660,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # an IP already over the failure threshold is refused with 429, all
         # other unauthenticated requests record a failure and get 407. Without
         # the `blocked?/1` check the front door could only ever return 407, so a
-        # brute-force source was never rate-limited (Stage 1, Route 2b).
+        # brute-force source was never rate-limited (Stage 1, Route 2b). A
+        # blocked source that presented a credential arrives here with it
+        # unverified (`credential_check_blocked?/2`).
         send_unauthenticated_streaming_response(socket, real_client_ip)
         ProxyHelpers.close_socket(socket)
         :handled

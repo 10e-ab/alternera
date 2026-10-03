@@ -255,6 +255,19 @@ failure recorded against their IP. `AuthRateLimiter` blocks a source after
 `blocked?/1` check here, the front door could only ever answer 407 and a
 brute-force source was never slowed down.
 
+A blocked source does not get a credential verified. When the complete
+head carries `Proxy-Authorization` and the source is over the threshold,
+`authenticate_for_streaming/2` answers unauthenticated without calling
+`Authenticator.authenticate/2` (`credential_check_blocked?/2`), so the
+answer is the 429 whether the guess was right or wrong, and no Bcrypt
+round or database read is spent on it. The TLS leg's
+certificate-plus-password check (`tls_leg_require_password/6`) is gated
+the same way. A head with no credential is not gated on this path: it
+verifies nothing, and a client that authenticates by address alone is
+served even while its address is blocked. `CONNECT` on the plain leg is
+stricter: `process_request/3` refuses every request from a blocked source
+before authentication, credential or not.
+
 `Authenticator.authenticate/2` resolves in a fixed order:
 
 . An *internal single-use token* on a loopback connection. The replay and
@@ -816,9 +829,10 @@ call site passed.
 | Failed authentications (10 per source, counted from the first failure
   and forgotten two minutes after it)
 | `AuthRateLimiter`
-| 429 instead of 407, for one minute; an h2c connection authenticating from
-  its first `HEADERS` is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its
-  credential is checked
+| 429 instead of 407, for one minute, and a credential the source presents
+  is not verified; an h2c connection authenticating from its first `HEADERS`
+  is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its credential is
+  checked
 
 | Handshake time
 | `SecureIngress`
