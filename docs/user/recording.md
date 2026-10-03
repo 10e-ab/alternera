@@ -51,8 +51,9 @@ state is kept in the URL):
 | **Avg response** | Average time to complete, over the exchanges that have one |
 | **Data transferred** | Request plus response body bytes |
 
-A card shows "-" when the read failed or there is nothing to compute
-from, and a share too small to print reads "<0.1%". On a busy tenant the
+A card shows "-" until the first read lands, when the read failed or
+when there is nothing to compute from, and a share too small to print
+reads "<0.1%". On a busy tenant the
 cards cover the newest **Max Scan Rows** exchanges of the range rather
 than all of it (see [Monitor](tenant-settings.md#monitor)), and the line
 under **Requests** says so.
@@ -63,11 +64,16 @@ The cards are read from the database, not counted from the rows that
 stream into the list, so they are always what a reload would show. They
 are read:
 
-- when the list loads: on opening the tab, on a filter, time range or
-  page change, on **Clear**, on **Refresh** and on resuming from a
-  pause;
+- when the list loads: on opening the tab, on a filter or time range
+  change, on **Clear**, on **Refresh** and on resuming from a pause. A
+  page change does not read them, since they do not depend on the page;
 - again every 30 seconds while the tab is open and the browser tab is
   visible.
+
+A read runs in the background and never holds the list up. While one is
+under way the cards keep the figures they had, dimmed, and switch when
+it lands; after a filter change they can therefore show the previous
+filter's figures for a moment.
 
 Between two reads the list keeps moving and the cards do not, so they
 can be up to 30 seconds behind it. A read that takes long is repeated
@@ -79,8 +85,8 @@ brings them up to date.
 
 The [WebSocket Statistics](monitor-tabs.md#websocket-sessions) and
 [Connection Statistics](monitor-tabs.md#connections) panels refresh the
-same way, except that they are also read while collapsed whenever their
-list loads.
+same way, except that they are read with every list load, a page change
+and a collapsed panel included, and that the list waits for the read.
 
 Rows stream in live through a buffer that batches them, so under heavy
 load they arrive a few hundred milliseconds apart rather than one at a

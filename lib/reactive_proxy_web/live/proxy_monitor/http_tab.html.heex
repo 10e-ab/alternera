@@ -11,13 +11,16 @@
     title="HTTP Statistics"
     subtitle="Exchanges in the selected time range and filters"
     collapsed={@stats_collapsed}
+    loading={@http_stats_loading}
     grid_cols="4"
     class="mb-6"
   >
-    <%!-- Read from the database with each list load and re-read on the
-         parent's stats tick (every 30s at most); live rows do not change
-         them. @http_stats is nil when the last read failed, and the helpers
-         then answer "-". --%>
+    <%!-- Read from the database with each list load but a page turn, and
+         re-read on the parent's stats tick (every 30s at most); live rows do
+         not change them. A read runs in a task: the cards keep what they
+         show, dimmed, until it lands. @http_stats is nil before the first
+         read lands and when the last one failed, and the helpers then
+         answer "-". --%>
     <:stat>
       <.reactive_stat_card
         id="http-stat-requests"

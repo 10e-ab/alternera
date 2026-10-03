@@ -8,13 +8,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics do
   does not log: the caller does, with the context only it has.
 
   The rest is pure and turns the figures into what the four cards say. The
-  card functions take `nil` for figures that could not be loaded and answer
-  `-`, so the template calls them directly with the assigns and a failed load
-  needs no branch of its own there.
+  card functions take `nil` for figures there are none of, because no read
+  has landed yet or the last one failed, and answer `-`, so the template
+  calls them directly with the assigns and needs no branch of its own for
+  either.
 
-  The figures change only when the tab reads them again: with a list load,
-  when the panel is opened, and on the monitor's stats tick
-  (`ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh`).
+  The figures change only when the tab reads them again: with a list load
+  (a page turn excepted), when the panel is opened, and on the monitor's
+  stats tick (`ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh`). The tab
+  runs each read in a task.
   """
 
   require Ash.Expr
@@ -39,12 +41,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics do
         }
 
   @no_value "-"
-
-  @doc """
-  The all-zero traffic figures, for before the first load.
-  """
-  @spec empty() :: traffic()
-  def empty, do: %{requests: 0, errors: 0, avg_response_us: nil, bytes: 0}
 
   @doc """
   Traffic figures for the rows `query` selects.

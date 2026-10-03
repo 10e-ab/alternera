@@ -695,7 +695,29 @@ row in its window, so the panel is held to the tenant's
 panel's alone and does not raise the list's "limited to" notice. The HTTP tab
 is also the only one that skips the read while its panel is collapsed: a list
 load then only marks the figures stale, and the first update after the panel
-opens reads them. The Passthrough panel is different again, fed by
+opens reads them. It is the only one that keeps its figures across a page
+change, since they do not depend on the page and the tick keeps them current;
+the other two tabs read with every list load.
+
+The HTTP read is also the only asynchronous one, because it is the only one
+large enough to matter: the list load starts it with `start_async` under the
+name `:http_stats` and carries on, and `handle_async/3` assigns the figures
+when they land. Both the panel's scan-cap lookup and the aggregate run in the
+task, and its duration is what the tick's back-off is measured from. LiveView
+delivers only the newest task of a name, so a read started over another
+replaces it; the older task is not cancelled, since killing it mid-query
+takes the connection with it, and runs on for at most the lookup's 2 seconds
+plus the aggregate's 5. A read made obsolete with no successor, by a list
+load while the panel is collapsed or by a list load that failed, has its
+`http_stats_loading` flag cleared, and `handle_async/3` ignores whatever
+arrives while that flag is off. The same flag keeps the tick from starting a
+second read and dims the cards, which keep the previous figures until the new
+ones arrive and read "-" before the first. A failed read and a crashed task
+both log, clear the figures and still record their duration. The task is
+handed `SettingsCache.instance_pdict_entries()`, because a task inherits no
+process dictionary and that is where a test's own settings cache is found;
+the scan-cap budget, the masked-search gating and Ash's own preparations all
+read it. The Passthrough panel is different again, fed by
 `PassthroughStatsCollector` rather than by a query.
 
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS

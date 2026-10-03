@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SettingsCache
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
@@ -143,12 +144,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
      # Statistics panel: traffic figures over the listed rows. Read from the
-     # database with each list load (load_http_stats/4) and re-read on the
-     # parent's stats tick (refresh_http_stats/2); live rows never change
-     # them. nil means the last read failed.
-     |> assign(:http_stats, HttpTabStatistics.empty())
+     # database with each list load but a page turn (load_http_stats/4) and
+     # re-read on the parent's stats tick (refresh_http_stats/2); live rows
+     # never change them. Every read runs in a task (start_http_stats_read/2)
+     # and lands in handle_async/3. nil means there are no figures: none read
+     # yet, or the last read failed.
+     |> assign(:http_stats, nil)
      |> assign(:http_stats_cap_limit, nil)
      |> assign(:http_stats_stale, false)
+     # A read is in flight, and since when (monotonic ms).
+     |> assign(:http_stats_loading, false)
+     |> assign(:http_stats_started_at, nil)
      # When the last read finished and how long it took, in monotonic ms:
      # what StatsRefresh.due?/3 decides the tick's re-read on.
      |> assign(:http_stats_read_at, nil)
@@ -338,7 +344,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # A list load while the statistics panel was collapsed skipped the figures.
   # The parent passes `stats_collapsed` down with every render, so the first
-  # update after the panel is opened lands here and reads them, over the
+  # update after the panel is opened lands here and starts a read, over the
   # window the list would use now. The list itself is not reloaded.
   defp load_skipped_http_stats(
          %{assigns: %{http_stats_stale: true, stats_collapsed: false}} = socket
@@ -359,10 +365,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # they are.
   #
   # Not while the panel is collapsed (nothing to show, and the stale flag
-  # covers the reopening) and not while paused (the window is frozen, so the
-  # figures cannot change).
+  # covers the reopening), not while paused (the window is frozen, so the
+  # figures cannot change) and not while a read is already in flight.
   defp refresh_http_stats(
-         %{assigns: %{initialized: true, stats_collapsed: false, paused: false}} = socket,
+         %{
+           assigns: %{
+             initialized: true,
+             stats_collapsed: false,
+             paused: false,
+             http_stats_loading: false
+           }
+         } = socket,
          now_ms
        ) do
     assigns = socket.assigns
@@ -517,6 +530,48 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  # A statistics read landing (start_http_stats_read/2). LiveView hands over
+  # only the newest task's result when several were started under the same
+  # name, and a read that was dropped without a successor has `loading`
+  # cleared, so whatever arrives for it is ignored.
+  #
+  # A failed read and a crashed one end the same way: logged, no figures
+  # (the cards read "-"), and timed like any other, so the tick's back-off
+  # still applies.
+  @impl true
+  def handle_async(:http_stats, _result, %{assigns: %{http_stats_loading: false}} = socket) do
+    {:noreply, socket}
+  end
+
+  def handle_async(
+        :http_stats,
+        {:ok, {{:ok, stats, cap_limit}, finished_at, duration_ms}},
+        socket
+      ) do
+    {:noreply, put_http_stats(socket, stats, cap_limit, finished_at, duration_ms)}
+  end
+
+  def handle_async(:http_stats, {:ok, {{:error, error}, finished_at, duration_ms}}, socket) do
+    Logger.error(
+      "[HTTP Tab] Failed to load statistics for tenant #{socket.assigns.tenant_id}: " <>
+        inspect(error)
+    )
+
+    {:noreply, put_http_stats(socket, nil, nil, finished_at, duration_ms)}
+  end
+
+  def handle_async(:http_stats, {:exit, reason}, socket) do
+    Logger.error(
+      "[HTTP Tab] Statistics read crashed for tenant #{socket.assigns.tenant_id}: " <>
+        inspect(reason)
+    )
+
+    finished_at = System.monotonic_time(:millisecond)
+    duration_ms = finished_at - socket.assigns.http_stats_started_at
+
+    {:noreply, put_http_stats(socket, nil, nil, finished_at, duration_ms)}
+  end
+
   # Event handlers - component owns all event handling
 
   @impl true
@@ -628,7 +683,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       socket
       |> assign(:http_page, page)
       |> assign(:expanded_rows, MapSet.new())
-      |> load_http_data()
+      # The statistics do not depend on the page, so a page turn keeps them.
+      |> load_http_data(stats: :keep)
       # Reset counter when navigating to page 1
       |> then(fn socket ->
         if page == 1 do
@@ -2108,7 +2164,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # Data loading functions
 
-  defp load_http_data(socket) do
+  # `opts[:stats]` says what the load does with the statistics panel: `:read`
+  # (the default) reads the figures again, `:keep` leaves them as they are.
+  # See load_http_stats/4.
+  defp load_http_data(socket, opts \\ []) do
     # The viewer asked for a page of rows: their permission is read again
     # before the query is built, and the rows are drawn masked, whatever was
     # peeked at in the rows they replace.
@@ -2121,14 +2180,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     current_user = socket.assigns.current_user
 
     if tenant_id do
-      do_load_http_data(socket, current_user)
+      do_load_http_data(socket, current_user, Keyword.get(opts, :stats, :read))
     else
       Logger.warning("No tenant_id available for loading HTTP data")
       socket
     end
   end
 
-  defp do_load_http_data(socket, current_user) do
+  defp do_load_http_data(socket, current_user, stats) do
     filters = socket.assigns.filters
     page = socket.assigns.http_page
     per_page = socket.assigns.http_per_page
@@ -2192,10 +2251,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       end
 
     if last_page && last_page < page do
-      socket |> assign(:http_page, last_page) |> do_load_http_data(current_user)
+      # Still the same load: a page turn that was clamped is a page turn.
+      socket |> assign(:http_page, last_page) |> do_load_http_data(current_user, stats)
     else
       socket
-      |> load_http_stats(current_user, error_message, window)
+      |> load_http_stats(error_message, window, stats)
       |> finish_load(exchanges, has_next_page, error_message, %{
         page: page,
         current_user: current_user,
@@ -2212,15 +2272,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp list_window(socket) do
     {from_date, to_date} = calculate_date_range(socket, socket.assigns.timezone)
 
+    tighten_window(from_date, to_date, socket.assigns.filters, socket.assigns.tenant_id)
+  end
+
+  # The scan cap's part of list_window/1, which is the part that queries. It
+  # takes no socket, so a statistics read can run it inside its task.
+  defp tighten_window(from_date, to_date, filters, tenant_id) do
     {from_date, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(
         from_date,
         to_date,
         [
           table: "http_exchanges",
-          active_filter_count: count_active_filters(socket.assigns.filters)
+          active_filter_count: count_active_filters(filters)
         ],
-        socket.assigns.tenant_id
+        tenant_id
       )
 
     %{
@@ -2232,78 +2298,143 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # The statistics panel's figures, read over the rows the list is showing:
-  # the same query, before sort and paging. Read with every list load, when
-  # the panel is opened (load_skipped_http_stats/1) and on the parent's stats
-  # tick once they are old enough (refresh_http_stats/2). Live rows never
-  # change them.
+  # the same query, before sort and paging. A read is started with every list
+  # load that can change them (`:read`), when the panel is opened
+  # (load_skipped_http_stats/1) and on the parent's stats tick once they are
+  # old enough (refresh_http_stats/2). Live rows never change them.
   #
-  # Skipped while the panel is collapsed (load_skipped_http_stats/1 catches up
-  # when it opens), and when the list itself failed: the figures would run the
-  # same filters into the same timeout.
-  defp load_http_stats(%{assigns: %{stats_collapsed: true}} = socket, _user, _error, _window),
-    do: assign(socket, :http_stats_stale, true)
+  # The list load does not wait for the read: it runs in a task
+  # (start_http_stats_read/2) and the cards keep what they show until it
+  # lands.
+  #
+  # A page turn loads the list with `:keep`: the figures cover every page, so
+  # they are left exactly as they are, the stale flag and the read times
+  # included, and neither the aggregate nor its scan-cap lookup runs. The one
+  # exception is an open panel with nothing to keep and no read on its way,
+  # because the figures were never read or the last read failed; that reads
+  # them like any other load.
+  #
+  # A `:read` starts nothing while the panel is collapsed
+  # (load_skipped_http_stats/1 catches up when it opens), and nothing when
+  # the list itself failed: the figures would run the same filters into the
+  # same timeout. Both also drop a read still in flight, which was started
+  # for what the list showed before.
+  defp load_http_stats(socket, error_message, window, :keep) do
+    assigns = socket.assigns
 
-  defp load_http_stats(socket, _current_user, error_message, _window)
-       when is_binary(error_message) do
+    if not assigns.stats_collapsed and not assigns.http_stats_loading and
+         (is_nil(assigns.http_stats_read_at) or is_nil(assigns.http_stats)) do
+      load_http_stats(socket, error_message, window, :read)
+    else
+      socket
+    end
+  end
+
+  defp load_http_stats(%{assigns: %{stats_collapsed: true}} = socket, _error, _window, :read) do
+    socket
+    |> assign(:http_stats_stale, true)
+    |> drop_http_stats_read()
+  end
+
+  defp load_http_stats(socket, error_message, _window, :read) when is_binary(error_message) do
     socket
     |> assign(:http_stats, nil)
     |> assign(:http_stats_cap_limit, nil)
     |> assign(:http_stats_stale, false)
+    |> drop_http_stats_read()
   end
 
-  defp load_http_stats(socket, current_user, nil, window) do
-    put_http_stats(
-      socket,
-      StatsRefresh.timed(fn -> fetch_http_stats(socket, current_user, window) end)
-    )
-  end
+  defp load_http_stats(socket, nil, window, :read),
+    do: start_http_stats_read(socket, fn -> window end)
 
   # The figures on their own, without a list load: over the window the list
-  # would use now, since a relative range slides. The window is part of the
-  # read being timed, because with filters active it costs a scan-cap lookup.
+  # would use now, since a relative range slides. The range is worked out
+  # here; tightening it queries when filters are active, so that is left to
+  # the task and is part of the read being timed.
   defp reload_http_stats(socket) do
-    put_http_stats(
-      socket,
-      StatsRefresh.timed(fn ->
-        fetch_http_stats(socket, socket.assigns.current_user, list_window(socket))
-      end)
-    )
+    %{filters: filters, tenant_id: tenant_id, timezone: timezone} = socket.assigns
+    {from_date, to_date} = calculate_date_range(socket, timezone)
+
+    start_http_stats_read(socket, fn ->
+      tighten_window(from_date, to_date, filters, tenant_id)
+    end)
   end
 
-  # `{figures, cap_limit}`, or `{nil, nil}` when the read failed.
-  defp fetch_http_stats(socket, current_user, window) do
-    {from_date, cap_limit} = stats_window(socket, window)
-
-    query =
-      exchange_list_query(from_date, window.to_date, socket.assigns.filters, current_user,
+  # Starts a read off the component process, so a slow aggregate delays
+  # neither the list nor anything else the tab does. Everything that queries
+  # runs in the task: `window_fun` (the list's window, or the scan-cap lookup
+  # that produces it), the figures' own scan-cap lookup and the aggregate.
+  # The task is handed what it needs rather than the socket.
+  #
+  # Starting a read while one is in flight replaces it: LiveView delivers
+  # only the newest task of a name, the older one's result is discarded when
+  # it arrives. The older task is not cancelled, it runs to its end.
+  #
+  # A task inherits no process dictionary, and the settings cache is found
+  # through one in tests that run their own instance (SettingsCache), so
+  # those entries are handed over. The scan-cap budget and the masked-search
+  # gating read that cache, and so does Ash when it runs the query.
+  defp start_http_stats_read(socket, window_fun) do
+    if connected?(socket) do
+      context = %{
+        tenant_id: socket.assigns.tenant_id,
+        filters: socket.assigns.filters,
+        current_user: socket.assigns.current_user,
         paused_at: socket.assigns[:paused_at],
         search_scope: socket.assigns.search_scope
+      }
+
+      pdict = SettingsCache.instance_pdict_entries()
+
+      socket
+      |> assign(:http_stats_stale, false)
+      |> assign(:http_stats_loading, true)
+      |> assign(:http_stats_started_at, System.monotonic_time(:millisecond))
+      |> start_async(:http_stats, fn ->
+        Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+
+        StatsRefresh.timed(fn -> fetch_http_stats(context, window_fun.()) end)
+      end)
+    else
+      socket
+    end
+  end
+
+  # A read in flight no longer answers what the tab shows. Its task is left
+  # to finish; handle_async/3 ignores the result.
+  defp drop_http_stats_read(socket) do
+    socket
+    |> assign(:http_stats_loading, false)
+    |> assign(:http_stats_started_at, nil)
+  end
+
+  # Runs in the task. `{:ok, figures, cap_limit}` or `{:error, error}`.
+  defp fetch_http_stats(context, window) do
+    {from_date, cap_limit} = stats_window(context, window)
+
+    query =
+      exchange_list_query(from_date, window.to_date, context.filters, context.current_user,
+        paused_at: context.paused_at,
+        search_scope: context.search_scope
       )
 
-    actor = current_user || :system
+    actor = context.current_user || :system
 
-    case HttpTabStatistics.load(query, actor: actor, authorize?: current_user != nil) do
-      {:ok, stats} ->
-        {stats, cap_limit}
-
-      {:error, error} ->
-        Logger.error(
-          "[HTTP Tab] Failed to load statistics for tenant #{socket.assigns.tenant_id}: " <>
-            inspect(error)
-        )
-
-        {nil, nil}
+    case HttpTabStatistics.load(query, actor: actor, authorize?: context.current_user != nil) do
+      {:ok, stats} -> {:ok, stats, cap_limit}
+      {:error, error} -> {:error, error}
     end
   end
 
   # Every read is timed, the failed ones too: the tick's re-read is spaced by
   # how long the last read took, and a query that timed out is the one that
   # most needs spacing.
-  defp put_http_stats(socket, {{stats, cap_limit}, finished_at, duration_ms}) do
+  defp put_http_stats(socket, stats, cap_limit, finished_at, duration_ms) do
     socket
     |> assign(:http_stats, stats)
     |> assign(:http_stats_cap_limit, cap_limit)
-    |> assign(:http_stats_stale, false)
+    |> assign(:http_stats_loading, false)
+    |> assign(:http_stats_started_at, nil)
     |> assign(:http_stats_read_at, finished_at)
     |> assign(:http_stats_read_ms, duration_ms)
   end
@@ -2316,13 +2447,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   #
   # A range that failed to parse is left alone, so exchange_list_query/5 falls
   # back to the last hour exactly as it does for the list.
-  defp stats_window(_socket, %{from_date: nil, to_date: nil}), do: {nil, nil}
+  defp stats_window(_context, %{from_date: nil, to_date: nil}), do: {nil, nil}
 
-  defp stats_window(socket, window) do
-    if count_active_filters(socket.assigns.filters) > 0 do
+  defp stats_window(context, window) do
+    if count_active_filters(context.filters) > 0 do
       {window.from_date, window.scan_cap_limit}
     else
-      tenant_id = socket.assigns.tenant_id
+      tenant_id = context.tenant_id
 
       {from_date, _capped_from, cap_limit} =
         ScanCap.scan_cap_cutoff(

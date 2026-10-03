@@ -14,6 +14,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsTest do
     {:ok, tenant: create_tenant()}
   end
 
+  # What load/2 answers for a window with no exchanges in it.
+  defp no_traffic, do: %{requests: 0, errors: 0, avg_response_us: nil, bytes: 0}
+
   # The list query shape: a time bound on the id (the table is partitioned and
   # refuses an unbounded read) and the tenant context.
   defp list_query(tenant) do
@@ -24,18 +27,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsTest do
     |> Ash.Query.set_tenant(tenant.id)
   end
 
-  test "empty/0 is all zeros with no average" do
-    assert HttpTabStatistics.empty() == %{
-             requests: 0,
-             errors: 0,
-             avg_response_us: nil,
-             bytes: 0
-           }
-  end
-
-  test "no rows gives the empty figures", %{tenant: tenant} do
+  test "no rows gives zeros and no average", %{tenant: tenant} do
     assert {:ok, stats} = HttpTabStatistics.load(list_query(tenant), authorize?: false)
-    assert stats == HttpTabStatistics.empty()
+    assert stats == no_traffic()
   end
 
   test "counts errors as 5xx or terminated, once each", %{tenant: tenant} do
@@ -139,7 +133,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsTest do
     end
 
     test "requests_card/2" do
-      stats = %{HttpTabStatistics.empty() | requests: 1_234}
+      stats = %{no_traffic() | requests: 1_234}
 
       assert HttpTabStatistics.requests_card(stats, nil) ==
                %{value: "1.2K", unit: "in the selected range"}
@@ -149,22 +143,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsTest do
     end
 
     test "errors_card/1 turns amber once anything failed" do
-      assert HttpTabStatistics.errors_card(%{HttpTabStatistics.empty() | requests: 10}) ==
+      assert HttpTabStatistics.errors_card(%{no_traffic() | requests: 10}) ==
                %{value: "0%", unit: "0 5xx or terminated early", color: "default"}
 
-      stats = %{HttpTabStatistics.empty() | requests: 2_000, errors: 1_500}
+      stats = %{no_traffic() | requests: 2_000, errors: 1_500}
 
       assert HttpTabStatistics.errors_card(stats) ==
                %{value: "75.0%", unit: "1.5K 5xx or terminated early", color: "amber"}
     end
 
     test "errors_card/1 with no requests" do
-      assert HttpTabStatistics.errors_card(HttpTabStatistics.empty()) ==
+      assert HttpTabStatistics.errors_card(no_traffic()) ==
                %{value: "-", unit: "0 5xx or terminated early", color: "default"}
     end
 
     test "avg_response/1 formats the average as a row's response time" do
-      stats = HttpTabStatistics.empty()
+      stats = no_traffic()
 
       assert HttpTabStatistics.avg_response(stats) == "-"
       assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 532.4}) == "532µs"
@@ -173,7 +167,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsTest do
     end
 
     test "data_transferred/1 formats the bytes" do
-      stats = HttpTabStatistics.empty()
+      stats = no_traffic()
 
       assert HttpTabStatistics.data_transferred(stats) == "0 B"
       assert HttpTabStatistics.data_transferred(%{stats | bytes: 1_536}) == "1.5 KB"
