@@ -306,7 +306,7 @@ compressed again with its original coding, and only then sent on with a
 new `Content-Length`. The upstream, for a request, or the client, for a
 response, gets nothing until the whole body has arrived: every such
 exchange loses streaming and gains latency and memory. A body over the
-cap, one in a coding the proxy cannot decode, a request without a body, a
+cap, or one the rule would make larger than it, one in a coding the proxy cannot decode, a request without a body, a
 206 partial response, a HEAD, 204 or 304 response and a
 `text/event-stream` response are forwarded untouched, and the rule's
 execution says the transformation was skipped and why.

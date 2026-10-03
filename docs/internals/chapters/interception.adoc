@@ -382,7 +382,8 @@ for a text body within the inline threshold, otherwise as a file in the
 exchange's own date directory, which `Partition.FileCleanup` deletes with
 the partition. None is kept for an exchange recorded with credential
 redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
-inside the tenant's storage. A body is forwarded untouched when it is over the cap, when its
+inside the tenant's storage. A body is forwarded untouched when it is over the cap or the
+transformations would make it so, when its
 coding cannot be decoded (an unknown coding or several), when it is not a
 complete encoded stream, for a request without a body, and for a 206, a
 HEAD, 204 or 304 response or a `text/event-stream` response. A JSON

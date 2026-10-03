@@ -13,7 +13,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
   A body is not rewritten (`{:skip, reason}`) when its coding is one the
   proxy cannot decode (an unknown coding, or several), when it decodes to
-  more than the cap, when it is not a complete encoded stream, or when it
+  more than the cap, when the transformations would make it larger than
+  the cap, when it is not a complete encoded stream, or when it
   cannot be encoded again. The codec then forwards the original bytes, and
   the rule execution records the reason (`record_outcome/3`).
   """
@@ -54,6 +55,11 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       case BodyTransform.apply(decoded, transformations) do
         {^decoded, skipped} ->
           {:unchanged, skipped}
+
+        # The cap bounds what is held, so it bounds the result too: a
+        # replace or an append can make the body larger than the one read.
+        {new_body, _skipped} when byte_size(new_body) > cap ->
+          {:skip, "rewritten body over the cap"}
 
         {new_body, skipped} ->
           case encode(new_body, coding) do

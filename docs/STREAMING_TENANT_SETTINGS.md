@@ -117,8 +117,8 @@ setting on this page: every such exchange loses streaming, and the upstream
 (for a request) or the client (for a response) sees nothing until the whole
 body has arrived.
 
-A body over the cap, one in a coding the proxy cannot decode, a request without
-a body, a 206 response, a HEAD/204/304 response or a `text/event-stream`
+A body over the cap (or one the rule would make larger than it), one in a
+coding the proxy cannot decode, a request without a body, a 206 response, a HEAD/204/304 response or a `text/event-stream`
 response is forwarded untouched. The rule execution records what became of
 the transformations under `transformations_applied.body`. When `false`, body
 transformations are skipped and bodies stream; the rules' other

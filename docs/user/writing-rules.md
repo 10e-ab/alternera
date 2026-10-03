@@ -191,8 +191,8 @@ are expensive: the request or response is held in memory, up to the
 tenant's **Body inspection cap**, decoded, rewritten, compressed again
 with its own coding and only then sent on with a new `Content-Length`,
 so the upstream or the client gets nothing until the whole body has
-arrived. A body over the cap, one in a coding the proxy cannot decode, a
-request without a body, a 206 partial response, a HEAD, 204 or 304
+arrived. A body over the cap, or one the rule would make larger than the
+cap, one in a coding the proxy cannot decode, a request without a body, a 206 partial response, a HEAD, 204 or 304
 response and a `text/event-stream` response go through untouched. The
 rule's [execution](#executions) records under **Transformations Applied**
 whether its body transformations were applied, left the body unchanged,

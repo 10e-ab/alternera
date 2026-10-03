@@ -40,6 +40,11 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert {:skip, "body over the cap"} = BodyRewrite.rewrite(gzipped, "gzip", 100, @append)
     end
 
+    test "is skipped when the transformations would make the body larger than the cap" do
+      grow = [%{"type" => "body", "action" => "append", "value" => "123456"}]
+      assert {:skip, "rewritten body over the cap"} = BodyRewrite.rewrite("abc", nil, 5, grow)
+    end
+
     test "is skipped for a truncated stream" do
       gzipped = :zlib.gzip(String.duplicate("abc", 100))
       truncated = binary_part(gzipped, 0, div(byte_size(gzipped), 2))
