@@ -121,7 +121,8 @@ sequenceDiagram
 
 The listener answers a request it will not forward with a status
 rather than a tunnel: `421 Misdirected Request` when the `Host` names
-an unknown site or a different site than the SNI selected, or when the
+an unknown site or a different site than the SNI selected, on the first
+request of a connection and on every later one, or when the
 request line names a foreign authority (the reverse listener is not an
 open proxy); `405` for `CONNECT`; `400` for a missing or invalid
 `Host` or a malformed request; `431` for a request head over the size
@@ -239,11 +240,11 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 |---------|---------------|
 | Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `REVERSE_PROXY_ENABLED=true` is set and the `reverse_proxy` feature is licensed at that moment. Whoever runs the installation restarts it after changing either; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
 | The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, the licence lapsed, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
-| `421 Misdirected Request` | The `Host` header names a different site than the SNI selected (a client reusing one connection for several hostnames), names no served site on the plain listener, or the request line carries a foreign authority. |
+| `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full. |
-| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the site it resolved. On an installation with several nodes the other nodes follow within 30 seconds. |
+| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Disabling or deleting the site, or taking the hostname off it, is the exception: the next request on an open connection gets `421`. On an installation with several nodes the other nodes follow within 30 seconds. |
 
 Every refusal is written to the server log with the client address and
 the hostname it asked for, so a request that never shows in the

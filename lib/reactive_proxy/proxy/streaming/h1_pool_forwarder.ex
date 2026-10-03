@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.Streaming.RetryPolicy
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.UpstreamFailure
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.RoutingRules.BodyMatch, as: RulesBodyMatch
   alias ReactiveProxy.RoutingRules.BodyTransform
   alias ReactiveProxy.Settings.Defaults
@@ -381,7 +382,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # original_host_header` were captured at parse time and keep the
         # client-facing identity for recording. Everything is a no-op when
         # `state.reverse` is nil (forward path).
-        handle_parsed_request(state, parsed)
+        case reverse_route_check(state, parsed) do
+          :ok ->
+            handle_parsed_request(state, parsed)
+
+          {:refuse, status, reason, detail} ->
+            refuse_reverse_route(state, status, reason, detail)
+        end
 
       {:error, :closed} ->
         :ok
@@ -412,6 +419,89 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp head_failure_status(:unsupported_http_version), do: 505
   defp head_failure_status(_), do: 400
+
+  # Feature 026. `ReverseProxy.Ingress` routes the request that OPENS a
+  # connection: it refuses `CONNECT`, requires a `Host` and resolves the site
+  # the connection is pinned to. Every later request on a keep-alive
+  # connection is read here and never passes the ingress, so each request is
+  # held to the same route (the first is checked twice, at the cost of a
+  # table lookup). Without this a later request could carry any `Host`: rules
+  # and mocks match on it, the `:preserve` policy forwards it and
+  # `X-Forwarded-Host` repeats it, all under the pinned site's tenant.
+  # `H2HolderCodec.reverse_authority_admission/2` is the per-stream
+  # equivalent.
+  #
+  # The lookup reads the live vhost table, so a site that is disabled or
+  # deleted while the connection is open is refused at its next request. A
+  # reverse context without a `site_id` matches no site and is refused too.
+  defp reverse_route_check(%{reverse: nil}, _parsed), do: :ok
+
+  defp reverse_route_check(%{reverse: reverse}, parsed) do
+    pinned_site_id = Map.get(reverse, :site_id)
+    host_header = parsed.original_host_header
+
+    cond do
+      parsed.method == "CONNECT" ->
+        {:refuse, 405, :connect_refused, "CONNECT #{inspect(parsed.target)} is never tunneled"}
+
+      # A malformed value was refused at parse (`validate_host_framing/2`).
+      not is_binary(host_header) ->
+        {:refuse, 400, :invalid_host_field, "absent Host field (RFC 9112 §3.2)"}
+
+      true ->
+        {header_host, _port} = host_from_value(host_header, 0)
+
+        case reverse_site_relation(header_host, pinned_site_id) do
+          :pinned ->
+            # An absolute-form target is routed by its own authority, which
+            # `upstream_target/3` put in `parsed.host`.
+            if parsed.host == header_host or
+                 reverse_site_relation(parsed.host, pinned_site_id) == :pinned do
+              :ok
+            else
+              {:refuse, 421, :foreign_authority,
+               "absolute-form target #{inspect(parsed.target)} names a foreign authority"}
+            end
+
+          :other_site ->
+            {:refuse, 421, :pinned_site_mismatch,
+             "Host #{inspect(host_header)} names another site"}
+
+          :no_match ->
+            {:refuse, 421, :unknown_host, "unknown Host #{inspect(host_header)}"}
+        end
+    end
+  end
+
+  defp reverse_site_relation(host, pinned_site_id) do
+    case SiteCache.match(host) do
+      {:ok, %{site_id: ^pinned_site_id}} -> :pinned
+      {:ok, _other_site} -> :other_site
+      :no_match -> :no_match
+    end
+  end
+
+  # The same answer and the same count the ingress gives the same request
+  # when it opens a connection: logged, counted as a front-door refusal of
+  # the pinned site's tenant, not recorded as an exchange, connection closed.
+  defp refuse_reverse_route(state, status, reason, detail) do
+    site_id = Map.get(state.reverse, :site_id)
+
+    Logger.warning(
+      "[H1PoolForwarder] reverse request refused: #{detail} " <>
+        "(tenant=#{inspect(state.tenant_id)} site=#{inspect(site_id)} " <>
+        "client=#{inspect(state.client_ip)}) -> #{status}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :reverse_proxy, :refused],
+      %{count: 1},
+      %{status: status, reason: reason, tenant_id: state.tenant_id, site_id: site_id}
+    )
+
+    send_error_safe(state, status, "")
+    :ok
+  end
 
   defp handle_parsed_request(state, parsed) do
     cond do

@@ -401,6 +401,106 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
     end
   end
 
+  # The ingress routes the request that opens a connection. Every later
+  # request on it is read by the forwarder, which has to hold it to the same
+  # route: the site the connection was pinned to, no `CONNECT`, a `Host`.
+  describe "later requests on a keep-alive connection" do
+    # The shared spy answers `Connection: close`, which ends the client's
+    # connection with the first response. These cases need a second request
+    # on it, so their site fronts an upstream that keeps the connection.
+    setup ctx do
+      upstream = start_upstream!(keep_alive: true)
+      host = unique_hostname("site-ka")
+      site = create_reverse_site!(ctx.tenant, hostname: host, upstream_port: upstream.port)
+
+      %{upstream: upstream, host: host, site: site}
+    end
+
+    test "a request naming the pinned site again is served", ctx do
+      assert {:ok, response} =
+               second_request(ctx, "GET /second HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n")
+
+      assert response.status == 200
+      assert upstream_request_count(ctx.upstream) == 2
+    end
+
+    test "a Host that names no site is 421 and is not forwarded", ctx do
+      request = "GET /second HTTP/1.1\r\nHost: #{unique_hostname("unknown")}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a Host that names another site is 421 and reaches neither upstream", ctx do
+      other_upstream = start_upstream!()
+      other_host = unique_hostname("site-b")
+
+      create_reverse_site!(ctx.tenant, hostname: other_host, upstream_port: other_upstream.port)
+
+      request = "GET /second HTTP/1.1\r\nHost: #{other_host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+      assert upstream_connection_count(other_upstream) == 0
+    end
+
+    test "an absolute-form target naming a foreign authority is 421", ctx do
+      request =
+        "GET http://#{unique_hostname("foreign")}/second HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a request with no Host is 400", ctx do
+      assert {:ok, response} = second_request(ctx, "GET /second HTTP/1.1\r\n\r\n")
+      assert response.status == 400
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "CONNECT is 405", ctx do
+      request = "CONNECT #{ctx.host}:443 HTTP/1.1\r\nHost: #{ctx.host}:443\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 405
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a site disabled while the connection is open is 421 at the next request", ctx do
+      request = "GET /second HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} =
+               second_request(ctx, request, fn ->
+                 set_reverse_site_enabled!(ctx.site, false)
+               end)
+
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    # One connection: a first request the ingress routes to the site, then
+    # `request`. Returns the answer to the second. `between` runs after the
+    # first answer.
+    defp second_request(ctx, request, between \\ fn -> :ok end) do
+      {:ok, client} = open_http_client(ctx.http_port)
+
+      try do
+        :ok = send_raw(client, "GET /first HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n")
+        assert {:ok, %{status: 200}} = recv_http_response(client)
+
+        between.()
+
+        :ok = send_raw(client, request)
+        recv_http_response(client)
+      after
+        close_client(client)
+      end
+    end
+  end
+
   describe "ConnectionTracker classification" do
     # The Listener registers every reverse connection as `:pending` before the
     # head is read. Until the ingress promoted it, the row stayed `:pending`

@@ -392,7 +392,9 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
 
   Options: `:status` (200), `:body` ("upstream-ok"), `:response_headers`
   (list of `{k, v}`), `:delay_ms` (hold the response — for concurrency
-  tests). Every connection is served one request then closed.
+  tests), `:keep_alive` (false). Every connection is served one request then
+  closed, unless `:keep_alive` is set: then it answers `Connection:
+  keep-alive` and serves until the peer closes.
 
   Returns `%{port: port, agent: pid}` — pass the whole map to
   `upstream_requests/1`, `upstream_request_count/1`,
@@ -456,6 +458,12 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
       5_000 -> exit(:normal)
     end
 
+    upstream_serve(socket, agent, opts)
+  end
+
+  defp upstream_serve(socket, agent, opts) do
+    keep_alive? = Keyword.get(opts, :keep_alive, false)
+
     case read_h1_request(socket, <<>>) do
       {:ok, raw_request} ->
         Agent.update(agent, fn state ->
@@ -475,13 +483,18 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
         response =
           "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n" <>
             "Content-Length: #{byte_size(body)}\r\n" <>
-            "Connection: close\r\n" <>
+            "Connection: #{if keep_alive?, do: "keep-alive", else: "close"}\r\n" <>
             extra_headers <>
             "\r\n" <>
             body
 
         :gen_tcp.send(socket, response)
-        :gen_tcp.close(socket)
+
+        if keep_alive? do
+          upstream_serve(socket, agent, opts)
+        else
+          :gen_tcp.close(socket)
+        end
 
       {:error, reason} ->
         Logger.debug("Test spy upstream read failed: #{inspect(reason)}")

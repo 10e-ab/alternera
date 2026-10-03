@@ -283,11 +283,24 @@ dispatch, such as the quota, cannot be an HTTP/1.1 response on an h2
 connection; the ingress sends `SETTINGS` and `GOAWAY(ENHANCE_YOUR_CALM)`
 and closes.
 
-The two protocols check the site at different granularities. On HTTP/1.1
-the ingress resolves the site once, from the first request head; the codec
-then runs the connection's keep-alive requests against that pinned site
-without re-matching them, which is safe because the dial target is the
-site's fixed upstream and never the client's `Host`. On HTTP/2
+Both protocols hold every request to the pinned site. On HTTP/1.1 the
+ingress resolves the site from the first request head, and that is the
+only request it sees: the later requests of a keep-alive connection are
+read by `H1PoolForwarder`. The dial target is the site's fixed upstream
+and never the client's `Host`, but the `Host` is what rules and mocks
+match on, what the `:preserve` policy forwards and what
+`X-Forwarded-Host` repeats, so the forwarder runs
+`reverse_route_check/2` on each request before anything else looks at
+it: `CONNECT` is 405, an absent `Host` is 400, and a `Host` or an
+absolute-form authority that does not resolve to the pinned site's id in
+`SiteCache` is 421. A malformed `Host` value is already a 400 from the
+shared head grammar. The refused request is answered with an empty body
+and `Connection: close`, is not recorded as an exchange, and ends the
+connection. The first request is checked twice, once by the ingress and
+once here. Because the check reads the live table, a site that is
+disabled or deleted while an HTTP/1.1 connection is open is refused at
+that connection's next request; the connection itself is not closed
+before then. On HTTP/2
 `H2HolderCodec` checks every stream's `:authority` against the pinned site
 before doing any work for it: a foreign or unknown authority gets a 421 on
 that stream (plus `RST_STREAM(NO_ERROR)` if the client is still uploading)
@@ -301,7 +314,9 @@ always add up, a handshake event whose duration spans SNI resolution,
 certificate materialisation and the crypto, and a handshake-refusal event
 carrying the reason. The ingress emits its refusal counter from the one
 place the wire response is written, so a new refusal path cannot be added
-without being measured. Attribution follows what routing actually
+without being measured; the forwarder's per-request route check emits the
+same event, attributed to the pinned site, from
+`refuse_reverse_route/4`. Attribution follows what routing actually
 resolved: refusals on a TLS connection carry the pinned site's tenant and
 site and land in that tenant's front-door refusals, as do the post-routing
 503 and 500 on either listener, and so does the 421 for a foreign
