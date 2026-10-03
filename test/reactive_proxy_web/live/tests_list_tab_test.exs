@@ -2374,6 +2374,79 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
                view,
                ~s(#volatile-path-chips button[phx-click="add_body_ignore_path"][phx-value-path="$.data.requestId"])
              )
+
+      # Once ignored, the path is no longer suggested.
+      view
+      |> element(~s(#volatile-path-chips button[phx-value-path="$.data.requestId"]))
+      |> render_click()
+
+      refute has_element?(view, "#volatile-path-chips")
+    end
+
+    test "the body diff marks lines an ignore rule covers, and skips covered volatile paths",
+         %{conn: conn, tenant: tenant} do
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          response_content_type: "application/json",
+          response_headers: %{"content-type" => "application/json"},
+          ignored_diff_patterns: %{
+            "body" => %{"ignored_field_patterns" => [%{"path" => "$.meta.ts"}]}
+          }
+        })
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{
+              "content_type" => "json",
+              "volatile_paths" => ["$.meta.ts"]
+            },
+            response_diff:
+              Enum.join(
+                [
+                  "  {",
+                  "    \"meta\": {",
+                  "-     \"ts\": 1,",
+                  "+     \"ts\": 2,",
+                  "    },",
+                  "-   \"price\": 10",
+                  "+   \"price\": 12",
+                  "  }"
+                ],
+                "\n"
+              ),
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      view = open_diff_modal(conn, test_record, candidate)
+      html = render(view)
+
+      assert html =~ ~r/line-through[^>]*>-\s+&quot;ts&quot;: 1,<span[^>]*>ignored/
+      refute html =~ ~r/line-through[^>]*>-\s+&quot;price&quot;/
+      refute has_element?(view, "#volatile-path-chips")
+
+      # The one uncovered change is offered by its full path.
+      assert has_element?(view, ~s(#uncovered-path-chips button[phx-value-path="$.price"]))
+      refute has_element?(view, ~s(#uncovered-path-chips button[phx-value-path="$.meta.ts"]))
+
+      view
+      |> element(~s(#uncovered-path-chips button[phx-value-path="$.price"]))
+      |> render_click()
+
+      refute has_element?(view, "#uncovered-path-chips")
+      assert render(view) =~ "Nothing left to review"
     end
 
     test "a regular candidate without match metadata renders as before", %{

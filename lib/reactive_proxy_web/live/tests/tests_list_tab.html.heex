@@ -1670,8 +1670,9 @@
           </div>
           <%!-- Paths whose values also differ between live responses: the diff
                below flags them, but they are churn, not drift. Each chip is the
-               same per-path ignore shortcut as the input in the body section. --%>
-          <% volatile_paths = candidate_volatile_paths(@diff_candidate) %>
+               same per-path ignore shortcut as the input in the body section;
+               paths the rules already cover are not offered again. --%>
+          <% volatile_paths = candidate_volatile_paths(@diff_candidate, @diff_test, @diff_tenant) %>
           <div
             :if={volatile_paths != []}
             id="volatile-path-chips"
@@ -2273,11 +2274,10 @@
           <%!-- Body Changes --%>
           <%= if states.body != :none do %>
             <% body_rules = get_in(@diff_test.ignored_diff_patterns || %{}, ["body"]) || %{} %>
-            <% shown_diff =
-              TestDisplayMasking.body_diff(
-                display_body_diff(@diff_view.response_diff, @diff_test, @diff_tenant),
-                @masking_scope
-              ) %>
+            <%!-- Ignored lines are found on the unmasked diff — masking rewrites
+                 values within a line, never the line structure. --%>
+            <% body_diff = display_body_diff(@diff_view.response_diff, @diff_test, @diff_tenant) %>
+            <% shown_diff = TestDisplayMasking.body_diff(body_diff, @masking_scope) %>
             <div class={[
               "p-4 rounded-lg",
               states.body == :ignored &&
@@ -2289,7 +2289,44 @@
                 Body Changed <.section_badge state={states.body} />
               </h3>
               <div class="max-h-[55vh] overflow-y-auto bg-gray-900 rounded">
-                <.colorized_diff diff={shown_diff} context_lines={3} />
+                <.colorized_diff
+                  diff={shown_diff}
+                  context_lines={3}
+                  ignored_lines={ignored_body_diff_lines(body_diff, @diff_test, @diff_tenant)}
+                />
+              </div>
+              <%!-- The changed fields no rule covers yet, by their full path —
+                   so a nested key is offered as `$.current.x`, not guessed as a
+                   root-level `$.x` that would match nothing. --%>
+              <% uncovered_paths =
+                if states.body == :changed,
+                  do:
+                    uncovered_body_diff_paths(
+                      body_diff,
+                      @diff_view,
+                      @diff_candidate,
+                      @diff_test,
+                      @diff_tenant
+                    ),
+                  else: [] %>
+              <div :if={uncovered_paths != []} id="uncovered-path-chips" class="mt-3">
+                <p class="text-xs text-gray-700 dark:text-gray-300 mb-1.5">
+                  Still changing — not covered by any ignore rule:
+                </p>
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    :for={path <- uncovered_paths}
+                    type="button"
+                    phx-click="add_body_ignore_path"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-path={path}
+                    title={"Always ignore #{path} for this test"}
+                    class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-200 bg-white dark:bg-gray-900/60 hover:bg-gray-100 dark:hover:bg-gray-700"
+                  >
+                    <.icon name="hero-eye-slash" class="w-3 h-3" /> {path}
+                  </button>
+                </div>
               </div>
               <%!-- Ignore Toggles --%>
               <div class="mt-3 space-y-2">

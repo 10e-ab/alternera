@@ -437,6 +437,60 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
       field_matches_ignored_pattern?(path, Map.get(body_rules, "ignored_field_patterns", []))
   end
 
+  @doc """
+  Whether a change to the VALUE at a single JSON body path is covered by the
+  given (already merged) ignore rules — `ignore_all`, `ignore_value_changes`
+  or an `ignored_field_patterns` entry. Unlike `body_path_ignored?/2`, an
+  `ignore_structural_changes` blanket does not cover a value change.
+  """
+  @spec body_value_path_ignored?(String.t(), map() | nil) :: boolean()
+  def body_value_path_ignored?(path, rules) when is_binary(path) do
+    body_rules = Map.get(rules || %{}, "body", %{})
+
+    body_rules["ignore_all"] == true or
+      body_rules["ignore_value_changes"] == true or
+      field_matches_ignored_pattern?(path, Map.get(body_rules, "ignored_field_patterns", []))
+  end
+
+  @doc """
+  Indexes (0-based, into `String.split(diff, "\\n")`) of the changed lines
+  of a JSON body diff whose field an `ignored_field_patterns` entry covers,
+  so the review can mark them as ignored. Lines that name no key (a bare
+  array element, a closing bracket) are never in the set.
+  """
+  @spec ignored_json_diff_lines(String.t() | nil, map() | nil) :: MapSet.t(non_neg_integer())
+  def ignored_json_diff_lines(diff, rules) when is_binary(diff) do
+    patterns = get_in(rules || %{}, ["body", "ignored_field_patterns"]) || []
+
+    if patterns == [] do
+      MapSet.new()
+    else
+      for {index, path} <- changed_json_fields_by_line(diff),
+          field_matches_ignored_pattern?(path, patterns),
+          into: MapSet.new(),
+          do: index
+    end
+  end
+
+  def ignored_json_diff_lines(_diff, _rules), do: MapSet.new()
+
+  @doc """
+  The changed fields of a JSON body diff that no `ignored_field_patterns`
+  entry covers, as `$.`-rooted paths in diff order — what the review offers
+  as one-click ignores.
+  """
+  @spec uncovered_json_diff_paths(String.t() | nil, map() | nil) :: [String.t()]
+  def uncovered_json_diff_paths(diff, rules) when is_binary(diff) do
+    patterns = get_in(rules || %{}, ["body", "ignored_field_patterns"]) || []
+
+    for {_index, path} <- changed_json_fields_by_line(diff),
+        not field_matches_ignored_pattern?(path, patterns),
+        uniq: true,
+        do: "$." <> path
+  end
+
+  def uncovered_json_diff_paths(_diff, _rules), do: []
+
   # Private helper functions
 
   defp get_ignore_rules(%{ignored_diff_patterns: rules}) when is_map(rules), do: rules
@@ -787,10 +841,23 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     # We build a path stack from context lines, then prepend it to changed field names.
     # We also keep a "max stack" — the deepest stack seen so far — to handle cases where
     # context lines are omitted between distant changes in the same structure.
+    diff_text
+    |> changed_json_fields_by_line()
+    |> Enum.map(fn {_index, path} -> path end)
+    |> Enum.uniq()
+  end
+
+  defp extract_changed_fields_from_diff(_), do: []
+
+  # `{line_index, path}` for every changed line of a JSON diff that names a
+  # key, in diff order.
+  defp changed_json_fields_by_line(diff_text) do
     lines = String.split(diff_text, "\n")
 
     {paths, _stack, _max_stack} =
-      Enum.reduce(lines, {[], [], []}, fn line, {paths, stack, max_stack} ->
+      lines
+      |> Enum.with_index()
+      |> Enum.reduce({[], [], []}, fn {line, index}, {paths, stack, max_stack} ->
         content = String.replace_prefix(line, "+ ", "  ") |> String.replace_prefix("- ", "  ")
         indent = count_indent(content)
         is_changed = String.starts_with?(line, "+ ") or String.starts_with?(line, "- ")
@@ -799,17 +866,18 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
         case Regex.run(~r/^\s*"([^"]+)"\s*:\s*(.*)$/, content) do
           [_, key, rest] ->
-            process_json_key(key, rest, is_changed, indent, paths, stack, max_stack)
+            {new_paths, stack, max_stack} =
+              process_json_key(key, rest, is_changed, indent, [], stack, max_stack)
+
+            {Enum.map(new_paths, &{index, &1}) ++ paths, stack, max_stack}
 
           _ ->
             {paths, stack, max_stack}
         end
       end)
 
-    Enum.uniq(paths)
+    Enum.reverse(paths)
   end
-
-  defp extract_changed_fields_from_diff(_), do: []
 
   defp trim_stack_to_indent(stack, max_stack, indent) do
     trimmed = Enum.drop_while(stack, fn {level, _} -> level >= indent end)

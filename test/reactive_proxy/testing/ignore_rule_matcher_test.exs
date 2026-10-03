@@ -1451,4 +1451,77 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
       assert IgnoreRuleMatcher.body_path_ignored?("id", path_rules("$[*].id"))
     end
   end
+
+  describe "body_value_path_ignored?/2" do
+    test "covered by a field pattern, ignore_value_changes or ignore_all" do
+      assert IgnoreRuleMatcher.body_value_path_ignored?("$.a.b", path_rules("$.a"))
+      refute IgnoreRuleMatcher.body_value_path_ignored?("$.a.b", path_rules("$.b"))
+
+      assert IgnoreRuleMatcher.body_value_path_ignored?("$.x", %{
+               "body" => %{"ignore_value_changes" => true}
+             })
+
+      assert IgnoreRuleMatcher.body_value_path_ignored?("$.x", %{
+               "body" => %{"ignore_all" => true}
+             })
+    end
+
+    test "a structural blanket does not cover a value change" do
+      refute IgnoreRuleMatcher.body_value_path_ignored?("$.x", %{
+               "body" => %{"ignore_structural_changes" => true}
+             })
+    end
+  end
+
+  describe "ignored_json_diff_lines/2" do
+    @diff Enum.join(
+            [
+              "  {",
+              "    \"current\": {",
+              "-     \"temperature_2m\": 13.8,",
+              "-     \"time\": \"09:00\"",
+              "+     \"temperature_2m\": 17.4,",
+              "+     \"time\": \"13:00\"",
+              "    },",
+              "-   \"generationtime_ms\": 13.7,",
+              "+   \"generationtime_ms\": 0.03,",
+              "    \"latitude\": 59.3",
+              "  }"
+            ],
+            "\n"
+          )
+
+    test "marks the changed lines whose full path a pattern covers" do
+      rules = %{
+        "body" => %{
+          "ignored_field_patterns" => [
+            %{"path" => "$.generationtime_ms"},
+            %{"path" => "$.current.time"}
+          ]
+        }
+      }
+
+      assert IgnoreRuleMatcher.ignored_json_diff_lines(@diff, rules) == MapSet.new([3, 5, 7, 8])
+    end
+
+    test "a root-level pattern does not cover the same key nested deeper" do
+      assert IgnoreRuleMatcher.ignored_json_diff_lines(@diff, path_rules("$.temperature_2m")) ==
+               MapSet.new()
+    end
+
+    test "uncovered_json_diff_paths/2 offers each uncovered field once, by full path" do
+      assert IgnoreRuleMatcher.uncovered_json_diff_paths(@diff, path_rules("$.temperature_2m")) ==
+               ["$.current.temperature_2m", "$.current.time", "$.generationtime_ms"]
+
+      assert IgnoreRuleMatcher.uncovered_json_diff_paths(@diff, path_rules("$.current")) ==
+               ["$.generationtime_ms"]
+
+      assert IgnoreRuleMatcher.uncovered_json_diff_paths(nil, %{}) == []
+    end
+
+    test "no patterns, no lines" do
+      assert IgnoreRuleMatcher.ignored_json_diff_lines(@diff, %{}) == MapSet.new()
+      assert IgnoreRuleMatcher.ignored_json_diff_lines(nil, path_rules("$.a")) == MapSet.new()
+    end
+  end
 end

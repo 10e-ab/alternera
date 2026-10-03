@@ -204,7 +204,8 @@ condition types the exchange satisfied (`url, method, header`), then
 "identical query parameters" or "no query parameters", then which body
 tier matched ("byte-identical request body", "JSON-equal request body",
 "same request body structure" or "no request body") — and the **likely
-volatile** chips, each a one-click test-scoped ignore. Then come three
+volatile** chips, each a one-click test-scoped ignore; a path the mock's or
+the tenant's rules already cover is not offered. Then come three
 sections, each carrying a **Covered by ignore rules** chip when rules
 already answer it:
 
@@ -230,7 +231,12 @@ already answer it:
   toggles saved on the mock: **All Body Changes**, **Value Changes**,
   **Structural Changes**, **Array Changes** and **Whitespace**. They
   decide whether the section counts as covered; only **Whitespace** also
-  changes the diff on screen. Below the diff the mock's ignored paths sit
+  changes the diff on screen. In a JSON diff, a changed line whose full
+  path an ignored path covers is struck through and tagged *ignored*; a
+  path matches from the root, so `$.time` does not cover
+  `$.current.time`. Changed fields no rule covers yet are listed under
+  the diff, each by its full path, as **Still changing** chips — one click
+  ignores that path for the mock. Below them the mock's ignored paths sit
   as removable chips, the tenant's as read-only *all tests* chips, and a
   field takes a new path for **Ignore Path** or, for tenant admins,
   **Ignore Path for all tests**. Which rule the path becomes depends on

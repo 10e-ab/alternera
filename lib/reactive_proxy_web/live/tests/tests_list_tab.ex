@@ -4790,16 +4790,24 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :class, :string, default: ""
   attr :context_lines, :integer, default: nil
 
+  attr :ignored_lines, :any,
+    default: MapSet.new(),
+    doc: "indexes of changed lines covered by ignore rules, rendered muted"
+
   def colorized_diff(assigns) do
     all_lines =
       (assigns.diff || "")
       |> String.split("\n")
-      |> Enum.map(fn line ->
-        cond do
-          String.starts_with?(line, "+ ") -> {:added, line}
-          String.starts_with?(line, "- ") -> {:removed, line}
-          true -> {:unchanged, line}
-        end
+      |> Enum.with_index()
+      |> Enum.map(fn {line, index} ->
+        type =
+          cond do
+            String.starts_with?(line, "+ ") -> :added
+            String.starts_with?(line, "- ") -> :removed
+            true -> :unchanged
+          end
+
+        {type, line, MapSet.member?(assigns.ignored_lines, index)}
       end)
 
     lines =
@@ -4817,22 +4825,26 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       role="region"
       aria-label="Diff"
       class={["p-4 text-xs font-mono overflow-x-auto whitespace-pre", @class]}
-    ><code><%= for {type, line} <- @lines do %><span class={line_class(type)}>{line}
+    ><code><%= for {type, line, ignored?} <- @lines do %><span class={line_class(type, ignored?)}>{line}<span
+      :if={ignored?}
+      class="ml-3 text-[10px] uppercase tracking-wide text-gray-500"
+    >ignored</span>
     </span><% end %></code></pre>
     """
   end
 
-  defp line_class(:added), do: "text-blue-400 bg-blue-900/20"
-  defp line_class(:removed), do: "text-red-400 bg-red-900/20"
-  defp line_class(:separator), do: "text-gray-600"
-  defp line_class(_), do: "text-gray-400"
+  defp line_class(type, true) when type in [:added, :removed], do: "text-gray-500 line-through"
+  defp line_class(:added, _), do: "text-blue-400 bg-blue-900/20"
+  defp line_class(:removed, _), do: "text-red-400 bg-red-900/20"
+  defp line_class(:separator, _), do: "text-gray-600"
+  defp line_class(_, _), do: "text-gray-400"
 
   defp filter_diff_context(lines, context) do
     indexed = Enum.with_index(lines)
 
     change_indices =
       indexed
-      |> Enum.filter(fn {{type, _}, _idx} -> type in [:added, :removed] end)
+      |> Enum.filter(fn {{type, _, _}, _idx} -> type in [:added, :removed] end)
       |> Enum.map(fn {_, idx} -> idx end)
       |> MapSet.new()
 
@@ -4847,15 +4859,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       indexed
       |> Enum.filter(fn {_, idx} -> MapSet.member?(visible, idx) end)
-      |> Enum.reduce({[], -1}, fn {{type, line}, idx}, {acc, last_idx} ->
+      |> Enum.reduce({[], -1}, fn {line, idx}, {acc, last_idx} ->
         acc =
           if last_idx >= 0 and idx > last_idx + 1 do
-            [{:separator, "\u00b7\u00b7\u00b7"} | acc]
+            [{:separator, "\u00b7\u00b7\u00b7", false} | acc]
           else
             acc
           end
 
-        {[{type, line} | acc], idx}
+        {[line | acc], idx}
       end)
       |> elem(0)
       |> Enum.reverse()
@@ -6197,11 +6209,22 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def candidate_match(_), do: nil
 
   @doc false
-  def candidate_volatile_paths(%{diff_summary: %{"volatile_paths" => paths}})
-      when is_list(paths),
-      do: paths
+  # The volatile paths the checker recorded on the candidate, minus those the
+  # test's and tenant's rules already cover — the list is frozen at detection
+  # time, the rules are not.
+  def candidate_volatile_paths(
+        %{diff_summary: %{"volatile_paths" => paths}},
+        test,
+        tenant
+      )
+      when is_list(paths) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
-  def candidate_volatile_paths(_), do: []
+    rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+    Enum.reject(paths, &IgnoreRuleMatcher.body_value_path_ignored?(&1, rules))
+  end
+
+  def candidate_volatile_paths(_candidate, _test, _tenant), do: []
 
   @doc false
   def query_identity_label("equal"), do: "identical query parameters"
@@ -6293,6 +6316,40 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def display_body_diff(diff, _test, _tenant), do: diff
+
+  @doc false
+  # Changed JSON fields of the body diff no rule covers yet, minus the ones
+  # already offered as likely-volatile chips. Empty for a non-JSON body: the
+  # ignore input would store the path as an XML or text rule there.
+  def uncovered_body_diff_paths(diff, diff_view, candidate, test, tenant) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    summary = Map.get(diff_view, :diff_summary) || %{}
+    content_type = Map.get(summary, :content_type) || Map.get(summary, "content_type")
+
+    if content_type == "json" do
+      volatile = candidate_volatile_paths(candidate, test, tenant)
+
+      diff
+      |> IgnoreRuleMatcher.uncovered_json_diff_paths(
+        IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+      )
+      |> Enum.reject(&(&1 in volatile))
+    else
+      []
+    end
+  end
+
+  @doc false
+  # Lines of the shown body diff whose JSON field the merged rules ignore.
+  def ignored_body_diff_lines(diff, test, tenant) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    IgnoreRuleMatcher.ignored_json_diff_lines(
+      diff,
+      IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+    )
+  end
 
   @doc false
   def get_ignored_header_names(test, cached_tenant \\ nil) do
