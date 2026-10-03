@@ -594,6 +594,28 @@ TLS-in-TLS transport ignores the option on the inner socket, because the
 blocking write happens one level down: its proxy process sets the same
 pair on the outer socket it owns (<<inbound-lifecycle>>).
 
+A client can also stop a response without blocking any write, by keeping
+its HTTP/2 flow-control window closed. The response bytes then wait in the
+codec's per-stream `pending_send` queue, and with them the stream's
+upstream side: an HTTP/1.1 pool worker held by a paused bridge translator,
+or a slot and unacknowledged window on a shared upstream HTTP/2
+connection. A `PING` inside the idle timeout keeps such a connection
+alive, so two bounds apply to the queues themselves. A queue that has sent
+no byte for the inbound send timeout (the same `inbound_send_timeout_ms`,
+30 seconds) gets its stream reset with `RST_STREAM(CANCEL)` and its
+upstream side aborted, which returns the pool worker or resets the
+upstream stream; the connection and its other streams stay, and the
+exchange is recorded as aborted by the client. The codec arms one timer
+per stream with a queue, a drain only stamps the time, and the timer
+re-arms for what is left. And the queues of one connection together hold
+at most 64 MiB, four times the 16 MiB cap of a single stream: the stream
+whose bytes would cross either cap is reset the same way. The sum needs
+its own cap because a stream's `StreamBudget` claim is released when the
+response's `END_STREAM` has been produced, while its bytes may still be
+queued, so the budget does not hold back a client that keeps its window
+closed and keeps opening streams. A client that drains a little within
+every timeout is not reset; what it can hold is bounded by the cap.
+
 The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
 long-poll or sparse-SSE upstreams must not have its connection reaped at
@@ -705,8 +727,9 @@ therefore refuses the message instead.
 Response-side backpressure on an H2-to-H1 bridge uses watermarks: the
 codec pauses the translator once 1 MiB is queued toward a slow inbound
 stream and resumes at 256 KiB. The count is per stream and covers only
-bytes the codec has queued, not chunks still in its mailbox, and nothing
-bounds the sum across the streams of one connection.
+bytes the codec has queued, not chunks still in its mailbox. A translator
+paused this way holds its pool worker; the codec's stall deadline on the
+queue is what ends the wait when the client never drains it.
 
 Request-side backpressure on an H1-to-H2 bridge pauses the owner, the
 HTTP/1.1 codec, which then stops reading the client socket until it is

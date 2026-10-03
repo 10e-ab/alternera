@@ -133,6 +133,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # moduledoc.
   @max_pending_send_per_stream 16 * 1024 * 1024
 
+  # The same queues, summed over the connection. A stream's StreamBudget claim
+  # is released as soon as its response's END_STREAM has been produced, while
+  # its bytes may still be queued here, so a client that keeps its windows
+  # closed and keeps opening streams is not held back by the budget: without
+  # this cap the queues of one connection grow with every stream. The stream
+  # whose bytes would cross it is reset like one that crosses its own cap.
+  # Four stream caps: a bridge stream pauses its upstream at
+  # `@bridge_pause_high_water`, and an upstream HTTP/2 connection is credited
+  # only as these queues drain, so a client that merely reads slowly stays far
+  # below it.
+  @max_pending_send_per_connection 4 * @max_pending_send_per_stream
+
   # W2 H2->H1 response-side backpressure watermarks. When a bridge stream's
   # window-queued response bytes (`pending_send_bytes`) cross the HIGH mark, the
   # codec tells the translator to pause reading the upstream H1 socket; when the
@@ -174,6 +186,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Optional:
 
     * `:idle_timeout_ms` — defaults to 30_000.
+    * `:inbound_send_timeout_ms` — the bound on a blocked write to the
+      client, and on a response queue that the client's flow-control window
+      keeps from draining (see `check_send_stall/2`). Defaults to the
+      `inbound_send_timeout_ms` setting.
+    * `:max_pending_send_per_connection` — see `pending_send_caps/0`; tests
+      pass a small value.
     * `:reset_burst`, `:reset_refill_per_second` — the allowance for client
       resets of open streams (see `reset_allowance/0`); tests pass small
       values.
@@ -322,6 +340,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     do: handle_holder_stream_event(state, ref, event)
 
   @doc false
+  def test_check_send_stall(state, sid), do: check_send_stall(state, sid)
+
+  @doc false
   def test_apply_stream_budget_update(state, per_connection),
     do: apply_stream_budget_update(state, per_connection)
 
@@ -364,6 +385,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       idle_timeout_ms:
         Keyword.get(opts, :idle_timeout_ms) ||
           resolve_idle_timeout_ms(Keyword.get(opts, :tenant_id)),
+      # How long a window-queued response may go without sending a byte before
+      # its stream is reset, and what the queues may hold together.
+      send_stall_ms:
+        Keyword.get(
+          opts,
+          :inbound_send_timeout_ms,
+          ProxyHelpers.get_inbound_timeout(:send_timeout_ms, @inbound_send_timeout)
+        ),
+      max_pending_send_per_connection:
+        Keyword.get(opts, :max_pending_send_per_connection, @max_pending_send_per_connection),
       # Client-reset allowance, a token bucket counted in thousandths of a
       # reset so the refill needs no floats (see `spend_reset_allowance/1`).
       reset_burst_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
@@ -464,6 +495,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       pending_send: %{},
       # %{sid => non_neg_integer} — running byte total of `pending_send[sid]`.
       pending_send_bytes: %{},
+      # %{sid => monotonic ms} — when `pending_send[sid]` last sent a byte (or
+      # became non-empty). An entry means a `{:send_stall_check, sid}` timer is
+      # armed for the stream; see `check_send_stall/2`.
+      pending_send_progress: %{},
       # MapSet of bridge sids we've told the translator to pause (response-side
       # backpressure, W2). Guarantees strictly-alternating pause/resume signals
       # so the translator never sees a stale resume.
@@ -551,6 +586,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       inbound_initial_max_concurrent_streams(),
       resolve_inbound_max_concurrent_streams(tenant_id)
     )
+  end
+
+  @doc """
+  How many response bytes may wait for the client's flow-control window:
+  for one stream, and for all streams of a connection together.
+  """
+  @spec pending_send_caps() :: %{per_stream: pos_integer(), per_connection: pos_integer()}
+  def pending_send_caps do
+    %{
+      per_stream: @max_pending_send_per_stream,
+      per_connection: @max_pending_send_per_connection
+    }
   end
 
   @doc """
@@ -800,6 +847,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:body_floor_check, sid, token} ->
         {:cont, check_body_floor(state, sid, token)}
 
+      {:send_stall_check, sid} ->
+        {:cont, check_send_stall(state, sid)}
+
       {:stream_budget_update, per_connection} ->
         # StreamBudget AIMD governor re-advertised this tenant's per-connection
         # stream ceiling (broadcast on every budget change). Update our
@@ -860,6 +910,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         stream_by_ref: %{},
         pending_send: %{},
         pending_send_bytes: %{},
+        pending_send_progress: %{},
         pending_rule_meta: %{},
         pending_trailers: %{},
         open?: false,
@@ -6750,16 +6801,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp validate_settings(settings), do: H2FrameRouter.validate_settings(settings)
 
   defp enqueue_pending(state, sid, bytes, end_stream?) do
-    bytes_queued = Map.get(state.pending_send_bytes, sid, 0) + byte_size(bytes)
+    already_queued = Map.get(state.pending_send_bytes, sid, 0)
+    bytes_queued = already_queued + byte_size(bytes)
+    connection_queued = pending_send_total(state) + byte_size(bytes)
 
-    if bytes_queued > @max_pending_send_per_stream do
+    if bytes_queued > @max_pending_send_per_stream or
+         connection_queued > state.max_pending_send_per_connection do
       Logger.warning(
-        "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued}; aborting stream"
+        "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued} " <>
+          "connection=#{connection_queued}; aborting stream"
       )
 
       :telemetry.execute(
         [:reactive_proxy, :streaming, :send_queue, :overflow],
-        %{system_time: System.system_time(), bytes_queued: bytes_queued},
+        %{
+          system_time: System.system_time(),
+          bytes_queued: bytes_queued,
+          connection_bytes_queued: connection_queued
+        },
         %{tenant_id: state.tenant_id, inbound_stream_id: sid}
       )
 
@@ -6778,7 +6837,84 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         | pending_send: Map.put(state.pending_send, sid, queue),
           pending_send_bytes: Map.put(state.pending_send_bytes, sid, bytes_queued)
       }
+      |> watch_send_stall(sid, already_queued)
       |> maybe_signal_bridge_flow(sid, bytes_queued)
+    end
+  end
+
+  # A handful of integers per stream that has something queued; cheaper to add
+  # up than to keep a second counter in step at every place a queue changes.
+  defp pending_send_total(state),
+    do: Enum.reduce(state.pending_send_bytes, 0, fn {_sid, n}, acc -> acc + n end)
+
+  ## ── stalled response queues ────────────────────────────────────────────
+  #
+  # Bytes sit in `pending_send` because the CLIENT's flow-control window is
+  # closed, and only the client can open it. One that never does used to keep
+  # the bytes, the stream's upstream side (an H1 pool worker blocked in the
+  # bridge translator, or a slot and unacknowledged window on a shared
+  # upstream H2 connection) and the stream entry for as long as it kept the
+  # connection alive, which a PING inside the idle timeout does. The bound is
+  # the one a blocked WRITE to the same client already has: a queue that has
+  # sent nothing for `send_stall_ms` (`inbound_send_timeout_ms`, 30 s) gets
+  # its stream reset and its upstream side aborted. The connection stays.
+  #
+  # One timer per stream with a queue, not one per send: `drain_pending_for_stream/2`
+  # only stamps the time, and the timer re-arms itself for what is left.
+
+  # A queue that just went from empty to holding bytes starts its clock.
+  defp watch_send_stall(state, sid, 0 = _already_queued) do
+    if not Map.has_key?(state.pending_send_progress, sid),
+      do: Process.send_after(self(), {:send_stall_check, sid}, state.send_stall_ms)
+
+    note_send_progress(state, sid, true)
+  end
+
+  defp watch_send_stall(state, _sid, _already_queued), do: state
+
+  defp note_send_progress(state, sid, watched?) do
+    if watched? do
+      now = System.monotonic_time(:millisecond)
+      %{state | pending_send_progress: Map.put(state.pending_send_progress, sid, now)}
+    else
+      state
+    end
+  end
+
+  defp check_send_stall(state, sid) do
+    idle_ms =
+      System.monotonic_time(:millisecond) - Map.get(state.pending_send_progress, sid, 0)
+
+    cond do
+      not Map.has_key?(state.pending_send_progress, sid) ->
+        state
+
+      pending_empty?(state, sid) ->
+        %{state | pending_send_progress: Map.delete(state.pending_send_progress, sid)}
+
+      idle_ms < state.send_stall_ms ->
+        Process.send_after(self(), {:send_stall_check, sid}, state.send_stall_ms - idle_ms)
+        state
+
+      true ->
+        bytes_queued = Map.get(state.pending_send_bytes, sid, 0)
+
+        Logger.warning(
+          "[H2HolderCodec] sid=#{sid}: #{bytes_queued} response bytes queued behind the " <>
+            "client's flow-control window sent nothing for #{state.send_stall_ms}ms; " <>
+            "resetting the stream"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :send_queue, :stalled],
+          %{system_time: System.system_time(), bytes_queued: bytes_queued},
+          %{tenant_id: state.tenant_id, inbound_stream_id: sid}
+        )
+
+        state
+        |> send_inbound_rst(sid, h2_cancel())
+        |> abort_upstream_side(sid, h2_cancel())
+        |> release_stream(sid, termination: {:client_aborted, :inbound_send_failed})
     end
   end
 
@@ -6854,6 +6990,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         case try_send_data_chunks(state, sid, bytes, es?) do
           {:sent, state} ->
+            state = note_send_progress(state, sid, true)
+
             # Made progress; keep draining. If this entry was the logical
             # end-of-stream and the queue is now empty, also release the stream.
             state =
@@ -6868,7 +7006,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # its bytes to the running counter — we only sent `bytes - leftover`).
             front = Map.get(state.pending_send, sid, :queue.new())
             front = :queue.in_r({leftover, leftover_es?}, front)
-            put_pending_queue(state, sid, front, byte_size(leftover))
+
+            state
+            |> note_send_progress(sid, byte_size(leftover) < byte_size(bytes))
+            |> put_pending_queue(sid, front, byte_size(leftover))
         end
     end
   end
@@ -7074,6 +7215,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             flow: flow,
             pending_send: Map.delete(state.pending_send, sid),
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
+            pending_send_progress: Map.delete(state.pending_send_progress, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid),
             pending_trailers: Map.delete(state.pending_trailers, sid),
             request_lengths: Map.delete(state.request_lengths, sid),
