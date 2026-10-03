@@ -65,8 +65,47 @@ defmodule ReactiveProxy.Proxy.CertificateError do
   defp do_classify_ssl_error({:tls_alert, {:insufficient_security, _}}),
     do: {:cipher_mismatch, "Client requires stronger security than proxy offers"}
 
-  defp do_classify_ssl_error({:tls_alert, alert_tuple}) when is_tuple(alert_tuple),
-    do: {:unknown, "TLS alert received: #{inspect(elem(alert_tuple, 0))}"}
+  # The two ways a client that does not trust the tenant CA shows up when it
+  # does not send `unknown_ca`. Both are attributed to `:alert_unknown_ca`
+  # because the leaf the client just rejected was minted for the very host it
+  # asked for and is never expired, so distrust of the issuing CA is what is
+  # left. The message says the type is inferred.
+  #
+  # Java (JSSE) sends `certificate_unknown` for an untrusted issuer. Only an
+  # alert the client sent counts: OTP's text reads "received CLIENT ALERT"
+  # for those, and the MITM handshake never requests a client certificate, so
+  # the proxy has no reason to raise one of its own.
+  defp do_classify_ssl_error({:tls_alert, {:certificate_unknown, text}} = reason) do
+    if alert_text_contains?(text, "received CLIENT ALERT") do
+      {:alert_unknown_ca,
+       "Client rejected the proxy's certificate (certificate_unknown); " <>
+         "this almost always means it does not trust the proxy's CA certificate"}
+    else
+      classify_unrecognised_alert(reason)
+    end
+  end
+
+  # TLS 1.3 clients such as curl/OpenSSL send their rejection as a plaintext
+  # alert record (content type 21) after the server's encrypted flight, while
+  # OTP in `wait_finished` accepts only encrypted records. OTP then raises
+  # `bad_record_mac` itself with `{record_type_mismatch,21}` and never reads
+  # the alert. The same client over TLS 1.2 reports a clean `unknown_ca`.
+  # A `bad_record_mac` without both markers is a genuine record failure and
+  # stays unknown.
+  defp do_classify_ssl_error({:tls_alert, {:bad_record_mac, text}} = reason) do
+    if alert_text_contains?(text, "wait_finished") and
+         alert_text_contains?(text, "record_type_mismatch,21") do
+      {:alert_unknown_ca,
+       "Client aborted the TLS 1.3 handshake after receiving the proxy's certificate; " <>
+         "its alert could not be read (bad_record_mac). " <>
+         "Most often the client does not trust the proxy's CA certificate"}
+    else
+      classify_unrecognised_alert(reason)
+    end
+  end
+
+  defp do_classify_ssl_error({:tls_alert, alert_tuple} = reason) when is_tuple(alert_tuple),
+    do: classify_unrecognised_alert(reason)
 
   # Timeout errors
   defp do_classify_ssl_error(:timeout), do: {:handshake_timeout, "SSL handshake timed out"}
@@ -92,6 +131,39 @@ defmodule ReactiveProxy.Proxy.CertificateError do
 
   # Generic catch-all
   defp do_classify_ssl_error(error), do: {:unknown, "SSL handshake failed: #{inspect(error)}"}
+
+  # OTP's alert text names the side that raised the alert: "received CLIENT
+  # ALERT" for one the client sent, "generated SERVER ALERT" for one the
+  # proxy raised. Saying "received" for both blamed the client for alerts
+  # such as a locally generated `bad_record_mac`.
+  defp classify_unrecognised_alert({:tls_alert, alert_tuple}) do
+    description = inspect(elem(alert_tuple, 0))
+    text = if tuple_size(alert_tuple) > 1, do: elem(alert_tuple, 1)
+
+    cond do
+      alert_text_contains?(text, "received CLIENT ALERT") ->
+        {:unknown, "TLS alert received from the client: #{description}"}
+
+      alert_text_contains?(text, "generated SERVER ALERT") ->
+        {:unknown, "TLS alert raised by the proxy: #{description}"}
+
+      true ->
+        {:unknown, "TLS alert: #{description}"}
+    end
+  end
+
+  # OTP's text is a flat charlist, but this runs on the connection process:
+  # a list that is not valid chardata must not crash it, only fail to match.
+  defp alert_text_contains?(text, fragment) when is_list(text) do
+    text |> List.to_string() |> alert_text_contains?(fragment)
+  rescue
+    _ in [ArgumentError, UnicodeConversionError] -> false
+  end
+
+  defp alert_text_contains?(text, fragment) when is_binary(text),
+    do: String.contains?(text, fragment)
+
+  defp alert_text_contains?(_text, _fragment), do: false
 
   json_api do
     derive_filter? false

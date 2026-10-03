@@ -41,7 +41,11 @@ tab for the client's address.
 The client reports an unknown issuer or a self-signed certificate in the
 chain, and the [**SSL Errors**](app:/monitor?monitor_tab=ssl_errors) tab
 has a row with direction **Client**, typically **Client: Unknown CA**
-(`alert_unknown_ca`). The client does not trust the tenant's active CA:
+(`alert_unknown_ca`). Java clients and TLS 1.3 clients such as `curl`
+reject the certificate without naming the cause, so their rows carry the
+same type with a message that mentions `certificate_unknown` or
+`bad_record_mac` ([SSL errors](monitor-tabs.md#ssl-errors)). Either way,
+the client does not trust the tenant's active CA:
 
 1. Download the CA from
    [**Settings → SSL Certificates**](app:/settings?settings_tab=certificates).
