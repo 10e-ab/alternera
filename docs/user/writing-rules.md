@@ -134,8 +134,9 @@ survive.
 
 **Configuration Overrides** replace three tenant settings for the
 requests a rule matches. They need the `rule_overrides` licence feature;
-without it the fields are shown disabled, and an override already saved
-on a rule is kept but never applied. **Retry Policy** replaces the
+without it neither this section nor the rule list's override badges
+are shown, and an override already saved on a rule is kept but never
+applied. **Retry Policy** replaces the
 tenant's retry policy for a request the upstream received but did not
 answer (a timeout or a dropped connection on the response): **Disabled**
 never re-sends, **Safe** re-sends GET, HEAD, OPTIONS and TRACE,
@@ -323,10 +324,11 @@ tenant, up to 255 characters), **Description (Optional)** (up to 1000),
 1 to 1000 (default 100), **Enabled**, **Continue Processing**, **Labels**
 (key, value, **Add**; a blank key is ignored, the bin removes a label) and
 **Match Conditions**, added from **Add condition...**. On the right:
-**Configuration Overrides (Optional)**, **Request Transformations** and
-**Response Transformations**, each added from a drop-down. Header and
-query manipulations take JSON such as `{"X-Env": "staging"}` for add and
-modify and a comma-separated list for remove; a value that is not a JSON
+**Configuration Overrides (Optional)** (only with `rule_overrides`
+licensed), **Request Transformations** and **Response Transformations**,
+each added from a drop-down. Header and query manipulations take JSON
+such as `{"X-Env": "staging"}` for add and modify and a comma-separated
+list for remove; a value that is not a JSON
 object is stored as an empty one, without a warning, so check the
 expanded row in the [list](app:/routing-rules?rules_tab=rules) after
 saving. Picking **Host Rewrite** a second time is refused at once with

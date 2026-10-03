@@ -264,10 +264,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
     transformations = transformations ++ override_lines(rule, applied_rules)
 
-    transformations =
-      if transformations == [], do: ["No transformations applied"], else: transformations
-
-    transformations ++ unlicensed_override_lines(rule)
+    if transformations == [], do: ["No transformations applied"], else: transformations
   end
 
   # The override lines of the rule under test, in the editor's key order:
@@ -275,9 +272,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   # earlier matched rule already set (first match per key wins, see
   # `Overrides.contributions/1`), marked as shadowed. `contributions/1` is
   # computed whether or not the feature is licensed, so the lines render
-  # only when it is; without it nothing applied and
-  # `unlicensed_override_lines/1` says so. A rule that did not match
-  # contributes nothing.
+  # only when it is; without it nothing applied and nothing is said about
+  # overrides at all. A rule that did not match contributes nothing.
   defp override_lines(rule, applied_rules) do
     if Overrides.licensed?() do
       entry =
@@ -314,33 +310,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
   defp format_override(:timeout_ms, ms), do: "#{ms} ms"
   defp format_override(_key, value), do: "#{value}"
-
-  # Overrides stored on the rule under test that `Overrides.effective/1`
-  # leaves out because the `rule_overrides` feature is not licensed.
-  defp unlicensed_override_lines(rule) do
-    {stored, _invalid} = Overrides.parse(Map.get(rule, :metadata))
-
-    if stored != %{} and not Overrides.licensed?() do
-      # In the editor's key order. The map's own key order is not stable:
-      # since OTP 26 a small atom-keyed map orders its keys by atom creation
-      # order, which differs from one VM run to the next.
-      key_order = Overrides.keys()
-
-      names =
-        stored
-        |> Map.keys()
-        |> Enum.map(&Atom.to_string/1)
-        |> Enum.sort_by(&Enum.find_index(key_order, fn key -> key == &1 end))
-        |> Enum.join(", ")
-
-      [
-        "Configuration overrides (#{names}) not applied: the " <>
-          "#{Overrides.feature()} feature is not licensed"
-      ]
-    else
-      []
-    end
-  end
 
   @impl true
   def render(assigns) do

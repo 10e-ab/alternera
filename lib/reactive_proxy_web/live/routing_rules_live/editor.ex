@@ -1352,7 +1352,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             <.configuration_overrides rule={@rule} licensed?={@rule_overrides_licensed?} />
 
             <%!-- Request Transformations --%>
-            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+            <div class={
+              @rule_overrides_licensed? && "border-t border-gray-200 dark:border-gray-700 pt-4"
+            }>
               <div class="flex items-center justify-between mb-3">
                 <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   Request Transformations
@@ -1734,11 +1736,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   The "Configuration Overrides" block of the editor: the three
   `metadata` keys `RoutingRules.Overrides` reads (`retry_policy`,
   `timeout_ms`, `protocol_preference`), gated on the `rule_overrides`
-  licence feature. Without the feature the fields are shown disabled with
-  the reason, and the overrides already stored on the rule ride along as
-  hidden inputs so saving the rule for another reason keeps them (the
-  resource would otherwise see them removed). A stored value the parser
-  cannot read is named and not re-submitted.
+  licence feature. Without the feature the block is not shown at all; the
+  overrides already stored on the rule ride along as hidden inputs so
+  saving the rule for another reason keeps them (the resource would
+  otherwise see them removed). A stored value the parser cannot read is
+  never re-submitted; the licensed editor names it.
   """
   attr :rule, :map, required: true
   attr :licensed?, :boolean, required: true
@@ -1770,25 +1772,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         invalid: invalid,
         stored: stored,
         timeout_min: timeout_min,
-        timeout_max: timeout_max,
-        feature: Overrides.feature()
+        timeout_max: timeout_max
       )
 
     ~H"""
-    <div>
+    <input
+      :for={{key, value} <- @stored}
+      :if={!@licensed?}
+      type="hidden"
+      name={"routing_rule[metadata][#{key}]"}
+      value={value}
+    />
+    <div :if={@licensed?}>
       <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
         Configuration Overrides (Optional)
       </h4>
       <p class="text-xs text-gray-500 dark:text-gray-300 mb-2">
         Replace the tenant's retry policy, read timeout and upstream protocol preference for requests matching this rule.
-      </p>
-      <p
-        :if={!@licensed?}
-        class="text-xs text-amber-700 dark:text-amber-300 mb-4"
-        data-test="rule-overrides-gate"
-      >
-        Configuration overrides require the <code>{@feature}</code>
-        licence feature. Overrides already saved on this rule are kept but not applied.
       </p>
       <p
         :if={@invalid != []}
@@ -1801,15 +1801,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           &Overrides.describe_invalid/1
         )}. Pick a value to replace them.
       </p>
-      <%= if !@licensed? do %>
-        <input
-          :for={{key, value} <- @stored}
-          type="hidden"
-          name={"routing_rule[metadata][#{key}]"}
-          value={value}
-        />
-      <% end %>
-
       <div class="grid grid-cols-1 gap-4">
         <div>
           <label
@@ -1821,8 +1812,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           <select
             id="rule-override-retry-policy"
             name="routing_rule[metadata][retry_policy]"
-            disabled={!@licensed?}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
             <option value="">Use Tenant Default</option>
             <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
@@ -1854,9 +1844,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             value={@overrides[:timeout_ms] || ""}
             min={@timeout_min}
             max={@timeout_max}
-            disabled={!@licensed?}
             placeholder="Leave empty for tenant default"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
         </div>
 
@@ -1870,8 +1859,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           <select
             id="rule-override-protocol-preference"
             name="routing_rule[metadata][protocol_preference]"
-            disabled={!@licensed?}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
             <option value="">Use Tenant Default</option>
             <option value="http1" selected={@overrides[:protocol_preference] == :http1}>

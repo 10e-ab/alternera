@@ -379,7 +379,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       refute html =~ ~r|<li>\s*Retry policy override: safe\s*</li>|
     end
 
-    test "unlicensed: the overrides are reported as not applied", %{conn: conn, rule: rule} do
+    test "unlicensed: nothing is said about the overrides", %{conn: conn, rule: rule} do
       Licensing.put_test_override(:features, %{rule_overrides: false})
 
       try do
@@ -390,8 +390,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         assert html =~ "No transformations applied"
         refute html =~ ~r|<li>\s*Retry policy override: disabled\s*</li>|
 
-        assert html =~
-                 "Configuration overrides (retry_policy, timeout_ms) not applied: the rule_overrides feature is not licensed"
+        refute html =~ "Configuration overrides"
+        refute html =~ "not licensed"
       after
         Licensing.delete_test_override(:features)
       end
