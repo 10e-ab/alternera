@@ -203,10 +203,10 @@ defmodule ReactiveProxy.RoutingRules.BodyTransform do
   defp with_json_object(body, fun) do
     case decode_ordered(body) do
       {:ok, %OrderedObject{} = json} ->
-        case fun.(json) do
-          {:ok, json} -> {:ok, Jason.encode!(json)}
-          {:skip, reason} -> {:skip, reason}
-        end
+        # Every value here came from `Jason.decode`, so encoding cannot fail
+        # today; it runs on the request path, so a failure is a skip rather
+        # than an exception all the same.
+        with {:ok, json} <- fun.(json), do: encode_json(json)
 
       {:ok, _other} ->
         {:skip, "body is not a JSON object"}
@@ -217,6 +217,13 @@ defmodule ReactiveProxy.RoutingRules.BodyTransform do
   end
 
   defp decode_ordered(text), do: Jason.decode(text, objects: :ordered_objects)
+
+  defp encode_json(json) do
+    case Jason.encode(json) do
+      {:ok, encoded} -> {:ok, encoded}
+      {:error, error} -> {:skip, "result is not encodable as JSON (#{Exception.message(error)})"}
+    end
+  end
 
   defp json_value(value) when is_binary(value) do
     case decode_ordered(value) do
