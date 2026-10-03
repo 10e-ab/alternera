@@ -566,8 +566,13 @@ H1 door synthesises its own framing, and `H2HolderCodec` strips
 `proxy-connection` and `upgrade` from every mock response before it
 writes HEADERS. Brotli runs at quality 5 and zstd at level 3 rather than
 the libraries' maxima, because the first compression of a body happens on
-a request's critical path. A body that cannot be read or compressed is
-served as stored and a warning is logged.
+a request's critical path. `Compression.compress/3` feeds the brotli
+encoder 16 KiB of input per call and decodes the result before returning
+it: the library's one-shot `:brotli.encode/2` leaves input unread on large,
+compressible bodies, and returns either a stream that decodes short or
+`:nf`. A result that does not decode back to the input is a compression
+failure. A body that cannot be read or compressed is served as stored and
+a warning is logged.
 
 The compressed bytes depend only on the stored body and the coding, so
 they are computed once and kept in `Testing.MockCompressionCache`, a

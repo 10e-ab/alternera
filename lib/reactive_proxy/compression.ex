@@ -274,6 +274,19 @@ defmodule ReactiveProxy.Compression do
     end
   end
 
+  # Input per call to the brotli encoder NIF. `:brotli.encode/2` cannot be
+  # used: the NIF runs `BrotliEncoderCompressStream` once, with no room for
+  # output, and returns `true` whatever input it left unread. The encoder reads
+  # until its input block is full and stops there while compressed output is
+  # waiting, so the 1.25 MiB pieces `:brotli.encode/2` feeds lost their tail
+  # whenever a metablock was emitted inside one: a body that decoded short with
+  # no error (12 MiB of zeros at quality 5 lost 720 KiB), or `:nf` when the
+  # final call could not finish the stream. A piece no larger than the smallest
+  # input block (16 KiB, quality 2–3; it is 64 KiB or more above that, the
+  # window size at 0–1) is always read whole when the output is taken after
+  # every call, which `:brotli_encoder` does.
+  @brotli_encode_slice 16 * 1024
+
   defp compress_brotli(data, opts) do
     encoder_opts =
       case Keyword.get(opts, :brotli_quality) do
@@ -281,10 +294,62 @@ defmodule ReactiveProxy.Compression do
         _ -> %{}
       end
 
-    case :brotli.encode(data, encoder_opts) do
-      {:ok, compressed} -> {:ok, IO.iodata_to_binary(compressed)}
-      :error -> {:error, :brotli_compression_failed}
-      {:error, reason} -> {:error, {:brotli_error, reason}}
+    encoder = :brotli_encoder.new(Map.put(encoder_opts, :size_hint, byte_size(data)))
+
+    with {:ok, body} <- brotli_encode_slices(encoder, data, []),
+         {:ok, tail} <- brotli_encode_finish(encoder, []),
+         compressed = IO.iodata_to_binary([body | tail]),
+         :ok <- verify_brotli(compressed, data) do
+      {:ok, compressed}
+    else
+      {:error, reason} ->
+        Logger.error(
+          "[Compression] brotli compress of #{byte_size(data)} B failed: #{inspect(reason)}"
+        )
+
+        {:error, {:brotli_error, reason}}
+    end
+  end
+
+  defp brotli_encode_slices(_encoder, <<>>, acc), do: {:ok, acc}
+
+  defp brotli_encode_slices(encoder, data, acc) do
+    slice = min(byte_size(data), @brotli_encode_slice)
+    <<chunk::binary-size(^slice), rest::binary>> = data
+
+    case :brotli_encoder.append(encoder, chunk) do
+      {:ok, out} -> brotli_encode_slices(encoder, rest, [acc | out])
+      :error -> {:error, :encode_failed}
+    end
+  end
+
+  # The last metablock may not fit one call either; finishing again with no
+  # input takes the rest. A call that ends unfinished and produced nothing
+  # would never finish.
+  defp brotli_encode_finish(encoder, acc) do
+    case :brotli_encoder.finish(encoder) do
+      {:ok, out} ->
+        cond do
+          :brotli_encoder.is_finished(encoder) -> {:ok, [acc | out]}
+          IO.iodata_length(out) == 0 -> {:error, :not_finished}
+          true -> brotli_encode_finish(encoder, [acc | out])
+        end
+
+      :error ->
+        {:error, :finish_failed}
+    end
+  end
+
+  # The NIF cannot say whether it read all of its input, so the slicing above
+  # rests on how this version of the encoder buffers. Decoding the result
+  # turns any input it still drops into an error instead of a short body. It
+  # costs a decode — far cheaper than the encode — and one more copy of the
+  # body.
+  defp verify_brotli(compressed, data) do
+    case decompress_capped(compressed, "br", max(byte_size(data), 1)) do
+      {:ok, ^data} -> :ok
+      {:ok, decoded} -> {:error, {:round_trip_mismatch, byte_size(data), byte_size(decoded)}}
+      {:error, reason} -> {:error, {:round_trip_failed, reason}}
     end
   end
 

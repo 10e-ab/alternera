@@ -406,6 +406,53 @@ defmodule ReactiveProxy.CompressionTest do
     end
   end
 
+  describe "brotli compress/3 round-trip" do
+    # The library's one-shot `:brotli.encode/2` lost input on large,
+    # compressible bodies: `{:error, {:brotli_error, :nf}}` at 17 MiB, and a
+    # stream that decoded short (720 KiB of 12 MiB of zeros at quality 5) with
+    # no error at all. The sizes straddle the 16 KiB slice and the sizes it
+    # failed at; random data stays small because it is slow at quality 11.
+    @mib 1024 * 1024
+    @compressible_sizes [0, 1, 16_383, 16_384, 16_385, @mib, 12 * @mib, 17 * @mib]
+    @random_sizes [0, 1, 16_383, 16_384, 16_385, 256 * 1024]
+
+    defp brotli_round_trip!(data, opts) do
+      label = "#{byte_size(data)} B with #{inspect(opts)}"
+      assert {:ok, compressed} = Compression.compress(data, "br", opts), label
+
+      assert {:ok, decoded} =
+               Compression.decompress_capped(compressed, "br", byte_size(data) + 1),
+             label
+
+      assert byte_size(decoded) == byte_size(data), label
+      identical? = decoded == data
+      assert identical?, "#{label}: decoded bytes differ from the input"
+    end
+
+    for quality <- [1, 3, 5, nil] do
+      @opts if(quality, do: [brotli_quality: quality], else: [])
+
+      test "zero bytes round-trip at #{inspect(@opts)}" do
+        for size <- @compressible_sizes do
+          brotli_round_trip!(:binary.copy(<<0>>, size), @opts)
+        end
+      end
+
+      test "repetitive text round-trips at #{inspect(@opts)}" do
+        for size <- @compressible_sizes do
+          text = :binary.copy("lorem ipsum dolor sit amet ", div(size, 27) + 1)
+          brotli_round_trip!(binary_part(text, 0, size), @opts)
+        end
+      end
+
+      test "random bytes round-trip at #{inspect(@opts)}" do
+        for size <- @random_sizes do
+          brotli_round_trip!(:crypto.strong_rand_bytes(size), @opts)
+        end
+      end
+    end
+  end
+
   describe "streaming_decompress_init" do
     test "streaming_decompress_init returns a context for zstd" do
       assert {:ok, {:zstd, _ctx}} = Compression.streaming_decompress_init("zstd")
