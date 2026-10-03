@@ -508,7 +508,7 @@ defmodule ReactiveProxy.CompressionTest do
     for {encoding, opts, step} <- [
           # A brotli decoder yields at most one window per step, and RFC 7932
           # caps the window at 16 MiB.
-          {"br", [brotli_quality: 1], 16 * 1024 * 1024},
+          {"br", [brotli_quality: 5], 16 * 1024 * 1024},
           # The zstd context decodes into a 128 KiB buffer.
           {"zstd", [], 128 * 1024}
         ] do

@@ -207,7 +207,7 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
       assert {:skip, :over_cap} = InspectionBuffer.complete(elem(result, 1))
     end
 
-    for {encoding, coding, opts} <- [{:br, "br", [brotli_quality: 1]}, {:zstd, "zstd", []}] do
+    for {encoding, coding, opts} <- [{:br, "br", [brotli_quality: 5]}, {:zstd, "zstd", []}] do
       test "#{encoding}: one small chunk that inflates far past the cap trips :over_cap" do
         # Smaller than one wire slice, so slicing does not bound it: the
         # decoder is told the room left under the cap and stops there.

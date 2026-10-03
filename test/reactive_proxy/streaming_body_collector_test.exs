@@ -7,7 +7,7 @@ defmodule ReactiveProxy.StreamingBodyCollectorTest do
   alias ReactiveProxy.StreamingBodyCollector
 
   describe "add_chunk/2 with a br or zstd body" do
-    for {coding, opts} <- [{"br", [brotli_quality: 1]}, {"zstd", []}] do
+    for {coding, opts} <- [{"br", [brotli_quality: 5]}, {"zstd", []}] do
       test "#{coding}: a chunk that inflates past the decode ceiling stops the collection" do
         {:ok, chunk} =
           Compression.compress(
