@@ -1079,10 +1079,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp regex_host_check(regex_patterns) do
     """
     Enum.any?(#{code_literal(regex_patterns)}, fn pattern ->
-        case Regex.compile(pattern, "i") do
-          {:ok, regex} -> Regex.match?(regex, host)
-          _ -> false
-        end
+        ReactiveProxy.RegexCache.match_case_insensitive?(pattern, host)
       end)\
     """
   end

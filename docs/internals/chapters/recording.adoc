@@ -666,7 +666,16 @@ Both substitutions share one regex engine, `ReactiveProxy.BodyPatterns`:
 (the mask value, `[REDACTED]`, or `""` for search filtering) and it does
 the matching, the shape-preserving replacement and the invalid-pattern
 warning. A pattern that does not compile is skipped, and the warning
-names the pattern and says what happened to the body.
+names the pattern and says what happened to the body. A pattern that
+compiles but runs past the match limit on a body is handled the other way
+round, because the body is the sender's and so is the choice of whether
+the pattern finishes: the whole body is withheld. `substitute/4` returns
+the token in its place, `remove/3` returns `""` and `any_match?/3` answers
+that the body holds masked data, each with a warning naming the pattern.
+The matching goes through `RegexCache.replace/3` and `run_compiled/2`
+(100,000 steps); `Regex.replace/3` runs under the VM's default of
+10,000,000 and reports a match that ran past it as a body with nothing to
+replace, which stored and showed the body as it was.
 
 Whether an exchange is recorded at all is decided per tenant and host by
 `ProxyHelpers.should_ignore_host?/2`: `recording_mode` is `record_all`

@@ -272,6 +272,24 @@ with a space in it still reaches an HTTP/1.1 upstream through the bridge.
 paths when a rule is saved, so all of this is for rules stored before it
 did.
 
+A pattern in a rule, a test condition, an assertion or an ignore rule is
+the tenant's, and the value it is matched against is the client's or the
+upstream's. All of them are matched through `ReactiveProxy.RegexCache`
+(`match?/2`, `match_compiled?/2`, `replace/3`), which runs `:re` with a
+match limit of 100,000 steps and logs a match that ran past it: such a
+match counts as no match, and a `regex_replace` transformation leaves its
+value unchanged. That holds for the wildcard patterns too, which are
+compiled to regexes, and for a compiled rule module, whose regex host
+check calls `RegexCache.match_case_insensitive?/2` (a module compiled
+before that keeps calling `Regex.match?/2` until the tenant compiles
+again). The functions of `Regex` are not used for these: they run under
+the VM's default limit of 10,000,000, about 120 ms for one attempt of a
+backtracking pattern, and report a match that ran past it as no match
+without saying so. `test/reactive_proxy/regex_call_sites_test.exs` fails
+on a `Regex` call in `lib/` whose pattern is neither a literal nor a
+module attribute. Body masking is stricter and is described in
+<<recording>>.
+
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches
 this host; most requests to most hosts end here without evaluating a

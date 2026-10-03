@@ -53,7 +53,7 @@ The [editor](app:/routing-rules/new) offers eleven condition types:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
-| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it |
+| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A regex that needs too much work on a value, here or in any other condition, counts as no match and is logged |
 | Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
 | Protocol         | HTTP or HTTPS                                                        |
 | Headers          | A header name, compared case-insensitively; a trailing `*` matches a name prefix |

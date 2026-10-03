@@ -226,6 +226,12 @@ may not exclude everything it masks: the card lists such patterns under
 the body patterns, and tenant admins get a notification, until the list
 is edited and saved.
 
+A pattern is given a fixed amount of work per body. One that needs more
+on some body — nested repetition such as `(a+)+` is the usual cause —
+has hidden nothing there, so that whole body is shown as the mask value,
+stored as `[REDACTED]` when it is a redaction pattern, and left out of
+search. The log names the pattern.
+
 **Data Redaction Settings** has the same three lists behind **Enable
 permanent data redaction**. While the switch is off the lists are
 locked, **Load Defaults** is disabled and the card says so; the shipped

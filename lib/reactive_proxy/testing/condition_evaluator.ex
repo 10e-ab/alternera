@@ -649,7 +649,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
       "regex" ->
         case compile_regex(pattern) do
-          {:ok, regex} -> Regex.match?(regex, value)
+          {:ok, regex} -> RegexCache.match_compiled?(regex, value)
           {:error, _} -> false
         end
 
@@ -691,7 +691,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
       "regex" ->
         case compile_regex(pattern) do
-          {:ok, regex} -> Regex.match?(regex, ip)
+          {:ok, regex} -> RegexCache.match_compiled?(regex, ip)
           {:error, _} -> false
         end
 

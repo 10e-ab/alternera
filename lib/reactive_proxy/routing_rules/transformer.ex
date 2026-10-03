@@ -12,6 +12,8 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
   - Method (replace)
   """
 
+  require Logger
+
   alias ReactiveProxy.RegexCache
 
   @doc """
@@ -72,7 +74,7 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
 
           case RegexCache.compile(transformation.pattern) do
             {:ok, regex} ->
-              new_value = Regex.replace(regex, existing, transformation.replacement)
+              new_value = regex_replace(regex, existing, transformation.replacement)
               Map.put(headers, field, new_value)
 
             {:error, _} ->
@@ -117,7 +119,7 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
 
         "regex_replace" ->
           case RegexCache.compile(transformation.pattern) do
-            {:ok, regex} -> Regex.replace(regex, path, transformation.replacement)
+            {:ok, regex} -> regex_replace(regex, path, transformation.replacement)
             {:error, _} -> path
           end
 
@@ -138,7 +140,7 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
 
         "regex_replace" ->
           case RegexCache.compile(transformation.pattern) do
-            {:ok, regex} -> Regex.replace(regex, host, transformation.replacement)
+            {:ok, regex} -> regex_replace(regex, host, transformation.replacement)
             {:error, _} -> host
           end
 
@@ -147,6 +149,23 @@ defmodule ReactiveProxy.RoutingRules.Transformer do
       end
 
     Map.put(data, :host, updated_host)
+  end
+
+  # The pattern is the rule author's and the subject is the client's. A
+  # replacement that runs past the match limit leaves the value as it was.
+  defp regex_replace(regex, subject, replacement) do
+    case RegexCache.replace(regex, subject, replacement) do
+      {:ok, replaced} ->
+        replaced
+
+      {:error, reason} ->
+        Logger.warning(
+          "[RoutingRules.Transformer] regex_replace did not finish (#{inspect(reason)}); " <>
+            "value left unchanged. pattern=#{inspect(Regex.source(regex))}"
+        )
+
+        subject
+    end
   end
 
   defp apply_scheme(data, transformation) do

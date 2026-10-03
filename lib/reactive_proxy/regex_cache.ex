@@ -19,6 +19,15 @@ defmodule ReactiveProxy.RegexCache do
   - Adequate headroom for legitimate complex patterns
   - Logging of potential attack attempts
 
+  The limit is this module's, not the VM's. `Regex.match?/2`,
+  `Regex.replace/3` and the rest of `Regex` run under the VM's default
+  (10,000,000) and report a match that ran past it as "no match", so a
+  replacement returns its input unchanged and nothing says why. A pattern a
+  tenant authored, or one built from a tenant's wildcard, is therefore
+  matched through `match?/2`, `match_compiled?/2`, `run_compiled/2` or
+  `replace/3` and never through `Regex` directly
+  (`test/reactive_proxy/regex_call_sites_test.exs` holds the code to that).
+
   ## Usage
 
       # Compile a pattern (cached)
@@ -181,6 +190,101 @@ defmodule ReactiveProxy.RegexCache do
   rescue
     # `:re.run/3` raises `badarg` for a pattern it cannot compile.
     e in ArgumentError -> {:error, {:invalid_pattern, Exception.message(e)}}
+  end
+
+  @doc """
+  `match?/2` for a regex that is already compiled: a match that runs past
+  the limit is logged and counts as no match.
+
+  Use `run_compiled/2` where "no match" and "could not tell" must not be the
+  same answer.
+  """
+  @spec match_compiled?(Regex.t(), String.t()) :: boolean()
+  def match_compiled?(%Regex{} = regex, string) when is_binary(string) do
+    case run_compiled(regex, string) do
+      {:ok, matched?} ->
+        matched?
+
+      {:error, reason} ->
+        log_limit(reason, Regex.source(regex), string)
+        false
+    end
+  end
+
+  @doc """
+  Whether a compiled regex matches, under the match limit, with the limit
+  reported: `{:error, :match_limit}` or `{:error, :match_limit_recursion}`.
+  Logs nothing; the caller knows what the pattern is for.
+  """
+  @spec run_compiled(Regex.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def run_compiled(%Regex{} = regex, string) when is_binary(string) do
+    case :re.run(string, regex.re_pattern, limit_opts(capture: :none)) do
+      :match -> {:ok, true}
+      :nomatch -> {:ok, false}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  `Regex.replace/3` under the match limit: every match in `subject` is
+  replaced, and a match that runs past the limit is `{:error, reason}`
+  instead of the subject unchanged.
+
+  `replacement` is a function of the matched text, or a string. A string may
+  refer to groups (`\\1`) as in `Regex.replace/3`; `""` removes the
+  matches.
+  """
+  @spec replace(Regex.t(), binary(), binary() | (binary() -> binary())) ::
+          {:ok, binary()} | {:error, term()}
+  def replace(%Regex{} = regex, subject, replacement)
+      when is_binary(subject) and (is_function(replacement, 1) or replacement == "") do
+    fun = if replacement == "", do: fn _match -> "" end, else: replacement
+
+    case :re.run(subject, regex.re_pattern, limit_opts([:global, capture: :first])) do
+      :nomatch -> {:ok, subject}
+      {:match, matches} -> {:ok, splice(subject, matches, fun)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A replacement string has `Regex.replace/3`'s own group syntax, which is
+  # not reimplemented here: the limit is checked on a first pass over the
+  # same matches, and `Regex.replace/3` then does the replacing. Its subjects
+  # are a path, a host or a header value, so the second pass is cheap.
+  def replace(%Regex{} = regex, subject, replacement)
+      when is_binary(subject) and is_binary(replacement) do
+    case :re.run(subject, regex.re_pattern, limit_opts([:global, capture: :none])) do
+      {:error, reason} -> {:error, reason}
+      _match_or_nomatch -> {:ok, Regex.replace(regex, subject, replacement)}
+    end
+  end
+
+  # `matches` are `[{start, length}]` of the whole match, in order, in bytes.
+  defp splice(subject, matches, fun) do
+    {pieces, last} =
+      Enum.reduce(matches, {[], 0}, fn [{start, length}], {pieces, from} ->
+        between = binary_part(subject, from, start - from)
+        matched = binary_part(subject, start, length)
+        {[fun.(matched), between | pieces], start + length}
+      end)
+
+    tail = binary_part(subject, last, byte_size(subject) - last)
+    IO.iodata_to_binary(Enum.reverse([tail | pieces]))
+  end
+
+  defp limit_opts(extra), do: [{:match_limit, @match_limit}, :report_errors | extra]
+
+  defp log_limit(reason, source, string) when reason in [:match_limit, :match_limit_recursion] do
+    Logger.warning(
+      "ReDoS protection triggered: pattern exceeded #{reason} " <>
+        "(pattern=#{inspect(truncate(source, 100))}, input_length=#{byte_size(string)})"
+    )
+  end
+
+  defp log_limit(reason, source, _string) do
+    Logger.warning(
+      "Regex match error: #{inspect(reason)} for pattern #{inspect(truncate(source, 100))}"
+    )
   end
 
   # Performs regex matching with ReDoS protection via match_limit.
