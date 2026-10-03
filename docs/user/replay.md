@@ -50,7 +50,13 @@ recorded value, which never leaves the server. To send a fresh value
 instead — a current session cookie, a new token — press the pencil
 button on a masked header row ("Override — send a new value instead of
 the recorded one") and type it; the same button discards the override.
-Query parameters have no override. A body that contains
+Query parameters have no override. For a viewer who may not see the
+recorded values, the replay sends them only to where they were recorded
+for: the recorded scheme, host and port, on any path. Change the host
+and **Send** is refused, naming the recorded host, until every masked
+header is unchecked or overridden and every masked query parameter is
+taken out of the URL; a body with masked content cannot be sent
+elsewhere at all. Whoever may see the values replays anywhere. A body that contains
 maskable content, a binary body, or a body over 1 MiB is read-only and
 sent as recorded; the modal says which. A compressed request body is
 inflated for editing (up to 10 MiB) and compressed again to match the

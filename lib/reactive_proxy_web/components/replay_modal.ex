@@ -21,7 +21,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   inputs — the real value never leaves the server — and the replay sends
   the recorded value. A request body containing
   maskable content is locked read-only (displayed masked) and replayed as
-  recorded.
+  recorded. For a viewer who may not see masked values those recorded
+  values go to the recorded scheme, host and port only; a send that would
+  carry them elsewhere is refused (`masked_values_destination/1`).
 
   "Send" replays the request through the local proxy (via
   `ReactiveProxy.Proxy.ReplayExecutor`), so the replay is processed and
@@ -636,50 +638,29 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   end
 
   def handle_event("send_replay", _params, socket) do
-    mode = mode_atom(socket.assigns.mode)
-    tenant_id = socket.assigns[:tenant_id]
-    reauthorize = socket.assigns.reauthorize
-    had_match? = socket.assigns.auth_profile_match != nil
-    body_decompressed = socket.assigns.body_decompressed
+    case masked_values_destination(socket.assigns) do
+      :ok ->
+        {:noreply, start_replay(socket)}
 
-    request = %{
-      method: socket.assigns.method,
-      url: outgoing_url(socket.assigns),
-      headers: enabled_header_tuples(socket.assigns.headers),
-      body: outgoing_body(socket.assigns),
-      client_protocol: socket.assigns.client_protocol,
-      mode: mode,
-      tenant_id: tenant_id,
-      record_exchange: socket.assigns.record_exchange
-    }
+      {:refused, recorded_origin} ->
+        Logger.warning(
+          "[ReplayModal] Refused a replay of exchange #{socket.assigns.exchange_id}: user " <>
+            "#{inspect(socket.assigns[:current_user] && socket.assigns.current_user.id)} may " <>
+            "not see masked values and the request would carry them away from #{recorded_origin}"
+        )
 
-    socket =
-      socket
-      |> assign(
-        sending: true,
-        response: nil,
-        response_record: nil,
-        response_headers: %{},
-        response_headers_stored: %{},
-        response_peeked: %{},
-        response_error: nil,
-        # Snapshot the routing/record choice now, so the response note can't
-        # drift if the user changes the selector while the result is shown.
-        replay_summary: %{mode: socket.assigns.mode, recorded: will_record?(socket.assigns)}
-      )
-      |> start_async(:send_replay, fn ->
-        # Token fetch (when re-authorizing) happens here, off the LiveView
-        # process, so the UI stays responsive. When not re-authorizing (or no
-        # profile matches), this is byte-identical to the pre-025 send (FR-021).
-        with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
-             {:ok, headers} <-
-               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers),
-             {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
-          ReplayExecutor.replay(%{request | headers: headers, body: body})
-        end
-      end)
-
-    {:noreply, socket}
+        {:noreply,
+         assign(socket,
+           sending: false,
+           response: nil,
+           response_record: nil,
+           replay_summary: nil,
+           response_error:
+             "Masked values are only replayed to where they were recorded for, " <>
+               "#{recorded_origin}. Uncheck or override them to send this request " <>
+               "elsewhere; a body with masked content cannot be sent elsewhere."
+         )}
+    end
   end
 
   def handle_event("cancel_replay", _params, socket) do
@@ -783,6 +764,113 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
     {:noreply,
      assign(socket, sending: false, response: nil, response_error: "Replay failed unexpectedly")}
+  end
+
+  defp start_replay(socket) do
+    mode = mode_atom(socket.assigns.mode)
+    tenant_id = socket.assigns[:tenant_id]
+    reauthorize = socket.assigns.reauthorize
+    had_match? = socket.assigns.auth_profile_match != nil
+    body_decompressed = socket.assigns.body_decompressed
+
+    request = %{
+      method: socket.assigns.method,
+      url: outgoing_url(socket.assigns),
+      headers: enabled_header_tuples(socket.assigns.headers),
+      body: outgoing_body(socket.assigns),
+      client_protocol: socket.assigns.client_protocol,
+      mode: mode,
+      tenant_id: tenant_id,
+      record_exchange: socket.assigns.record_exchange
+    }
+
+    socket =
+      socket
+      |> assign(
+        sending: true,
+        response: nil,
+        response_record: nil,
+        response_headers: %{},
+        response_headers_stored: %{},
+        response_peeked: %{},
+        response_error: nil,
+        # Snapshot the routing/record choice now, so the response note can't
+        # drift if the user changes the selector while the result is shown.
+        replay_summary: %{mode: socket.assigns.mode, recorded: will_record?(socket.assigns)}
+      )
+      |> start_async(:send_replay, fn ->
+        # Token fetch (when re-authorizing) happens here, off the LiveView
+        # process, so the UI stays responsive. When not re-authorizing (or no
+        # profile matches), this is byte-identical to the pre-025 send (FR-021).
+        with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
+             {:ok, headers} <-
+               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers),
+             {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
+          ReplayExecutor.replay(%{request | headers: headers, body: body})
+        end
+      end)
+
+    socket
+  end
+
+  # The modal sends the recorded value of a masked row, and a body with
+  # masked content as recorded, without the viewer ever seeing them. That is
+  # only safe while the request goes where those values were recorded for: a
+  # viewer who edits the URL to a server of their own would otherwise be sent
+  # everything the masking hides. So a viewer who may not see masked values
+  # gets them replayed to the recorded scheme, host and port only. Whoever may
+  # see them could peek at them anyway, and replays anywhere.
+  defp masked_values_destination(assigns) do
+    recorded_url = assigns.exchange_record && assigns.exchange_record.url
+
+    cond do
+      MaskingAccess.unmasked?(assigns[:current_user], assigns[:tenant_id]) -> :ok
+      not sends_recorded_masked_value?(assigns, recorded_url) -> :ok
+      origin(outgoing_url(assigns)) == origin(recorded_url) -> :ok
+      true -> {:refused, origin_label(recorded_url)}
+    end
+  end
+
+  defp sends_recorded_masked_value?(assigns, recorded_url) do
+    recorded_params =
+      for row <- derive_params(recorded_url || "", assigns, []), do: {row.key, row.value}
+
+    assigns.body_lock == :masked or
+      Enum.any?(assigns.headers, &sends_recorded_value?/1) or
+      Enum.any?(assigns.params, fn row ->
+        # A value the viewer typed over the mask token in the URL is theirs.
+        sends_recorded_value?(row) and {row.key, row.value} in recorded_params
+      end)
+  end
+
+  defp sends_recorded_value?(row) do
+    row.enabled and String.trim(row.key) != "" and Map.get(row, :masked, false) and
+      not Map.get(row, :override, false)
+  end
+
+  # Scheme, host and port, with the scheme's default port filled in.
+  defp origin(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host, port: port} when is_binary(scheme) and is_binary(host) ->
+        {String.downcase(scheme), String.downcase(host), port}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp origin(_), do: nil
+
+  defp origin_label(url) do
+    case origin(url) do
+      {scheme, host, port} ->
+        if port == URI.default_port(scheme),
+          do: "#{scheme}://#{host}",
+          else: "#{scheme}://#{host}:#{port}"
+
+      nil ->
+        "the recorded host"
+    end
   end
 
   defp body_id_param(params), do: params["body_id"] || params["body-id"]
