@@ -45,6 +45,16 @@ defmodule ReactiveProxy.RoutingRules.BodyConditionsTest do
              )
     end
 
+    test "a body regex that backtracks catastrophically does not match" do
+      redos = %{"type" => "request_body", "operator" => "regex", "value" => "(a+)+$"}
+      body = String.duplicate("a", 40) <> "!"
+
+      refute RoutingRuleMatcher.matches?(rule([redos]), request(%{body: body}))
+
+      plain = %{"type" => "request_body", "operator" => "regex", "value" => "ne+dle"}
+      assert RoutingRuleMatcher.matches?(rule([plain]), request(%{body: "a needle"}))
+    end
+
     test "negate inverts a body condition" do
       negated = Map.put(@contains, "negate", true)
 

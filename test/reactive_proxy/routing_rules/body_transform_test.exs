@@ -24,6 +24,20 @@ defmodule ReactiveProxy.RoutingRules.BodyTransformTest do
                {"a#b#c#", []}
     end
 
+    test "a pattern that backtracks catastrophically is stopped, skipped and reported" do
+      body = String.duplicate("a", 40) <> "!"
+
+      assert {^body,
+              [%{action: "regex_replace", reason: "pattern exceeded the backtracking limit"}]} =
+               run(body, [body("regex_replace", %{"pattern" => "(a+)+$", "replacement" => "x"})])
+    end
+
+    test "the replacement keeps Elixir's back-reference syntax" do
+      assert run("key=value", [
+               body("regex_replace", %{"pattern" => "(\\w+)=(\\w+)", "replacement" => "\\2=\\1"})
+             ]) == {"value=key", []}
+    end
+
     test "a regex that does not compile is skipped and reported" do
       assert {"keep", [%{action: "regex_replace", reason: "pattern does not compile"}]} =
                run("keep", [body("regex_replace", %{"pattern" => "(", "replacement" => ""})])
@@ -88,6 +102,17 @@ defmodule ReactiveProxy.RoutingRules.BodyTransformTest do
 
       assert run(input, [body("json_merge", %{"value" => ~s({"a":{"y":3,"z":4},"c":5})})]) ==
                {~s({"a":{"x":1,"y":3,"z":4},"b":1,"c":5}), []}
+    end
+  end
+
+  describe "re-encoding" do
+    test "a duplicated key stays twice; set changes the first, remove removes both" do
+      input = ~s({"a":1,"a":2,"b":1e3})
+
+      assert run(input, [body("json_set", %{"field" => "a", "value" => "9"})]) ==
+               {~s({"a":9,"a":2,"b":1.0e3}), []}
+
+      assert run(input, [body("json_remove", %{"field" => "a"})]) == {~s({"b":1.0e3}), []}
     end
   end
 

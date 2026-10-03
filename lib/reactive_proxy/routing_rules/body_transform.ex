@@ -27,11 +27,17 @@ defmodule ReactiveProxy.RoutingRules.BodyTransform do
   a value that is not valid JSON is set as a string. `json_merge` merges a
   JSON object into the body's top-level object, recursively for nested
   objects. Key order is kept: keys that exist keep their place, new keys go
-  last.
+  last. The body is decoded and encoded again as a whole, so the rest of it
+  keeps its meaning but not necessarily its bytes: whitespace goes, numbers
+  are written the way Jason writes them (`1e3` becomes `1.0e3`, `1.50`
+  becomes `1.5`) and escaped characters are written as UTF-8 (`\\u00e9`
+  becomes `é`). A key that appears twice in one object is kept twice;
+  `json_set` changes its first occurrence and `json_remove` removes both.
 
   A JSON transformation of a body that is not a JSON object, a `json_set`
-  through an array index that does not exist, or a `regex_replace` whose
-  pattern does not compile is skipped, and reported (`apply/2`).
+  through an array index that does not exist, a `regex_replace` whose
+  pattern does not compile, or one that exceeds `RegexCache`'s backtracking
+  limit is skipped, and reported (`apply/2`).
   """
 
   alias Jason.OrderedObject
@@ -152,10 +158,19 @@ defmodule ReactiveProxy.RoutingRules.BodyTransform do
   defp apply_one("append", body, t), do: {:ok, body <> value(t)}
   defp apply_one("prepend", body, t), do: {:ok, value(t) <> body}
 
+  # Through `RegexCache.safe_replace/3`: the pattern is tenant-authored and
+  # runs on whole bodies, so it gets the same backtracking limit as every
+  # other user pattern.
   defp apply_one("regex_replace", body, t) do
-    case RegexCache.compile(Map.get(t, "pattern") || "") do
-      {:ok, regex} ->
-        {:ok, Regex.replace(regex, body, to_string(Map.get(t, "replacement") || ""))}
+    pattern = to_string(Map.get(t, "pattern") || "")
+    replacement = to_string(Map.get(t, "replacement") || "")
+
+    case RegexCache.safe_replace(pattern, body, replacement) do
+      {:ok, new_body} ->
+        {:ok, new_body}
+
+      {:error, reason} when reason in [:match_limit, :match_limit_recursion] ->
+        {:skip, "pattern exceeded the backtracking limit"}
 
       {:error, _reason} ->
         {:skip, "pattern does not compile"}

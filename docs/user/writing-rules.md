@@ -173,7 +173,12 @@ the body:
 | JSON remove   | Field  | Removes the field |
 | JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
 
-Keys keep their order; only what the transformation names changes. A
+Keys keep their order and only what the transformation names changes in
+meaning, but a JSON action writes the whole body again: whitespace goes,
+numbers are written in a canonical form (`1e3` becomes `1.0e3`, `1.50`
+becomes `1.5`) and escaped characters are written out (`\u00e9` becomes
+`é`). A key that appears twice in one object stays twice; JSON set
+changes the first one and JSON remove removes both. A
 JSON action on a body that is not a JSON object is skipped, and the other
 actions of the rule still run. A rule with an action that could never
 work (a pattern that does not compile, a JSON action without a field, a

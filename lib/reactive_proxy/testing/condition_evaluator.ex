@@ -791,11 +791,11 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
       "contains" ->
         String.contains?(body, expected)
 
+      # A body is the largest input any user pattern runs on, so this one
+      # goes through RegexCache's backtracking limit: a pattern that exceeds
+      # it does not match (logged), rather than holding the codec.
       "regex" ->
-        case compile_regex(expected) do
-          {:ok, regex} -> Regex.match?(regex, body)
-          {:error, _} -> false
-        end
+        RegexCache.match?(expected, body)
 
       _ ->
         # Default to contains
