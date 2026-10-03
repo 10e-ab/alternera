@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
+  alias ReactiveProxy.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -105,13 +106,16 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
     end
 
     test "an unauthenticated h2c connection is refused with GOAWAY(HTTP_1_1_REQUIRED)", ctx do
-      # No client certificate and no IP-authenticated tenant. The TLS leg 407s
-      # unauthenticated H1, so admitting anonymous H2 would be a hole that
-      # exists only because H2 has no 407 — it must refuse, and say why in a
-      # way a compliant client can act on.
+      # No client certificate, no IP-authenticated tenant and no credentials in
+      # the first HEADERS frame. The TLS leg 407s unauthenticated H1, so
+      # admitting anonymous H2 would be a hole that exists only because H2 has
+      # no 407 — it must refuse, and say why in a way a compliant client can
+      # act on.
+      origin = start_plain_origin!()
       assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :none, alpn: ["http/1.1"])
 
-      :ok = :ssl.send(sock, @preface <> @empty_settings)
+      path = "/h2c-anon-#{System.unique_integer([:positive])}"
+      send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}")
 
       assert {:ok, error_code} = recv_h2_goaway(sock),
              "an unauthenticated h2c connection must be refused with GOAWAY, not a bare close"
@@ -119,6 +123,62 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
       assert error_code == @h2_http1_1_required,
              "GOAWAY must carry HTTP_1_1_REQUIRED (0x0D) so the client retries over HTTP/1.1"
 
+      assert :counters.get(origin.hits, 1) == 0
+      :ssl.close(sock)
+    end
+
+    test "without a certificate, credentials in the first HEADERS authenticate the connection",
+         ctx do
+      # The plain port's fallback: a password-only h2c client must not have to
+      # move to the cleartext port to send its credentials.
+      origin = start_plain_origin!()
+      assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :none, alpn: ["http/1.1"])
+
+      path = "/h2c-tls-password-#{System.unique_integer([:positive])}"
+
+      send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}",
+        proxy_auth: basic(ctx.proxy_user.username, ctx.password)
+      )
+
+      assert {:ok, "200"} = recv_h2_status(sock)
+      assert :counters.get(origin.hits, 1) == 1
+
+      # The handshake's pending row is materialized with its TLS facts, not
+      # replaced by a bare H2 row.
+      assert [[true, tls_version, "basic"]] =
+               assert_eventually(
+                 fn ->
+                   rows =
+                     traffic_rows(
+                       "SELECT tls_to_proxy, tls_version, auth_method " <>
+                         "FROM inbound_connections WHERE tenant_id = $1",
+                       [Ecto.UUID.dump!(ctx.tenant.id)]
+                     )
+
+                   assert rows != []
+                   rows
+                 end,
+                 timeout: 10_000
+               )
+
+      assert tls_version != nil
+      :ssl.close(sock)
+    end
+
+    test "without a certificate, wrong credentials are refused and counted", ctx do
+      origin = start_plain_origin!()
+      before_failures = AuthRateLimiter.get_failure_count("127.0.0.1")
+      assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :none, alpn: ["http/1.1"])
+
+      path = "/h2c-tls-wrong-#{System.unique_integer([:positive])}"
+
+      send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}",
+        proxy_auth: basic(ctx.proxy_user.username, "not-the-password")
+      )
+
+      assert {:ok, @h2_http1_1_required} = recv_h2_goaway(sock)
+      assert :counters.get(origin.hits, 1) == 0
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") > before_failures
       :ssl.close(sock)
     end
   end
@@ -226,6 +286,13 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
   end
 
   ## ── minimal h2 client over the TLS leg ──────────────────────────────────
+
+  defp traffic_rows(sql, params) do
+    case TrafficRepo.query(sql, params) do
+      {:ok, %{rows: rows}} -> rows
+      {:error, error} -> flunk("inbound_connections query failed: #{inspect(error)}")
+    end
+  end
 
   defp basic(username, password),
     do: "Basic " <> Base.encode64("#{username}:#{password}")

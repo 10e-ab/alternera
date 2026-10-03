@@ -326,7 +326,8 @@ instruction to fall back to HTTP/1.1. Otherwise
 `Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant.
 
 When the address resolves no one, the handler passes
-`authenticate_first_headers: true` instead, and `Http2Handler`
+`authenticate_first_headers: true` instead (the TLS leg does the same for a
+connection with no certificate, relay channel or IP match), and `Http2Handler`
 authenticates the connection from the `proxy-authorization` field of its
 first `HEADERS` frame, the earliest point a credential exists. The server
 `SETTINGS` already went out before that frame could be read (the peek has
@@ -498,13 +499,19 @@ machine:
   reaches the TLS leg the way it reaches the plain port, by writing the
   preface. Refusing it stranded every h2c client behind the relay.
   Identity resolves in the order certificate, then relay channel, then
-  IP, and an anonymous connection is *refused* with `SETTINGS` plus
-  `GOAWAY(HTTP_1_1_REQUIRED)` before any frame is read. The leg answers 407
-  to unauthenticated HTTP/1.1, so admitting unauthenticated H2 would be a
-  hole that exists only because H2 has no 407. Unlike the plain port, the
-  leg does not fall back to credentials in the first `HEADERS` frame. A certificate that still owes `:password` under `:all` rides into
-  the codec as `require_password_user_id` and is checked against the first
-  `HEADERS` frame, which the codec already decodes for `:authority`.
+  IP, then, as on the plain port, the `proxy-authorization` of the first
+  `HEADERS` frame (`authenticate_first_headers: true`). A password-only h2c
+  client therefore authenticates here rather than on the cleartext port,
+  where its credential would cross the network unencrypted. The
+  handshake's pending inbound row rides into `Http2Handler` as
+  `pending_inbound` and is materialized there once the tenant is known, so
+  the row keeps its TLS facts. A connection that resolves no identity at
+  all is refused with `SETTINGS` plus `GOAWAY(HTTP_1_1_REQUIRED)`: the leg
+  answers 407 to unauthenticated HTTP/1.1, so admitting unauthenticated H2
+  would be a hole that exists only because H2 has no 407. A certificate
+  that still owes `:password` under `:all` rides into the codec as
+  `require_password_user_id` and is checked against the same first
+  `HEADERS` frame.
 * A TLS record where a request line belongs means the client is running
   TLS to the proxy over a leg that is already TLS. It is refused loudly:
   parsing the ClientHello as a request would answer the handshake with a

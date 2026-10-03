@@ -818,28 +818,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           password_owed_by
         )
 
-      {:error, reason} ->
-        Logger.warning(
-          "[SecureIngress] refusing HTTP/2 on the TLS leg from #{client_ip}: #{inspect(reason)}"
-        )
-
-        # GOAWAY rather than a bare close: this leg serves HTTP/1.1 perfectly
-        # well, and HTTP_1_1_REQUIRED is how a compliant client is told to use
-        # it. A bare close reads as transient and gets retried forever.
-        _ = :ssl.send(ssl_socket, h2_goaway_frames())
-        ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+      :authenticate_first_headers ->
+        tls_leg_h2c_serve_unidentified(ssl_socket, data, inbound, client_ip)
     end
   end
 
-  # Who is this connection? Unlike the plain leg — where h2c has no credential
-  # path at all and IP auth is the only answer — the TLS leg usually has a
-  # client certificate, which is a stronger identity than anything h2c could
-  # carry. Order: cert, then IP (the plain leg's rule), then refuse.
-  #
-  # Refusing the anonymous case is deliberate and stricter than the plain
-  # port: the TLS leg 407s unauthenticated H1 (`dispatch_tls_leg_streaming/5`),
-  # so admitting unauthenticated H2 would be a hole in the ingress that only
-  # exists because H2 has no 407.
+  # Who is this connection? The TLS leg usually has a client certificate,
+  # which is a stronger identity than anything h2c could carry. Order: relay
+  # channel or cert, then IP, then the first HEADERS frame's
+  # `proxy-authorization` — the same fallback the plain port uses, so a
+  # password-only h2c client is not pushed onto the cleartext port to send its
+  # credentials. `Http2Handler` refuses the connection with
+  # GOAWAY(HTTP_1_1_REQUIRED) when that fails too: the TLS leg 407s
+  # unauthenticated H1 (`dispatch_tls_leg_streaming/5`), so admitting
+  # unauthenticated H2 would be a hole that only exists because H2 has no 407.
   # Password-authenticated rpsr/1 channel (feature 030, D4): tenant and user
   # are known and nothing is owed — `require_password_user_id` never arms.
   # Direct h2c clients keep the 029 §8 mechanism below.
@@ -883,7 +875,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, tenant_id, auth_info, nil}
 
       _ ->
-        {:error, :unauthenticated}
+        :authenticate_first_headers
     end
   end
 
@@ -943,6 +935,49 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           socket_type: :ssl,
           settings_sent: false,
           require_password_user_id: password_owed_by
+        )
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SecureIngress] invalid HTTP/2 preface on the TLS leg: #{inspect(reason)}"
+        )
+
+        ProxyHelpers.close_connection(
+          ssl_socket,
+          tls_leg_inbound_id(inbound),
+          :invalid_h2_preface
+        )
+    end
+  end
+
+  # No certificate, no relay channel, no IP match: `Http2Handler` authenticates
+  # the connection from its first HEADERS frame and runs the inbound-protocol,
+  # path and quota checks itself once the tenant is known. The handshake's
+  # pending row rides along so the H2 dispatcher materializes it — keeping its
+  # TLS facts — instead of recording a second, bare one. A refused connection
+  # never materializes it, like a 407 on this leg's H1.
+  defp tls_leg_h2c_serve_unidentified(ssl_socket, data, inbound, client_ip) do
+    case ConnectionProtocolDetector.validate_http2_preface(ssl_socket, data, :ssl) do
+      {:ok, remaining_data} ->
+        pending_inbound =
+          case inbound do
+            {:pending, _attrs} -> inbound
+            _ -> nil
+          end
+
+        Http2Handler.dispatch_streaming_or_handle(
+          ssl_socket,
+          nil,
+          protocol: :http2_prior_knowledge,
+          remaining_data: remaining_data,
+          connection_id: Logger.metadata()[:con_id],
+          client_ip: client_ip,
+          user_id: nil,
+          auth_info: %{},
+          socket_type: :ssl,
+          settings_sent: false,
+          authenticate_first_headers: true,
+          pending_inbound: pending_inbound
         )
 
       {:error, reason} ->
