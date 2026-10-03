@@ -11,9 +11,9 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1, TLS-1, H1-1, REC-1, INT-1 and H2-1 to H2-4 are fixed (see
-> Remediation status, which also names what each fix leaves); every other
-> finding is open.
+> verified. REV-1, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and INT-3 to
+> INT-5 are fixed (see Remediation status, which also names what each fix
+> leaves); every other finding is open.
 
 ## Remediation status
 
@@ -28,6 +28,9 @@ commit and will drift; treat them as pointers to the function, not the line.
 | H2-2 | **FIXED, with a residual** | The same deadline ends the wait of a paused bridge translator: the codec kills it, which returns its HTTP/1.1 pool worker, and resets a stalled upstream HTTP/2 stream. Pinned by the same test file (the upstream connection is seen to close). **Residual:** the hold is now 30 seconds per stream, not unlimited, but a client that keeps opening and stalling streams can still occupy a site's sixteen pool workers; closing that needs a per-client share of the pool. |
 | H2-3 | **FIXED** | `H2HpackCodecPair.decode/2` refuses a decoded header list over 64 KiB (RFC 9113 §6.5.2 accounting) on both hops, answered with `GOAWAY(ENHANCE_YOUR_CALM)`; both hops advertise it as `SETTINGS_MAX_HEADER_LIST_SIZE`; the reassembled header block is capped at 256 KiB, which bounds the decode that precedes the measurement. Pinned by `test/reactive_proxy/proxy/streaming/h2_hpack_codec_pair_test.exs`, `h2_holder_codec_protocol_error_test.exs` and `h2_connection_holder_test.exs`. |
 | H2-4 | **FIXED** | `H2HolderCodec` counts client resets of streams it is still working on against a per-connection allowance (burst 1,000, refilled at 33 a second) and ends the connection with `GOAWAY(ENHANCE_YOUR_CALM)` past it. Pinned by `test/reactive_proxy/proxy/streaming/h2_holder_codec_reset_limit_test.exs`. The allowance is per connection, so the tenant's connection quota is what bounds the total. |
+| INT-3 | **FIXED** | `ReplayModal` checks `MaskingAccess.unmasked?/2` on send: a viewer who may not see masked values gets the recorded value of a masked header or query row, and a body with masked content, replayed to the recorded scheme, host and port only; a send that would carry them elsewhere is refused and logged. Pinned by `test/reactive_proxy_web/live/proxy_monitor/masking_reveal_test.exs`. Replay is not gated on a role, and an upstream that echoes a request header in its response body still shows it to the viewer unless a body pattern masks it. |
+| INT-4 | **FIXED** | `Importer.validate/3` masks each stored test under the actor's scope before diffing (`TestMasking.mask/2`, and `Exporter.effective_body/3` for a file-stored body); no actor reads masked; the MCP `import_validate` tool now passes its actor. Pinned by `test/reactive_proxy/export_import/import_preview_masking_test.exs` and `test/reactive_proxy_web/controllers/import_preview_masking_test.exs`. The preview is not gated on a write role: it now shows nothing a read of the test does not. |
+| INT-5 | **FIXED** | The CREATE, UPDATE and DELETE headers act for forward-door clients only: `AutoMockDispatch.mutation?/2` and `dispatch/5` take the connection's reverse context, and on a reverse site nothing is created, updated or deleted. A client's URL filter is matched through `RegexCache.match_untrusted/2`, under the match limit and outside the compiled-pattern cache. Pinned by `test/integration/reverse_proxy_recording_test.exs`, `test/integration/reverse_proxy_h2_test.exs`, `test/reactive_proxy/testing/auto_mock_creator_test.exs` and `test/reactive_proxy/regex_cache_untrusted_test.exs`. Not done: an opt-in per proxy user on the forward door, where any proxy user of the tenant can still create and delete tests while the tenant toggles are on. |
 
 The four HTTP/2 fixes were not run against the h2spec conformance suites or
 the load tests, which need a live proxy; they change hot-path code in
@@ -69,10 +72,10 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 | 3 | REC-1 | **Fixed.** Brotli and zstd decompression is capped on input, not output | Hostile upstream, on by default | Traced twice |
 | 4 | INT-1 | **Fixed, with a residual.** XML bodies are parsed with xmerl defaults: external DTD paths are read from disk and tag names become atoms | Hostile upstream or client | Options traced twice, crash suspected |
 | 5 | H2-1…4 | **Fixed** (H2-2 with a residual). HTTP/2: no decoded header-list limit, no rapid-reset limit, no aggregate bound or deadline for a zero-window client | Anonymous on the reverse door | Traced twice |
-| 6 | INT-3 | Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
-| 7 | INT-4 | Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
+| 6 | INT-3 | **Fixed.** Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
+| 7 | INT-4 | **Fixed.** Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
 | 8 | FWD-1 | A tenant can claim any unregistered source address, and an IP match overrides explicit credentials | Tenant admin or test admin | Traced twice |
-| 9 | INT-5 | `REACTIVE-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
+| 9 | INT-5 | **Fixed** on the reverse door. `REACTIVE-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
 | 10 | H1-1 | **Fixed.** Bytes after a `Content-Length` response stay buffered and the upstream connection is re-pooled | Needs an injection bug in the origin | Traced twice, reproduced in a test |
 | 11 | FWD-2 | The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
 | 12 | FWD-3 | The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
@@ -503,6 +506,7 @@ enforced).
 
 ### INT-3. Replay sends masked values to a viewer-chosen URL
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** high. Masking bypass for a `log_viewer`.
 - **Verified:** traced twice.
 - **Where:** `lib/reactive_proxy_web/components/replay_modal.ex:335-360` (masked rows keep the recorded value server-side), `:638-680` (`send_replay`), `:988-995` (`effective_value/1`), `:1169-1197` (`outgoing_url/1` splices the real values onto the edited scheme, host and path), `:317-330` (a body with masked content is sent as recorded). Only the peek handler checks `MaskingAccess` (`:618`).
@@ -511,6 +515,7 @@ enforced).
 
 ### INT-4. Import preview returns stored test data unmasked
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** high.
 - **Verified:** the unauthorised read traced twice; the diff output traced once.
 - **Where:** `lib/reactive_proxy_web/controllers/import_controller.ex:12` (tenant reach only), `lib/reactive_proxy/export_import/importer.ex:341-353` (`Ash.read(TestResource, authorize?: false, …)`), `:773-787` (`%{from: existing, to: imported}`).
@@ -519,6 +524,7 @@ enforced).
 
 ### INT-5. Test-control headers work for every client
 
+- **Status:** fixed for reverse clients and for the pattern cache; the per-proxy-user opt-in is not done. See Remediation status. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium to high.
 - **Verified:** the missing gate traced twice; not run on the reverse door.
 - **Where:** `h1_pool_forwarder.ex:6503-6522` and `h2_holder_codec.ex:6662` call `AutoMockDispatch.dispatch/4`; `lib/reactive_proxy/testing/auto_mock_dispatch.ex:45-66` checks only the three tenant toggles, which default to on (`lib/reactive_proxy/accounts/tenant.ex:1333-1350`). The reverse ingress strips no `REACTIVE-PROXY-*` header.
@@ -605,7 +611,7 @@ enforced).
 1. **REV-1, TLS-1, H1-1** — done.
 2. **REC-1, INT-1** — done. INT-1 leaves a residual, described under Remediation status.
 3. **H2-1 to H2-4** — done. H2-2 leaves a residual, described under Remediation status.
-4. **INT-3, INT-4, INT-5** — masking bypasses and anonymous test mutation.
+4. **INT-3, INT-4, INT-5** — done.
 5. **FWD-1, FWD-2, FWD-3, REV-2, REV-3** — identity and destination control.
 6. The remaining medium items, then the low ones.
 
