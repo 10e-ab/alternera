@@ -425,7 +425,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
            {:ok, _} <- validate_certificate_pem(error_record),
            {:ok, cert_info} <- extract_certificate_info(error_record.server_certificate_pem),
            attrs = build_certificate_attrs(host, error_record, cert_info, tenant_id),
-           {:ok, _ca_cert} <- UpstreamCaCertificate.create(attrs, actor: current_user) do
+           {:ok, _ca_cert} <-
+             UpstreamCaCertificate.create(attrs, actor: current_user, tenant: tenant_id) do
         delete_certificate_error(error_record, current_user, error_id)
         socket = reload_errors(socket, "imported successfully", host)
         {:noreply, socket}
@@ -1053,7 +1054,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       key_size: cert_info.key_size
     }
 
-    UpstreamCaCertificate.create(attrs, actor: current_user)
+    UpstreamCaCertificate.create(attrs, actor: current_user, tenant: tenant_id)
   end
 
   defp validate_error_filters(filters) do
