@@ -503,7 +503,10 @@ time only; `set-cookie` by default, because a recorded one would hand a
 captured session to whoever hits the mock. Spies keep every header. The
 three **Auto-Mock Headers** switches, all on by default, allow the
 `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
-a switched-off operation is skipped, not refused.
+a switched-off operation is skipped, not refused. They are the tenant's
+half of the permission: the headers also need a
+[proxy user](members-and-proxy-users.md#creating-a-proxy-user) with
+**Test-control headers** switched on.
 
 **Staleness Diff Ignore Rules** and **Assertion Ignore Rules** are the
 tenant-wide versions of the per-test rules on

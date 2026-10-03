@@ -20,45 +20,61 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
 
   ## Who may send the headers
 
-  The three headers write to the tenant's tests, so they act only for a
-  client of the forward door, which is one of the tenant's proxy users. A
-  client of a reverse site is whoever can reach it: there the headers are
-  ordinary request headers, forwarded and recorded, and they create, update
-  and delete nothing (`client_may_mutate?/1`). Both codecs ask
-  `mutation?/2` and pass their reverse context to `dispatch/5`, so the two
-  doors cannot disagree about it.
+  The three headers write to the tenant's tests, so they act for one kind of
+  client only: a client of the forward door whose proxy user has
+  `test_control_headers` set (`TestControlAccess.allowed?/2`). The tenant's
+  own switches are a second gate, read in `dispatch/6`.
+
+  A client of a reverse site is whoever can reach it, and a proxy user that
+  is not opted in is any client that holds one of the tenant's credentials.
+  For both, and for a connection attributed to no proxy user, the headers
+  are ordinary request headers, forwarded and recorded, and they create,
+  update and delete nothing (`client_may_mutate?/3`). Both codecs ask
+  `mutation?/4` and pass the same client to `dispatch/6`, so the two doors
+  cannot disagree about it.
   """
 
   require Logger
 
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.Testing.{AutoMockCreator, TestMatcher}
+  alias ReactiveProxy.Testing.{AutoMockCreator, TestControlAccess, TestMatcher}
 
   @doc """
   Whether the client of a connection may write tests with the control
-  headers: `reverse` is the connection's reverse-ingress context, `nil` on
-  the forward door.
+  headers. `reverse` is the connection's reverse-ingress context, `nil` on
+  the forward door; `auth_info` is what the connection authenticated as.
+  Reads the proxy user, so callers ask only for a request that carries a
+  control header.
   """
-  @spec client_may_mutate?(map() | nil) :: boolean()
-  def client_may_mutate?(nil), do: true
-  def client_may_mutate?(_reverse), do: false
+  @spec client_may_mutate?(map() | nil, map() | nil, String.t() | nil) :: boolean()
+  def client_may_mutate?(nil, %{proxy_user_id: proxy_user_id}, tenant_id),
+    do: TestControlAccess.allowed?(proxy_user_id, tenant_id)
+
+  def client_may_mutate?(_reverse, _auth_info, _tenant_id), do: false
 
   @doc """
   Whether a request is an auto-mock mutation the proxy will act on: it
   carries a CREATE, UPDATE or DELETE header (`TestMatcher.auto_mock_mutation?/1`)
   and its client may send one. The codecs forward such a request to the
-  upstream instead of answering it from a mock.
+  upstream instead of answering it from a mock. The headers are looked at
+  first: the client is only looked up for a request that carries one.
   """
-  @spec mutation?([{String.t(), String.t()}] | map(), map() | nil) :: boolean()
-  def mutation?(headers, reverse),
-    do: client_may_mutate?(reverse) and TestMatcher.auto_mock_mutation?(headers)
+  @spec mutation?(
+          [{String.t(), String.t()}] | map(),
+          map() | nil,
+          map() | nil,
+          String.t() | nil
+        ) :: boolean()
+  def mutation?(headers, reverse, auth_info, tenant_id) do
+    TestMatcher.auto_mock_mutation?(headers) and
+      client_may_mutate?(reverse, auth_info, tenant_id)
+  end
 
   @doc """
   Inspect `headers` for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` and,
   if present, schedule the matching `AutoMockCreator` action against
   `exchange_view`. No-op otherwise, and for a client that may not send
-  them (`reverse` is the connection's reverse-ingress context, `nil` on the
-  forward door).
+  them (`reverse` and `auth_info` as in `client_may_mutate?/3`).
 
   `headers` accepts either a list of `{k, v}` pairs (as carried on
   `parsed.headers` in the streaming pool) or a pre-built map.
@@ -68,27 +84,53 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
           [{String.t(), String.t()}] | %{optional(String.t()) => String.t()},
           String.t() | nil,
           map() | nil,
+          map() | nil,
           map() | nil
         ) :: :ok
-  def dispatch(exchange_view, headers, tenant_id, request_data, reverse)
+  def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info)
 
-  def dispatch(_exchange_view, _headers, nil, _request_data, _reverse), do: :ok
+  def dispatch(_exchange_view, _headers, nil, _request_data, _reverse, _auth_info), do: :ok
 
-  def dispatch(_exchange_view, headers, tenant_id, _request_data, reverse)
-      when is_binary(tenant_id) and not is_nil(reverse) do
-    if TestMatcher.auto_mock_mutation?(to_headers_map(headers)) do
-      Logger.info(
-        "[AutoMockDispatch] ignored a test-control header from a reverse client " <>
-          "(tenant #{tenant_id}, site #{inspect(Map.get(reverse, :site_id))})"
-      )
-    end
-
-    :ok
-  end
-
-  def dispatch(exchange_view, headers, tenant_id, request_data, nil) when is_binary(tenant_id) do
+  def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info)
+      when is_binary(tenant_id) do
     headers_map = to_headers_map(headers)
 
+    cond do
+      not TestMatcher.auto_mock_mutation?(headers_map) ->
+        :ok
+
+      client_may_mutate?(reverse, auth_info, tenant_id) ->
+        dispatch_mutation(exchange_view, headers_map, tenant_id, request_data)
+
+      true ->
+        Logger.info(
+          "[AutoMockDispatch] ignored a test-control header (tenant #{tenant_id}, " <>
+            "#{describe_client(reverse, auth_info)})"
+        )
+
+        :ok
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[AutoMockDispatch] hook failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  ## ── private ──────────────────────────────────────────────────────────
+
+  defp describe_client(%{} = reverse, _auth_info),
+    do: "reverse site #{inspect(Map.get(reverse, :site_id))}"
+
+  defp describe_client(nil, %{proxy_user_id: proxy_user_id}) when is_binary(proxy_user_id),
+    do: "proxy user #{proxy_user_id} is not opted in"
+
+  defp describe_client(nil, _auth_info), do: "no proxy user"
+
+  defp dispatch_mutation(exchange_view, headers_map, tenant_id, request_data) do
     case TestMatcher.check_test_header(headers_map) do
       {:auto_create, test_id, opts} ->
         if Settings.get_auto_mock_create_enabled(tenant_id) do
@@ -108,17 +150,7 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
       _ ->
         :ok
     end
-  rescue
-    e ->
-      Logger.warning(
-        "[AutoMockDispatch] hook failed: #{inspect(e)}\n" <>
-          Exception.format_stacktrace(__STACKTRACE__)
-      )
-
-      :ok
   end
-
-  ## ── private ──────────────────────────────────────────────────────────
 
   defp to_headers_map(headers) when is_map(headers), do: headers
   defp to_headers_map(headers) when is_list(headers), do: Map.new(headers)

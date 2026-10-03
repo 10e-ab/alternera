@@ -353,6 +353,16 @@
                   do: "s"}
               </.reactive_badge>
             <% end %>
+            <%= if user.test_control_headers do %>
+              <.reactive_badge
+                id={"proxy-user-test-control-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="This user's requests may create, update and delete tests with the REACTIVE-PROXY-TEST-* headers"
+              >
+                Test control
+              </.reactive_badge>
+            <% end %>
           </div>
           <%= if :ip in user.auth_methods do %>
             <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
@@ -516,6 +526,12 @@
             selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
           />
 
+          <.test_control_headers_field
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
           <div class="flex justify-end space-x-3 pt-4">
             <button
               type="button"
@@ -591,6 +607,12 @@
               Enabling Password for a user that had no password generates new
               credentials, shown once after saving.
             </p>
+
+            <.test_control_headers_field
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
 
             <div class="flex justify-end space-x-3 pt-4">
               <button

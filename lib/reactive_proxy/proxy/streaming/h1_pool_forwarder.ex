@@ -677,9 +677,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # never short-circuit them on an existing mock (an UPDATE would
       # otherwise re-record the stale mock, and the upstream route would
       # never be hit). Mirrors the legacy path skipping `TestExecutor` when
-      # `auto_mock_action != nil` (`http_proxy_server.ex`). A reverse client's
-      # headers are not acted on, so its request is matched like any other.
-      AutoMockDispatch.mutation?(parsed.headers, state.reverse) ->
+      # `auto_mock_action != nil` (`http_proxy_server.ex`). The headers of a
+      # reverse client, or of a proxy user that is not opted in, are not
+      # acted on, so such a request is matched like any other.
+      AutoMockDispatch.mutation?(parsed.headers, state.reverse, state.auth_info, state.tenant_id) ->
         forward_after_mock_check(state, parsed)
 
       is_nil(state.tenant_id) ->
@@ -7194,7 +7195,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       parsed.headers,
       state.tenant_id,
       request_data,
-      state.reverse
+      state.reverse,
+      state.auth_info
     )
   end
 

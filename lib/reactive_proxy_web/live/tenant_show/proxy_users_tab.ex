@@ -154,6 +154,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
                display_name: display_name,
                auth_methods: auth_methods,
                auth_match: auth_match,
+               test_control_headers: parse_test_control_headers(form_params),
                active: true
              },
              actor: current_user,
@@ -218,7 +219,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           "method_password" => to_string(:password in proxy_user.auth_methods),
           "method_ip" => to_string(:ip in proxy_user.auth_methods),
           "method_client_cert" => to_string(:client_cert in proxy_user.auth_methods),
-          "auth_match" => Atom.to_string(proxy_user.auth_match)
+          "auth_match" => Atom.to_string(proxy_user.auth_match),
+          "test_control_headers" => to_string(proxy_user.test_control_headers == true)
         }
 
         assignable = offerable_certificates(socket, proxy_user.id)
@@ -308,7 +310,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
                %{
                  display_name: display_name,
                  auth_methods: auth_methods,
-                 auth_match: auth_match
+                 auth_match: auth_match,
+                 test_control_headers: parse_test_control_headers(form_params)
                },
                actor: current_user,
                tenant: tenant.id
@@ -766,7 +769,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       "method_password" => "true",
       "method_ip" => "false",
       "method_client_cert" => "false",
-      "auth_match" => "any"
+      "auth_match" => "any",
+      "test_control_headers" => "false"
     }
   end
 
@@ -782,6 +786,12 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     |> Enum.filter(fn {key, _method} -> form_params[key] == "true" end)
     |> Enum.map(fn {_key, method} -> method end)
   end
+
+  # The box has the same hidden "false" partner as the method checkboxes, so
+  # unticking it on edit submits "false" and switches the flag off. A submit
+  # without the key at all reads as off too: the flag lets a proxy user rewrite
+  # the tenant's tests, so nothing but an explicit "true" turns it on.
+  defp parse_test_control_headers(form_params), do: form_params["test_control_headers"] == "true"
 
   defp parse_auth_match("all"), do: :all
   defp parse_auth_match(_), do: :any
@@ -999,6 +1009,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :active,
         :auth_methods,
         :auth_match,
+        :test_control_headers,
         :mock_version,
         :spy_version,
         :rule_version
@@ -1134,6 +1145,9 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :auth_match,
         :password_hash,
         :tenant_id,
+        # Prefills the edit modal's box, and has to be loaded for unticking
+        # it to land, for the same reason as the pins below.
+        :test_control_headers,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
         # nil on an attribute the record was read without, so with these
         # unselected "Tenant Default" reported success and wrote nothing.
@@ -1356,6 +1370,48 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       </p>
     <% end %>
     """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+
+  # The test-control opt-in of the create and edit modals. Paired with a
+  # hidden "false" input like the method checkboxes, so an unticked box still
+  # submits a value.
+  defp test_control_headers_field(assigns) do
+    ~H"""
+    <div>
+      <div class="flex items-center gap-2">
+        <input type="hidden" name={"#{@name}[test_control_headers]"} value="false" />
+        <input
+          type="checkbox"
+          id={"#{@id_prefix}_test_control_headers"}
+          name={"#{@name}[test_control_headers]"}
+          value="true"
+          checked={@form["test_control_headers"] == "true"}
+          class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+        />
+        <label
+          for={"#{@id_prefix}_test_control_headers"}
+          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          Test-control headers
+        </label>
+      </div>
+      <p
+        id={"#{@id_prefix}_test_control_headers_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
+        {test_control_headers_hint()}
+      </p>
+    </div>
+    """
+  end
+
+  defp test_control_headers_hint do
+    "Lets this user's requests create, update and delete tests with the " <>
+      "REACTIVE-PROXY-TEST-* headers."
   end
 
   # The full selectors need the licence AND something to select. The licence is

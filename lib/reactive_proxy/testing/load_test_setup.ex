@@ -439,7 +439,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     case find_proxy_user(tenant) do
       {:ok, proxy_user} when not is_nil(proxy_user) ->
         Logger.info("Found existing Load Test proxy user")
-        {:ok, proxy_user}
+        ensure_test_control_headers(proxy_user)
 
       _ ->
         Logger.info("Creating Load Test proxy user...")
@@ -460,11 +460,38 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         auth_methods: [:ip],
         auth_match: :any,
         active: true,
+        test_control_headers: true,
         tenant_id: tenant.id
       },
       authorize?: false,
       tenant: tenant.id
     )
+  end
+
+  # Load scenarios send the REACTIVE-PROXY-TEST-* headers as this user, which
+  # a proxy user has to be opted in to. A user created by an earlier setup is
+  # converged, not skipped.
+  defp ensure_test_control_headers(%{test_control_headers: true} = proxy_user),
+    do: {:ok, proxy_user}
+
+  defp ensure_test_control_headers(proxy_user) do
+    Logger.info("Enabling test-control headers for the Load Test proxy user")
+
+    case ProxyUser.update(proxy_user, %{test_control_headers: true},
+           authorize?: false,
+           tenant: proxy_user.tenant_id
+         ) do
+      {:ok, updated} ->
+        {:ok, updated}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not enable test-control headers for the Load Test proxy user: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
   end
 
   defp ensure_api_key(tenant) do

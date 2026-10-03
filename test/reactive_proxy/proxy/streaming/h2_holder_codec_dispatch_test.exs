@@ -38,7 +38,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
   import ReactiveProxy.H2TestClient
   import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+
+  import ReactiveProxy.TestHelpers,
+    only: [create_proxy_user: 1, create_proxy_user: 2, create_tenant: 0]
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
@@ -305,13 +307,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         get_headers(authority, "/mocked") ++
           [{"reactive-proxy-test-id", "update-me"}, {"reactive-proxy-test-update", "mock"}]
 
-      conn = connect(tenant.id)
+      # The headers act only for a proxy user that is opted in.
+      opted_in = create_proxy_user(tenant, %{test_control_headers: true})
+
+      conn =
+        connect(tenant.id, auth_info: %{record_exchange: false, proxy_user_id: opted_in.id})
+
       conn = send_request(conn, 1, update_headers)
       {_conn, status, body, _} = read_response(conn, 1)
 
       assert status == "200"
       assert body == "upstream:MISSING", "expected the upstream's answer, got #{inspect(body)}"
       assert_receive {:upstream_hit, %{path: "/mocked"}}, 2_000
+
+      # For a proxy user that is not opted in the header is an ordinary
+      # request header: the request is matched like any other, and the mock
+      # answers it.
+      plain = create_proxy_user(tenant)
+
+      conn = connect(tenant.id, auth_info: %{record_exchange: false, proxy_user_id: plain.id})
+      conn = send_request(conn, 1, update_headers)
+      {_conn, "200", "served-by-mock", _} = read_response(conn, 1)
+      refute_receive {:upstream_hit, _}, 300
     end
 
     test "header-mutation rule applied before forwarding (upstream sees the mutated header)" do

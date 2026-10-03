@@ -254,6 +254,16 @@ and an **Authentication** summary such as "all of: Password + Cert".
 The hash is stored; the password is not, and there is no way to read it
 back.
 
+**Test-control headers**, off by default, lets requests that
+authenticate as this user create, update and delete the tenant's tests
+with the `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
+([creating tests with headers](tests.md#creating-tests-with-headers)).
+Without it those headers are ordinary request headers. Switch it on for
+the user a test suite or a recording session runs as, not for the users
+ordinary clients share: whoever holds the credential can then overwrite
+and delete mocks. The tenant's **Auto-Mock Headers** switches have to be
+on as well.
+
 ### Regenerating a lost password
 
 **Regenerate password** in the row mints a new password, shown once in

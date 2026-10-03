@@ -807,14 +807,21 @@ Each of the three actions is a per-tenant toggle
 (`auto_mock_create_enabled` and its update and delete siblings, all on by
 default), checked in `AutoMockDispatch` before anything is scheduled: a
 tenant can accept the headers for matching and refuse to let traffic
-write tests. The three headers act for a client of the forward door only,
-which is one of the tenant's proxy users. A client of a reverse site is
-whoever can reach it, so there `AutoMockDispatch` creates, updates and
+write tests. The three headers act for one kind of client only: a client
+of the forward door whose proxy user has `test_control_headers` set, which
+is off by default. `Testing.TestControlAccess.allowed?/2` reads that flag
+from the database for each request that carries one of the headers, with
+no cache, and answers false when the read fails; the flag is not part of
+the authentication cache. A client of a reverse site is whoever can reach
+it, and a proxy user that is not opted in is any client that holds one of
+the tenant's credentials, so for both, and for a connection attributed to
+no proxy user (a replay, a probe), `AutoMockDispatch` creates, updates and
 deletes nothing and logs the attempt: the headers are ordinary request
 headers, forwarded and recorded, and such a request is matched against
-mocks like any other (`AutoMockDispatch.mutation?/2`, which both codecs
-ask with their reverse context). `REACTIVE-PROXY-TEST-ID` still selects
-tests on both doors. The work itself runs in a task under
+mocks like any other (`AutoMockDispatch.mutation?/4`, which both codecs
+ask with their reverse context and the connection's `auth_info`; the
+headers are looked at before the proxy user is). `REACTIVE-PROXY-TEST-ID`
+still selects tests for every client on both doors. The work itself runs in a task under
 `ReactiveProxy.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE

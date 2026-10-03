@@ -1135,7 +1135,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     #
     # Every other stream is answered or forwarded here, unbuffered.
     match =
-      if AutoMockDispatch.mutation?(original_decoded || decoded, state.reverse),
+      if AutoMockDispatch.mutation?(
+           original_decoded || decoded,
+           state.reverse,
+           state.auth_info,
+           state.tenant_id
+         ),
         do: :no_match,
         else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
 
@@ -7321,7 +7326,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           rec.request_headers,
           state.tenant_id,
           auto_mock_request_data(state, stream),
-          state.reverse
+          state.reverse,
+          state.auth_info
         )
 
         result

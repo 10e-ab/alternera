@@ -85,7 +85,7 @@ defmodule SetupHelper do
          |> Ash.read_one(authorize?: false) do
       {:ok, user} when not is_nil(user) ->
         IO.puts("  Proxy user '#{display_name}' already exists")
-        user
+        ensure_test_control_headers(user)
 
       _ ->
         IO.puts("  Creating proxy user '#{display_name}'")
@@ -100,9 +100,20 @@ defmodule SetupHelper do
           auth_match: :any,
           password_hash: "not_used",
           active: true,
+          test_control_headers: true,
           tenant_id: tenant_id
         })
     end
+  end
+
+  # The system tests drive auto-mock creation with the REACTIVE-PROXY-TEST-*
+  # headers, which a proxy user has to be opted in to. A user left over from an
+  # earlier setup run is converged, not skipped.
+  defp ensure_test_control_headers(%{test_control_headers: true} = user), do: user
+
+  defp ensure_test_control_headers(user) do
+    IO.puts("  Enabling test-control headers for proxy user '#{user.display_name}'")
+    Ash.Seed.update!(user, %{test_control_headers: true})
   end
 
   def ensure_single_ip(proxy_user_id, tenant_id, ip_address, description) do

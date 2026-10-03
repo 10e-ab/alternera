@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.Recording
+  alias ReactiveProxy.Testing.TestMatcher
 
   setup do
     # The request path reads settings/rules and the dial gets recorded; own
@@ -2257,6 +2258,85 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(response, "HTTP/1.1 502 ")
 
       Task.await(task, 3_000)
+    end
+  end
+
+  # The REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE headers write to the tenant's
+  # tests, so they act only for a proxy user that has `test_control_headers`
+  # set. A request the proxy acts on bypasses a matching mock and reaches the
+  # upstream; for everyone else the header is an ordinary request header.
+  describe "test-control headers" do
+    setup do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+
+      {:ok, _mock} =
+        ReactiveProxy.Testing.Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "GET /mocked",
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          conditions: %{
+            "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+            "2" => %{
+              "type" => "path",
+              "pattern" => "/mocked",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          status_code: 200,
+          response_text_body: "served-by-mock",
+          response_headers: %{"content-type" => "text/plain"}
+        })
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+      :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nupstream-answer"
+        )
+
+      %{tenant: tenant, upstream_port: upstream_port}
+    end
+
+    defp update_request(ctx, proxy_user) do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: ctx.tenant.id,
+          upstream_scheme: :http,
+          auth_info: %{record_exchange: false, proxy_user_id: proxy_user.id}
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /mocked HTTP/1.1\r\nHost: 127.0.0.1:#{ctx.upstream_port}\r\n" <>
+            "REACTIVE-PROXY-TEST-ID: update-me\r\nREACTIVE-PROXY-TEST-UPDATE: mock\r\n" <>
+            "Connection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      Task.await(task, 3_000)
+      response
+    end
+
+    test "send the request of an opted-in proxy user past a matching mock", ctx do
+      opted_in =
+        ReactiveProxy.TestHelpers.create_proxy_user(ctx.tenant, %{test_control_headers: true})
+
+      assert String.ends_with?(update_request(ctx, opted_in), "upstream-answer")
+      assert_received :upstream_accepted
+    end
+
+    test "are ordinary headers for a proxy user that is not opted in", ctx do
+      plain = ReactiveProxy.TestHelpers.create_proxy_user(ctx.tenant)
+
+      assert String.ends_with?(update_request(ctx, plain), "served-by-mock")
+      refute_received :upstream_accepted
     end
   end
 end

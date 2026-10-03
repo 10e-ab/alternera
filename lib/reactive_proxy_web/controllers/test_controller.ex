@@ -555,7 +555,10 @@ defmodule ReactiveProxyWeb.TestController do
         display_name: "#{@minted_identity_prefix} #{n}",
         auth_methods: [:password],
         auth_match: :any,
-        active: true
+        active: true,
+        # The suites that run as these identities create and delete their
+        # mocks with the test-control headers.
+        test_control_headers: true
       },
       actor: actor
     )
@@ -706,7 +709,10 @@ defmodule ReactiveProxyWeb.TestController do
         # silently stop being about client certificates.
         auth_methods: [:client_cert],
         auth_match: :any,
-        active: true
+        active: true,
+        # As for the minted password identities: the suites that run as
+        # this one drive their mocks with the test-control headers.
+        test_control_headers: true
       },
       actor: actor
     )

@@ -360,6 +360,17 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         default true
       end
 
+      argument :test_control_headers, :boolean do
+        description """
+        Whether requests authenticated as this user may carry the
+        REACTIVE-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
+        create, overwrite and delete the tenant's tests. Default false. The
+        tenant's own switches for those headers must be on as well.
+        """
+
+        default false
+      end
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -369,7 +380,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             display_name: input.arguments[:display_name],
             auth_methods: input.arguments[:auth_methods] || [:password],
             auth_match: input.arguments[:auth_match] || :any,
-            active: input.arguments[:active]
+            active: input.arguments[:active],
+            test_control_headers: input.arguments[:test_control_headers] || false
           }
 
           case Ash.create(ProxyUser, attrs, opts) do
@@ -432,6 +444,16 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       argument :auth_match, :atom do
         description "How the selected methods combine: any (OR) or all (AND)"
         constraints one_of: [:any, :all]
+      end
+
+      argument :test_control_headers, :boolean do
+        description """
+        Whether requests authenticated as this user may carry the
+        REACTIVE-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
+        create, overwrite and delete the tenant's tests (true = allow,
+        false = refuse, omitted = leave unchanged). The tenant's own
+        switches for those headers must be on as well.
+        """
       end
 
       argument :mock_version, :integer do
@@ -1631,6 +1653,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       active: user.active,
       auth_methods: Enum.map(user.auth_methods, &to_string/1),
       auth_match: to_string(user.auth_match),
+      test_control_headers: user.test_control_headers,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       rule_version: user.rule_version,
