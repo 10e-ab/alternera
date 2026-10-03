@@ -16,9 +16,12 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.ReverseProxyTestHelpers
+  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -498,6 +501,61 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       after
         close_client(client)
       end
+    end
+  end
+
+  # A site's upstream is configuration, so its dial skips the client-SSRF
+  # guard. A `rewrite_host` rule wins over that upstream, and its target is
+  # not the site's configuration: it is dialed under the guard, as it is on
+  # the forward door.
+  describe "a rule that rewrites the target of a reverse request" do
+    setup ctx do
+      rule_target = start_upstream!(body: "rule-target-ok")
+
+      insert_routing_rule(%{
+        tenant_id: ctx.tenant.id,
+        name: "site -> another loopback port",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{rule_target.port}"}
+        ]
+      })
+
+      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      %{rule_target: rule_target}
+    end
+
+    test "is dialed under the SSRF guard", ctx do
+      # With loopback allowlisted (the test configuration) the rule's target
+      # is reached: the rule matches and wins over the site's upstream.
+      assert {:ok, %{status: 200, body: "rule-target-ok"}} =
+               h1_request(ctx.http_port, "GET", "/allowed", [{"Host", ctx.host}])
+
+      assert upstream_request_count(ctx.rule_target) == 1
+
+      without_ssrf_allowlist(fn ->
+        assert {:ok, response} =
+                 h1_request(ctx.http_port, "GET", "/guarded", [{"Host", ctx.host}])
+
+        assert response.status == 502
+        assert response.body =~ "request blocked by SSRF protection"
+      end)
+
+      assert upstream_connection_count(ctx.rule_target) == 1
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+  end
+
+  describe "the site's own upstream" do
+    test "is reached on loopback with the SSRF allowlist empty", ctx do
+      without_ssrf_allowlist(fn ->
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", "/site-upstream", [{"Host", ctx.host}])
+      end)
+
+      assert upstream_request_count(ctx.upstream) == 1
     end
   end
 

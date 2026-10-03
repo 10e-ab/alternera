@@ -893,4 +893,6 @@ reverse-trusted dial, a site's operator-configured `fixed_upstream`,
 key-isolated in both the H1 pool and the H2 holder, skips the client-SSRF
 check, since the target is configuration rather than a client-chosen
 host; `SelfLoopGuard` still runs, and is the reason its loopback rule
-matters most on that door (<<reverse-ingress>>).
+matters most on that door (<<reverse-ingress>>). The trust is the
+target's, not the connection's: a reverse HTTP/1.1 request that a rule
+retargeted is dialed under the SSRF check like a forward one.

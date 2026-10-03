@@ -4219,9 +4219,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            request_body: <<>>,
            request_end_stream?: not has_body?,
            transport: state.inbound_transport,
-           # Feature 026: reverse H1→H2 bridge dials the site's fixed upstream;
-           # skip the client-SSRF guard (key-isolated in the H2 holder).
-           reverse_trusted?: reverse_trusted?(state),
+           # Feature 026: a reverse H1→H2 bridge that dials the site's fixed
+           # upstream skips the client-SSRF guard (key-isolated in the H2
+           # holder); a rule-rewritten target does not.
+           reverse_trusted?: reverse_trusted?(state, parsed),
            # Tune the translator's per-event idle guard to the tenant's
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
            # slow-uplink tenants can raise it, and so the owner's completion
@@ -7569,12 +7570,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       state.tenant_id,
       parsed.host,
       scheme,
-      pool_acquire_opts(state),
+      pool_acquire_opts(state, parsed),
       "H1PoolForwarder"
     )
   end
 
-  defp pool_acquire_opts(state) do
+  defp pool_acquire_opts(state, parsed) do
     base =
       case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do
         %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 ->
@@ -7588,19 +7589,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # them and H1Connection.connect_upstream skips the client-SSRF guard for the
     # site's operator-configured fixed upstream. Malformed reverse upstreams
     # never reach here (handle_connection/2 fails closed).
-    if reverse_trusted?(state) do
+    if reverse_trusted?(state, parsed) do
       [{:reverse_trusted?, true} | base]
     else
       base
     end
   end
 
-  # A reverse connection with a well-formed fixed upstream dials an operator-
+  # A reverse request that dials its site's fixed upstream dials an operator-
   # configured origin, so it skips the client-SSRF guard (key-isolated in the H1
   # pool / H2 holder). Malformed reverse upstreams never reach a dial —
   # handle_connection/2 fails closed first.
-  defp reverse_trusted?(state) do
-    Map.get(state, :reverse) != nil and reverse_upstream_valid?(state)
+  #
+  # The trust belongs to that TARGET, not to the connection. A `rewrite_host`
+  # or `rewrite_url` rule wins over the fixed upstream
+  # (`apply_reverse_baseline/2`), and where it sends the request is not the
+  # site's configuration: that dial goes through the guard like any forward
+  # one, and into the pool under an untrusted key.
+  defp reverse_trusted?(state, parsed) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: %{host: host, port: port}} ->
+        reverse_upstream_valid?(state) and parsed.host == host and parsed.port == port
+
+      _ ->
+        false
+    end
   end
 
   # `state.reverse` is built by the ingress from the site's fixed_upstream.

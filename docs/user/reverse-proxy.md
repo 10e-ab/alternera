@@ -137,8 +137,13 @@ serves a request that offers an `h2c` upgrade as an ordinary HTTP/1.1
 request.
 
 Rules and mocks see the request under the site's hostname, the identity
-the client used, while the dial goes to the site's fixed upstream; a
-rule that rewrites the host or URL wins over the site's upstream. The
+the client used, while the dial goes to the site's fixed upstream. On
+HTTP/1.1 a rule that rewrites the host or URL wins over the site's
+upstream, and the address it names is treated like a forward-proxy
+target: a loopback, private or link-local address is refused with `502`
+unless whoever runs the installation has allow-listed the host
+(`SSRF_CONNECT_ALLOWLIST`). The site's own upstream may be such an
+address. On HTTP/2 the dial stays on the site's upstream. The
 headers that [create tests from traffic](tests.md#creating-tests-with-headers)
 do nothing on a site: its clients are whoever can reach it.
 
