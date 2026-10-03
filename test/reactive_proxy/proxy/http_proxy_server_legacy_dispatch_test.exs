@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerLegacyDispatchTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  import ReactiveProxy.TestHelpers
+
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpProxyServer
 
@@ -39,6 +41,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerLegacyDispatchTest do
       partial = "GET / HTTP/1.1\r\nHost: x.example\r\n"
 
       assert :incomplete = HttpProxyServer.authenticate_for_streaming(partial, @unbound_ip)
+    end
+
+    # Whether the client presents a credential is known only once the head is
+    # complete, and a presented credential is evaluated before the address.
+    test "partial head from a registered address → :incomplete, not the address's user" do
+      tenant = create_tenant()
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.40")
+
+      partial = "GET / HTTP/1.1\r\nHost: x.example\r\n"
+      assert :incomplete = HttpProxyServer.authenticate_for_streaming(partial, "192.168.9.40")
+
+      complete = partial <> "\r\n"
+
+      assert {tenant_id, user_id, %{method: "ip"}} =
+               HttpProxyServer.authenticate_for_streaming(complete, "192.168.9.40")
+
+      assert tenant_id == tenant.id
+      assert user_id == proxy_user.id
     end
 
     test "full head with a bogus Proxy-Authorization → :unauthenticated (not :incomplete)" do

@@ -238,8 +238,11 @@ any authentication work, and a head that already violates the request
 grammar is answered 400 immediately instead of reading more bytes until
 the cap is hit.
 
-If the head is incomplete and the source IP does not resolve a user on its
-own, the dispatcher reads more from the socket and retries. On the plain
+If the head is incomplete, nothing is authenticated yet and the dispatcher
+reads more from the socket and retries. That holds for a client on a
+registered address too: whether it presents a credential is known only
+once the head is complete, and a presented credential is evaluated before
+the address. On the plain
 leg the only hard bound is the 64 KiB cap: each `recv` gets a fresh
 `initial_request_timeout_ms` (30 s), so a client trickling bytes under
 that timeout holds the connection until it exceeds the cap. The TLS leg is
@@ -275,16 +278,34 @@ before authentication, credential or not.
   the exchange they are replaying, which loopback IP attribution could not.
   The token is only honoured from loopback so a remote client can never
   assume a tenant with it.
-. *IP authentication*, from an ETS cache of proxy IP addresses that only
-  contains users whose `auth_methods` include `:ip`.
-. *Basic authentication* from `Proxy-Authorization`, which only succeeds for
-  users whose methods include `:password`.
+. A presented `Proxy-Authorization` header: *Basic authentication*, which
+  only succeeds for users whose methods include `:password`. The
+  credential names the user, and the source address counts only as
+  evidence for that user. When the address is the user's own, the result is
+  `ip` under `:any` and `both` under `:all`; when it is unregistered or
+  registered to another user, the user's policy is evaluated on the
+  password alone (`basic` under `:any`, a refusal under `:all` with `ip`).
+  A header that does not verify (wrong password, unknown user, a scheme
+  other than Basic) fails the request, and the address does not stand in
+  for it.
+. With no header, *IP authentication*, from an ETS cache of proxy IP
+  addresses that only contains users whose `auth_methods` include `:ip`.
+
+The credential comes first because an address is ambient: every client
+behind it presents it, and it belongs to whichever proxy user registered
+it first, in any tenant (the column is unique across the installation).
+Evaluated first, it let that user take every request from the address,
+including those that carried another tenant's valid credential. One entry
+still reads the address first: an h2c prior-knowledge connection from a
+registered address is authenticated before any `HEADERS` frame is read, so
+a credential in its first request is not consulted (see below).
 
 A proxy user selects its methods from `password`, `ip` and `client_cert`
 and combines them with `auth_match`: `:any` means one satisfied method is
 enough, `:all` means every selected method must hold. Under `:all` with
-`{password, ip}`, an IP hit must be confirmed by credentials that resolve
-to the *same* user. Under `:all` with `client_cert` selected, the plain leg
+`{password, ip}`, the credential and the address must both be the *same*
+user's, and a request from the address with no header is refused. Under
+`:all` with `client_cert` selected, the plain leg
 always fails, because a certificate can only be presented on the TLS leg,
 where the certificate-leg dispatcher enforces the remaining methods itself
 and never consults this path. The authentication result carries the tenant,
@@ -445,8 +466,8 @@ or anonymous. A matched certificate keeps its identity; a credential
 alongside it must resolve to the same user and marks the password method
 satisfied, while a missing credential is a refusal only when the
 registration's `:all` policy owes `:password`. A credential with no
-certificate selects the identity on its own (evaluated credential-first,
-never through the IP-first `authenticate/2`, so an ambient IP allowlist
+certificate selects the identity on its own (evaluated credential-first
+by the channel itself, with its own refusals, so an ambient IP allowlist
 hit cannot override it). Neither certificate nor credential leaves the
 connection anonymous, with the asserted client address dropped as a spoof
 guard. The asserted address is attribution only: it

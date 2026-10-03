@@ -1471,9 +1471,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tls_record_prefix?(<<0x16>>), do: true
   defp tls_record_prefix?(_), do: false
 
-  # Resolve tenant_id for streaming dispatch. IP-only first; if that yields
-  # nothing, parse the request head from `initial_data` and retry with headers
-  # (covers Proxy-Authorization tenants). A partial-head case returns
+  # Resolve tenant_id for streaming dispatch from the request head in
+  # `initial_data` and the source address. A partial-head case returns
   # `:incomplete` (the full head wasn't present yet).
   @doc false
   # Resolve the tenant for streaming dispatch and classify the outcome. Three
@@ -1484,18 +1483,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   #     failed-auth threshold, in which case the credential was not verified.
   #     Definitive: safe to reject at the front door, with the 407 or 429
   #     `send_unauthenticated_streaming_response/2` picks.
-  #   * `:incomplete` — the head wasn't fully present in `initial_data`, so a
-  #     `Proxy-Authorization` tenant could not be read yet (IP-only auth also
-  #     missed). NOT definitive — a valid header-authed tenant may still be in
-  #     the unread bytes, so callers MUST NOT 407 this case.
+  #   * `:incomplete` — the head wasn't fully present in `initial_data`, so
+  #     whether the client presents a `Proxy-Authorization` is not known yet.
+  #     NOT definitive — a valid header-authed tenant may still be in the
+  #     unread bytes, so callers MUST NOT 407 this case. The address is not
+  #     consulted either: a presented credential is evaluated before it
+  #     (`Authenticator.authenticate/2`), and authenticating a registered
+  #     address here would serve its user before the credential was read.
   # Exposed for unit testing.
   def authenticate_for_streaming(initial_data, real_client_ip) do
-    # Try IP-only first; on miss, peek headers from `initial_data` and retry.
     # `Authenticator.authenticate/2` expects a header map (not a list), and
-    # `verify_both_auth` is invoked even on IP hits to validate any present
-    # `Proxy-Authorization` header against the bound user — so peeking
-    # headers up-front is the right shape for both `:ip`-only and `:both`-
-    # mode tenants.
+    # reads a present `Proxy-Authorization` before it looks at the address —
+    # so the headers are peeked up-front for every tenant, address-only ones
+    # included.
     case peek_request_headers(initial_data) do
       {:ok, headers} ->
         if credential_check_blocked?(headers, real_client_ip) do
@@ -1511,13 +1511,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       :incomplete ->
-        case Authenticator.authenticate(%{}, real_client_ip) do
-          {:ok, user_id, %{tenant_id: tenant_id} = info} ->
-            {tenant_id, user_id, info}
-
-          _ ->
-            :incomplete
-        end
+        :incomplete
 
       {:error, _reason} = error ->
         # Head exceeded the security limits (too many / oversized headers) —
@@ -1671,10 +1665,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :handled
 
       :incomplete ->
-        # Route 2a: the request head wasn't fully present in `initial_data`, so a
-        # Proxy-Authorization tenant couldn't be resolved (IP auth also missed).
-        # Read more of the head from the socket and retry. Bounded by the
-        # head-size cap so a slow or oversized head can't stall or DoS.
+        # Route 2a: the request head wasn't fully present in `initial_data`, so
+        # nothing could be authenticated yet: a Proxy-Authorization may be in
+        # the unread bytes, and it is read before the address is. Read more
+        # of the head from the socket and retry. Bounded by the head-size cap
+        # so a slow or oversized head can't stall or DoS.
         handle_incomplete_streaming_head(socket, initial_data, real_client_ip, opts)
 
       {tenant_id, user_id, auth_info} ->

@@ -311,12 +311,18 @@ same proxy user; with a certificate in the set, such a user can only
 connect over TLS to the proxy port, because a plain connection cannot
 present one.
 
-On a plain connection the proxy first looks the source address up in
-its IP cache; only active users with the IP method are in it. A hit
-under **Any** authenticates as `ip`. A miss falls back to the
-`Proxy-Authorization` header, authenticating as `basic`. Under **All**
-over password and IP, both must hold and name the same user, recorded
-as `both`. On a TLS connection the certificate is matched at the
+On a plain connection a request that carries a `Proxy-Authorization`
+header is identified by it: the credential names the proxy user, and
+the source address only counts when it is in that user's own list. A
+credential from an address in the user's list authenticates as `ip`
+under **Any** and as `both` under **All**; from any other address it
+authenticates as `basic` under **Any** and is refused under **All**
+over password and IP. A header that does not verify is refused, even
+from an address in some user's list. A request with no header is
+identified by its source address: only active users with the IP method
+are looked up, and a match under **Any** authenticates as `ip`. The
+exception is HTTP/2 with prior knowledge, where a listed address
+authenticates the connection before any request is read. On a TLS connection the certificate is matched at the
 handshake and recorded as `cert`, or `cert+basic`, `cert+ip` and
 `cert+basic+ip` when **All** also demands the other methods — the
 address is checked at the handshake, the password on the first request.
@@ -331,14 +337,18 @@ credentials at all.
 flowchart TD
     A[Connection on the proxy port] --> T{TLS with a registered certificate?}
     T -- yes --> C[Authenticated: cert, plus basic/ip under All]
-    T -- no --> B{Source IP in a user's list?}
+    T -- no --> H{Proxy-Authorization present?}
+    H -- no --> B{Source IP in a user's list?}
     B -- yes, match Any --> I[Authenticated: ip]
-    B -- yes, match All --> D{Password names the same user?}
-    D -- yes --> E[Authenticated: both]
-    D -- no --> X[407 and close]
-    B -- no --> F{Proxy-Authorization valid?}
-    F -- yes --> G[Authenticated: basic]
+    B -- yes, match All --> X[407 and close]
+    B -- no --> X
+    H -- yes --> F{Credential valid?}
     F -- no --> X
+    F -- yes --> D{Source IP in that user's list?}
+    D -- yes, match Any --> I
+    D -- yes, match All --> E[Authenticated: both]
+    D -- no, match Any --> G[Authenticated: basic]
+    D -- no, match All with IP --> X
 ```
 
 Verified credentials are cached for five minutes per node, and the

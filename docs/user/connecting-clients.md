@@ -258,9 +258,13 @@ has one or more of three methods and a rule for combining them:
 | `ip`            | The connection's source address against the addresses listed for the user  |
 | `client_cert`   | A registered certificate presented on the TLS leg                           |
 
-With **Any**, the first method that matches authenticates the
-connection: an allow-listed address needs no header, and a matched
-certificate needs neither header nor address. With **All**, every
+With **Any**, one matching method authenticates the connection: an
+allow-listed address needs no header, and a matched certificate needs
+neither header nor address. A header that is sent is always checked,
+and it decides which proxy user the request belongs to: a client that
+presents one user's password from an address listed for another user
+is that first user, and a password that does not verify gets a 407
+even from a listed address. With **All**, every
 selected method must pass and resolve to the same proxy user: the
 address is checked when the connection opens, the certificate at the
 handshake, and the password on the first request the connection carries.

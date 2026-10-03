@@ -108,6 +108,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   @doc """
   Authenticate a request using either IP address or Proxy-Authorization header.
   Returns {:ok, proxy_user_id, auth_info} if authenticated, {:error, reason} otherwise.
+
+  A presented `Proxy-Authorization` header is evaluated before the source
+  address: it names the user, and the address counts only as evidence for
+  that user. A header that does not verify fails the request; the address
+  does not stand in for it. Without a header the address alone decides.
   auth_info is a map with :method ("ip", "basic", or "both"), :ip (if IP auth was used),
   :tenant_id, :display_name, and :proxy_user_id (same value as the tuple's second
   element — carried in the map so downstream consumers that only thread auth_info
@@ -152,7 +157,83 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   defp do_ip_or_basic_authenticate(headers, client_ip) do
     ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
-    handle_ip_auth_result(ip_auth_result, headers)
+
+    case get_proxy_authorization(headers) do
+      nil -> handle_ip_auth_result(ip_auth_result, headers)
+      _presented -> authenticate_presented_credential(headers, ip_auth_result)
+    end
+  end
+
+  # An address is ambient evidence: every client behind it presents it, and
+  # whoever registered it first owns it. Evaluated first, it let the user
+  # that claimed an address take every request from it, including those of
+  # clients that presented another user's valid credential, in another
+  # tenant. So a presented credential names the user, the way the relay
+  # channel has always read one (`SecureIngress.resolve_password_channel/2`):
+  #
+  #   * it verifies, and the address is that user's own: the result is what
+  #     the address-first order gave (`"ip"` under :any, `"both"` under :all);
+  #   * it verifies, and the address is unregistered or another user's: the
+  #     address is no evidence for this user, and the user's policy is
+  #     evaluated on the password alone;
+  #   * it does not verify (wrong password, unknown user, a scheme other
+  #     than Basic): refused. Falling back to the address would hand a
+  #     client that mistyped its credential to whoever registered its
+  #     address.
+  defp authenticate_presented_credential(headers, ip_auth_result) do
+    case try_basic_auth(headers) do
+      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version, _rule_version,
+       _methods, _match} = credential ->
+        case ip_auth_result do
+          {:ok, ^proxy_user_id, ip, _methods_match, _tenant_id, _display_name, _mock_version,
+           _spy_version, _rule_version} ->
+            own_address_auth(credential, ip)
+
+          _ ->
+            handle_basic_only_auth(credential, ip_auth_result)
+        end
+
+      {:error, _reason} = refused ->
+        handle_basic_only_auth(refused, ip_auth_result)
+    end
+  end
+
+  # Both the credential and the address belong to this user, so every
+  # method but a client certificate has passed.
+  defp own_address_auth(
+         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+          methods, match},
+         ip
+       ) do
+    granted = fn method ->
+      {:ok, proxy_user_id,
+       %{
+         method: method,
+         ip: ip,
+         tenant_id: tenant_id,
+         display_name: display_name,
+         proxy_user_id: proxy_user_id,
+         mock_version: mock_version,
+         spy_version: spy_version,
+         rule_version: rule_version
+       }}
+    end
+
+    cond do
+      match == :any ->
+        granted.("ip")
+
+      :client_cert in methods ->
+        Logger.warning(
+          "Authentication failed - proxy user #{proxy_user_id} requires a client certificate " <>
+            "(auth_match :all) which this connection did not present"
+        )
+
+        {:error, :authentication_failed}
+
+      true ->
+        granted.("both")
+    end
   end
 
   defp extract_auth_method({:ok, _, %{method: method}}), do: method
@@ -168,7 +249,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp handle_ip_auth_result(
          {:ok, proxy_user_id, ip, {methods, match}, tenant_id, display_name, mock_version,
           spy_version, rule_version},
-         headers
+         _headers
        ) do
     cond do
       match == :any or methods == [:ip] ->
@@ -197,36 +278,21 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         {:error, :authentication_failed}
 
       true ->
-        # :all over {password, ip}: IP passed, credentials must also
-        # resolve to the same user.
-        verify_both_auth(proxy_user_id, ip, headers)
+        # :all over {password, ip}: IP passed, but the credentials are owed
+        # and this request presented none (a presented credential takes
+        # `authenticate_presented_credential/2` instead).
+        Logger.warning(
+          "Authentication failed - proxy user #{proxy_user_id} requires credentials as well " <>
+            "as its address (auth_match :all) and the request presented none"
+        )
+
+        {:error, :authentication_failed}
     end
   end
 
   defp handle_ip_auth_result(ip_auth_result, headers) do
     basic_auth_result = try_basic_auth(headers)
     handle_basic_only_auth(basic_auth_result, ip_auth_result)
-  end
-
-  defp verify_both_auth(proxy_user_id, ip, headers) do
-    case try_basic_auth(headers) do
-      {:ok, ^proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-       _methods, _match} ->
-        {:ok, proxy_user_id,
-         %{
-           method: "both",
-           ip: ip,
-           tenant_id: tenant_id,
-           display_name: display_name,
-           proxy_user_id: proxy_user_id,
-           mock_version: mock_version,
-           spy_version: spy_version,
-           rule_version: rule_version
-         }}
-
-      _ ->
-        {:error, :authentication_failed}
-    end
   end
 
   defp try_basic_auth(headers) do
@@ -327,9 +393,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   Used by the secure-ingress `rpsr/1` channel auth (feature 030, D13) for
   its credential-FIRST evaluation on no-cert connections: the caller
   enforces the named user's policy itself (with the certificate absent and
-  the observed peer address as IP evidence). `authenticate/2` cannot be
-  used there — its ip-before-basic ordering would let an ambient
-  IP-allowlist match silently override the explicit channel credential.
+  the observed peer address as IP evidence). `authenticate/2` reads a
+  presented credential the same way, before the address, but applies the
+  policy itself and has no place for the channel's own refusals.
 
   Like `resolve_password_credentials/1`, verification requires `:password`
   among the user's methods (a user without it has no usable password).
