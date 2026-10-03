@@ -115,6 +115,79 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest do
              H1Connection.with_tls_connect_gate(fn -> {:ok, :reclaimed} end)
   end
 
+  # The cap is node-wide, because what it protects is: every outbound
+  # handshake goes through one OTP supervisor. How the slots are divided is
+  # per tenant, and only while tenants compete: a tenant alone takes them
+  # all, and while another tenant is waiting a tenant gets no new slot above
+  # its share (the cap divided by the tenants that hold or want slots).
+  describe "the tenant share" do
+    # Takes a slot as `tenant`, reports it, and holds it until released.
+    defp gate_holder(tenant, tag) do
+      parent = self()
+
+      spawn(fn ->
+        H1Connection.with_tls_connect_gate(
+          fn ->
+            send(parent, {:acquired, tag, self()})
+
+            receive do
+              :release -> :ok
+            end
+          end,
+          tenant
+        )
+      end)
+    end
+
+    test "a tenant alone takes every slot" do
+      put_gate_env(4, 2_000)
+
+      holders = for n <- 1..4, do: gate_holder("tenant-a", {:a, n})
+      for n <- 1..4, do: assert_receive({:acquired, {:a, ^n}, _pid}, 1_000)
+
+      Enum.each(holders, &send(&1, :release))
+    end
+
+    test "while another tenant waits, freed slots go to the tenant under its share" do
+      put_gate_env(4, 10_000)
+
+      a_holders =
+        for n <- 1..4 do
+          gate_holder("tenant-a", {:a, n})
+          assert_receive {:acquired, {:a, ^n}, pid}, 1_000
+          pid
+        end
+
+      # Tenant A keeps asking for more than it holds, and tenant B arrives.
+      a_waiters = for n <- 1..20, do: gate_holder("tenant-a", {:a_waiting, n})
+      b_first = gate_holder("tenant-b", {:b, 1})
+      b_second = gate_holder("tenant-b", {:b, 2})
+      Process.sleep(60)
+
+      # Two slots come free, one after the other. With two tenants the share
+      # is two each, and A holds more than that: both go to B.
+      [a1, a2, a3, a4] = a_holders
+
+      send(a1, :release)
+      assert_receive {:acquired, {:b, _}, _pid}, 2_000
+
+      send(a2, :release)
+      assert_receive {:acquired, {:b, _}, _pid}, 2_000
+
+      refute_received {:acquired, {:a_waiting, _}, _pid}
+
+      # A is now down at its share, so the next freed slot is A's to take.
+      send(a3, :release)
+      assert_receive {:acquired, {:a_waiting, _}, a_new}, 2_000
+
+      # Leave the gate as it was found: a killed process releases nothing, so
+      # the rows of the ones killed here are swept before the next test.
+      Enum.each([a4, a_new, b_first, b_second | a_waiters], &Process.exit(&1, :kill))
+      Process.sleep(20)
+      capture_log(fn -> H1Connection.reclaim_dead_gate_slots() end)
+    end
+  end
+
   describe "reclaim_dead_gate_slots/1" do
     @gate_table :tls_connect_gate_slots
 
@@ -183,7 +256,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest do
       log = capture_log(fn -> assert H1Connection.reclaim_dead_gate_slots() == 0 end)
 
       refute log =~ "TLS gate slot"
-      assert [{^holder, _}] = :ets.lookup(@gate_table, holder)
+      assert [{^holder, _claimed_at, _tenant}] = :ets.lookup(@gate_table, holder)
       send(holder, :release)
     end
   end

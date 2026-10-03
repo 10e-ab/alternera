@@ -368,6 +368,22 @@ warning fed itself: each blocking log call let more of the snapshot go
 stale. A cold-dial herd with no kill anywhere logged a "dead holder" line
 for more rows than it had dials, and the waiters paid for each of them.
 
+The cap is node-wide because the supervisor it protects is; how the slots
+are divided is per tenant, and only while tenants compete. Each slot row
+carries its holder's tenant, and a caller that has to wait stamps its
+tenant in a second table, `:tls_connect_gate_waiting`, on every 15 ms
+retry. A caller takes a free slot unconditionally unless another tenant's
+stamp is fresh (younger than 100 ms); then it takes one only while its
+tenant holds no more than its share, the cap divided by the number of
+tenants that hold or want slots, rounded up. A tenant alone therefore gets
+the whole cap, and a tenant whose dials sit in handshakes that never
+complete cannot keep taking every slot that frees while another tenant
+waits. A handshake in flight is never taken back, so the first dial of a
+tenant that arrives at a full gate still waits for one to end. The stamp
+is a timestamp and not a count for the reason the slots are rows and not a
+counter: a waiter killed mid-wait leaves nothing to release, and its
+tenant stops counting as waiting when the stamp goes stale.
+
 The deadline is 20 seconds, not the 4 it started at. Shedding here surfaces
 to the client as a 503, while waiting only delays a request the client is
 still willing to wait for. Draining a full cold herd takes 15 to 25

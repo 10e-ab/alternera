@@ -860,8 +860,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # dead holder's slot is RECLAIMED by the waiters themselves: a caller that
   # finds the gate saturated sweeps rows whose pid is no longer alive before
   # sleeping (≤ cap rows, microseconds, and only paid under contention).
+  #
+  # The cap is node-wide because the supervisor it protects is. How the slots
+  # are DIVIDED is per tenant, and only while tenants compete for them. Each
+  # slot row carries its holder's tenant, and a caller that has to wait
+  # stamps its tenant in a second table on every retry. A caller takes a free
+  # slot unconditionally unless another tenant's stamp is fresh; then it
+  # takes one only while its tenant holds no more than its share, the cap
+  # divided by the tenants that hold or want slots. So a tenant alone gets
+  # the whole cap, and a tenant whose dials sit in handshakes that never
+  # complete cannot keep taking every slot that frees while another tenant
+  # waits. A handshake in flight is never taken back: the first dial of a
+  # tenant that arrives at a full gate still waits for one to end. The stamp
+  # is a timestamp, not a count, so a waiter killed mid-wait leaves nothing
+  # behind: its tenant stops counting as waiting when the stamp goes stale.
   @tls_gate_table :tls_connect_gate_slots
+  @tls_gate_waiting_table :tls_connect_gate_waiting
   @tls_gate_retry_sleep_ms 15
+  # A waiter restamps every retry sleep; a stamp older than a few of those
+  # is a tenant that is no longer waiting.
+  @tls_gate_waiting_fresh_ms 100
 
   @doc """
   Create the gate's slot table. Called once from `Application.start/2`
@@ -869,8 +887,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   owned by the long-lived application starter — before any traffic dials.
   """
   def init_tls_gate do
-    if :ets.whereis(@tls_gate_table) == :undefined do
-      :ets.new(@tls_gate_table, [
+    for table <- [@tls_gate_table, @tls_gate_waiting_table],
+        :ets.whereis(table) == :undefined do
+      :ets.new(table, [
         :named_table,
         :set,
         :public,
@@ -910,11 +929,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # rescue spanning `fun.()` would swallow an ArgumentError raised by
   # `:ssl.connect` itself and re-dial the same half-consumed socket ungated,
   # blaming a nonexistent boot-ordering problem.
+  #
+  # `tenant` is whose dial this is, for the tenant share; `nil` is a tenant
+  # of its own.
   @doc false
-  def with_tls_connect_gate(fun) do
+  def with_tls_connect_gate(fun, tenant \\ nil) do
     deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
 
-    case acquire_tls_gate(tls_connect_gate_max(), deadline) do
+    case acquire_tls_gate(tls_connect_gate_max(), deadline, tenant) do
       :acquired ->
         try do
           fun.()
@@ -930,18 +952,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  defp acquire_tls_gate(max, deadline) do
+  defp acquire_tls_gate(max, deadline, tenant) do
     # Claim optimistically, then check: the insert makes this process's
     # claim visible before the size read, so concurrent claimers can
     # over-count (and back off) but never under-count past the cap.
-    :ets.insert(@tls_gate_table, {self(), System.monotonic_time(:millisecond)})
+    now = System.monotonic_time(:millisecond)
+    :ets.insert(@tls_gate_table, {self(), now, tenant})
     count = :ets.info(@tls_gate_table, :size)
 
     cond do
-      count <= max ->
+      count <= max and within_tenant_share?(tenant, max, now) ->
         :acquired
 
-      System.monotonic_time(:millisecond) >= deadline ->
+      now >= deadline ->
         :ets.delete(@tls_gate_table, self())
 
         :telemetry.execute(
@@ -959,9 +982,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
       true ->
         :ets.delete(@tls_gate_table, self())
+        stamp_tenant_waiting(tenant, now)
         reclaim_dead_gate_slots()
         Process.sleep(@tls_gate_retry_sleep_ms)
-        acquire_tls_gate(max, deadline)
+        acquire_tls_gate(max, deadline, tenant)
     end
   rescue
     ArgumentError ->
@@ -970,6 +994,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # against herds, not a correctness boundary.
       Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
       :ungated
+  end
+
+  # The tenant share (see the gate's header). With no other tenant waiting
+  # this is one select over a table that holds a row per tenant that ever
+  # waited, and the answer is yes.
+  defp within_tenant_share?(tenant, max, now) do
+    case other_tenants_waiting(tenant, now) do
+      [] ->
+        true
+
+      others ->
+        holding = :ets.select(@tls_gate_table, [{{:_, :_, :"$1"}, [], [:"$1"]}])
+        tenants = length(Enum.uniq([tenant | others] ++ holding))
+        share = max(div(max + tenants - 1, tenants), 1)
+        Enum.count(holding, &(&1 == tenant)) <= share
+    end
+  end
+
+  # The waiting table can be missing where the slot table is not: a node
+  # that loaded this code without restarting created only the slot table.
+  # The gate then runs as it did before the share existed, node-wide only.
+  defp other_tenants_waiting(tenant, now) do
+    fresh_from = now - @tls_gate_waiting_fresh_ms
+
+    :ets.select(@tls_gate_waiting_table, [
+      {{:"$1", :"$2"}, [{:"/=", :"$1", {:const, tenant}}, {:>=, :"$2", fresh_from}], [:"$1"]}
+    ])
+  rescue
+    ArgumentError -> []
+  end
+
+  defp stamp_tenant_waiting(tenant, now) do
+    :ets.insert(@tls_gate_waiting_table, {tenant, now})
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   defp release_tls_gate_slot do
@@ -1004,10 +1064,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   #
   # Public (`@doc false`) so the unit tests can hand it a stale snapshot.
   @doc false
-  @spec reclaim_dead_gate_slots([{pid(), integer()}]) :: non_neg_integer()
+  @spec reclaim_dead_gate_slots([tuple()]) :: non_neg_integer()
   def reclaim_dead_gate_slots(rows \\ :ets.tab2list(@tls_gate_table)) do
     reclaimed =
-      Enum.count(rows, fn {pid, _claimed_at} ->
+      Enum.count(rows, fn row ->
+        pid = elem(row, 0)
         not Process.alive?(pid) and :ets.take(@tls_gate_table, pid) != []
       end)
 
@@ -1068,7 +1129,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
-            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp)
+            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp, tenant_id)
 
           {:error, reason} ->
             {:error, {:connect_failed, reason}}
@@ -1099,12 +1160,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # connect timeout. Gate wait is excluded: it is bounded separately by
   # tls_connect_gate_wait_ms, and a caller that waited for a slot still
   # deserves a real handshake window.
-  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp) do
+  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp, tenant_id) do
     tls_timeout = timeout - div(tcp_us, 1000)
 
     gated =
       if tls_timeout > 0 do
-        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end)
+        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end, tenant_id)
       else
         {:error, :timeout}
       end
