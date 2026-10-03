@@ -748,14 +748,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # part of the H1 pool key (see H1ConnectionPool), so a forward request can
       # never reuse a reverse-trusted pooled connection. The self-loop guard
       # above still applies.
+      #
+      # The dial goes to the addresses the guard checked (`targets`), never
+      # to a second lookup of the name; `host` stays the name for SNI,
+      # certificate verification and logging.
       if Keyword.get(opts, :reverse_trusted?, false) do
-        connect_by_scheme(scheme, host, port, timeout, opts)
+        targets = SsrfProtection.unchecked_target(host)
+        connect_by_scheme(scheme, host, targets, port, timeout, opts)
       else
         ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-        case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-          :ok ->
-            connect_by_scheme(scheme, host, port, timeout, opts)
+        case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
+          {:ok, targets} ->
+            connect_by_scheme(scheme, host, targets, port, timeout, opts)
 
           {:error, reason} ->
             Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
@@ -765,13 +770,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  defp connect_by_scheme(:http, host, port, timeout, _opts), do: connect_tcp(host, port, timeout)
+  defp connect_by_scheme(:http, _host, targets, port, timeout, _opts),
+    do: connect_tcp(targets, port, timeout)
 
-  defp connect_by_scheme(:https, host, port, timeout, opts) do
+  defp connect_by_scheme(:https, host, targets, port, timeout, opts) do
     tenant_id = Keyword.get(opts, :tenant_id)
     explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
     expected_fp = Keyword.get(opts, :client_identity_fp)
-    connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
+    connect_tls(host, targets, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
   end
 
   # Socket options for every upstream dial, plain and TLS alike. They belong
@@ -813,10 +819,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     {:nodelay, true}
   ]
 
-  defp connect_tcp(host, port, timeout) do
+  defp connect_tcp(targets, port, timeout) do
     started = System.monotonic_time(:microsecond)
 
-    case :gen_tcp.connect(String.to_charlist(host), port, @tcp_connect_opts, timeout) do
+    case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
       {:ok, socket} ->
         {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started, <<>>}
 
@@ -1014,7 +1020,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     reclaimed
   end
 
-  defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
+  defp connect_tls(host, targets, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
     base_opts = [
       :binary,
       {:active, false},
@@ -1058,7 +1064,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         # or TLS failure the TCP socket is closed, never leaked.
         started = System.monotonic_time(:microsecond)
 
-        case :gen_tcp.connect(String.to_charlist(host), port, @tcp_connect_opts, timeout) do
+        case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
             upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp)

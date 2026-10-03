@@ -878,7 +878,17 @@ alone; the reverse ports only on loopback, since 8080 and 8443 are common
 upstream ports). The SSRF check runs against the *post-rewrite* target on
 intercepted and forward traffic, because a rule may retarget the request
 after the door saw it; the passthrough tunnel's check lives at its dial
-instead (<<inbound-lifecycle>>). Only one of the two is unconditional. A
+instead (<<inbound-lifecycle>>). The check and the dial share one lookup:
+`SsrfProtection.resolve_connection/3` answers with the addresses it
+checked, and `H1Connection`, `H2Connector`, `Streaming.WebSocketUpgrade`
+and the direct mode of `ReplayExecutor` connect to those addresses, keeping
+the host name for SNI, certificate verification and the `Host` header. All
+of a name's answers are checked, IPv4 and IPv6, and one internal answer
+refuses the name; the IPv4 answers are the ones dialed. Among the IPv6
+ranges, an IPv4-mapped, NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) or
+Teredo (`2001::/32`) address is checked as the IPv4 address it carries, and
+the local-use NAT64 prefix `64:ff9b:1::/48` is refused whole. Only one of
+the two guards is unconditional. A
 reverse-trusted dial, a site's operator-configured `fixed_upstream`,
 key-isolated in both the H1 pool and the H2 holder, skips the client-SSRF
 check, since the target is configuration rather than a client-chosen

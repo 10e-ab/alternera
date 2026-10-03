@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   tenant's `ReactiveProxy.SSL.CertificateVerifier.get_ssl_options/2`
   (default `:verify_peer`), falling back to `verify_none` — with a logged
   warning — only when those options are unavailable, and runs
-  `SsrfProtection.validate_connection/3` before dialing.
+  `SsrfProtection.resolve_connection/3` and dials the addresses it checked.
   """
 
   require Logger
@@ -153,13 +153,13 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          timeout,
          tenant_id
        ) do
-    with :ok <- validate_direct_target(mode, host, port),
+    with {:ok, targets} <- direct_dial_targets(mode, host, port),
          {:ok, connect_opts} <-
            connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host) do
       do_connect_and_run(
         mode,
         scheme,
-        host,
+        targets,
         port,
         connect_opts,
         method,
@@ -174,16 +174,18 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   # SECURITY (SSRF): `:direct` replay dials the user-supplied URL straight from
   # the Phoenix host, with no rules/mocks/recording. Unlike every other outbound
   # path it skipped `SsrfProtection`, so any monitor user could point it at an
-  # internal/link-local/metadata address. Validate before connecting. `:proxy`
-  # mode rides the proxy, which runs its own SSRF checks.
-  defp validate_direct_target(:proxy, _host, _port), do: :ok
+  # internal/link-local/metadata address. Validate before connecting, and
+  # connect to the addresses that were validated: Mint looking the name up
+  # again could get a different answer. `:proxy` mode rides the proxy, which
+  # runs its own SSRF checks, so the name goes to Mint as it is.
+  defp direct_dial_targets(:proxy, host, _port), do: {:ok, [host]}
 
-  defp validate_direct_target(:direct, host, port) do
+  defp direct_dial_targets(:direct, host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-      :ok ->
-        :ok
+    case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
+      {:ok, targets} ->
+        {:ok, targets}
 
       {:error, reason} ->
         Logger.warning(
@@ -197,7 +199,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp do_connect_and_run(
          mode,
          scheme,
-         host,
+         targets,
          port,
          connect_opts,
          method,
@@ -206,7 +208,13 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          body,
          timeout
        ) do
-    case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+    # Mint bounds each connect itself, so the walk over the addresses
+    # carries no budget of its own.
+    connect = fn target, _left ->
+      Mint.HTTP.connect(scheme, mint_address(target), port, connect_opts)
+    end
+
+    case SsrfProtection.dial(targets, :infinity, connect) do
       {:ok, conn} ->
         try do
           send_and_receive(conn, normalize_method(method), path, headers, body, timeout)
@@ -219,6 +227,11 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
         {:error, unreachable_message(mode, format_reason(reason))}
     end
   end
+
+  # An allowlisted host comes back from the guard as the charlist
+  # `:gen_tcp` takes; Mint takes a string or an address.
+  defp mint_address(target) when is_list(target), do: List.to_string(target)
+  defp mint_address(target), do: target
 
   defp unreachable_message(:proxy, reason), do: "Could not reach proxy: #{reason}"
   defp unreachable_message(:direct, reason), do: "Could not reach upstream: #{reason}"
@@ -241,7 +254,9 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
             ]
 
         :direct ->
-          base
+          # The dial goes to an address; the name is what Mint uses for SNI,
+          # certificate verification and the `Host` header.
+          base ++ [hostname: host]
       end
 
     # `transport_opts` here apply to the inner/target connection. For http the

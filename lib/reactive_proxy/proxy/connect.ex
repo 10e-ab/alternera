@@ -495,12 +495,14 @@ defmodule ReactiveProxy.Proxy.Connect do
   def dial_passthrough(host, port, opts \\ []) do
     allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
-      :ok ->
+    case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
+      {:ok, targets} ->
         socket_opts = Keyword.get(opts, :socket_opts, @passthrough_socket_opts)
         timeout = Keyword.get(opts, :timeout, 30_000)
 
-        case :gen_tcp.connect(String.to_charlist(host), port, socket_opts, timeout) do
+        # The addresses the check passed, not the name: a second lookup
+        # could answer differently.
+        case SsrfProtection.connect_tcp(targets, port, socket_opts, timeout) do
           {:ok, upstream} -> {:ok, upstream}
           {:error, reason} -> {:error, {:connect_failed, reason}}
         end

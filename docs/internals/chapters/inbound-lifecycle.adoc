@@ -686,8 +686,13 @@ connect as one step, so that no blind relay can exist without the check.
 It is the one correct place for this guard on the passthrough path, because
 a passthrough dials exactly the authority the client named; on the
 intercepted path rules may rewrite the host, so the codecs validate the
-post-rewrite target instead. `SsrfProtection` resolves the host and refuses
-private, loopback, link-local and cloud-metadata ranges unless allowlisted.
+post-rewrite target instead. `SsrfProtection.resolve_connection/3` looks
+the host up once, refuses private, loopback, link-local and cloud-metadata
+ranges unless the host is allowlisted, and answers with the IPv4 addresses
+it checked; `SsrfProtection.connect_tcp/4` dials those, in order, under one
+timeout. The name is never looked up a second time for the dial, so the
+address that was checked is the address that is connected to. An
+allowlisted host is not looked up by the guard and is dialed by name.
 A refused passthrough is answered `403` with the body `Access denied` on
 either leg, and the TLS leg closes its inbound row with the reason
 `ssrf_blocked`.

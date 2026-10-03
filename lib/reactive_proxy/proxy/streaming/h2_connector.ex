@@ -136,9 +136,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # reverse-trusted holder and inherit the bypass.
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
+    #
+    # The guard answers with the addresses it checked, and those are what
+    # `connect/6` dials; `host` stays the name for SNI, certificate
+    # verification and logging.
     ssrf_result =
       if Keyword.get(opts, :reverse_trusted?, false),
-        do: :ok,
+        do: {:ok, SsrfProtection.unchecked_target(host)},
         else: ssrf_check(host, port, ssrf_allowlist)
 
     # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
@@ -164,8 +168,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     dial_started_us = System.monotonic_time(:microsecond)
 
     with :ok <- self_loop_result,
-         :ok <- ssrf_result,
-         {:ok, socket, tcp_connect_us} <- connect(host, port, scheme, opts, connect_timeout) do
+         {:ok, targets} <- ssrf_result,
+         {:ok, socket, tcp_connect_us} <-
+           connect(host, targets, port, scheme, opts, connect_timeout) do
       emit_upstream_handshake(
         scheme,
         System.monotonic_time(:microsecond) - dial_started_us - tcp_connect_us,
@@ -219,9 +224,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   defp close_socket(socket, :http), do: :gen_tcp.close(socket)
 
   defp ssrf_check(host, port, allowlist) do
-    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
-      :ok ->
-        :ok
+    case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
+      {:ok, targets} ->
+        {:ok, targets}
 
       {:error, reason} ->
         Logger.warning("[H2Connector] SSRF block #{host}:#{port}: #{inspect(reason)}")
@@ -285,19 +290,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   ## ── connect ─────────────────────────────────────────────────────────────
 
-  defp connect(host, port, :http, _opts, timeout) do
-    host_charlist = String.to_charlist(host)
+  defp connect(_host, targets, port, :http, _opts, timeout) do
     started = System.monotonic_time(:microsecond)
 
-    case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+    case SsrfProtection.connect_tcp(targets, port, tcp_connect_options(), timeout) do
       {:ok, socket} -> {:ok, socket, System.monotonic_time(:microsecond) - started}
       {:error, _} = err -> err
     end
   end
 
-  defp connect(host, port, :https, opts, timeout) do
-    host_charlist = String.to_charlist(host)
-
+  defp connect(host, targets, port, :https, opts, timeout) do
     case build_tls_opts(host, opts) do
       {:ok, tls_opts} ->
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
@@ -307,7 +309,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
         # tls_opts (see build_tls_opts/2).
         started = System.monotonic_time(:microsecond)
 
-        case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+        case SsrfProtection.connect_tcp(targets, port, tcp_connect_options(), timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
 

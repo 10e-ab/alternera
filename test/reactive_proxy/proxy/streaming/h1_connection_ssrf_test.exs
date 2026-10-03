@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionSsrfTest do
   `async: false`: exercising the guard means emptying
   `:ssrf_connect_allowlist`, and application env is VM-global. Held async,
   this setup blocked loopback dials in whatever unrelated async test happened
-  to overlap — `SsrfProtection.validate_connection("127.0.0.1", _)` answered
+  to overlap — `SsrfProtection.resolve_connection("127.0.0.1", _)` answered
   `{:error, :loopback_address}` there too, so e.g. `WebSocketUpgradeTest` never
   reached its own upstream listener and timed out. ExUnit runs sync modules
   only after every async module has finished, which closes that window.

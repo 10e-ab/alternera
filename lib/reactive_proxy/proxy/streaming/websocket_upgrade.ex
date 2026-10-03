@@ -934,15 +934,15 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id} = state, parsed) do
     with :ok <- self_loop_check(parsed.host, parsed.port),
-         :ok <- ssrf_check(state, parsed.host, parsed.port) do
-      connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
+         {:ok, targets} <- ssrf_check(state, parsed.host, parsed.port) do
+      connect_tls(parsed.host, targets, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
     end
   end
 
   defp open_upstream(%{tenant_id: tenant_id} = state, parsed) do
     with :ok <- self_loop_check(parsed.host, parsed.port),
-         :ok <- ssrf_check(state, parsed.host, parsed.port) do
-      connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
+         {:ok, targets} <- ssrf_check(state, parsed.host, parsed.port) do
+      connect_tcp(targets, parsed.port, ws_connect_timeout(tenant_id))
     end
   end
 
@@ -970,9 +970,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # same via a `reverse_trusted?` flag that is part of their pool/holder key
   # (H1ConnectionPool / H2ConnectionHolder), so a forward request can never
   # reuse a reverse-trusted connection and inherit the bypass.
+  #
+  # Answers with what to dial: the addresses the guard checked, or the name
+  # itself on the reverse path. The dial never looks the name up a second
+  # time; `host` stays the name for SNI and certificate verification.
   defp ssrf_check(state, host, port) do
     case Map.get(state, :reverse) do
-      %{fixed_upstream: _} -> :ok
+      %{fixed_upstream: _} -> {:ok, SsrfProtection.unchecked_target(host)}
       _ -> client_target_ssrf_check(host, port)
     end
   end
@@ -980,9 +984,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp client_target_ssrf_check(host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-      :ok ->
-        :ok
+    case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
+      {:ok, targets} ->
+        {:ok, targets}
 
       {:error, reason} ->
         Logger.warning("[WebSocketUpgrade] SSRF block #{host}:#{port}: #{inspect(reason)}")
@@ -995,50 +999,69 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
   end
 
-  defp connect_tcp(host, port, connect_timeout) do
-    opts = [
-      :binary,
-      {:active, false},
-      {:packet, :raw},
-      {:linger, {true, 0}},
-      {:nodelay, true}
-    ]
+  # Socket options of the upstream dial, plain and TLS alike. They ride on
+  # the TCP connect: `:ssl.connect/3` on a connected socket ignores transport
+  # options (see `H1Connection`'s `@tcp_connect_opts`).
+  @tcp_connect_opts [
+    :binary,
+    {:active, false},
+    {:packet, :raw},
+    {:linger, {true, 0}},
+    {:nodelay, true}
+  ]
 
-    case :gen_tcp.connect(
-           String.to_charlist(host),
-           port,
-           opts,
-           connect_timeout
-         ) do
+  defp connect_tcp(targets, port, connect_timeout) do
+    case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, connect_timeout) do
       {:ok, sock} -> {:ok, sock, :tcp}
       {:error, reason} -> {:error, {:upstream_connect, reason}}
     end
   end
 
-  defp connect_tls(host, port, tenant_id, connect_timeout) do
+  defp connect_tls(host, targets, port, tenant_id, connect_timeout) do
     base_opts = [
       :binary,
       {:active, false},
       {:packet, :raw},
-      {:linger, {true, 0}},
       {:alpn_advertised_protocols, ["http/1.1"]},
       {:server_name_indication, String.to_charlist(host)},
       {:versions, [:"tlsv1.3", :"tlsv1.2"]},
       {:session_tickets, :auto},
-      {:reuse_sessions, true},
-      {:nodelay, true}
+      {:reuse_sessions, true}
     ]
 
     case tenant_tls_opts(tenant_id, host) do
       {:ok, tenant_opts} ->
-        opts = base_opts ++ tenant_opts
+        # TCP to a checked address, then the TLS upgrade on that socket, the
+        # shape `H1Connection` and `H2Connector` dial in. One budget covers
+        # both phases, as the one-call `:ssl.connect/4` it replaces did.
+        started = System.monotonic_time(:millisecond)
 
-        case :ssl.connect(String.to_charlist(host), port, opts, connect_timeout) do
-          {:ok, sock} -> {:ok, sock, :tls}
-          {:error, reason} -> {:error, {:upstream_connect, reason}}
+        case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, connect_timeout) do
+          {:ok, tcp_sock} ->
+            tls_timeout = connect_timeout - (System.monotonic_time(:millisecond) - started)
+            upgrade_to_tls(tcp_sock, base_opts ++ tenant_opts, tls_timeout)
+
+          {:error, reason} ->
+            {:error, {:upstream_connect, reason}}
         end
 
       {:error, reason} ->
+        {:error, {:upstream_connect, reason}}
+    end
+  end
+
+  defp upgrade_to_tls(tcp_sock, _opts, tls_timeout) when tls_timeout <= 0 do
+    _ = :gen_tcp.close(tcp_sock)
+    {:error, {:upstream_connect, :timeout}}
+  end
+
+  defp upgrade_to_tls(tcp_sock, opts, tls_timeout) do
+    case :ssl.connect(tcp_sock, opts, tls_timeout) do
+      {:ok, sock} ->
+        {:ok, sock, :tls}
+
+      {:error, reason} ->
+        _ = :gen_tcp.close(tcp_sock)
         {:error, {:upstream_connect, reason}}
     end
   end

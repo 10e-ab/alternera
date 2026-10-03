@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
+  alias ReactiveProxy.Test.MtlsFixtures
 
   describe "successful 101 handshake" do
     setup :ws_loopback
@@ -70,6 +71,69 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       # Close client → relay tears down both sockets and returns :ok.
       :ok = :gen_tcp.close(ctx.client)
       assert :ok = await_owner_task(relay_task, 5_000)
+    end
+  end
+
+  # The TLS dial is TCP to the address the SSRF guard answered with, then
+  # the TLS upgrade on that socket.
+  describe "TLS upstream" do
+    setup :proxy_inbound_only
+
+    test "connects, upgrades to TLS and relays the 101 and frames", ctx do
+      fx = MtlsFixtures.fixtures()
+
+      {:ok, listener} =
+        :ssl.listen(0,
+          certs_keys: [%{cert: fx.server.cert_der, key: fx.server.key}],
+          verify: :verify_none,
+          active: false,
+          mode: :binary,
+          reuseaddr: true
+        )
+
+      on_exit(fn -> :ssl.close(listener) end)
+      {:ok, {_addr, port}} = :ssl.sockname(listener)
+
+      parsed = make_parsed_ws_get("127.0.0.1", port, "dGhlIHNhbXBsZSBub25jZQ==")
+      state = %{make_state(ctx.proxy_inbound) | upstream_scheme: :https}
+      relay_task = run_upgrade_in_owner_task(state, parsed)
+
+      {:ok, accepted} = :ssl.transport_accept(listener, 5_000)
+      {:ok, upstream} = :ssl.handshake(accepted, 5_000)
+
+      assert ssl_read_head(upstream, <<>>) =~ "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+
+      :ok =
+        :ssl.send(
+          upstream,
+          "HTTP/1.1 101 Switching Protocols\r\n" <>
+            "Upgrade: websocket\r\n" <>
+            "Connection: Upgrade\r\n" <>
+            "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        )
+
+      head = read_until_double_crlf(ctx.client, 5_000)
+      assert String.starts_with?(head, "HTTP/1.1 101 Switching Protocols\r\n")
+
+      client_frame = <<0x81, 0x05, "hello"::binary>>
+      :ok = :gen_tcp.send(ctx.client, client_frame)
+      assert {:ok, ^client_frame} = :ssl.recv(upstream, byte_size(client_frame), 2_000)
+
+      server_frame = <<0x81, 0x04, "pong"::binary>>
+      :ok = :ssl.send(upstream, server_frame)
+      assert {:ok, ^server_frame} = :gen_tcp.recv(ctx.client, byte_size(server_frame), 2_000)
+
+      :ok = :gen_tcp.close(ctx.client)
+      assert :ok = await_owner_task(relay_task, 5_000)
+    end
+
+    defp ssl_read_head(sock, acc) do
+      if String.contains?(acc, "\r\n\r\n") do
+        acc
+      else
+        {:ok, bytes} = :ssl.recv(sock, 0, 5_000)
+        ssl_read_head(sock, acc <> bytes)
+      end
     end
   end
 
