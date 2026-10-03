@@ -766,16 +766,46 @@ defmodule ReactiveProxy.Proxy.Connect do
         # passthrough fallback below ever runs. `inspect/1` renders any term.
         log_cert_failure(reason, host)
 
-        if tenant_id do
-          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :https_fallback,
-            host: host,
-            reason: passthrough_reason(reason)
-          })
-        end
+        if internal_client?(auth_info) do
+          refuse_internal_tunnel(socket, host, port, request_data, reason)
+        else
+          if tenant_id do
+            PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+              type: :https_fallback,
+              host: host,
+              reason: passthrough_reason(reason)
+            })
+          end
 
-        handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+          handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+        end
     end
+  end
+
+  # The proxy's own clients (probes, token fetches, replay through the proxy)
+  # do not verify the certificate inside the tunnel: they rely on the tunnel
+  # ending at the leaf this node forges, which is why
+  # `should_intercept_connect?/3` always intercepts them. A blind tunnel
+  # would run that unverified TLS against whatever answers at the upstream's
+  # address, with the credentials the client then sends. So where an
+  # ordinary client's CONNECT falls back to a blind tunnel, theirs is refused.
+  defp internal_client?(auth_info), do: Map.get(auth_info, :method) == "internal"
+
+  defp refuse_internal_tunnel(socket, host, port, request_data, reason) do
+    Logger.warning(
+      "[CONNECT] refusing an internal client's tunnel to #{host}:#{port}: it cannot be " <>
+        "intercepted (#{inspect(reason)}) and is not relayed blind"
+    )
+
+    ProxyHelpers.send_error_response(
+      socket,
+      502,
+      "Bad Gateway",
+      Map.get(request_data, :headers, []),
+      "the tunnel to #{host}:#{port} cannot be intercepted (#{inspect(reason)})"
+    )
+
+    ProxyHelpers.close_socket(socket)
   end
 
   # `:no_active_ca` is the configured CA-removal behavior (tenant hasn't
@@ -1095,7 +1125,17 @@ defmodule ReactiveProxy.Proxy.Connect do
             auth_info
           )
 
-        fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip, inbound_id)
+        # An internal client is never relayed blind (see `internal_client?/1`).
+        if internal_client?(auth_info) do
+          Logger.warning(
+            "[CONNECT] closing an internal client's tunnel to #{host}:#{port}: the " <>
+              "handshake with the forged leaf failed and it is not relayed blind"
+          )
+
+          ProxyHelpers.close_connection(socket, inbound_id, :handshake_error)
+        else
+          fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip, inbound_id)
+        end
     end
   end
 

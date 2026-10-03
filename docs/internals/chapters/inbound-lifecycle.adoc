@@ -689,7 +689,12 @@ the row would keep whichever reason landed last.
 When no certificate can be produced, most often because the tenant has no
 active CA, the tunnel *falls back to passthrough* and the fallback is
 counted in the passthrough statistics with its reason. The fallback is
-always a blind tunnel, never a silent downgrade of the client's TLS. That
+always a blind tunnel, never a silent downgrade of the client's TLS. An
+internal client is the exception, for the reason it is always intercepted:
+where its tunnel cannot be intercepted, `Connect` answers its `CONNECT`
+with a 502 and dials nothing, and where its handshake with the forged leaf
+fails the connection is closed, since a blind tunnel would run its
+unverified TLS against the real upstream. That
 counting is the plain leg's; the TLS leg's passthrough is thinner. It logs
 the missing CA and relays, without the fallback statistic, the connection
 telemetry, or the ClientHello/ServerHello capture, so a passthrough behind
