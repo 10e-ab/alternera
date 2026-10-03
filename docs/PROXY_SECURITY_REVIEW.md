@@ -11,8 +11,8 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1, TLS-1 and H1-1 are fixed (see Remediation status); every
-> other finding is open.
+> verified. REV-1, TLS-1, H1-1, REC-1 and INT-1 are fixed (see Remediation
+> status); every other finding is open.
 
 ## Remediation status
 
@@ -21,6 +21,8 @@ commit and will drift; treat them as pointers to the function, not the line.
 | REV-1 | **FIXED** | `H1PoolForwarder` takes the h2c upgrade branch only on a connection with no reverse context; the reverse door ignores the offer and forwards the request as HTTP/1.1. Pinned by `test/integration/reverse_proxy_h1_test.exs`. |
 | TLS-1 | **FIXED** | Both forward legs refuse a `CONNECT` host outside `H1Grammar.connect_host?/1` with 400; `CertificateManager` applies the same grammar, is a child of the application supervisor, no longer owns its cache table, and returns an exception while minting to the caller. Pinned by `test/integration/connect_authority_grammar_test.exs`, `test/unit/ssl/certificate_manager_test.exs` and `test/reactive_proxy/ssl/certificate_manager_supervision_test.exs`. The failing test reproduced the crash (`UnicodeConversionError` in the manager) before the fix. |
 | H1-1 | **FIXED** | `H1Connection.confirm_drain/1` returns `:discard` whenever `recv_buffer` is not empty, in every framing mode. Pinned by `test/reactive_proxy/proxy/streaming/h1_connection_test.exs`. |
+| REC-1 | **FIXED** | `Compression.streaming_decompress_chunk_capped/3` hands the output budget to the brotli and zstd decoders, which are driven step by step through their NIFs and stop within one brotli window (16 MiB at most) or one 128 KiB zstd buffer of it. `InspectionBuffer` and `StreamingBodyCollector` decode through it too, so no caller decodes `br` or `zstd` traffic unbounded. Pinned by `test/unit/compression_test.exs`, `test/reactive_proxy/streaming_body_collector_test.exs` and `test/reactive_proxy/proxy/streaming/inspection_buffer_test.exs`. The failing test measured the ratio: under 16 KiB of either coding returned 32 MiB against a 1 MiB budget. |
+| INT-1 | **FIXED, with a residual** | Every `:xmerl_scan` of traffic goes through `ReactiveProxy.SafeXml.scan/2`: a first read with `:xmerl_sax_parser` (no atoms, nothing fetched) refuses any `DOCTYPE` and any document that would create more than 1,000 new atoms, and new atoms must fit a node-wide budget of half the atom table. Pinned by `test/reactive_proxy/safe_xml_test.exs`, `test/reactive_proxy_web/xml_formatter_test.exs` and `test/reactive_proxy/testing/condition_evaluator_xml_safety_test.exs`. **Residual:** the budget can still be spent by traffic, about 500 documents of 1,000 new names each; after that XML with unseen names is neither matched nor prettified until the node restarts. The node no longer stops. Removing the residual means matching and formatting without xmerl's atom-named tree. |
 
 ## Method
 
@@ -55,8 +57,8 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 |---|---|---|---|---|
 | 1 | REV-1 | **Fixed.** h2c upgrade on the plain reverse listener drops the pinned-site context; :8080 becomes a forward proxy acting as the tenant | Anonymous | Traced twice |
 | 2 | TLS-1 | **Fixed.** A `CONNECT` with a non-UTF-8 host crashes the unsupervised certificate manager; interception stays broken for all tenants until restart | One proxy user | Traced twice, crash reproduced in a test |
-| 3 | REC-1 | Brotli and zstd decompression is capped on input, not output | Hostile upstream, on by default | Traced twice |
-| 4 | INT-1 | XML bodies are parsed with xmerl defaults: external DTD paths are read from disk and tag names become atoms | Hostile upstream or client | Options traced twice, crash suspected |
+| 3 | REC-1 | **Fixed.** Brotli and zstd decompression is capped on input, not output | Hostile upstream, on by default | Traced twice |
+| 4 | INT-1 | **Fixed, with a residual.** XML bodies are parsed with xmerl defaults: external DTD paths are read from disk and tag names become atoms | Hostile upstream or client | Options traced twice, crash suspected |
 | 5 | H2-1…4 | HTTP/2: no decoded header-list limit, no rapid-reset limit, no aggregate bound or deadline for a zero-window client | Anonymous on the reverse door | Traced twice |
 | 6 | INT-3 | Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
 | 7 | INT-4 | Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
@@ -462,8 +464,9 @@ enforced).
 
 ### REC-1. Brotli and zstd decompression is bounded by input, not output
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** high. Reachable by default from a hostile upstream.
-- **Verified:** traced twice (found independently in two passes). The achievable ratio needs a proof of concept.
+- **Verified:** traced twice (found independently in two passes). The ratio was measured while fixing: under 16 KiB of `br` or `zstd` decoded to 32 MiB in one call. The `StreamingBodyCollector` caller turned out not to be reachable, since `Connect` never passes it a `content_encoding`; it is capped all the same.
 - **Where:**
   - `lib/reactive_proxy/compression.ex:614-639` — the capped loop feeds 16 KiB input slices and checks the cap after each slice returns.
   - `:560-585` and `deps/brotli/src/brotli_decoder.erl:42-63` — the brotli decoder loops until the input is consumed and returns all output.
@@ -473,6 +476,7 @@ enforced).
 
 ### INT-1. XML parsing of traffic bodies reads local files and creates atoms
 
+- **Status:** fixed, with a residual: see Remediation status. The description below is the behaviour at the reviewed commit.
 - **Severity:** high.
 - **Verified:** parser options traced twice; the crash outcome is suspected.
 - **Where:**
@@ -586,7 +590,7 @@ enforced).
 ## Suggested order
 
 1. **REV-1, TLS-1, H1-1** — done.
-2. **REC-1, INT-1** — node-wide memory exhaustion from traffic content, reachable by default.
+2. **REC-1, INT-1** — done. INT-1 leaves a residual, described under Remediation status.
 3. **H2-1 to H2-4** — the HTTP/2 resource limits, which the reverse door exposes to anonymous clients.
 4. **INT-3, INT-4, INT-5** — masking bypasses and anonymous test mutation.
 5. **FWD-1, FWD-2, FWD-3, REV-2, REV-3** — identity and destination control.
