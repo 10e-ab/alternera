@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
@@ -62,6 +63,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      socket
      |> assign(:initialized, false)
      |> assign(:ws_stats, default_stats())
+     # When the statistics were last read and how long that took, in
+     # monotonic ms: what StatsRefresh.due?/3 decides the tick's re-read on.
+     |> assign(:ws_stats_read_at, nil)
+     |> assign(:ws_stats_read_ms, nil)
      |> assign(:ws_session_filters, default_filters())
      |> assign(:ws_session_active_filter_count, 0)
      |> assign(:ws_time_range, 60)
@@ -97,6 +102,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   def update(%{ws_stats_update: stats}, socket) do
     {:ok, assign(socket, :ws_stats, stats)}
+  end
+
+  def update(%{stats_tick: now_ms}, socket) do
+    {:ok, refresh_session_stats(socket, now_ms)}
   end
 
   def update(%{apply_filters: filters, filter_ref: ref}, socket) do
@@ -861,25 +870,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   defp do_load_websocket_data(socket, tenant_id) do
-    ws_time_range = socket.assigns[:ws_time_range] || 60
     page = socket.assigns[:ws_page] || 1
     per_page = socket.assigns[:ws_per_page] || @page_size
-    filters = socket.assigns[:ws_session_filters] || %{}
-    timezone = socket.assigns[:timezone] || "UTC"
 
-    {from_date, to_date} = resolve_ws_date_range(ws_time_range, socket, timezone)
-
-    # When column filters are active, cap the scan window to prevent slow scans
-    {from_date, scan_capped_from, scan_cap_limit} =
-      ScanCap.maybe_tighten_date_range(
-        from_date,
-        to_date,
-        [
-          table: "websocket_sessions",
-          active_filter_count: count_active_filters(filters)
-        ],
-        tenant_id
-      )
+    %{
+      ws_time_range: ws_time_range,
+      filters: filters,
+      from_date: from_date,
+      to_date: to_date,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    } = session_window(socket, tenant_id)
 
     # Use from_date for backward compatibility with existing Ash query
     start_time =
@@ -913,6 +914,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         scan_cap_limit: scan_cap_limit
       })
     end
+  end
+
+  # What a load reads: the tab's time range and filters as they are now, the
+  # range's lower bound pulled forward by the scan cap when column filters
+  # are active (to prevent slow scans). The list load and the statistics
+  # tick both take their window from here, so they cannot disagree.
+  defp session_window(socket, tenant_id) do
+    ws_time_range = socket.assigns[:ws_time_range] || 60
+    filters = socket.assigns[:ws_session_filters] || %{}
+    timezone = socket.assigns[:timezone] || "UTC"
+
+    {from_date, to_date} = resolve_ws_date_range(ws_time_range, socket, timezone)
+
+    {from_date, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        to_date,
+        [
+          table: "websocket_sessions",
+          active_filter_count: count_active_filters(filters)
+        ],
+        tenant_id
+      )
+
+    %{
+      ws_time_range: ws_time_range,
+      filters: filters,
+      from_date: from_date,
+      to_date: to_date,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    }
   end
 
   # A failed read shows an empty table; it must not be mistaken for a page
@@ -957,12 +990,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       Enum.map(sessions, &DataMasker.mask_session_for_display(&1, socket.assigns.tenant_id))
 
     # Calculate statistics using database aggregation (efficient - no need to load all sessions)
-    stats = calculate_stats_from_db(tenant_id, from_date, to_date, filters)
+    stats_read =
+      StatsRefresh.timed(fn ->
+        {:ok, calculate_stats_from_db(tenant_id, from_date, to_date, filters)}
+      end)
 
     # ALWAYS reset the stream
     socket
     |> assign(:loading, false)
-    |> assign(:ws_stats, stats)
+    |> put_session_stats(stats_read)
     |> assign(:has_next_page, has_next_page)
     |> assign(:ws_sessions_empty, Enum.empty?(sessions))
     |> assign(:ws_window_to_id, to_date && UUIDv7.upper_bound(to_date))
@@ -971,6 +1007,64 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:websocket_sessions, sessions, reset: true)
     |> sync_expanded_rows(sessions)
+  end
+
+  # Every statistics read records when it finished and how long it took,
+  # whether it came with a list load or from the stats tick. A tick read
+  # that failed keeps the statistics on screen.
+  defp put_session_stats(socket, {result, finished_at, duration_ms}) do
+    socket =
+      case result do
+        {:ok, stats} -> assign(socket, :ws_stats, stats)
+        :error -> socket
+      end
+
+    socket
+    |> assign(:ws_stats_read_at, finished_at)
+    |> assign(:ws_stats_read_ms, duration_ms)
+  end
+
+  # The re-read on the parent's stats tick (every 5s while this tab is the
+  # active one and the browser tab is visible): the statistics, and nothing
+  # else, are read again once StatsRefresh.due?/3 finds them old enough, over
+  # the window a list load would use now. Not while the panel is collapsed,
+  # and not while paused, when the window is frozen and the statistics
+  # cannot change.
+  defp refresh_session_stats(
+         %{assigns: %{initialized: true, stats_collapsed: false, paused: false}} = socket,
+         now_ms
+       ) do
+    assigns = socket.assigns
+
+    if assigns.tenant_id && map_size(assigns.filter_errors) == 0 &&
+         StatsRefresh.due?(now_ms, assigns.ws_stats_read_at, assigns.ws_stats_read_ms) do
+      tenant_id = assigns.tenant_id
+
+      put_session_stats(
+        socket,
+        StatsRefresh.timed(fn -> reread_session_stats(socket, tenant_id) end)
+      )
+    else
+      socket
+    end
+  end
+
+  defp refresh_session_stats(socket, _now_ms), do: socket
+
+  # A list load lets a database error take the page down with it; a read
+  # nobody asked for must not. Only the database failing to answer is caught.
+  defp reread_session_stats(socket, tenant_id) do
+    window = session_window(socket, tenant_id)
+
+    {:ok, calculate_stats_from_db(tenant_id, window.from_date, window.to_date, window.filters)}
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.error(
+        "[WebSocket Tab] Failed to re-read statistics for tenant #{tenant_id}: " <>
+          Exception.message(error)
+      )
+
+      :error
   end
 
   # Keeps the expanded set (and the URL) to rows actually on this page, so a

@@ -61,6 +61,10 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
 
   attr :class, :string, default: "", doc: "Additional CSS classes for the panel container"
 
+  attr :loading, :boolean,
+    default: false,
+    doc: "Dims the cards while their figures are being read again"
+
   slot :stat, required: true, doc: "Individual statistic cards (use reactive_stat_card inside)"
   slot :alerts, doc: "Optional alerts/warnings section displayed below stats"
 
@@ -109,10 +113,14 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
 
       <%!-- Statistics Grid (collapsible) --%>
       <div :if={!@collapsed}>
-        <div class={[
-          "grid gap-4",
-          grid_class(@grid_cols)
-        ]}>
+        <div
+          class={[
+            "grid gap-4",
+            grid_class(@grid_cols),
+            @loading && "opacity-60"
+          ]}
+          data-stats-loading={@loading && "true"}
+        >
           <div :for={stat <- @stat}>
             {render_slot(stat)}
           </div>

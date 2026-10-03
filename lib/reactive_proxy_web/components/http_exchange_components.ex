@@ -1705,7 +1705,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
   end
 
-  defp format_duration(us) when is_number(us) do
+  @doc """
+  A response time in microseconds as the list prints it: µs, ms, s or m.
+  Anything that is not a number is `-`.
+
+  Public for the HTTP tab's statistics panel, whose average has to read the
+  same as the rows under it.
+  """
+  def format_duration(us) when is_number(us) do
     cond do
       us < 1000 -> "#{round(us)}µs"
       us < 1_000_000 -> "#{Float.round(us / 1000, 1)}ms"
@@ -1714,7 +1721,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  defp format_duration(_), do: "-"
+  def format_duration(_), do: "-"
 
   defp format_response_time(nil), do: ""
   defp format_response_time(us) when us < 1000, do: "#{us}µs"

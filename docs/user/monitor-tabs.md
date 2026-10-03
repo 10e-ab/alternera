@@ -42,7 +42,9 @@ to WebSocket, marks it **connected** when the upgrade completes, and
 updates it while the connection lives. The **WebSocket Statistics**
 panel counts **Active Sessions**, **Total Sessions**, **Messages Sent**
 and **Messages Received** for the window, narrowed by the URL, Status
-and Upstream Host filters.
+and Upstream Host filters. It is read from the database when the list
+loads and again every 30 seconds, like the HTTP tab's panel (see
+[how the cards refresh](recording.md#how-the-cards-refresh)).
 
 | Column           | Shows                                                        |
 |------------------|--------------------------------------------------------------|
@@ -153,7 +155,10 @@ on page 1. A filter both sub-tabs offer carries over when you switch.
 The **Connection Statistics** panel shows **Active** connections (green,
 amber above 100, red above 1000), **Requests**, **Data Transferred** and
 **Avg Handshake** (TLS negotiation time; a dash without TLS rows) for
-the sub-tab, narrowed by its filters. There is no scan cap on this tab.
+the sub-tab, narrowed by its filters. It is read from the database when
+the list loads and again every 30 seconds (see
+[how the cards refresh](recording.md#how-the-cards-refresh)). There is
+no scan cap on this tab.
 
 Inbound columns: **Connected**, **Type** (HTTP, HTTPS, HTTP/2, WebSocket
 or Passthrough), **Client IP**, **Target Host**, **TLS** (the version

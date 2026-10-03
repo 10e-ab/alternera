@@ -13,6 +13,7 @@
   >
     <:stat>
       <.reactive_stat_card
+        id="conn-stat-active"
         label="Active"
         value={@conn_stats.active}
         unit="open connections"
@@ -27,17 +28,17 @@
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card label="Requests" unit="total requests">
+      <.reactive_stat_card id="conn-stat-requests" label="Requests" unit="total requests">
         {format_number(@conn_stats.total_requests)}
       </.reactive_stat_card>
     </:stat>
     <:stat>
-      <.reactive_stat_card label="Data Transferred" unit="sent + received">
+      <.reactive_stat_card id="conn-stat-data" label="Data Transferred" unit="sent + received">
         {FormatHelpers.format_bytes(@conn_stats.total_bytes)}
       </.reactive_stat_card>
     </:stat>
     <:stat>
-      <.reactive_stat_card label="Avg Handshake" unit="TLS negotiation">
+      <.reactive_stat_card id="conn-stat-handshake" label="Avg Handshake" unit="TLS negotiation">
         {format_handshake(@conn_stats.avg_handshake_us)}
       </.reactive_stat_card>
     </:stat>

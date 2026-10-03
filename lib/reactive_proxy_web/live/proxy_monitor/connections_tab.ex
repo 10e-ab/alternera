@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   # URL params carrying this tab's expanded rows (see RowExpansion). Inbound and
@@ -83,6 +84,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:loaded_rows, [])
      |> assign(:stats_collapsed, false)
      |> assign(:conn_stats, default_stats())
+     # When the statistics were last read and how long that took, in
+     # monotonic ms: what StatsRefresh.due?/3 decides the tick's re-read on.
+     |> assign(:conn_stats_read_at, nil)
+     |> assign(:conn_stats_read_ms, nil)
      |> assign(:proxy_user_options, [])
      |> stream(:connections, [])}
   end
@@ -161,6 +166,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     else
       {:ok, socket}
     end
+  end
+
+  def update(%{stats_tick: now_ms}, socket) do
+    {:ok, refresh_connection_stats(socket, now_ms)}
   end
 
   def update(assigns, socket) do
@@ -470,15 +479,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     {connections, has_next_page} = load_connection_list(socket, time_range: time_range, page: 1)
 
-    stats =
-      load_connection_stats(
-        socket.assigns.subtab,
-        socket.assigns.tenant_id,
-        time_range,
-        filters,
-        socket.assigns[:paused_at]
-      )
-
     socket =
       socket
       |> assign(:conn_time_range, time_range)
@@ -486,7 +486,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:filter_errors, %{})
       |> assign(:conn_page, 1)
       |> assign(:has_next_page, has_next_page)
-      |> assign(:conn_stats, stats)
+      |> read_connection_stats(time_range, filters)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
       |> sync_expanded_rows(connections)
@@ -536,19 +536,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         {connections, has_next_page} =
           load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
-        stats =
-          load_connection_stats(
-            socket.assigns.subtab,
-            socket.assigns.tenant_id,
-            time_range,
-            filters,
-            socket.assigns[:paused_at]
-          )
-
         socket
         |> assign(:conn_page, 1)
         |> assign(:has_next_page, has_next_page)
-        |> assign(:conn_stats, stats)
+        |> read_connection_stats(time_range, filters)
         |> stream(:connections, connections, reset: true)
         |> assign(:conn_displayed_count, length(connections))
         |> sync_expanded_rows(connections)
@@ -621,15 +612,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {connections, has_next_page} =
       load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
-    stats =
-      load_connection_stats(
-        socket.assigns.subtab,
-        socket.assigns.tenant_id,
-        time_range,
-        filters,
-        socket.assigns[:paused_at]
-      )
-
     notify_parent({:url_params_changed, conn_filters_to_url_params(filters)})
 
     socket
@@ -638,7 +620,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> assign(:filter_errors, %{})
     |> assign(:conn_page, 1)
     |> assign(:has_next_page, has_next_page)
-    |> assign(:conn_stats, stats)
+    |> read_connection_stats(time_range, filters)
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
     |> sync_expanded_rows(connections)
@@ -708,23 +690,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp finish_load(socket, connections, has_next_page, page) do
-    time_range = get_effective_time_range(socket)
-    filters = socket.assigns.conn_filters
-
-    stats =
-      load_connection_stats(
-        socket.assigns.subtab,
-        socket.assigns.tenant_id,
-        time_range,
-        filters,
-        socket.assigns[:paused_at]
-      )
-
     socket
     |> assign(:loading, false)
     |> assign(:has_next_page, has_next_page)
     |> assign(:conn_page, page)
-    |> assign(:conn_stats, stats)
+    |> read_connection_stats()
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
     |> sync_expanded_rows(connections)
@@ -1555,6 +1525,58 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   defp subtab_query_parts("outbound"),
     do: {"outbound_connections", &base_outbound_query/4, &apply_outbound_filters/2}
+
+  # The statistics panel, read for the subtab on screen. Every read goes
+  # through here, whether it comes with a list load or from the stats tick,
+  # so both look at the same subtab, tenant and pause anchor, and every read
+  # records when it finished and how long it took.
+  #
+  # read_connection_stats/1 is the read over what the list would load now:
+  # the effective time range is worked out afresh, since a relative range
+  # slides. The handlers that load a list for a range or filters they have
+  # not assigned yet pass those in.
+  defp read_connection_stats(socket) do
+    read_connection_stats(socket, get_effective_time_range(socket), socket.assigns.conn_filters)
+  end
+
+  defp read_connection_stats(socket, time_range, filters) do
+    {stats, finished_at, duration_ms} =
+      StatsRefresh.timed(fn ->
+        load_connection_stats(
+          socket.assigns.subtab,
+          socket.assigns.tenant_id,
+          time_range,
+          filters,
+          socket.assigns[:paused_at]
+        )
+      end)
+
+    socket
+    |> assign(:conn_stats, stats)
+    |> assign(:conn_stats_read_at, finished_at)
+    |> assign(:conn_stats_read_ms, duration_ms)
+  end
+
+  # The re-read on the parent's stats tick (every 5s while this tab is the
+  # active one and the browser tab is visible): the statistics, and nothing
+  # else, are read again once StatsRefresh.due?/3 finds them old enough. Not
+  # while the panel is collapsed, and not while paused, when the window is
+  # frozen and the statistics cannot change.
+  defp refresh_connection_stats(
+         %{assigns: %{initialized: true, stats_collapsed: false, conn_paused: false}} = socket,
+         now_ms
+       ) do
+    assigns = socket.assigns
+
+    if assigns.tenant_id && map_size(assigns.filter_errors) == 0 &&
+         StatsRefresh.due?(now_ms, assigns.conn_stats_read_at, assigns.conn_stats_read_ms) do
+      read_connection_stats(socket)
+    else
+      socket
+    end
+  end
+
+  defp refresh_connection_stats(socket, _now_ms), do: socket
 
   defp load_connection_stats(subtab, tenant_id, time_range, filters, paused_at) do
     {table, base_fn, filter_fn} = subtab_query_parts(subtab)

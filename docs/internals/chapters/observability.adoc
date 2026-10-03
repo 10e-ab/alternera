@@ -660,6 +660,66 @@ client, since neither will complete while broadcasts are suppressed. The
 elapsed time a pending row shows is computed in the browser from
 `data-requested-at`, so holding the row back does not skew what it reads.
 
+The statistics panels above the HTTP, WebSocket Sessions and Connections
+lists are deliberately not fed by the stream. Each is one aggregate over the
+rows its list would show, with the same window, filters and pause anchor,
+read from the database with every list load and re-read on a tick.
+`ProxyMonitorLive` runs a `:monitor_health` timer every 5 seconds while the
+browser tab is visible, and with each one sends the active tab's component a
+`stats_tick` carrying the tick's own monotonic time. The tab re-reads its
+statistics, and only those, when
+`ProxyMonitor.Shared.StatsRefresh.due?/3` agrees: 30 seconds have passed
+since the last read finished, and at least ten times as long as that read
+took. The second condition is what keeps a slow aggregate on a busy tenant
+from occupying the database: a read that took 5 seconds comes back after 50.
+A read made with a list load is never held back and only moves the clock the
+next tick is measured from. No tick read happens while the monitor is paused,
+because the window is frozen, or while the panel is collapsed. The tick
+carries its time so that a test can send one from the future instead of
+sleeping.
+
+Counting the stream in the page instead was built and removed. A row that
+completes around a database read is counted by both or by neither, rows the
+buffer drops never arrive, and rows that age out of a sliding range cannot be
+subtracted, so the page needed a correcting re-read anyway and was only ever
+approximately right between two of them.
+
+The HTTP panel's aggregate is `ProxyMonitor.HttpTabStatistics.load/2`: one
+statement over the list's own filtered Ash query that counts the rows, counts
+those that answered 5xx or carry a `termination`, averages `response_time_us`
+and sums the two body sizes. The HTTP list itself never counts, since it
+pages with a sentinel row, and with no column filter it reads one page off
+the `(tenant_id, id)` index and needs no scan cap. An aggregate reads every
+row in its window, so the panel is held to the tenant's
+`monitor_max_scan_rows` whether or not a filter is active; that cap is the
+panel's alone and does not raise the list's "limited to" notice. The HTTP tab
+is also the only one that skips the read while its panel is collapsed: a list
+load then only marks the figures stale, and the first update after the panel
+opens reads them. It is the only one that keeps its figures across a page
+change, since they do not depend on the page and the tick keeps them current;
+the other two tabs read with every list load.
+
+The HTTP read is also the only asynchronous one, because it is the only one
+large enough to matter: the list load starts it with `start_async` under the
+name `:http_stats` and carries on, and `handle_async/3` assigns the figures
+when they land. Both the panel's scan-cap lookup and the aggregate run in the
+task, and its duration is what the tick's back-off is measured from. LiveView
+delivers only the newest task of a name, so a read started over another
+replaces it; the older task is not cancelled, since killing it mid-query
+takes the connection with it, and runs on for at most the lookup's 2 seconds
+plus the aggregate's 5. A read made obsolete with no successor, by a list
+load while the panel is collapsed or by a list load that failed, has its
+`http_stats_loading` flag cleared, and `handle_async/3` ignores whatever
+arrives while that flag is off. The same flag keeps the tick from starting a
+second read and dims the cards, which keep the previous figures until the new
+ones arrive and read "-" before the first. A failed read and a crashed task
+both log, clear the figures and still record their duration. The task is
+handed `SettingsCache.instance_pdict_entries()`, because a task inherits no
+process dictionary and that is where a test's own settings cache is found;
+the scan-cap budget, the masked-search gating and Ash's own preparations all
+read it. The Passthrough panel is different again, fed by
+`PassthroughStatsCollector` rather than by a query.
+
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks
 high-water marks and logs a throttled warning past a threshold. It is

@@ -8,108 +8,50 @@
   <%!-- Statistics Panel --%>
   <.statistics_panel
     id="http_stats"
-    title="System Statistics"
-    subtitle="Monitor queue, rate, and protection status"
+    title="HTTP Statistics"
+    subtitle="Exchanges in the selected time range and filters"
     collapsed={@stats_collapsed}
-    grid_cols="6"
+    loading={@http_stats_loading}
+    grid_cols="4"
     class="mb-6"
   >
+    <%!-- Read from the database with each list load but a page turn, and
+         re-read on the parent's stats tick (every 30s at most); live rows do
+         not change them. A read runs in a task: the cards keep what they
+         show, dimmed, until it lands. @http_stats is nil before the first
+         read lands and when the last one failed, and the helpers then
+         answer "-". --%>
     <:stat>
       <.reactive_stat_card
-        label="Protection"
-        unit="status"
-        color={
-          cond do
-            @circuit_breaker_open ->
-              "red"
-
-            @rate_limit_stats.http_mode == :passthrough or
-                @rate_limit_stats.websocket_mode == :passthrough ->
-              "amber"
-
-            true ->
-              "green"
-          end
-        }
-      >
-        <%= cond do %>
-          <% @circuit_breaker_open -> %>
-            Circuit Active
-          <% @rate_limit_stats.http_mode == :passthrough and @rate_limit_stats.websocket_mode == :passthrough -> %>
-            Rate Limited (Both)
-          <% @rate_limit_stats.http_mode == :passthrough -> %>
-            Rate Limited (HTTP)
-          <% @rate_limit_stats.websocket_mode == :passthrough -> %>
-            Rate Limited (WS)
-          <% true -> %>
-            Normal
-        <% end %>
-      </.reactive_stat_card>
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
-        label="Connections"
-        value={@active_connections}
-        unit="active"
-        color={
-          cond do
-            @active_connections > 1000 -> "red"
-            @active_connections > 100 -> "amber"
-            true -> "default"
-          end
-        }
-      />
-    </:stat>
-    <:stat>
-      <.reactive_stat_card label="Rate" unit="msg/sec">
-        {Float.round(@message_rate, 1)}
-      </.reactive_stat_card>
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
-        label="Queue"
-        value={@buffer_queue_len}
-        unit="in buffer"
-        color={
-          cond do
-            @buffer_queue_len > 100 -> "amber"
-            true -> "default"
-          end
-        }
+        id="http-stat-requests"
+        label="Requests"
+        {HttpTabStatistics.requests_card(@http_stats, @http_stats_cap_limit)}
       />
     </:stat>
     <:stat>
       <.reactive_stat_card
-        label="Skipped"
-        value={@dropped_messages}
-        unit="from display"
-        color={if @dropped_messages > 0, do: "amber", else: "default"}
+        id="http-stat-errors"
+        label="Errors"
+        {HttpTabStatistics.errors_card(@http_stats)}
       />
     </:stat>
     <:stat>
       <.reactive_stat_card
-        label="Queue"
-        unit="in inbox"
-        color={
-          cond do
-            @message_queue_len > 1000 -> "red"
-            @message_queue_len > 100 -> "amber"
-            true -> "default"
-          end
-        }
-      >
-        {@message_queue_len}
-      </.reactive_stat_card>
+        id="http-stat-avg-response"
+        label="Avg response"
+        value={HttpTabStatistics.avg_response(@http_stats)}
+        unit="time to complete"
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        id="http-stat-data"
+        label="Data transferred"
+        value={HttpTabStatistics.data_transferred(@http_stats)}
+        unit="request + response bodies"
+      />
     </:stat>
     <:alerts>
-      <.reactive_alert_box
-        :if={@circuit_breaker_open}
-        variant="error"
-        icon="hero-exclamation-triangle"
-        border
-      >
-        Circuit breaker activated - system is under heavy load
-      </.reactive_alert_box>
       <.reactive_alert_box
         :if={@rate_limit_stats.http_mode == :passthrough}
         variant="warning"
@@ -148,7 +90,7 @@
         icon="hero-exclamation-circle"
         border
       >
-        High message queue - consider pausing to catch up
+        Live list is behind - pause to let it catch up
       </.reactive_alert_box>
       <.reactive_alert_box
         :if={@dropped_messages > 0 and !@paused}
@@ -156,7 +98,7 @@
         icon="hero-information-circle"
         border
       >
-        {@dropped_messages} messages not shown in UI (high load) - data is still recorded
+        {@dropped_messages} rows not shown in the live list (high load) - they are still recorded
       </.reactive_alert_box>
     </:alerts>
   </.statistics_panel>
