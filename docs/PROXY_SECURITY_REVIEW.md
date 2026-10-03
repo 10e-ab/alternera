@@ -11,15 +11,17 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and INT-3 to
-> INT-5 are fixed (see Remediation status, which also names what each fix
-> leaves); every other finding is open.
+> verified. REV-1, REV-3, FWD-3, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and
+> INT-3 to INT-5 are fixed (see Remediation status, which also names what
+> each fix leaves); every other finding is open.
 
 ## Remediation status
 
 | ID | Status | Fix |
 |---|---|---|
 | REV-1 | **FIXED** | `H1PoolForwarder` takes the h2c upgrade branch only on a connection with no reverse context; the reverse door ignores the offer and forwards the request as HTTP/1.1. Pinned by `test/integration/reverse_proxy_h1_test.exs`. |
+| REV-3 | **FIXED** | `H1PoolForwarder.reverse_route_check/2` holds every request of a reverse connection to the route the ingress gave the first: `CONNECT` is 405, an absent `Host` is 400, and a `Host` or an absolute-form authority that does not resolve to the pinned site in `SiteCache` is 421, answered before rules, mocks or the upstream see the request, counted as a front-door refusal of the pinned site's tenant, and the connection is closed. Pinned by `test/integration/reverse_proxy_h1_test.exs`. The check reads the live table, so it also covers the HTTP/1.1 half of REV-8: a site disabled or deleted while a connection is open is refused at that connection's next request. An idle connection, and one a WebSocket relay has taken over, stay open. |
+| FWD-3 | **FIXED** | `HttpProxyServer.authenticate_for_streaming/2` and `tls_leg_require_password/6` ask `AuthRateLimiter.blocked?/1` before verifying a credential: a request that carries `Proxy-Authorization` from a blocked source is answered 429 with nothing verified. Pinned by `test/integration/forward_proxy_h1_auth_rate_limit_test.exs` and `test/integration/secure_ingress_cert_auth_test.exs`. A request with no credential is not gated on this path, so a client that authenticates by address alone is served while its address is blocked; `CONNECT` and h2c refuse every request from a blocked source. |
 | TLS-1 | **FIXED** | Both forward legs refuse a `CONNECT` host outside `H1Grammar.connect_host?/1` with 400; `CertificateManager` applies the same grammar, is a child of the application supervisor, no longer owns its cache table, and returns an exception while minting to the caller. Pinned by `test/integration/connect_authority_grammar_test.exs`, `test/unit/ssl/certificate_manager_test.exs` and `test/reactive_proxy/ssl/certificate_manager_supervision_test.exs`. The failing test reproduced the crash (`UnicodeConversionError` in the manager) before the fix. |
 | H1-1 | **FIXED** | `H1Connection.confirm_drain/1` returns `:discard` whenever `recv_buffer` is not empty, in every framing mode. Pinned by `test/reactive_proxy/proxy/streaming/h1_connection_test.exs`. |
 | REC-1 | **FIXED** | `Compression.streaming_decompress_chunk_capped/3` hands the output budget to the brotli and zstd decoders, which are driven step by step through their NIFs and stop within one brotli window (16 MiB at most) or one 128 KiB zstd buffer of it. `InspectionBuffer` and `StreamingBodyCollector` decode through it too, so no caller decodes `br` or `zstd` traffic unbounded. Pinned by `test/unit/compression_test.exs`, `test/reactive_proxy/streaming_body_collector_test.exs` and `test/reactive_proxy/proxy/streaming/inspection_buffer_test.exs`. The failing test measured the ratio: under 16 KiB of either coding returned 32 MiB against a 1 MiB budget. |
@@ -78,7 +80,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 | 9 | INT-5 | **Fixed** on the reverse door. `REACTIVE-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
 | 10 | H1-1 | **Fixed.** Bytes after a `Content-Length` response stay buffered and the upstream connection is re-pooled | Needs an injection bug in the origin | Traced twice, reproduced in a test |
 | 11 | FWD-2 | The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
-| 12 | FWD-3 | The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
+| 12 | FWD-3 | **Fixed.** The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
 | 13 | INT-6 | `compiler_options` from the test API is interpolated into generated source | Tenant admin, only with test mode on | Traced twice |
 | 14 | REV-2 | Reverse-site upstreams are unvalidated and exempt from the SSRF guard, rule rewrites included | Tenant admin | Traced once |
 
@@ -113,6 +115,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### FWD-3. The failed-auth limiter does not gate credential verification on HTTP/1.1 requests
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium.
 - **Verified:** traced twice.
 - **Where:**
@@ -189,6 +192,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### REV-3. HTTP/1.1 keep-alive requests are never re-matched against the pinned site
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium-high.
 - **Verified:** traced twice.
 - **Where:** `lib/reactive_proxy/reverse_proxy/ingress.ex:131-149` resolves the site from the first head. `h1_pool_forwarder.ex:362-382` runs later requests with no site check; the module has no reference to `SiteCache`. Rules and mocks match on the client's `Host` (`:1203-1221`); `:preserve` forwards it verbatim (`:3116`); `X-Forwarded-Host` carries it (`:3141-3146`).
@@ -230,6 +234,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### REV-8. Disabling or deleting a site does not end established connections
 
+- **Status:** open, narrowed by the REV-3 fix: an HTTP/1.1 keep-alive connection is refused at its next request. WebSocket connections and an H2 client that omits `:authority` are as described below.
 - **Severity:** low-medium.
 - **Verified:** traced once.
 - **Where:** `lib/reactive_proxy/reverse_proxy/site_cache/refresh_change.ex:47-61`, `lib/reactive_proxy/proxy/connection_tracker.ex:307-322`, `h2_holder_codec.ex:1193-1195`.
