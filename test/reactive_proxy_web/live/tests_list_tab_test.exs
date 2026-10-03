@@ -1944,8 +1944,8 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       html = render(view)
       # After skip: Include button visible, Ignore buttons hidden for that header
       assert html =~ "phx-click=\"unskip_header\""
-      # The skipped header row should be dimmed
-      assert html =~ "opacity-40"
+      # The skipped header row should be muted
+      assert has_element?(view, ~s([data-header-row="connection"][data-muted="true"]))
     end
 
     test "unskipping a header restores Ignore and Skip buttons", %{

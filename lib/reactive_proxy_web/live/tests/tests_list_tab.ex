@@ -85,6 +85,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:failure_resolved_by_test, %{})
      |> assign(:failure_review_changed?, false)
      |> assign(:skipped_headers, MapSet.new())
+     |> assign(:session_tenant_body_rules, MapSet.new())
      |> assign(:ignored_header_names, [])
      |> assign(:sort_field, :priority)
      |> assign(:sort_direction, :asc)
@@ -725,7 +726,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              "Path '#{path}' will be ignored for all tests in this tenant"}
           )
 
-          {:noreply, after_tenant_rule_change(socket, updated_tenant)}
+          # Remembered for the rest of this review window so a tenant-wide
+          # path added by mistake can be taken back here; older ones stay
+          # read-only (they are the tenant settings' to change).
+          session_rules =
+            MapSet.put(socket.assigns.session_tenant_body_rules, body_rule_identifier(rule))
+
+          {:noreply,
+           socket
+           |> assign(:session_tenant_body_rules, session_rules)
+           |> after_tenant_rule_change(updated_tenant)}
 
         {:error, error} ->
           Logger.error("Failed to add tenant-level body ignore path: #{inspect(error)}")
@@ -2147,7 +2157,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              ) do
           {:ok, dismissed_candidate} ->
             update_test_update_available_flag(test_id, current_user, tenant_id)
-            send(self(), {:tests_list_tab_notify, :success, "Update dismissed"})
 
             # Dismiss is a "not this one" verdict, so in a queued review it
             # moves straight on to the next pending item (and to the end
@@ -2222,7 +2231,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           {:ok, _updated_test} ->
             # Body only. The header and status changes stay on screen — this no
             # longer stamps the candidate or closes the modal.
-            send(self(), {:tests_list_tab_notify, :success, "New response body accepted"})
             {:noreply, refresh_diff_modal(socket, true)}
 
           {:error, error} ->
@@ -2290,14 +2298,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
-      {rule, success_message} =
+      rule =
         case ignore_type do
-          "value_changes" ->
-            {%{"ignore_value_changes" => true},
-             "Header value changes will be ignored in future diff checks"}
-
-          _ ->
-            {%{"ignore_all" => true}, "All header changes will be ignored in future diff checks"}
+          "value_changes" -> %{"ignore_value_changes" => true}
+          _ -> %{"ignore_all" => true}
         end
 
       updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "headers", rule)
@@ -2308,7 +2312,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            ) do
         {:ok, updated_test} ->
           socket = after_rule_change(socket, updated_test)
-          send(self(), {:tests_list_tab_notify, :success, success_message})
           {:noreply, socket}
 
         {:error, error} ->
@@ -2357,12 +2360,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               socket
               |> assign(:diff_test, updated_test)
               |> recompute_ignored_headers()
-
-            send(
-              self(),
-              {:tests_list_tab_notify, :success,
-               "Header '#{header_name}' is no longer ignored for this test"}
-            )
 
             {:noreply, socket}
 
@@ -2466,12 +2463,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         {:ok, updated_test} ->
           socket = after_rule_change(socket, updated_test)
 
-          send(
-            self(),
-            {:tests_list_tab_notify, :success,
-             "Header '#{header_name}' will be ignored in future diff checks"}
-          )
-
           {:noreply, socket}
 
         {:error, error} ->
@@ -2573,11 +2564,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                tenant: tenant_id
              ) do
           {:ok, _updated_test} ->
-            send(
-              self(),
-              {:tests_list_tab_notify, :success, "New status code accepted: #{status_code}"}
-            )
-
             {:noreply, refresh_diff_modal(socket, true)}
 
           {:error, error} ->
@@ -2639,12 +2625,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          send(
-            self(),
-            {:tests_list_tab_notify, :success,
-             "Status code changes will be ignored in future diff checks"}
-          )
-
           # The updated test was previously discarded, so the modal kept the
           # stale rules and the status section never showed as covered.
           {:noreply, after_rule_change(socket, updated_test)}
@@ -2676,8 +2656,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
       rule_key = body_ignore_rule_key(ignore_type)
 
-      {updated_rules, message} =
-        build_body_ignore_toggle(test, rule_key)
+      updated_rules = build_body_ignore_toggle(test, rule_key)
 
       case Test.update(test, %{ignored_diff_patterns: updated_rules},
              actor: current_user,
@@ -2686,7 +2665,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         {:ok, updated_test} ->
           socket = after_rule_change(socket, updated_test)
 
-          send(self(), {:tests_list_tab_notify, :success, message})
           {:noreply, socket}
 
         {:error, error} ->
@@ -2782,11 +2760,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         {:ok, updated_test} ->
           socket = after_rule_change(socket, updated_test)
 
-          send(
-            self(),
-            {:tests_list_tab_notify, :success, "Path '#{path}' removed from ignore rules"}
-          )
-
           {:noreply, socket}
 
         {:error, error} ->
@@ -2804,6 +2777,63 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         )
 
         {:noreply, socket}
+    end
+  end
+
+  # Only a tenant-wide path added in this review window can be removed from
+  # here; the identifier must be one this window recorded, so a crafted event
+  # cannot strip older tenant rules.
+  def handle_event("remove_tenant_body_ignore_path", %{"identifier" => identifier}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    session_rules = socket.assigns.session_tenant_body_rules
+
+    cond do
+      not MapSet.member?(session_rules, identifier) ->
+        Logger.warning(
+          "Refused to remove tenant body ignore rule #{inspect(identifier)}: not added in this review"
+        )
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "Only paths added in this review can be removed here"}
+        )
+
+        {:noreply, socket}
+
+      not tenant_admin?(current_user, tenant_id) ->
+        Logger.warning("Non-admin tried to remove tenant body ignore rule #{inspect(identifier)}")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "Only tenant admins can modify tenant-level rules"}
+        )
+
+        {:noreply, socket}
+
+      true ->
+        alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+        tenant = Ash.get!(Tenant, tenant_id, actor: current_user)
+        updated_rules = IgnoreRuleMatcher.remove_ignore_rule(tenant, "body", identifier)
+
+        case Tenant.update(tenant, %{ignored_diff_patterns: updated_rules}, actor: current_user) do
+          {:ok, updated_tenant} ->
+            {:noreply,
+             socket
+             |> assign(:session_tenant_body_rules, MapSet.delete(session_rules, identifier))
+             |> after_tenant_rule_change(updated_tenant)}
+
+          {:error, error} ->
+            Logger.error("Failed to remove tenant-level body ignore path: #{inspect(error)}")
+
+            send(
+              self(),
+              {:tests_list_tab_notify, :error, "Failed to remove tenant-level ignore rule"}
+            )
+
+            {:noreply, socket}
+        end
     end
   end
 
@@ -2839,13 +2869,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          codes_str = Enum.join(codes, ", ")
           socket = after_rule_change(socket, updated_test)
-
-          send(
-            self(),
-            {:tests_list_tab_notify, :success, "Status codes #{codes_str} added to allowed list"}
-          )
 
           {:noreply, socket}
 
@@ -3054,12 +3078,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            tenant: tenant_id
          ) do
       {:ok, updated_test} ->
-        send(
-          self(),
-          {:tests_list_tab_notify, :success,
-           "#{Enum.join(codes, " and ")} are now treated as the same outcome for this mock"}
-        )
-
         {:noreply, after_rule_change(socket, updated_test)}
 
       {:error, error} ->
@@ -3113,10 +3131,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       {:ok, _updated_test} ->
         # Headers only. Body and status changes stay on screen — this no longer
         # stamps the candidate or closes the modal.
-        send(
-          self(),
-          {:tests_list_tab_notify, :success, build_headers_update_message(skipped_headers)}
-        )
 
         {:noreply, refresh_diff_modal(socket, true)}
 
@@ -3165,16 +3179,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  defp build_headers_update_message(skipped_headers) do
-    skipped_count = MapSet.size(skipped_headers)
-
-    if skipped_count > 0 do
-      "Response headers updated (#{skipped_count} skipped)"
-    else
-      "Response headers updated successfully"
-    end
-  end
-
   defp run_probe_task(test_id, tenant_id, current_user, liveview_pid, component_id) do
     case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
       {:ok, test} ->
@@ -3204,14 +3208,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp build_body_ignore_toggle(test, rule_key) do
     alias ReactiveProxy.Testing.IgnoreRuleMatcher
     body_rules = get_in(test.ignored_diff_patterns || %{}, ["body"]) || %{}
-    label = rule_key |> String.replace("_", " ") |> String.capitalize()
 
     if body_rules[rule_key] == true do
-      {IgnoreRuleMatcher.remove_ignore_rule(test, "body", rule_key),
-       "#{label} re-enabled for diff checks"}
+      IgnoreRuleMatcher.remove_ignore_rule(test, "body", rule_key)
     else
-      {IgnoreRuleMatcher.add_ignore_rule(test, "body", %{rule_key => true}),
-       "#{label} will be ignored in future diff checks"}
+      IgnoreRuleMatcher.add_ignore_rule(test, "body", %{rule_key => true})
     end
   end
 
@@ -5418,6 +5419,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:drift_sample, nil)
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
+    |> assign(:session_tenant_body_rules, MapSet.new())
   end
 
   # -- Failure review queue --
@@ -6636,6 +6638,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # Decide which body rule shape to send to IgnoreRuleMatcher based on the test's
   # response content type and the input string. For text bodies, `line:N` becomes
   # a line-number pattern; anything else becomes a regex pattern.
+  # The key `IgnoreRuleMatcher.remove_ignore_rule/3` takes for a body rule,
+  # the same prefixes `remove_body_ignore_path` builds from the chip's kind.
+  defp body_rule_identifier(%{"xml_path" => path}), do: "xml:" <> path
+  defp body_rule_identifier(%{"text_line" => n}), do: "text_line:" <> to_string(n)
+  defp body_rule_identifier(%{"text_regex" => regex}), do: "text_regex:" <> regex
+  defp body_rule_identifier(%{"path" => path}), do: path
+
   defp build_per_test_body_rule(content_type, input) do
     cond do
       xml_content_type?(content_type) ->

@@ -240,7 +240,7 @@
         phx-click="review_updates"
         phx-target={@myself}
         title="Step through the pending updates shown on this page"
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-amber-100 dark:bg-gray-900/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-400/40 hover:bg-amber-200 dark:hover:bg-gray-700"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-white dark:bg-gray-900/60 text-amber-800 dark:text-amber-200 border border-amber-400 dark:border-amber-400/40 hover:bg-amber-50 dark:hover:bg-gray-700"
       >
         <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
         Review {@updates_available_count} update{if @updates_available_count == 1,
@@ -1571,13 +1571,13 @@
           <%!-- The header names the test under review whether it came from a
                 queue or from a single test; the position and the step buttons
                 only mean something for a queue. --%>
-          <div class="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-amber-50 dark:bg-gray-900/60 border border-amber-200 dark:border-gray-700 dark:border-l-4 dark:border-l-amber-500">
-            <div class="min-w-0 flex-1 text-xs text-amber-800 dark:text-gray-100">
+          <div class="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500">
+            <div class="min-w-0 flex-1 text-xs text-gray-900 dark:text-gray-100">
               <div :if={position} class="font-semibold">{position}</div>
               <div
                 class={[
                   "truncate",
-                  position && "text-amber-700 dark:text-gray-400",
+                  position && "text-gray-500 dark:text-gray-400",
                   !position && "font-semibold"
                 ]}
                 title={@diff_test.name}
@@ -1595,7 +1595,7 @@
                   title={"#{key}: #{value}"}
                   class="inline-block max-w-[14rem] truncate px-1.5 py-0.5 text-[10px] rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
                 >
-                  <span class="opacity-70">{key}:</span> {value}
+                  <span class="text-indigo-600 dark:text-indigo-300">{key}:</span> {value}
                 </span>
                 <span
                   :if={hidden_labels > 0}
@@ -1627,9 +1627,9 @@
                 disabled={@review_index == 0}
                 title="Go back to the previous update"
                 class={[
-                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-gray-600 text-amber-800 dark:text-gray-200 bg-white dark:bg-gray-800",
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800",
                   @review_index == 0 && "opacity-40 cursor-default",
-                  @review_index > 0 && "hover:bg-amber-100 dark:hover:bg-gray-700"
+                  @review_index > 0 && "hover:bg-gray-100 dark:hover:bg-gray-700"
                 ]}
               >
                 <.icon name="hero-arrow-left" class="w-3 h-3" /> Previous
@@ -1641,9 +1641,9 @@
                 disabled={not review_next_enabled?(assigns)}
                 title="Move to the next update"
                 class={[
-                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-gray-600 text-amber-800 dark:text-gray-200 bg-white dark:bg-gray-800",
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800",
                   !review_next_enabled?(assigns) && "opacity-40 cursor-default",
-                  review_next_enabled?(assigns) && "hover:bg-amber-100 dark:hover:bg-gray-700"
+                  review_next_enabled?(assigns) && "hover:bg-gray-100 dark:hover:bg-gray-700"
                 ]}
               >
                 Next <.icon name="hero-arrow-right" class="w-3 h-3" />
@@ -1746,9 +1746,9 @@
               id={"drift-review-#{@diff_candidate.id}"}
               class="p-4 rounded-lg bg-purple-50 dark:bg-purple-900/20"
             >
-              <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
+              <h3 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
                 Endpoint Drift
-              </h4>
+              </h3>
               <p class="text-sm text-gray-700 dark:text-gray-300">
                 Over the last {Map.get(summary, "window_hours")}h, {sampled} live {if sampled == 1,
                   do: "response",
@@ -1828,9 +1828,9 @@
                 id={"drift-sample-#{@diff_candidate.id}"}
                 class="mt-4 pt-3 border-t border-purple-200 dark:border-purple-800"
               >
-                <h5 class="text-sm font-semibold text-purple-800 dark:text-purple-200">
+                <h4 class="text-sm font-semibold text-purple-800 dark:text-purple-200">
                   Representative response
-                </h5>
+                </h4>
                 <p
                   id={"drift-sample-caveat-#{@diff_candidate.id}"}
                   class="mt-1 text-xs text-gray-600 dark:text-gray-300"
@@ -1919,9 +1919,9 @@
               states.status == :changed &&
                 "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500"
             ]}>
-              <h4 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
+              <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
                 Status Code Differs <.section_badge state={states.status} />
-              </h4>
+              </h3>
               <div class={[
                 "flex items-center gap-4 text-sm",
                 states.status == :ignored && "opacity-50"
@@ -2010,9 +2010,9 @@
               states.headers == :changed &&
                 "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500"
             ]}>
-              <h4 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
+              <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
                 Headers Changed <.section_badge state={states.headers} />
-              </h4>
+              </h3>
               <div class="space-y-2 text-sm max-h-[45vh] overflow-y-auto">
                 <%!-- The values of a header the tenant masks are shown as the
                      mask token; accepting the change still takes the recorded
@@ -2022,13 +2022,29 @@
                   <% ignore_source = Map.get(@ignored_header_names, header_name) %>
                   <% is_ignored = ignore_source != nil %>
                   <% change_type = change["change"] || change[:change] %>
-                  <div class="p-2 rounded">
+                  <%!-- Only a header still waiting for a decision is marked; an
+                        ignored or skipped one is muted, values and buttons
+                        included, so the row that needs action stands out.
+                        Muted by colour rather than opacity: opacity took the
+                        text below the WCAG AA contrast minimum. --%>
+                  <% muted = is_skipped || is_ignored %>
+                  <div
+                    data-header-row={header_name}
+                    data-muted={to_string(muted)}
+                    class={[
+                      "p-2 rounded",
+                      !muted && "border-l-4 border-amber-500 bg-gray-50 dark:bg-gray-800"
+                    ]}
+                  >
                     <div class="flex items-center justify-between">
-                      <div class={[
-                        "flex items-center gap-2",
-                        (is_skipped || is_ignored) && "opacity-40"
-                      ]}>
-                        <span class="font-medium text-gray-900 dark:text-gray-100">
+                      <div class="flex items-center gap-2">
+                        <span class={[
+                          "font-medium",
+                          if(muted,
+                            do: "text-gray-500 dark:text-gray-400",
+                            else: "text-gray-900 dark:text-gray-100"
+                          )
+                        ]}>
                           {header_name}
                         </span>
                         <%= if is_ignored do %>
@@ -2042,11 +2058,12 @@
                         <% end %>
                         <span class={[
                           "text-xs px-1.5 py-0.5 rounded",
-                          change_type == "added" &&
+                          muted && "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
+                          !muted && change_type == "added" &&
                             "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-                          change_type == "removed" &&
+                          !muted && change_type == "removed" &&
                             "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-                          change_type == "changed" &&
+                          !muted && change_type == "changed" &&
                             "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
                         ]}>
                           {change_type}
@@ -2061,7 +2078,7 @@
                               phx-target={@myself}
                               phx-value-test-id={@diff_test.id}
                               phx-value-header-name={header_name}
-                              class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-blue-300 dark:border-blue-600 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-800/50 cursor-pointer transition-colors"
+                              class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer transition-colors"
                               title={"Stop ignoring #{header_name} for this test only"}
                             >
                               <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore for this test
@@ -2074,7 +2091,7 @@
                               phx-target={@myself}
                               phx-value-test-id={@diff_test.id}
                               phx-value-header-name={header_name}
-                              class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-orange-300 dark:border-orange-400/40 text-orange-700 dark:text-orange-200 bg-orange-50 dark:bg-gray-900/60 hover:bg-orange-100 dark:hover:bg-gray-700 cursor-pointer transition-colors"
+                              class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer transition-colors"
                               title={"Stop ignoring #{header_name} for all tests in this tenant"}
                             >
                               <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore for all tests
@@ -2138,22 +2155,50 @@
                     <div class="mt-1 font-mono text-xs">
                       <%= case change_type do %>
                         <% "changed" -> %>
-                          <div class="text-red-500 dark:text-red-400">
-                            <span class="select-none text-gray-500">- </span>{change["old"] ||
+                          <div class={
+                            if(muted,
+                              do: "text-gray-500 dark:text-gray-400",
+                              else: "text-red-600 dark:text-red-400"
+                            )
+                          }>
+                            <span class="select-none text-gray-500 dark:text-gray-400">- </span>{change[
+                              "old"
+                            ] ||
                               change[:old]}
                           </div>
-                          <div class="text-blue-500 dark:text-blue-400">
-                            <span class="select-none text-gray-500">+ </span>{change["new"] ||
+                          <div class={
+                            if(muted,
+                              do: "text-gray-500 dark:text-gray-400",
+                              else: "text-blue-600 dark:text-blue-400"
+                            )
+                          }>
+                            <span class="select-none text-gray-500 dark:text-gray-400">+ </span>{change[
+                              "new"
+                            ] ||
                               change[:new]}
                           </div>
                         <% "added" -> %>
-                          <div class="text-blue-500 dark:text-blue-400">
-                            <span class="select-none text-gray-500">+ </span>{change["new"] ||
+                          <div class={
+                            if(muted,
+                              do: "text-gray-500 dark:text-gray-400",
+                              else: "text-blue-600 dark:text-blue-400"
+                            )
+                          }>
+                            <span class="select-none text-gray-500 dark:text-gray-400">+ </span>{change[
+                              "new"
+                            ] ||
                               change[:new] || change["value"] || change[:value]}
                           </div>
                         <% "removed" -> %>
-                          <div class="text-red-500 dark:text-red-400">
-                            <span class="select-none text-gray-500">- </span>{change["old"] ||
+                          <div class={
+                            if(muted,
+                              do: "text-gray-500 dark:text-gray-400",
+                              else: "text-red-600 dark:text-red-400"
+                            )
+                          }>
+                            <span class="select-none text-gray-500 dark:text-gray-400">- </span>{change[
+                              "old"
+                            ] ||
                               change[:old] || change["value"] || change[:value]}
                           </div>
                         <% _ -> %>
@@ -2215,7 +2260,7 @@
             :if={@diff_view[:skipped_comparison] == :content_type_mismatch}
             class="p-4 rounded-lg bg-gray-100 dark:bg-gray-800/60"
           >
-            <h4 class="font-semibold text-gray-700 dark:text-gray-200 mb-1">Body Not Compared</h4>
+            <h3 class="font-semibold text-gray-700 dark:text-gray-200 mb-1">Body Not Compared</h3>
             <p class="text-sm text-gray-600 dark:text-gray-300">
               The content type changed from
               <span class="font-mono">{@diff_test.response_content_type || "unknown"}</span>
@@ -2240,9 +2285,9 @@
               states.body == :changed &&
                 "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500"
             ]}>
-              <h4 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
+              <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
                 Body Changed <.section_badge state={states.body} />
-              </h4>
+              </h3>
               <div class="max-h-[55vh] overflow-y-auto bg-gray-900 rounded">
                 <.colorized_diff diff={shown_diff} context_lines={3} />
               </div>
@@ -2362,17 +2407,48 @@
                       one here looks like nothing happened. --%>
                 <% tenant_body_rules =
                   get_in(@diff_tenant && @diff_tenant.ignored_diff_patterns, ["body"]) || %{} %>
+                <%!-- Each path with the identifier `remove_ignore_rule/3` takes,
+                      the same "xml:" prefix the per-mock chips use. --%>
                 <% tenant_paths =
-                  Map.get(tenant_body_rules, "ignored_field_patterns", []) ++
-                    Map.get(tenant_body_rules, "ignored_xml_element_patterns", []) %>
+                  Enum.map(
+                    Map.get(tenant_body_rules, "ignored_field_patterns", []),
+                    &{&1["path"], &1["path"]}
+                  ) ++
+                    Enum.map(
+                      Map.get(tenant_body_rules, "ignored_xml_element_patterns", []),
+                      &{&1["path"], "xml:" <> &1["path"]}
+                    ) %>
                 <%= if tenant_paths != [] do %>
-                  <div class="flex flex-wrap items-center gap-1.5 mt-1">
-                    <%= for pattern <- tenant_paths do %>
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-orange-300 dark:border-orange-400/40 text-orange-700 dark:text-orange-200 bg-orange-50 dark:bg-gray-900/60">
-                        {pattern["path"]}
-                        <span class="not-italic text-[10px] uppercase tracking-wide opacity-70">
-                          all tests
-                        </span>
+                  <%!-- Plain gray text, not the orange of the "for all tests"
+                        buttons: these are context. Only a path added in this
+                        review window gets a remove button, so a mistaken
+                        "Ignore Path for all tests" can be taken back here;
+                        older ones belong to the tenant settings. --%>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    <span
+                      class="inline-flex items-center gap-1 shrink-0"
+                      title="Tenant-wide ignore rules; change them in the tenant settings"
+                    >
+                      <.icon name="hero-lock-closed" class="w-3 h-3" /> Ignored for all tests:
+                    </span>
+                    <%= for {path, identifier} <- tenant_paths do %>
+                      <span class="inline-flex items-center gap-1 px-1.5 py-0.5 font-mono rounded bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                        {path}
+                        <button
+                          :if={
+                            @is_tenant_admin &&
+                              MapSet.member?(@session_tenant_body_rules, identifier)
+                          }
+                          type="button"
+                          aria-label={"Remove #{path} from all tests"}
+                          title="Added in this review — remove it from all tests"
+                          phx-click="remove_tenant_body_ignore_path"
+                          phx-target={@myself}
+                          phx-value-identifier={identifier}
+                          class="hover:text-red-600 dark:hover:text-red-400"
+                        >
+                          <.icon name="hero-x-mark" class="w-3 h-3" />
+                        </button>
                       </span>
                     <% end %>
                   </div>

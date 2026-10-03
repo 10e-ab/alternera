@@ -319,11 +319,11 @@ defmodule ReactiveProxyWeb.Layouts do
       class={[
         "px-4 py-3 flex items-center justify-between border-b",
         notification.severity == :error &&
-          "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800",
+          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 dark:border-l-red-500",
         notification.severity == :warning &&
-          "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800",
+          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500",
         notification.severity == :info &&
-          "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800"
+          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 dark:border-l-blue-500"
       ]}
     >
       <div class="flex items-center gap-2 min-w-0">
@@ -338,9 +338,9 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <span class={[
           "text-sm",
-          notification.severity == :error && "text-red-800 dark:text-red-200",
-          notification.severity == :warning && "text-amber-800 dark:text-amber-200",
-          notification.severity == :info && "text-blue-800 dark:text-blue-200"
+          notification.severity == :error && "text-gray-900 dark:text-gray-100",
+          notification.severity == :warning && "text-gray-900 dark:text-gray-100",
+          notification.severity == :info && "text-gray-900 dark:text-gray-100"
         ]}>
           <strong>{notification.title}</strong>
           <span class="hidden sm:inline">{" — " <> notification.message}</span>
@@ -364,11 +364,11 @@ defmodule ReactiveProxyWeb.Layouts do
         class={[
           "ml-2 p-1 rounded-md flex-shrink-0 transition-colors",
           notification.severity == :error &&
-            "text-red-500 hover:text-red-700 hover:bg-red-100 dark:text-red-400 dark:hover:text-red-200 dark:hover:bg-red-800/50",
+            "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
           notification.severity == :warning &&
-            "text-amber-500 hover:text-amber-700 hover:bg-amber-100 dark:text-amber-400 dark:hover:text-amber-200 dark:hover:bg-amber-800/50",
+            "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
           notification.severity == :info &&
-            "text-blue-500 hover:text-blue-700 hover:bg-blue-100 dark:text-blue-400 dark:hover:text-blue-200 dark:hover:bg-blue-800/50"
+            "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
         ]}
         title="Acknowledge notification"
       >
