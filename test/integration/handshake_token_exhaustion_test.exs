@@ -14,8 +14,13 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
   ETS tables, so no private instance can be started); `async: false`. The pool
   is shrunk to 100 for the test: the real 1000 needs ~2000 descriptors
   (both ends of every socket), past CI's open-file limit (`:emfile`).
+
+  `DataCase` for the sandbox owner alone: the listener supervisor's `SiteCache`
+  reads the database as it starts, and without an owner of this test's own
+  that read rode on the previous test's shared connection and died with it
+  ("owner exited") whenever the two overlapped.
   """
-  use ExUnit.Case, async: false
+  use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.ReverseProxyTestHelpers, only: [start_reverse_listeners!: 1]
 
