@@ -11,9 +11,10 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1, REV-3, FWD-1 to FWD-3, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and
-> INT-3 to INT-5 are fixed (see Remediation status, which also names what
-> each fix leaves); REV-2 is fixed in part; every other finding is open.
+> verified. REV-1, REV-3, REV-4, FWD-1 to FWD-3, TLS-1, H1-1, REC-1, INT-1, H2-1 to H2-4 and
+> INT-3 to INT-6 are fixed (see Remediation status, which also names what
+> each fix leaves); REV-2 and TLS-6 are fixed in part; every other finding is
+> open.
 
 ## Remediation status
 
@@ -21,11 +22,14 @@ commit and will drift; treat them as pointers to the function, not the line.
 |---|---|---|
 | REV-1 | **FIXED** | `H1PoolForwarder` takes the h2c upgrade branch only on a connection with no reverse context; the reverse door ignores the offer and forwards the request as HTTP/1.1. Pinned by `test/integration/reverse_proxy_h1_test.exs`. |
 | REV-2 | **PARTLY FIXED** | Done: the reverse trust follows the dial target, not the connection. `H1PoolForwarder.reverse_trusted?/2` holds only when the request dials the site's fixed upstream host and port, so a target that a `rewrite_host` or `rewrite_url` rule chose goes through the client-SSRF guard and into the pool under an untrusted key. Pinned by `test/integration/reverse_proxy_h1_test.exs`. HTTP/2 and WebSocket needed no change: on a reverse connection both dial the fixed upstream whatever a rule rewrote. Not done, and waiting on a policy decision: the site's own upstream is still a free string that is never checked, at save or at dial, so a tenant admin can still point a site at loopback, a private address or the metadata address; `SelfLoopGuard` is still a literal string match. |
+| REV-4 | **FIXED** | The reverse door serves a request target only in origin-form, as `*`, or as absolute-form with a lower-case `http://` or `https://` scheme (`H1Grammar.reverse_request_target?/1`); anything else is 400, at the ingress for the first request and in `H1PoolForwarder.reverse_route_check/2` for later ones. Pinned by `test/integration/reverse_proxy_h1_test.exs` and `test/reactive_proxy/proxy/streaming/h1_grammar_test.exs`. The failing test settled the "suspected" part on the proxy side: `GET ws://other.example/x` with the site's `Host` was forwarded and answered 200. This also closes H1-7 on the reverse door; the forward door is unchanged. Not run: the http11probe and http-garden reverse suites. |
 | REV-3 | **FIXED** | `H1PoolForwarder.reverse_route_check/2` holds every request of a reverse connection to the route the ingress gave the first: `CONNECT` is 405, an absent `Host` is 400, and a `Host` or an absolute-form authority that does not resolve to the pinned site in `SiteCache` is 421, answered before rules, mocks or the upstream see the request, counted as a front-door refusal of the pinned site's tenant, and the connection is closed. Pinned by `test/integration/reverse_proxy_h1_test.exs`. The check reads the live table, so it also covers the HTTP/1.1 half of REV-8: a site disabled or deleted while a connection is open is refused at that connection's next request. An idle connection, and one a WebSocket relay has taken over, stay open. |
 | FWD-1 | **FIXED, with residuals** | `Authenticator.authenticate/2` evaluates a presented `Proxy-Authorization` before the source address. The credential names the user; the address counts only when it is that user's own; a credential from another user's address is served as the credential's user under that user's policy; a header that does not verify is refused and the address does not stand in for it. `HttpProxyServer.authenticate_for_streaming/2` no longer authenticates a partial head by address, since the credential may be in the unread bytes. Pinned by `test/unit/proxy/authenticator_test.exs` and `test/reactive_proxy/proxy/http_proxy_server_legacy_dispatch_test.exs`. **Residuals:** (1) an h2c prior-knowledge connection from a registered address, on the plain port or the TLS leg, is still authenticated by address before its first `HEADERS` is read; closing that sends every address-authenticated h2c connection through the first-`HEADERS` peek, which wants an h2spec-forward run. (2) A request that carries no credential is attributed by address as before. A client that sends its credential only after a 407 challenge, which is what browsers and most HTTP libraries do, never gets the challenge from an address another tenant has claimed: its first request is served as that tenant's user. The fix therefore protects clients that send the credential with the first request (`curl --proxy-user`, the relay) and no others. Closing the rest means deciding who may claim an address: claims are still open to `tenant_admin` and `test_admin`, nothing checks that the claimant controls the address, and the uniqueness error still says that some tenant holds it. **Behaviour change:** a client on a registered address that sends a `Proxy-Authorization` which does not verify used to be served by address and now gets 407. |
 | FWD-2 | **FIXED** | `SsrfProtection.resolve_connection/3` replaces `validate_connection/3`: it looks the name up once, checks every answer and returns the IPv4 addresses it checked, and `Connect.dial_passthrough/3`, `H1Connection`, `H2Connector`, `WebSocketUpgrade` and direct replay connect to those addresses (`SsrfProtection.connect_tcp/4`, `dial/3`), keeping the name for SNI, certificate verification and `Host`. The guard has no entry point that only answers yes or no. The hardening is in: 6to4 and Teredo addresses are checked as the IPv4 address they carry, and `64:ff9b:1::/48` is refused. Pinned by `test/reactive_proxy/proxy/ssrf_protection_test.exs`; `websocket_upgrade_test.exs` and `replay_executor_direct_test.exs` cover the two dials whose shape changed. Not changed: an allowlisted host is still not looked up by the guard and is dialed by name, and a reverse site's upstream is still not checked at all (REV-2). The dial sites cannot be made to see two different answers in a test, so what pins them is the API shape, not a reproduction. |
 | FWD-3 | **FIXED** | `HttpProxyServer.authenticate_for_streaming/2` and `tls_leg_require_password/6` ask `AuthRateLimiter.blocked?/1` before verifying a credential: a request that carries `Proxy-Authorization` from a blocked source is answered 429 with nothing verified. Pinned by `test/integration/forward_proxy_h1_auth_rate_limit_test.exs` and `test/integration/secure_ingress_cert_auth_test.exs`. A request with no credential is not gated on this path, so a client that authenticates by address alone is served while its address is blocked; `CONNECT` and h2c refuse every request from a blocked source. |
+| INT-6 | **FIXED**, one item left | `RulesCompiler.record_execution_option/1` reads `compiler_options["record_execution"]` as a boolean and the generated module gets that literal; nothing else of the option reaches the source. The same change fixes the functional bug: an atom-keyed `record_execution: false`, which is what the rules page sends, used to compile as `true`. Pinned by `test/reactive_proxy/routing_rules/rules_compiler_options_test.exs`. Left: `TestController.exchange_json` still returns headers and bodies unmasked to a key of any role. |
 | TLS-1 | **FIXED** | Both forward legs refuse a `CONNECT` host outside `H1Grammar.connect_host?/1` with 400; `CertificateManager` applies the same grammar, is a child of the application supervisor, no longer owns its cache table, and returns an exception while minting to the caller. Pinned by `test/integration/connect_authority_grammar_test.exs`, `test/unit/ssl/certificate_manager_test.exs` and `test/reactive_proxy/ssl/certificate_manager_supervision_test.exs`. The failing test reproduced the crash (`UnicodeConversionError` in the manager) before the fix. |
+| TLS-6 | **PARTLY FIXED** | Done: `CertificateExtractor.extract_from_host/3` refuses one of the proxy's own listeners (`SelfLoopGuard`) and passes `SsrfProtection.resolve_connection/3` before it dials, and it dials the addresses that were checked; a refusal is answered "Destination not permitted". Pinned by `test/reactive_proxy/ssl/certificate_extractor_ssrf_test.exs`. Not done: neither LiveView caller (`ssl_verification_tab.ex`, `proxy_monitor/ssl_errors_tab.ex`) checks a role before extracting, and the error text for a host the guard admits still distinguishes refused, timeout and TLS alert. With internal addresses refused, that text describes hosts a proxy user can already probe through the proxy. |
 | H1-1 | **FIXED** | `H1Connection.confirm_drain/1` returns `:discard` whenever `recv_buffer` is not empty, in every framing mode. Pinned by `test/reactive_proxy/proxy/streaming/h1_connection_test.exs`. |
 | REC-1 | **FIXED** | `Compression.streaming_decompress_chunk_capped/3` hands the output budget to the brotli and zstd decoders, which are driven step by step through their NIFs and stop within one brotli window (16 MiB at most) or one 128 KiB zstd buffer of it. `InspectionBuffer` and `StreamingBodyCollector` decode through it too, so no caller decodes `br` or `zstd` traffic unbounded. Pinned by `test/unit/compression_test.exs`, `test/reactive_proxy/streaming_body_collector_test.exs` and `test/reactive_proxy/proxy/streaming/inspection_buffer_test.exs`. The failing test measured the ratio: under 16 KiB of either coding returned 32 MiB against a 1 MiB budget. |
 | INT-1 | **FIXED, with a residual** | Every `:xmerl_scan` of traffic goes through `ReactiveProxy.SafeXml.scan/2`: a first read with `:xmerl_sax_parser` (no atoms, nothing fetched) refuses any `DOCTYPE` and any document that would create more than 1,000 new atoms, and new atoms must fit a node-wide budget of half the atom table. Pinned by `test/reactive_proxy/safe_xml_test.exs`, `test/reactive_proxy_web/xml_formatter_test.exs` and `test/reactive_proxy/testing/condition_evaluator_xml_safety_test.exs`. **Residual:** the budget can still be spent by traffic, about 500 documents of 1,000 new names each; after that XML with unseen names is neither matched nor prettified until the node restarts. The node no longer stops. Removing the residual means matching and formatting without xmerl's atom-named tree. |
@@ -84,7 +88,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 | 10 | H1-1 | **Fixed.** Bytes after a `Content-Length` response stay buffered and the upstream connection is re-pooled | Needs an injection bug in the origin | Traced twice, reproduced in a test |
 | 11 | FWD-2 | **Fixed.** The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
 | 12 | FWD-3 | **Fixed.** The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
-| 13 | INT-6 | `compiler_options` from the test API is interpolated into generated source | Tenant admin, only with test mode on | Traced twice |
+| 13 | INT-6 | **Fixed.** `compiler_options` from the test API is interpolated into generated source | Tenant admin, only with test mode on | Traced twice |
 | 14 | REV-2 | **Fixed for rule rewrites only.** Reverse-site upstreams are unvalidated and exempt from the SSRF guard, rule rewrites included | Tenant admin | Traced once |
 
 ---
@@ -209,6 +213,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### REV-4. Absolute-form target with a non-http(s) scheme bypasses the foreign-authority check
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium.
 - **Verified:** suspected (the proxy side is traced; the `decode_packet` shape and origin behaviour need a runtime test).
 - **Where:** `lib/reactive_proxy/proxy/streaming/http1_request_parser.ex:174-179`, `lib/reactive_proxy/reverse_proxy/ingress.ex:391-393`, `h1_pool_forwarder.ex:2699-2704`.
@@ -403,6 +408,7 @@ enforced).
 
 ### H1-7. Absolute-form detection is case-sensitive and http(s)-only
 
+- **Status:** open on the forward door. The reverse door refuses such a target since the REV-4 fix.
 - **Severity:** low-medium.
 - **Verified:** the proxy side traced once.
 - **Where:** `h1_pool_forwarder.ex:2912`, `:2699-2705`, `:1255-1261`.
@@ -468,6 +474,7 @@ enforced).
 
 ### TLS-6. "Extract certificate from host" dials any host and port with no SSRF guard
 
+- **Status:** partly fixed: the dial is guarded. The role check and the error text are as described below. See Remediation status.
 - **Severity:** medium.
 - **Verified:** traced once.
 - **Where:** `lib/reactive_proxy_web/live/tenant_show/ssl_verification_tab.ex:128-149` (no role check), `lib/reactive_proxy/ssl/certificate_extractor.ex:68-77`, `:92-125`, `:463-473` (the error text distinguishes refused, timeout and TLS alert).
@@ -544,6 +551,7 @@ enforced).
 
 ### INT-6. Code execution through `compiler_options` on the test API
 
+- **Status:** fixed, including the functional bug. The `exchange_json` item under "Same controller" is open. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium; critical wherever `test_mode_enabled` is on. It is off by default (`config/config.exs:106`).
 - **Verified:** traced twice.
 - **Where:** `lib/reactive_proxy_web/controllers/test_controller.ex:1135-1142` passes the JSON map through; `lib/reactive_proxy/routing_rules/rules_compiler.ex:188-190` returns a string-keyed value as is; `:164` interpolates it (`def record_execution?, do: #{record_execution}`); `:69` compiles.
