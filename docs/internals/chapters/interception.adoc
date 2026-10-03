@@ -263,7 +263,12 @@ only when the request's `record_execution` flag says so. Interpreted
 evaluation always sets it; a compiled version carries the compiler option
 baked in as `record_execution?/0`, so a tenant that compiled with
 execution recording off gets rule evaluation without the per-exchange
-rows.
+rows. The compiler reads that option as a boolean
+(`RulesCompiler.record_execution_option/1`): `false` or `"false"` under
+the atom or the string key switches recording off, and any other value,
+which the test API's compile endpoint passes through from its JSON body,
+is the default `true`. Only the resulting literal is written into the
+generated source.
 
 A rule can also carry *configuration overrides* in its free-form
 `metadata` map, read by `RoutingRules.Overrides`: `retry_policy`

@@ -134,7 +134,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       |> Enum.sort_by(&(&1["priority"] || 100))
 
     # Extract compiler options for embedding
-    record_execution = get_compiler_option(compiler_options, :record_execution, true)
+    record_execution = record_execution_option(compiler_options)
 
     entries =
       sorted_rules
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       def rules_metadata, do: #{code_literal(extract_rules_metadata(rules))}
 
       @doc "Returns whether rule execution should be recorded for this compiled version"
-      def record_execution?, do: #{record_execution}
+      def record_execution?, do: #{code_literal(record_execution)}
 
       #{generate_host_check_function(sorted_rules)}
 
@@ -184,10 +184,24 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       source
   end
 
-  # Helper to get compiler option supporting both atom and string keys
-  defp get_compiler_option(opts, key, default) when is_atom(key) do
-    Map.get(opts, key) || Map.get(opts, Atom.to_string(key), default)
+  # `compiler_options` come from the rules page (atom keys) and from the test
+  # API's compile endpoint (string keys, any JSON value). The value used to
+  # be interpolated into the module source as it came, so it is read as a
+  # boolean here and only that boolean is emitted. `false` and `"false"`
+  # switch recording off; everything else, a value of another type included,
+  # is the default. The lookup uses `Map.fetch/2` because an atom-keyed
+  # `false` read with `||` fell through to the default and compiled as `true`.
+  defp record_execution_option(opts) when is_map(opts) do
+    value =
+      case Map.fetch(opts, :record_execution) do
+        {:ok, value} -> value
+        :error -> Map.get(opts, "record_execution", true)
+      end
+
+    value not in [false, "false"]
   end
+
+  defp record_execution_option(_opts), do: true
 
   # Render a value as an Elixir literal for inclusion in generated source.
   # printable_limit must be :infinity: the default (4096) truncates long strings
