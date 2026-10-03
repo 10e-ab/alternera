@@ -56,10 +56,13 @@ defmodule ReactiveProxyWeb.Features.SearchSortRestrictedTest do
       |> await_rows(@table, newest_first)
       |> assert_has(~s(button[aria-label="Cancel Search"][disabled]), timeout: 5_000)
 
-    # Locked: rendered without the click binding or the button role.
+    # Locked: rendered without the click binding or the button role, and
+    # marked by the sortable column's own chevrons, dimmed, not by a padlock.
     session
-    |> assert_has(~s(#{@header} [data-col-id="method"][title*="Sort disabled"]))
+    |> assert_has(~s(#{@header} [data-col-id="method"][title^="Column sorting is off"]))
     |> refute_has(~s(#{@header} [data-col-id="method"][role="button"]))
+    |> assert_has(~s(#{@header} [data-col-id="method"] .hero-chevron-up-down))
+    |> refute_has(~s(#{@header} .hero-lock-closed))
 
     session = click_button(session, ~s(#{@header} [data-col-id="timestamp"]), "Timestamp")
     await_rows(session, @table, Enum.reverse(newest_first))

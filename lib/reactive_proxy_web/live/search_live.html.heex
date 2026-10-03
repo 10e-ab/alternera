@@ -91,7 +91,12 @@
         search_loading={@search_loading}
         chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
         rows_scanned={
-          if(@search_loading, do: @rows_scanned + @current_chunk_size, else: @rows_scanned)
+          rows_scanned_estimate(%{
+            search_loading: @search_loading,
+            rows_scanned: @rows_scanned,
+            next_chunk_upper: @next_chunk_upper,
+            current_chunk_size: @current_chunk_size
+          })
         }
         accumulated_count={@accumulated_count}
         scan_complete={@scan_complete}
@@ -123,7 +128,12 @@
         current_tenant_id={@current_tenant_id}
         chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
         rows_scanned={
-          if(@search_loading, do: @rows_scanned + @current_chunk_size, else: @rows_scanned)
+          rows_scanned_estimate(%{
+            search_loading: @search_loading,
+            rows_scanned: @rows_scanned,
+            next_chunk_upper: @next_chunk_upper,
+            current_chunk_size: @current_chunk_size
+          })
         }
         accumulated_count={@accumulated_count}
         scan_complete={@scan_complete}

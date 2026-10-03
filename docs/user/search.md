@@ -335,7 +335,9 @@ and paging forward resumes it; it stops for good after 10,000
 accumulated matches. Chunks start at 25,000 rows and adapt to the
 database's speed between 10,000 and a million: a chunk that answered in
 under two seconds is followed by a larger one, one that took more than
-eight by a smaller one, and no chunk contributes more than 500 matches.
+eight by a smaller one, and no chunk contributes more than 500 matches:
+a chunk that holds more is continued from the last match it returned, so
+none is skipped.
 
 The status line under the panel follows both the scan and the row
 count, which the timeline produces once a page is on screen. While the
@@ -350,7 +352,10 @@ short of the end of the range: the count says how many there are, and
 
 A chunk that has not answered after 65 seconds ends the search with
 "Search timed out". **Cancel**, on the panel and on the timeline header,
-stops the scan and the row count. A badge shows the timings: *search
+stops the scan and the row count. After **Cancel** column sorting is
+off unless the row count had finished and is under the threshold, and a
+column sort in effect goes back to Timestamp (see
+[The table](#the-table)). A badge shows the timings: *search
 850ms (so far)* for the rows, then the timeline and count, which start
 once a page is on screen.
 
@@ -361,18 +366,29 @@ The table pages 20 rows at a time with **Previous**, **Page N** and
 a plain pill whose tooltip sends you to the monitor for the details.
 **Timestamp**, **URL**, **Method**, **Status** and **Time** sort the
 list, newest first by default; re-running **Search** keeps the sort and
-collapses the expanded rows. Column sorting is available only while the
-row count is known and below the installation's threshold (100,000
-rows unless `sort_row_threshold` is configured otherwise): with no time
-range, the timeline collapsed, a timed-out or cancelled count, or a
-larger result set, only **Timestamp** stays sortable, the lock icons on
-the other headers say so, and a chosen sort that turns out too large is
-put back to Timestamp with the toast "Sort reset to Timestamp — result
-set too large for column sorting." A column sort on a scan that reached
-the end of the range orders the whole matching set. On a scan that
-paused early it orders what has been scanned until the row count lands;
-a count under the threshold then fetches the whole set in that order
-with one query until the sort returns to Timestamp.
+collapses the expanded rows. Column sorting is available only when the
+matching set is known to hold at most the installation's threshold
+(100,000 rows unless `sort_row_threshold` is configured otherwise).
+Three things can establish that: the timeline's row count; a scan that
+reached the end of the range, which then holds every match; and, on a
+paused scan with no count coming (the timeline collapsed, or a count
+that timed out or failed), the number of rows the tenant has in the time
+range, since the matches cannot outnumber them. With a larger result
+set, or while none of the three has answered (a paused scan with no time
+range never gets the third), only **Timestamp** stays sortable and the
+other headers show a dimmed sort icon and a tooltip that says so. A
+chosen sort that turns out too large is put back to Timestamp with the
+toast "Sort reset to Timestamp — result set too large for column
+sorting."; one that loses its backing because the count was given up and
+the time range holds more rows than the threshold, or because the search
+was cancelled, is put back with "Sort reset to Timestamp — the size of
+the result set is not known, so column sorting is off." A column sort on a scan that
+reached the end of the range orders the whole matching set. On a scan
+that paused early it orders what has been scanned until the row count
+lands; a count under the threshold, or with the timeline collapsed a
+time range that holds no more rows than the threshold, then fetches the
+whole set in that order with one query until the sort returns to
+Timestamp.
 
 ## Advanced search
 
@@ -490,8 +506,11 @@ and puts back the range the zoom left, one zoom at a time, searching it
 again the same way. Setting the range any other way (**Time Range**, the
 date fields, the back button) forgets those steps; **Clear** keeps the
 range, so it keeps them too. The chart can be collapsed, and its state
-is kept in the URL; collapsed, it no longer counts rows, so the status
-loses its *of M* and column sorting locks.
+is kept in the URL; collapsed, it no longer counts rows (collapsing
+stops a count that has not finished), so the status
+shows *of M* only once the scan has reached the end of the range, and
+column sorting rests on the scan and the time range alone (see
+[The table](#the-table)).
 
 ## Tree view
 

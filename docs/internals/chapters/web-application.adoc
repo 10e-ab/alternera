@@ -198,7 +198,8 @@ snapshot of the outgoing type when its search has settled: a chunked
 scan that is paused or finished, not in flight and not replaced by a
 whole-set sort. The snapshot is `Map.take` of `@type_snapshot_keys`
 (filters, mode, condition tree, sort, grouping, expansion, the
-accumulated rows and the scan cursor, the count, the timeline metadata
+accumulated rows and the scan cursor, the count, what the count and the
+range lookup established about the sort threshold, the timeline metadata
 and buckets) plus the type's URL params, kept in the `type_cache` assign
 under the type id. A switch to a type with a snapshot restores it instead
 of resetting: the switch event patches to the snapshot's own URL with

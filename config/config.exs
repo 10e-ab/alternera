@@ -330,8 +330,12 @@ config :reactive_proxy,
     # How often expired auth blocks are cleaned up (ms)
     failed_auth_cleanup_interval_ms: 60_000,
 
-    # Maximum result set size that allows sorting by non-PK fields.
-    # When total_count exceeds this, only requested_at sort is allowed (uses PK index).
+    # Maximum result set size that allows sorting by non-PK fields on the Search page.
+    # A column sort is offered only when the matching set is known to hold at most
+    # this many rows: by the timeline's count, by a scan that reached the end of the
+    # range, or because the tenant has no more rows than this in the time range (a
+    # boundary lookup this many rows down the id index). Otherwise only the
+    # timestamp sort is allowed (uses PK index).
     sort_row_threshold: 100_000,
 
     # Body storage thresholds (shared across BodyStorage, StreamingBodyCollector,

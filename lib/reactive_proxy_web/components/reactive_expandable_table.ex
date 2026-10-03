@@ -90,7 +90,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
   attr :sort_restricted, :boolean,
     default: false,
     doc:
-      "when true, only columns listed in :unrestricted_sort_fields are sortable (large result set)"
+      "when true, only columns listed in :unrestricted_sort_fields are sortable (the result set is too large, or its size is not known)"
 
   attr :unrestricted_sort_fields, :list,
     default: [:id],
@@ -192,7 +192,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   phx-value-direction={col.direction}
                   title={
                     if(col.disabled,
-                      do: "Sort disabled for large result sets. Narrow your filters or time range.",
+                      do:
+                        "Column sorting is off: the result set is too large, or its size is not known yet. Narrow the time range or filters.",
                       else: nil
                     )
                   }
@@ -443,7 +444,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     |> String.trim("-")
   end
 
-  # Sort indicator component for table headers
+  # Sort indicator component for table headers. A column that cannot be
+  # sorted right now keeps the sortable column's chevrons, dimmed and without
+  # the hover colour: the same control, switched off. (A padlock here read as
+  # a feature the licence withholds.)
   defp sort_indicator(assigns) do
     assigns = assign_new(assigns, :disabled, fn -> false end)
 
@@ -451,8 +455,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     <span class="inline-flex items-center">
       <%= if @disabled do %>
         <.icon
-          name="hero-lock-closed"
-          class="size-3.5 text-gray-300 dark:text-gray-600"
+          name="hero-chevron-up-down"
+          class="size-4 text-gray-300 dark:text-gray-600"
         />
       <% else %>
         <%= if @field == @sort_field do %>

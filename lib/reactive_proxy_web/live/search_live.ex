@@ -83,8 +83,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   @chunk_target_fast_ms 2_000
   @chunk_target_slow_ms 8_000
 
-  # Per-chunk result limit — prevents any single chunk query from returning too many rows
+  # Per-chunk result limit — prevents any single chunk query from returning too many rows.
+  # A window holding more matches than this is not skipped past: the scan
+  # continues from the oldest row the chunk kept (handle_successful_chunk/11).
   @chunk_result_limit 500
+  # Tests override it so a handful of rows makes a chunk result-limited.
+  defp chunk_result_limit,
+    do: Application.get_env(:reactive_proxy, :search_chunk_result_limit, @chunk_result_limit)
 
   # Maximum accumulated results across all chunks — prevents unbounded memory growth
   @max_accumulated_results 10_000
@@ -122,15 +127,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   # on) and the timeline's metadata and buckets. `view_mode` is not here: the
   # table/tree choice is kept across a switch, and the page is re-cut from the
   # accumulated rows for whichever view is current. The in-flight fields
-  # (`search_ref`, task pids, timers, `timeline_loading`) are not here either:
-  # a switch kills the tasks first and a snapshot is only taken of a settled
-  # search, so they are reset on restore.
+  # (`search_ref`, task pids, timers, `timeline_loading`, `range_lookup`) are
+  # not here either: a switch kills the tasks first and a snapshot is only
+  # taken of a settled search, so they are reset on restore.
   @type_snapshot_keys ~w[
     filters filter_errors active_filter_count deep_link_time_range
     query_structure search_mode current_saved_search query_modified
     timeline_graph timeline_has_data timeline_resolution timeline_bucket_duration
     timeline_elapsed_ms timeline_count_accumulator timeline_buckets timeline_init
     total_count sort_restricted sort_row_threshold sort_field sort_direction
+    count_within_sort_threshold range_within_sort_threshold
     search_elapsed_ms
     chunked_search_active next_chunk_upper current_chunk_size chunked_date_range
     current_chunk_index accumulated_results accumulated_count rows_scanned
@@ -848,11 +854,16 @@ defmodule ReactiveProxyWeb.SearchLive do
     terminate_search_tasks(socket)
     cancel_search_timers(socket)
 
-    {total_count, sort_restricted} = preserve_count_on_cancel(socket)
+    {total_count, count_within_sort_threshold} = preserve_count_on_cancel(socket)
+    was_restricted = socket.assigns.sort_restricted
 
     {:noreply,
      socket
      |> assign(:search_task_pid, nil)
+     # A range lookup still in flight was killed above. What the scan and the
+     # range established stays in the assigns but stops counting: the scan is
+     # no longer the page's source (sort_restricted_by_evidence?/1).
+     |> assign(:range_lookup, nil)
      |> assign(:timeline_task_pid, nil)
      |> assign(:timeline_load_ref, make_ref())
      |> assign(:timeline_loading, false)
@@ -868,11 +879,13 @@ defmodule ReactiveProxyWeb.SearchLive do
      |> finish_timeline_timing()
      |> assign(:timeline_count_accumulator, 0)
      |> assign(:sort_row_threshold, sort_row_threshold())
-     |> assign(:sort_restricted, sort_restricted)
+     |> assign(:count_within_sort_threshold, count_within_sort_threshold)
      |> assign(:total_count, total_count)
      |> assign(:chunked_search_active, false)
      |> assign(:whole_set_sort_active, false)
-     |> assign(:scan_complete, true)}
+     |> assign(:scan_complete, true)
+     |> refresh_sort_restriction()
+     |> reset_sort_refused_by_cancel(was_restricted)}
   end
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
@@ -883,12 +896,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     Logger.debug("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
 
     if sort_field not in target.unrestricted_sort_fields() and sort_restricted?(socket) do
-      Logger.debug("[Search] Sort blocked: result set too large for non-PK sort")
+      Logger.debug("[Search] Sort blocked: result set too large or of unknown size")
 
       {:noreply,
        notify_info(
          socket,
-         "Sort by #{field} is disabled for large result sets. Narrow your filters or time range."
+         "Sorting by #{field} is off: the result set is too large, or its size is not known yet. " <>
+           "Narrow the time range or filters."
        )}
     else
       socket =
@@ -2053,13 +2067,131 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :desc
 
-  # Read directly from the assign so UI lock icons and sort event enforcement are always
-  # consistent. Deriving from total_count could diverge: when there's no date range,
-  # total_count is inferred from the page sample (≤ 20) which is always below the
-  # threshold, but sort_restricted stays true because the full table size is unknown.
+  # Read directly from the assign so the dimmed headers and the sort event's
+  # enforcement are always consistent. The assign is written in one place,
+  # refresh_sort_restriction/1.
   defp sort_restricted?(socket), do: socket.assigns.sort_restricted
 
+  # -- Column-sort restriction --
+  #
+  # A sort on a column other than the target's unrestricted ones has no index
+  # behind it, so it is offered only when something proves the matching set
+  # holds at most `sort_row_threshold` rows. Three things can prove it, each
+  # kept in an assign of its own:
+  #
+  #   * the timeline's count (`count_within_sort_threshold`): `true` from the
+  #     moment a count is on its way, so the headers of a new search do not
+  #     flicker locked, and `false` once the running count crosses the
+  #     threshold. `nil` when no count belongs to this search: the chart is
+  #     collapsed, there is no date range, or the search failed. A count
+  #     given up before it finished takes its unproven `true` with it
+  #     (settle_abandoned_count/1).
+  #   * a scan that reached the bottom of the range (`scan_exhausted`): the
+  #     whole matching set is then in `accumulated_results`, and a sort over it
+  #     is exact and costs no query.
+  #   * the range itself (`range_within_sort_threshold`): the matches cannot
+  #     outnumber the tenant's rows in the search's date range, and that is
+  #     one boundary lookup (maybe_start_range_lookup/1). `nil` until it has
+  #     answered, when it failed, and when there is no date range.
+  #
+  # A count over the threshold wins over the other two; with nothing known the
+  # restriction holds. The scan and the range count only while the scan is
+  # the page's source (`chunked_search_active`): what they license is a sort
+  # in memory over the rows held, or the whole-set query over a range known
+  # to be small, and both paths are open only then. After Cancel, and on a
+  # page a single query produced, a column sort would be one synchronous
+  # query in this process, so only a count can allow it there.
+  #
+  # Every writer of those assigns ends in refresh_sort_restriction/1, which
+  # is the only place `sort_restricted` is derived — mount alone sets it
+  # directly, to unlocked, for a page nothing has been searched on. What a
+  # change of the answer does to the page on screen is the caller's
+  # business: a restriction that comes on under a column sort puts the sort
+  # back to the default (maybe_activate_sort_restriction/2,
+  # settle_abandoned_count/1), and one that lifts under a column sort kept
+  # from an earlier search re-delivers the page in that sort
+  # (finish_chunked_search/1 for a finished scan, maybe_run_whole_set_sort/1
+  # for a paused one).
+  defp refresh_sort_restriction(socket) do
+    assign(socket, :sort_restricted, sort_restricted_by_evidence?(socket.assigns))
+  end
+
+  defp sort_restricted_by_evidence?(assigns) do
+    cond do
+      assigns.count_within_sort_threshold == false -> true
+      assigns.count_within_sort_threshold == true -> false
+      not assigns.chunked_search_active -> true
+      scan_holds_whole_set?(assigns) -> false
+      assigns.range_within_sort_threshold == true -> false
+      true -> true
+    end
+  end
+
+  # The accumulation is capped at @max_accumulated_results, so the threshold
+  # only bites here when it is configured below that.
+  defp scan_holds_whole_set?(assigns) do
+    assigns.scan_exhausted and assigns.accumulated_count <= assigns.sort_row_threshold
+  end
+
+  # What is left of the count's verdict when the count is given up before it
+  # finished: a running count that crossed the threshold stays over it
+  # whatever the rest would have added, one that had not crossed it yet says
+  # nothing about the total.
+  defp proven_count_verdict(false), do: false
+  defp proven_count_verdict(_unproven), do: nil
+
+  # The timeline's count was given up before it finished (the chart was
+  # collapsed, the watchdog fired, a batch failed). Its optimistic verdict
+  # goes, and what the scan and the range establish takes over: the range
+  # lookup is started if nothing has answered it, and a column sort they
+  # allow on a paused scan gets the whole set. The caller has already put
+  # `timeline_loading` down.
+  #
+  # When the restriction comes on instead, the page on screen may still be
+  # ordered by a column sort that is now refused. With a range lookup
+  # pending the sort is left alone, since an answer of "within" honours it
+  # with the whole-set query; the lookup is told that a reset is owed if it
+  # answers anything else (apply_range_lookup/2, and the :DOWN clause for
+  # one that dies). With nothing pending the sort goes back to the default
+  # now.
+  defp settle_abandoned_count(socket) do
+    was_restricted = socket.assigns.sort_restricted
+
+    socket =
+      socket
+      |> update(:count_within_sort_threshold, &proven_count_verdict/1)
+      |> refresh_sort_restriction()
+      |> maybe_start_range_lookup()
+      |> maybe_run_whole_set_sort()
+
+    cond do
+      was_restricted or not socket.assigns.sort_restricted ->
+        socket
+
+      lookup = socket.assigns.range_lookup ->
+        assign(socket, :range_lookup, %{lookup | owes_sort_reset: true})
+
+      true ->
+        reset_refused_column_sort(socket)
+    end
+  end
+
+  # Cancel takes the scan's and the range's say away
+  # (sort_restricted_by_evidence?/1), which can bring the restriction on
+  # under a column sort. The page is then re-cut, newest first, from the rows
+  # the cancelled scan still holds. With no rows held there is nothing on
+  # screen in that order, and a re-delivery would be a query the user has
+  # just cancelled.
+  defp reset_sort_refused_by_cancel(socket, was_restricted) do
+    if socket.assigns.accumulated_results != [] do
+      maybe_activate_sort_restriction(socket, was_restricted)
+    else
+      socket
+    end
+  end
+
   # Terminate in-flight search/timeline tasks so they release DB connections immediately.
+  # The caller resets the assigns that name them.
   defp terminate_search_tasks(socket) do
     if pid = socket.assigns.search_task_pid do
       Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
@@ -2068,30 +2200,49 @@ defmodule ReactiveProxyWeb.SearchLive do
     if pid = socket.assigns.timeline_task_pid do
       Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
     end
+
+    terminate_range_lookup(socket.assigns[:range_lookup])
   end
+
+  # The monitor goes first, and with it a :DOWN already in the mailbox: a
+  # lookup this process kills is not one that died on it.
+  defp terminate_range_lookup(%{pid: pid, monitor: monitor}) do
+    Process.demonitor(monitor, [:flush])
+    Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+  end
+
+  defp terminate_range_lookup(nil), do: :ok
 
   defp cancel_search_timers(socket) do
     if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
     if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
   end
 
-  # Preserve total_count and sort_restricted where possible on cancel:
-  # - Fully loaded: use the final count and real sort state.
+  # Preserve total_count, and what the timeline's count says about the sort
+  # threshold (`count_within_sort_threshold`), where possible on cancel:
+  # - Fully loaded: use the final count and the verdict that came with it.
   # - Still loading but partial data: use accumulated count (better than nil).
-  # - No data loaded yet: reset to nil / conservatively restricted.
+  #   A partial count over the threshold has proven its verdict; one under it
+  #   has proven nothing, so that verdict goes (proven_count_verdict/1).
+  # - No count from the timeline: the scan's partial count or nil, and no
+  #   verdict.
+  # Without a verdict the restriction holds: the scan is cancelled, so what
+  # it and the range lookup established no longer counts
+  # (sort_restricted_by_evidence?/1).
   defp preserve_count_on_cancel(socket) do
     cond do
       is_integer(socket.assigns.total_count) and not socket.assigns.timeline_loading ->
-        {socket.assigns.total_count, sort_restricted?(socket)}
+        {socket.assigns.total_count, socket.assigns.count_within_sort_threshold}
 
       socket.assigns.timeline_count_accumulator > 0 ->
-        {socket.assigns.timeline_count_accumulator, sort_restricted?(socket)}
+        {socket.assigns.timeline_count_accumulator,
+         proven_count_verdict(socket.assigns.count_within_sort_threshold)}
 
       socket.assigns.chunked_search_active and socket.assigns.accumulated_count > 0 ->
-        {socket.assigns.accumulated_count, true}
+        {socket.assigns.accumulated_count, nil}
 
       true ->
-        {nil, true}
+        {nil, nil}
     end
   end
 
@@ -2165,7 +2316,10 @@ defmodule ReactiveProxyWeb.SearchLive do
        # Use nil rather than the partial accumulator: if timeout fires before any
        # data-bearing buckets were counted, the accumulator is 0 which would show
        # "Showing N of 0 results" — a misleading falsehood.
-       |> assign(:total_count, nil)}
+       |> assign(:total_count, nil)
+       # No count is coming: the sort restriction is the scan's and the range
+       # lookup's to settle.
+       |> settle_abandoned_count()}
     else
       {:noreply, socket}
     end
@@ -2216,22 +2370,29 @@ defmodule ReactiveProxyWeb.SearchLive do
         Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
       end
 
-      {default_sort_field, default_sort_dir} = socket.assigns.target.default_sort()
-
+      # A chunk is read in id order, newest first, whatever the target's default
+      # sort is: a chunk that comes back result-limited hands the scan on from
+      # the oldest row it kept (handle_successful_chunk/11), and that is a
+      # clean cut only when the rows kept are the highest ids in the window.
+      # The target's own timestamp column is not guaranteed to follow id order
+      # within a millisecond. The order on screen is not decided here: every
+      # page is cut through accumulated_page/2, which sorts in memory.
       assigns_snapshot = %{
         sort_restricted: true,
-        sort_field: default_sort_field,
-        sort_direction: default_sort_dir,
+        sort_field: :id,
+        sort_direction: :desc,
         target: socket.assigns.target,
         filters: socket.assigns.filters
       }
+
+      result_limit = chunk_result_limit()
 
       start_result =
         Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
           start_time = System.monotonic_time(:millisecond)
 
           # Compute just the lower boundary for THIS chunk (one query, fast)
-          chunk_lower =
+          boundary =
             find_chunk_lower_boundary(
               assigns_snapshot.target.table(),
               tenant_id,
@@ -2240,7 +2401,13 @@ defmodule ReactiveProxyWeb.SearchLive do
               chunk_size
             )
 
-          is_last_chunk = chunk_lower == nil
+          # A boundary query that failed is treated as the last chunk: scan
+          # everything remaining.
+          chunk_lower =
+            case boundary do
+              {:ok, lower} -> lower
+              :error -> nil
+            end
 
           # For the last chunk, use from_date as the lower bound
           effective_lower = chunk_lower || from_date
@@ -2254,7 +2421,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                 assigns_snapshot,
                 current_user,
                 tenant_id,
-                @chunk_result_limit,
+                result_limit,
                 0
               )
             rescue
@@ -2265,10 +2432,14 @@ defmodule ReactiveProxyWeb.SearchLive do
 
           elapsed_ms = System.monotonic_time(:millisecond) - start_time
 
+          # The boundary goes back as the lookup answered it, `:error`
+          # included: "fewer than chunk_size rows remain" proves something
+          # about the range (note_first_chunk_range/4), a failed lookup
+          # does not.
           send(
             lv_pid,
-            {:chunk_result, ref, result, chunk_index, chunk_size, elapsed_ms, chunk_lower,
-             is_last_chunk, query, tenant_id, current_user}
+            {:chunk_result, ref, result, chunk_index, chunk_size, elapsed_ms, boundary,
+             result_limit, query, tenant_id, current_user}
           )
         end)
 
@@ -2283,10 +2454,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Handle chunk result — each chunk sends back its lower boundary, timing, and whether it's the last
+  # Handle chunk result — each chunk sends back its lower boundary as the
+  # lookup answered it (`{:ok, nil}` when the window reached the bottom of the
+  # range), its timing and the result limit it was read under
   def handle_info(
-        {:chunk_result, ref, result, chunk_index, chunk_size, elapsed_ms, chunk_lower,
-         is_last_chunk, query, tenant_id, current_user},
+        {:chunk_result, ref, result, chunk_index, chunk_size, elapsed_ms, boundary, result_limit,
+         query, tenant_id, current_user},
         socket
       ) do
     if ref != socket.assigns.search_ref do
@@ -2317,14 +2490,53 @@ defmodule ReactiveProxyWeb.SearchLive do
           chunk_index,
           chunk_size,
           elapsed_ms,
-          chunk_lower,
-          is_last_chunk,
+          boundary,
+          result_limit,
           query,
           tenant_id,
           current_user
         )
       end
     end
+  end
+
+  # The range lookup's answer (maybe_start_range_lookup/1): `true` when the
+  # tenant's rows in the search's date range number at most the sort
+  # threshold, `false` when they do not, `nil` when the lookup failed. The
+  # ref is the lookup's own, minted when it started and dropped by every
+  # path that ends the search it belongs to (new search, cancel, type or
+  # tenant switch), so an answer for a superseded search matches nothing and
+  # cannot unlock the one that replaced it.
+  def handle_info({:range_within_sort_threshold, ref, within?}, socket) do
+    case socket.assigns.range_lookup do
+      %{ref: ^ref} ->
+        if is_nil(within?) do
+          # find_chunk_lower_boundary/5 logged the cause.
+          Logger.warning("[Search] Range lookup failed, column sorting stays off")
+        end
+
+        {:noreply, apply_range_lookup(socket, within?)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  # The range lookup's task went down while it is still the one on record: it
+  # died without answering. (An answer is sent before the task exits, so it
+  # is handled before its :DOWN, and handling it drops the monitor; a lookup
+  # this process kills has its monitor dropped first. Neither gets here.)
+  # The answer stays nil, so the next pause asks again. Any other :DOWN is
+  # not this page's and falls through to the catch-all below.
+  def handle_info(
+        {:DOWN, monitor, :process, _pid, reason},
+        %{assigns: %{range_lookup: %{monitor: monitor}}} = socket
+      ) do
+    Logger.warning(
+      "[Search] Range lookup exited without answering (#{inspect(reason)}), column sorting stays off"
+    )
+
+    {:noreply, apply_range_lookup(socket, nil)}
   end
 
   # Async re-query after sort restriction kicks in (avoids blocking timeline batch handler).
@@ -2346,9 +2558,20 @@ defmodule ReactiveProxyWeb.SearchLive do
       # to restore the invariant that search_ref != nil implies a live task is in flight.
       # search_loading is already false (cleared in maybe_activate_sort_restriction);
       # the assign below is a no-op kept for clarity.
+      #
+      # A cancelled scan is the exception to the query: the scan is no longer the
+      # page's source, so load_and_filter_data/2 would run the filters as one
+      # statement, which is not bounded by anything but that timeout. Its rows are
+      # still held, and the page is cut from them (reset_sort_refused_by_cancel/2).
+      socket =
+        if not socket.assigns.chunked_search_active and socket.assigns.accumulated_results != [] do
+          paginate_accumulated_results(socket)
+        else
+          load_and_filter_data(socket, skip_timeline: true)
+        end
+
       {:noreply,
        socket
-       |> load_and_filter_data(skip_timeline: true)
        |> assign(:search_loading, false)
        |> assign(:search_ref, nil)}
     else
@@ -2569,6 +2792,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
     end
 
+    terminate_range_lookup(socket.assigns[:range_lookup])
+
     if ref = socket.assigns[:search_timeout_ref], do: Process.cancel_timer(ref)
     if ref = socket.assigns[:timeline_timeout_ref], do: Process.cancel_timer(ref)
 
@@ -2582,8 +2807,8 @@ defmodule ReactiveProxyWeb.SearchLive do
          chunk_index,
          chunk_size,
          elapsed_ms,
-         chunk_lower,
-         is_last_chunk,
+         boundary,
+         result_limit,
          query,
          tenant_id,
          current_user
@@ -2598,8 +2823,43 @@ defmodule ReactiveProxyWeb.SearchLive do
         Process.send_after(self(), {:search_timeout, ref}, @search_timeout_ms)
       )
 
-    # Take up to @chunk_result_limit results from this chunk
-    chunk_results = Enum.take(raw_exchanges, @chunk_result_limit)
+    # A failed boundary lookup reads as "last chunk" (the chunk query then ran
+    # down to the bottom of the range), same as one that found fewer than
+    # chunk_size rows remaining.
+    chunk_lower =
+      case boundary do
+        {:ok, lower} -> lower
+        :error -> nil
+      end
+
+    # Take up to the result limit from this chunk. load_exchanges/7 fetches one
+    # row past it, and that row's presence says the window holds more matches
+    # than the chunk may return.
+    result_limited = length(raw_exchanges) > result_limit
+    chunk_results = Enum.take(raw_exchanges, result_limit)
+
+    # Where the scan goes on from, whether this was the last chunk, and how
+    # many rows it walked (an approximation either way: chunk_size is the
+    # window, not an exact row count).
+    #
+    # A chunk that covered its window hands on the window's lower boundary. A
+    # result-limited one stopped short of that boundary, and the rows between
+    # the oldest one it kept and the boundary are still unread, so it hands on
+    # that row instead and is not the last chunk even when its window reached
+    # the bottom of the range. The cursor is the row's id, exclusive: the
+    # chunk was read in id order, so everything it has not returned lies
+    # strictly below. A millisecond bound with the overlap described below
+    # would do for most data, and would loop forever on a single millisecond
+    # holding more matches than the result limit. Of the window only the rows
+    # kept are known to have been walked, so that is what such a chunk adds to
+    # the count.
+    {next_chunk_upper, is_last_chunk, rows_walked} =
+      if result_limited do
+        oldest_kept = Enum.min_by(chunk_results, & &1.id)
+        {{:before_id, oldest_kept.id}, false, result_limit}
+      else
+        {chunk_lower, chunk_lower == nil, chunk_size}
+      end
 
     # Accumulate results (capped to prevent unbounded memory growth)
     # Append: chunks scan newest→oldest, so each chunk has older results than the last.
@@ -2611,18 +2871,30 @@ defmodule ReactiveProxyWeb.SearchLive do
     # both ranges. A chunk that is not result-limited therefore returns the
     # boundary rows its predecessor already returned. Deduplicate here rather
     # than making a bound exclusive — exclusive would drop the rows of that
-    # millisecond the previous chunk stopped short of.
+    # millisecond the previous chunk stopped short of. (The chunk after a
+    # result-limited one starts from an id, not a millisecond, and overlaps
+    # nothing.)
     accumulated =
       (socket.assigns.accumulated_results ++ chunk_results) |> Enum.uniq_by(& &1.id)
 
     accumulated_capped = length(accumulated) > @max_accumulated_results
     accumulated = Enum.take(accumulated, @max_accumulated_results)
 
-    # Track approximate rows scanned (chunk_size is the time window, not exact row count)
-    rows_scanned = socket.assigns.rows_scanned + chunk_size
+    rows_scanned = socket.assigns.rows_scanned + rows_walked
 
-    # Adapt chunk size based on how long this chunk took
-    next_chunk_size = adapt_chunk_size(chunk_size, elapsed_ms)
+    # Adapt chunk size based on how long this chunk took. A result-limited
+    # chunk may shrink it but never grows it: it answers fast because it
+    # stopped at the limit, not because the window was cheap, and it moves
+    # the scan on by the limit only. Growing on it took a search with dense
+    # matches from 25,000 to the maximum in six chunks, after which every
+    # step of a few hundred rows began with a boundary lookup a million rows
+    # deep.
+    next_chunk_size =
+      if result_limited do
+        min(adapt_chunk_size(chunk_size, elapsed_ms), chunk_size)
+      else
+        adapt_chunk_size(chunk_size, elapsed_ms)
+      end
 
     Logger.info(
       "[Search] Chunk #{chunk_index + 1} (#{chunk_size} rows, #{elapsed_ms}ms): " <>
@@ -2631,13 +2903,13 @@ defmodule ReactiveProxyWeb.SearchLive do
           do: ", next chunk: #{next_chunk_size}",
           else: ""
         ) <>
+        if(result_limited, do: " (result-limited, continuing below the last row kept)", else: "") <>
         if(is_last_chunk, do: " (last chunk)", else: "")
     )
 
     per_page = page_size(socket)
     current_page = socket.assigns.current_page
 
-    # Set next_chunk_upper to this chunk's lower boundary (for the next chunk)
     socket =
       socket
       |> assign(:accumulated_results, accumulated)
@@ -2645,8 +2917,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:rows_scanned, rows_scanned)
       |> assign(:search_task_pid, nil)
       |> assign(:current_chunk_index, chunk_index + 1)
-      |> assign(:next_chunk_upper, chunk_lower)
+      |> assign(:next_chunk_upper, next_chunk_upper)
       |> assign(:current_chunk_size, next_chunk_size)
+      |> note_first_chunk_range(chunk_index, boundary, chunk_size)
 
     # Stream page results to UI
     {page_results, has_more} = accumulated_page(socket, accumulated)
@@ -2662,7 +2935,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     if is_last_chunk or accumulated_capped do
       # A scan that reached the bottom of the range holds the whole matching
-      # set, so any column sort over it is exact; a capped one does not.
+      # set, so any column sort over it is exact; a capped one does not, and
+      # neither does one whose last chunk was result-limited (is_last_chunk
+      # is false for it, above).
       {:noreply,
        socket
        |> assign(:scan_exhausted, is_last_chunk and not accumulated_capped)
@@ -2674,7 +2949,11 @@ defmodule ReactiveProxyWeb.SearchLive do
         # Cancel the watchdog timer to prevent a false "Search timed out" error.
         if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
 
-        # The page is on screen — the stats can have the database now.
+        # The page is on screen — the stats can have the database now, and so
+        # can the range lookup when no count is coming to settle the sort
+        # restriction. A column sort the range already allows (the first
+        # chunk can answer that) needs the whole set, which the paused scan
+        # does not hold.
         # Nothing is in flight while paused: a resume mints its own ref, so
         # the ref is cleared here like every other settled state.
         {:noreply,
@@ -2685,7 +2964,9 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> finish_search_timing()
          |> start_pending_timeline()
          |> assign(:has_more_pages, true)
-         |> persist_settled_results()}
+         |> persist_settled_results()
+         |> maybe_start_range_lookup()
+         |> maybe_run_whole_set_sort()}
       else
         # Continue to next chunk
         send(self(), {:search_next_chunk, ref, query, tenant_id, current_user})
@@ -2695,6 +2976,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp finish_chunked_search(socket) do
+    # A scan that reached the bottom of the range lifts the sort restriction
+    # (see refresh_sort_restriction/1). Settled before the page is cut, so a
+    # column sort kept from an earlier search orders this delivery, in
+    # memory, over the whole set.
+    socket = refresh_sort_restriction(socket)
     accumulated = socket.assigns.accumulated_results
     {page_results, has_more} = accumulated_page(socket, accumulated)
 
@@ -2721,11 +3007,19 @@ defmodule ReactiveProxyWeb.SearchLive do
         start_pending_timeline(socket)
       end
 
+    # A scan that stopped at the accumulation cap does not hold the whole set,
+    # so its sort restriction is the range lookup's to settle, and a column
+    # sort the range allows is the whole-set query's to deliver.
     socket
     |> assign(:total_count, length(accumulated))
     |> persist_settled_results()
+    |> maybe_start_range_lookup()
+    |> maybe_run_whole_set_sort()
   end
 
+  # `chunk_to` is what the scan handed on (`next_chunk_upper`): a DateTime,
+  # inclusive at millisecond precision, or `{:before_id, id}`, an exact
+  # exclusive cursor left by a result-limited chunk.
   defp constrain_query_to_chunk(query, chunk_from, chunk_to) do
     import Ash.Query
 
@@ -2739,13 +3033,152 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
     end)
     |> then(fn q ->
-      if chunk_to do
-        to_id = UUIDv7.upper_bound(chunk_to)
-        filter(q, id <= ^to_id)
-      else
-        q
+      case chunk_to do
+        nil ->
+          q
+
+        {:before_id, cursor_id} ->
+          filter(q, id < ^cursor_id)
+
+        %DateTime{} ->
+          to_id = UUIDv7.upper_bound(chunk_to)
+          filter(q, id <= ^to_id)
       end
     end)
+  end
+
+  # -- Range lookup: do the rows in the date range fit the sort threshold? --
+  #
+  # While a scan is paused the number of matches is unknown, but it cannot
+  # exceed the tenant's rows in the search's date range, and whether those
+  # number at most `sort_row_threshold` is one boundary lookup: the id
+  # `threshold` rows below the top of the range, with no filters. No such row
+  # means the range fits.
+  #
+  # The first chunk's own boundary lookup often answers it for nothing: it
+  # counted `chunk_size` rows down from the top of the same range.
+  defp note_first_chunk_range(socket, 0, boundary, chunk_size) do
+    threshold = socket.assigns.sort_row_threshold
+
+    within? =
+      case boundary do
+        {:ok, nil} when chunk_size <= threshold -> true
+        {:ok, %DateTime{}} when chunk_size >= threshold -> false
+        _ -> nil
+      end
+
+    # Without a date range the restriction stays on, as it always has.
+    if is_nil(within?) or socket.assigns.chunked_date_range == {nil, nil} or
+         not is_nil(socket.assigns.range_within_sort_threshold) do
+      socket
+    else
+      socket
+      |> assign(:range_within_sort_threshold, within?)
+      |> refresh_sort_restriction()
+    end
+  end
+
+  defp note_first_chunk_range(socket, _chunk_index, _boundary, _chunk_size), do: socket
+
+  # Otherwise it takes a query of its own, in a task, once the page is on
+  # screen (the scan paused, or stopped at the accumulation cap): results
+  # first, like the stats. It is not run when something else settles the
+  # restriction: a scan that reached the bottom of the range, or a count from
+  # the timeline. Without a date range there is no range to bound.
+  defp maybe_start_range_lookup(socket) do
+    assigns = socket.assigns
+
+    wanted? =
+      connected?(socket) and assigns.chunked_search_active and
+        is_nil(assigns.range_within_sort_threshold) and is_nil(assigns.range_lookup) and
+        is_nil(assigns.count_within_sort_threshold) and not assigns.scan_exhausted and
+        assigns.chunked_date_range != {nil, nil} and get_tenant_id(assigns) != nil
+
+    if wanted?, do: start_range_lookup(socket), else: socket
+  end
+
+  defp start_range_lookup(socket) do
+    assigns = socket.assigns
+    lv_pid = self()
+    ref = make_ref()
+    table = assigns.target.table()
+    tenant_id = get_tenant_id(assigns)
+    threshold = assigns.sort_row_threshold
+    {from_date, to_date} = assigns.chunked_date_range
+
+    start_result =
+      Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+        # The top of the range is where the scan started from.
+        range_top = to_date || UUIDv7.now()
+
+        within? =
+          case find_chunk_lower_boundary(table, tenant_id, from_date, range_top, threshold) do
+            {:ok, nil} -> true
+            {:ok, _row_past_threshold} -> false
+            :error -> nil
+          end
+
+        send(lv_pid, {:range_within_sort_threshold, ref, within?})
+      end)
+
+    case start_result do
+      {:ok, pid} ->
+        # Monitored, because a task that dies without sending its answer would
+        # otherwise stay on record as in flight for the rest of the search.
+        # `owes_sort_reset` is set by settle_abandoned_count/1.
+        assign(socket, :range_lookup, %{
+          ref: ref,
+          pid: pid,
+          monitor: Process.monitor(pid),
+          owes_sort_reset: false
+        })
+
+      {:error, reason} ->
+        Logger.error(
+          "[Search] Failed to start the range lookup, column sorting stays off: #{inspect(reason)}"
+        )
+
+        socket
+    end
+  end
+
+  # `within?` is nil for a lookup that failed, or died (the :DOWN clause).
+  defp apply_range_lookup(socket, within?) do
+    %{monitor: monitor, owes_sort_reset: owes_sort_reset?} = socket.assigns.range_lookup
+    Process.demonitor(monitor, [:flush])
+
+    socket =
+      socket
+      |> assign(:range_lookup, nil)
+      |> assign(:range_within_sort_threshold, within?)
+      |> refresh_sort_restriction()
+      # The snapshot of the settled scan carries the answer, so a restore
+      # does not ask again.
+      |> persist_settled_results()
+
+    cond do
+      # The page is still ordered by a column sort that was waiting on this
+      # answer (settle_abandoned_count/1), and the answer refuses it.
+      socket.assigns.sort_restricted and owes_sort_reset? ->
+        reset_refused_column_sort(socket)
+
+      # A column sort kept from an earlier search can be honoured now. With a
+      # chunk in flight (the user paged on) it waits for the scan to settle
+      # again, which checks for itself.
+      socket.assigns.search_loading ->
+        socket
+
+      true ->
+        maybe_run_whole_set_sort(socket)
+    end
+  end
+
+  # Kill a lookup in flight and forget its ref, so an answer already in the
+  # mailbox matches nothing; terminate_range_lookup/1 drops the monitor, so
+  # the kill is not reported back as a lookup that died.
+  defp cancel_range_lookup(socket) do
+    terminate_range_lookup(socket.assigns[:range_lookup])
+    assign(socket, :range_lookup, nil)
   end
 
   defp handle_timeline_batch(socket, request, continuation, is_first, graph_type) do
@@ -2857,6 +3290,10 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:timeline_has_data, false)
          |> finish_timeline_timing()
          |> assign(:total_count, socket.assigns.timeline_count_accumulator)
+         # A partial count says the set is small only by not having counted
+         # the rest: the sort restriction is the scan's and the range
+         # lookup's to settle.
+         |> settle_abandoned_count()
          |> notify_warning("Timeline query failed.")
          |> push_event("timeline:error", %{
            graph_type: graph_type,
@@ -2870,7 +3307,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     was_restricted = socket.assigns.sort_restricted
     bucket_count = Enum.sum(Enum.map(buckets, & &1.count))
     running_count = socket.assigns.timeline_count_accumulator + bucket_count
-    now_restricted = running_count > socket.assigns.sort_row_threshold
     mode = if is_first, do: "replace", else: "append"
     formatted = format_timeline_buckets(socket.assigns.target, graph_type, buckets)
 
@@ -2895,7 +3331,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     # set (0 exchanges), total_count stays :loading (showing "…") throughout all
     # intermediate batches and is finalized to 0 only when the last batch arrives.
     |> assign(:total_count, if(running_count > 0, do: running_count, else: :loading))
-    |> assign(:sort_restricted, now_restricted)
+    |> assign(:count_within_sort_threshold, running_count <= socket.assigns.sort_row_threshold)
+    |> refresh_sort_restriction()
     |> push_event("timeline:data", %{
       graph_type: graph_type,
       buckets: formatted,
@@ -2909,19 +3346,40 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> maybe_activate_sort_restriction(was_restricted)
   end
 
-  # Terminate stale tasks and force re-query when the result set crosses the sort threshold.
+  # Terminate stale tasks and force re-query when the restriction has just come on:
+  # the result set crossed the sort threshold, or (after Cancel) nothing vouches
+  # for its size any more.
   defp maybe_activate_sort_restriction(socket, was_restricted) do
-    now_restricted = socket.assigns.sort_restricted
+    if socket.assigns.sort_restricted and not was_restricted do
+      reset_refused_column_sort(socket)
+    else
+      socket
+    end
+  end
 
+  # Put a column sort the restriction refuses back to the default and
+  # re-deliver the page. A no-op when the sort is one the restriction allows.
+  defp reset_refused_column_sort(socket) do
     target = socket.assigns.target
 
-    if now_restricted and not was_restricted and
+    if socket.assigns.sort_restricted and
          socket.assigns.sort_field not in target.unrestricted_sort_fields() do
-      running_count = socket.assigns.timeline_count_accumulator
+      # A count over the threshold is the one case where the set is known to
+      # be too large; in every other the restriction is on because nothing
+      # says how large it is.
+      too_large? = socket.assigns.count_within_sort_threshold == false
 
-      Logger.info(
-        "[Search] Sort restriction activated (#{running_count} > #{socket.assigns.sort_row_threshold}), resetting to id"
-      )
+      if too_large? do
+        running_count = socket.assigns.timeline_count_accumulator
+
+        Logger.info(
+          "[Search] Sort restriction activated (#{running_count} > #{socket.assigns.sort_row_threshold}), resetting to id"
+        )
+      else
+        Logger.info(
+          "[Search] Sort restriction activated (result set size unknown), resetting to id"
+        )
+      end
 
       if pid = socket.assigns.search_task_pid do
         Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
@@ -2947,10 +3405,20 @@ defmodule ReactiveProxyWeb.SearchLive do
       # cancel_search arriving in that window will see nil and skip terminate_child.
       |> assign(:sort_field, default_sort_field)
       |> assign(:sort_direction, default_sort_dir)
+      # The re-delivery writes the URL without the sort; an event that patches
+      # before it lands (collapsing the chart does) builds its URL from
+      # url_params, and handle_params would read the refused sort back in.
+      |> update(:url_params, &Map.drop(&1, [@sort_param, @sort_dir_param]))
       |> assign(:current_page, 1)
       |> assign(:search_ref, {:pk_sort_reset, make_ref()})
       |> assign(:search_loading, false)
-      |> notify_info("Sort reset to Timestamp — result set too large for column sorting.")
+      |> notify_info(
+        if(too_large?,
+          do: "Sort reset to Timestamp — result set too large for column sorting.",
+          else:
+            "Sort reset to Timestamp — the size of the result set is not known, so column sorting is off."
+        )
+      )
     else
       socket
     end
@@ -3178,7 +3646,15 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Find the lower boundary for a chunk: the timestamp `chunk_size` rows before chunk_upper.
-  # Returns nil if fewer than chunk_size rows remain (this is the last chunk).
+  # `{:ok, nil}` if fewer than chunk_size rows remain (this is the last chunk),
+  # `:error` when the lookup itself failed. The two are kept apart because
+  # they are not the same fact: the scan treats a failure as the last chunk
+  # too and reads everything remaining, but only a lookup that answered says
+  # how many rows the range holds (note_first_chunk_range/4,
+  # start_range_lookup/1).
+  #
+  # `chunk_upper` is a DateTime, inclusive at millisecond precision, or the
+  # `{:before_id, id}` cursor a result-limited chunk leaves, exclusive.
   #
   # `table` is interpolated into the SQL as a source name, so it is checked
   # against the same allow-list `ScanCap` uses; it comes from the target, never
@@ -3192,12 +3668,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     case Ecto.UUID.dump(tenant_id) do
       {:ok, tenant_uuid} ->
-        upper_id = UUIDv7.upper_bound(chunk_upper)
-
         query =
           from(e in table,
             where: e.tenant_id == ^tenant_uuid,
-            where: e.id <= type(^upper_id, :binary_id),
             order_by: [desc: e.id],
             offset: ^chunk_size,
             limit: 1,
@@ -3211,6 +3684,16 @@ defmodule ReactiveProxyWeb.SearchLive do
           )
 
         query =
+          case chunk_upper do
+            {:before_id, cursor_id} ->
+              from(e in query, where: e.id < type(^cursor_id, :binary_id))
+
+            %DateTime{} ->
+              upper_id = UUIDv7.upper_bound(chunk_upper)
+              from(e in query, where: e.id <= type(^upper_id, :binary_id))
+          end
+
+        query =
           if from_date do
             from_id = UUIDv7.from_datetime(from_date)
             from(e in query, where: e.id >= type(^from_id, :binary_id))
@@ -3220,12 +3703,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         case search_repo().one(query, timeout: 30_000) do
           nil ->
-            nil
+            {:ok, nil}
 
           id when is_binary(id) ->
             case UUIDv7.to_datetime(id) do
               {:ok, dt} ->
-                dt
+                {:ok, dt}
 
               # As in `ScanCap`: this fired on every call until the projection
               # above carried `type/2`, and should now never fire. A stray one
@@ -3234,25 +3717,25 @@ defmodule ReactiveProxyWeb.SearchLive do
               {:error, reason} ->
                 Logger.warning(
                   "[Search] Chunk boundary id #{inspect(id)} did not decode " <>
-                    "(#{inspect(reason)}); treating this as the last chunk"
+                    "(#{inspect(reason)}); the scan treats this as the last chunk"
                 )
 
-                nil
+                :error
             end
         end
 
       :error ->
         Logger.warning(
-          "[Search] Invalid tenant_id in find_chunk_lower_boundary, treating as last chunk"
+          "[Search] Invalid tenant_id in find_chunk_lower_boundary; the scan treats this as the last chunk"
         )
 
-        nil
+        :error
     end
   rescue
     e ->
+      # For the scan: last chunk — scan everything remaining.
       Logger.warning("[Search] Boundary query failed: #{Exception.message(e)}")
-      # Treat as last chunk — scan everything remaining
-      nil
+      :error
   end
 
   # Adapt chunk size based on how long the previous chunk took.
@@ -3297,6 +3780,15 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:scan_complete, false)
       |> assign(:scan_exhausted, false)
       |> assign(:whole_set_sort_active, false)
+      # What the previous search's scan and range lookup established about
+      # the sort threshold is not this search's. The timeline's side was
+      # already set for this search (maybe_load_timeline_data/4 runs first):
+      # with a count on its way the headers start unlocked, without one they
+      # stay locked until this scan or its range lookup says otherwise.
+      |> cancel_range_lookup()
+      |> assign(:range_within_sort_threshold, nil)
+      |> assign(:sort_row_threshold, sort_row_threshold())
+      |> refresh_sort_restriction()
       |> assign(:search_loading, true)
       |> assign(:search_ref, search_ref)
       |> assign(:search_task_pid, nil)
@@ -3429,16 +3921,19 @@ defmodule ReactiveProxyWeb.SearchLive do
   # The chunked scan sorts what it has scanned, which is exact only once the
   # scan reached the bottom of the range. For a column sort on a paused scan
   # the page needs the whole matching set, and it fetches it with one sorted
-  # query — but only when the timeline's count has shown the set to be under
-  # the sort threshold, the same gate that locks the column headers. A sort
-  # chosen before the count lands is applied to the accumulation meanwhile and
-  # re-run over the whole set when the count arrives; a count over the
-  # threshold resets the sort to Timestamp instead (maybe_activate_sort_restriction).
+  # query — but only when the set has been shown to be within the sort
+  # threshold, the same gate that locks the column headers: by the timeline's
+  # count once it is final, or, with no count (the chart collapsed), by the
+  # range lookup. A sort chosen before the count lands is applied to the
+  # accumulation meanwhile and re-run over the whole set when the count
+  # arrives; a count over the threshold resets the sort to Timestamp instead
+  # (maybe_activate_sort_restriction).
   defp whole_set_sort_wanted?(assigns) do
     assigns.chunked_search_active and not assigns.whole_set_sort_active and
       assigns.sort_field not in assigns.target.unrestricted_sort_fields() and
       not assigns.scan_exhausted and not assigns.sort_restricted and
-      is_integer(assigns.total_count) and not assigns.timeline_loading
+      (is_integer(assigns.total_count) or assigns.range_within_sort_threshold == true) and
+      not assigns.timeline_loading
   end
 
   defp maybe_run_whole_set_sort(socket) do
@@ -3474,11 +3969,18 @@ defmodule ReactiveProxyWeb.SearchLive do
     {query, query_error} = build_search_query(socket.assigns, date_range)
 
     Logger.info(
-      "[Search] Whole-set sort by #{socket.assigns.sort_field} over #{socket.assigns.total_count} rows"
+      "[Search] Whole-set sort by #{socket.assigns.sort_field} over " <>
+        if(is_integer(socket.assigns.total_count),
+          do: "#{socket.assigns.total_count} rows",
+          else: "a range within the sort threshold"
+        )
     )
 
     # The paused scan's state is kept: returning to Timestamp pages from the
-    # accumulation again and can resume the scan.
+    # accumulation again and can resume the scan. start_standard_async_search/7
+    # puts `chunked_search_active` down and it is put back up right after;
+    # nothing in between may derive the sort restriction, which reads it
+    # (sort_restricted_by_evidence?/1) and would lock the sort being run.
     socket
     |> start_standard_async_search(
       query,
@@ -3491,6 +3993,23 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:chunked_search_active, true)
     |> assign(:whole_set_sort_active, true)
   end
+
+  # The "~N rows" figure of the status line: the rows of the chunks that have
+  # landed, plus an estimate for the one in flight. A chunk adds its window
+  # when it lands, unless it comes back result-limited and adds the limit
+  # (handle_successful_chunk/11). The chunk that follows a result-limited one
+  # is most likely limited again, so it is estimated at the limit; estimating
+  # it at the window made the figure drop by a whole chunk size at every step
+  # of a scan with dense matches. Public for its test.
+  @doc false
+  def rows_scanned_estimate(%{search_loading: false, rows_scanned: rows_scanned}),
+    do: rows_scanned
+
+  def rows_scanned_estimate(%{next_chunk_upper: {:before_id, _id}, rows_scanned: rows_scanned}),
+    do: rows_scanned + chunk_result_limit()
+
+  def rows_scanned_estimate(%{rows_scanned: rows_scanned, current_chunk_size: chunk_size}),
+    do: rows_scanned + chunk_size
 
   # -- Search timing (wall clock, shown next to the result count) --
 
@@ -3765,8 +4284,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Cancel the watchdog timer so it doesn't deliver a stale message.
     if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
 
-    # sort_restricted stays true: without a date range we cannot count rows, so we
-    # keep the restriction on conservatively rather than allow a costly full-table sort.
+    # No count belongs to the page any more, so the timeline has nothing to
+    # say about the sort threshold. The restriction then rests on what the
+    # scan and the range lookup established: on unless one of them proved the
+    # set small. This runs on error and timeout paths long after a search
+    # settled, and must not re-lock a result the scan holds in full. At the
+    # start of a new search the scan state read here is still the previous
+    # search's; start_chunked_search/5 resets it and derives again.
     socket
     |> assign(:timeline_has_data, false)
     |> assign(:timeline_loading, false)
@@ -3778,7 +4302,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_count_accumulator, 0)
     |> assign(:timeline_buckets, %{})
     |> assign(:timeline_init, nil)
-    |> assign(:sort_restricted, true)
+    |> assign(:count_within_sort_threshold, nil)
+    |> refresh_sort_restriction()
     |> assign(:total_count, nil)
   end
 
@@ -4464,6 +4989,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       socket
+      # A range lookup in flight is the outgoing type's, and so is what the
+      # count and the range said about the sort threshold; the snapshot
+      # brings its own.
+      |> cancel_range_lookup()
+      |> assign(:count_within_sort_threshold, nil)
+      |> assign(:range_within_sort_threshold, nil)
       |> assign(snapshot.assigns)
       |> assign(:filters, filters)
       |> assign(:error_message, nil)
@@ -4487,6 +5018,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> deliver_results(page, push_url: false)
       |> assign(:has_more_pages, has_more or not socket.assigns.scan_complete)
+      # A snapshot taken while the range lookup was still in flight holds no
+      # answer; ask again.
+      |> maybe_start_range_lookup()
 
     Logger.info(
       "[Search] Restored #{socket.assigns.search_type} from cache: " <>
@@ -4582,6 +5116,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:scan_complete, false)
     |> assign(:scan_exhausted, false)
     |> assign(:whole_set_sort_active, false)
+    # The range lookup belongs to the scan: gone with it, and with it what
+    # the two established about the sort threshold.
+    |> cancel_range_lookup()
+    |> assign(:range_within_sort_threshold, nil)
+    |> refresh_sort_restriction()
   end
 
   # The filter form's inputs are named `filters[url]`, `filters[methods][]` and
@@ -4859,9 +5398,10 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Load timeline data for a specific graph type.
   # opts:
-  #   preserve_sort_restricted: boolean — when true, keeps the current sort_restricted value
-  #   instead of resetting to false. Use for graph-type switches where the result set hasn't
-  #   changed and a restriction that is already active should remain active.
+  #   preserve_sort_restricted: boolean — when true, keeps what the previous count said about
+  #   the sort threshold (`count_within_sort_threshold`) instead of starting unlocked. Use for
+  #   graph-type switches where the result set hasn't changed and a restriction that is
+  #   already active should remain active.
   #   deferred: boolean — when true, the chart is initialised and the request is parked in
   #   `timeline_pending_request` instead of being started. A new search uses this so the
   #   per-bucket COUNT queries (which carry the same ILIKE filters as the search) don't
@@ -4946,14 +5486,19 @@ defmodule ReactiveProxyWeb.SearchLive do
     # visible in tests without config manipulation.
     |> assign(:sort_row_threshold, sort_row_threshold())
     |> assign(:total_count, :loading)
-    # Start unlocked for new searches — restriction activates via maybe_activate_sort_restriction
-    # only if the running count crosses the threshold. Pre-locking causes unnecessary UX flicker.
-    # When preserve_sort_restricted is true (graph-type switch), keep the current value so an
-    # already-restricted table stays restricted without a brief unlock flash.
-    |> assign(
-      :sort_restricted,
-      Keyword.get(opts, :preserve_sort_restricted, false)
-    )
+    # Start unlocked for new searches — a count is on its way, and the restriction activates
+    # via maybe_activate_sort_restriction only if the running count crosses the threshold.
+    # Pre-locking causes unnecessary UX flicker.
+    # When preserve_sort_restricted is true (graph-type switch), keep what the previous count
+    # said so an already-restricted table stays restricted without a brief unlock flash.
+    |> then(fn socket ->
+      if Keyword.get(opts, :preserve_sort_restricted, false) do
+        socket
+      else
+        assign(socket, :count_within_sort_threshold, true)
+      end
+    end)
+    |> refresh_sort_restriction()
     |> assign(:timeline_init, timeline_init)
     |> push_event("timeline:init", timeline_init)
   end
@@ -4991,6 +5536,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   # dropped: without this, start_pending_timeline/1 would still fire its per-bucket
   # COUNT queries when the results land — the pool contention this flow avoids — and
   # flip the badge back to "stats running…" for a chart that is not on screen.
+  # One already running is stopped for the same reason: its task is killed and
+  # the load ref rotated, so the batch in flight is rejected and no further one
+  # is started.
+  #
+  # Either way the count this search was waiting for will not arrive, so the
+  # status line has no total and the sort restriction is settled without it
+  # (settle_abandoned_count/1). A count that had finished is not touched.
   #
   # `timeline_elapsed_ms` is deliberately kept: a finished run's duration
   # describes the search the user is looking at, and `total_count` — which that
@@ -4998,11 +5550,40 @@ defmodule ReactiveProxyWeb.SearchLive do
   # be the inconsistent choice. The stale case is a NEW search while collapsed,
   # and that goes through clear_timeline_data/1, which does reset it.
   defp collapse_timeline(socket) do
-    socket
-    |> assign(:timeline_has_data, false)
-    |> assign(:timeline_loading, false)
-    |> assign(:timeline_pending_request, nil)
-    |> assign(:timeline_started_at, nil)
+    unfinished? =
+      socket.assigns.timeline_loading or socket.assigns.timeline_pending_request != nil
+
+    socket =
+      socket
+      |> assign(:timeline_has_data, false)
+      |> assign(:timeline_loading, false)
+      |> assign(:timeline_pending_request, nil)
+      |> assign(:timeline_started_at, nil)
+
+    if unfinished? do
+      if pid = socket.assigns.timeline_task_pid do
+        Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+      end
+
+      if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+
+      socket
+      |> assign(:timeline_load_ref, make_ref())
+      |> assign(:timeline_task_pid, nil)
+      |> assign(:timeline_timeout_ref, nil)
+      |> assign(:timeline_count_accumulator, 0)
+      # A scan that reached the bottom of the range counted the matches
+      # itself; otherwise the total is unknown.
+      |> assign(
+        :total_count,
+        if(socket.assigns.chunked_search_active and socket.assigns.scan_exhausted,
+          do: socket.assigns.accumulated_count
+        )
+      )
+      |> settle_abandoned_count()
+    else
+      socket
+    end
   end
 
   # Record how long the timeline took once its last batch (or an error) lands.
@@ -5377,8 +5958,16 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:sort_field, sort_field)
     |> assign(:sort_direction, sort_direction)
     # Start unlocked — consistent with the "start unlocked" invariant in load_timeline_data.
-    # The first search activates restriction if the count exceeds sort_row_threshold.
+    # Nothing has been searched, so nothing is known about the sort threshold
+    # either way; from the first search on, refresh_sort_restriction/1 derives
+    # the restriction from what the timeline's count, the scan and the range
+    # lookup establish.
     |> assign(:sort_restricted, false)
+    |> assign(:count_within_sort_threshold, nil)
+    |> assign(:range_within_sort_threshold, nil)
+    # The range lookup in flight, if any: its ref, pid and monitor, and whether
+    # a sort reset is owed should it not answer "within" (start_range_lookup/1).
+    |> assign(:range_lookup, nil)
     |> assign(:sort_row_threshold, sort_row_threshold())
     |> assign(:search_loading, false)
     |> assign(:search_ref, nil)
