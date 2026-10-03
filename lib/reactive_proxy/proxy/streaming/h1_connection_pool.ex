@@ -59,9 +59,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   def acquire(tenant_id, host, port, scheme, opts \\ [])
       when scheme in [:http, :https] and is_integer(port) do
     # `reverse_trusted?` is part of the key so reverse-proxy connections (which
-    # skip the client-SSRF guard on their operator-configured fixed upstream)
-    # get their OWN pools — a forward request can never reuse a reverse-trusted
-    # pooled connection and inherit the SSRF bypass.
+    # dial their site's fixed upstream under the guard's reverse check, where
+    # an allowlisted host is still looked up) get their OWN pools — a forward
+    # request never reuses a connection that was dialed under another check.
     reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
 
     # `client_identity_fp` (feature 028, FR-010): the SHA-256 fingerprint of
@@ -351,8 +351,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       ]
       |> maybe_put(:connect_timeout_ms, Keyword.get(opts, :connect_timeout_ms))
       |> maybe_put(:tls_opts, Keyword.get(opts, :tls_opts))
-      # Carried into H1Connection.connect_opts so connect_upstream skips the
-      # client-SSRF guard for this reverse-trusted pool (key-isolated above).
+      # Carried into H1Connection.connect_opts so connect_upstream applies the
+      # guard's reverse check for this reverse-trusted pool (key-isolated above).
       |> maybe_put(:reverse_trusted?, Keyword.get(opts, :reverse_trusted?))
       # Carried into H1Connection.connect_opts so the dial attaches (and
       # verifies it attached) exactly the identity this pool is keyed on.

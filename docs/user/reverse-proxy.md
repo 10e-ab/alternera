@@ -92,6 +92,31 @@ scheme), and `X-Forwarded-Host` carries the client's original `Host`.
 Recording always attributes the exchange to the observed peer address,
 never to a client-supplied header.
 
+#### Which upstreams a site may front
+
+The **Upstream Host** is checked like a forward-proxy target. A name or
+address in public address space needs nothing. A loopback, private or
+otherwise reserved address is refused unless whoever runs the
+installation has allow-listed that host (`SSRF_CONNECT_ALLOWLIST`, a
+comma-separated list of the exact host strings, read at boot). A
+link-local address, the cloud metadata address `169.254.169.254`
+included, is always refused, allow-listed or not.
+
+An upstream written as an address is checked when the site is saved:
+"is a loopback, private or reserved address; the operator of this
+installation has to allow it (SSRF_CONNECT_ALLOWLIST)", or "is a
+link-local or metadata address; a site cannot front it". A name is
+checked each time the proxy connects to it, against the addresses it
+resolves to at that moment, and a refused connection answers `502` with
+"request blocked by SSRF protection".
+
+A site saved before this check existed keeps its upstream and can still
+be edited, enabled and disabled, but its requests get that `502` until
+the host is allow-listed. An installation that fronts a service on the
+proxy's own host or on a private network therefore sets
+`SSRF_CONNECT_ALLOWLIST` to those upstream hosts, written exactly as the
+sites have them, and restarts.
+
 ### Editing, disabling and deleting a site
 
 **Edit** opens the same form; **Disable** takes one site off the air
@@ -143,8 +168,8 @@ HTTP/1.1 a rule that rewrites the host or URL wins over the site's
 upstream, and the address it names is treated like a forward-proxy
 target: a loopback, private or link-local address is refused with `502`
 unless whoever runs the installation has allow-listed the host
-(`SSRF_CONNECT_ALLOWLIST`). The site's own upstream may be such an
-address. On HTTP/2 the dial stays on the site's upstream. The
+(`SSRF_CONNECT_ALLOWLIST`). The site's own upstream is held to the
+same rule. On HTTP/2 the dial stays on the site's upstream. The
 headers that [create tests from traffic](tests.md#creating-tests-with-headers)
 do nothing on a site: its clients are whoever can reach it.
 
@@ -249,6 +274,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
+| `502` with "request blocked by SSRF protection" | The upstream, or the target a rule rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full. |
 | A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Disabling or deleting the site, or taking the hostname off it, is the exception: the next request on an open connection gets `421`. On an installation with several nodes the other nodes follow within 30 seconds. |
 

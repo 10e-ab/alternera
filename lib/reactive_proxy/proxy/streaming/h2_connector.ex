@@ -128,12 +128,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # CONNECT tunnel does — otherwise a request to `169.254.169.254` (cloud
     # metadata) or any private/loopback address would be forwarded unchecked.
     #
-    # Exception (feature 026): reverse-proxy holders dial the site's
-    # operator-configured `fixed_upstream` (validated at ingress, NOT
-    # client-controlled) and legitimately front internal/private origins, so the
-    # client-SSRF guard does not apply. `reverse_trusted?` is part of the H2
-    # holder key (see H2ConnectionHolder), so a forward request can never reuse a
-    # reverse-trusted holder and inherit the bypass.
+    # A reverse-proxy holder dials the site's `fixed_upstream`, which a tenant
+    # admin typed, not the client. It gets the guard's reverse check
+    # (`SsrfProtection.resolve_reverse_upstream/3`): loopback and private
+    # upstreams are for the allowlist to admit, and a link-local or metadata
+    # address is refused even there. `reverse_trusted?` is part of the H2
+    # holder key (see H2ConnectionHolder), so a forward request never reuses a
+    # holder that was dialed under the reverse check.
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
     #
@@ -141,14 +142,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # `connect/6` dials; `host` stays the name for SNI, certificate
     # verification and logging.
     ssrf_result =
-      if Keyword.get(opts, :reverse_trusted?, false),
-        do: {:ok, SsrfProtection.unchecked_target(host)},
-        else: ssrf_check(host, port, ssrf_allowlist)
+      ssrf_check(host, port, ssrf_allowlist, Keyword.get(opts, :reverse_trusted?, false))
 
     # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
     # own listeners. Runs REGARDLESS of reverse_trusted? — a reverse
     # `fixed_upstream` of loopback:8443 must not recurse into the reverse
-    # ingress's own H2 listener even though its SSRF check is skipped. (H1 has
+    # ingress's own H2 listener where the allowlist admits loopback. (H1 has
     # the equivalent guard; the streaming H2 path previously had none.)
     self_loop_result =
       if SelfLoopGuard.points_to_self?(host, port) do
@@ -223,8 +222,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   defp close_socket(socket, :https), do: :ssl.close(socket)
   defp close_socket(socket, :http), do: :gen_tcp.close(socket)
 
-  defp ssrf_check(host, port, allowlist) do
-    case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
+  defp ssrf_check(host, port, allowlist, reverse_trusted?) do
+    checked =
+      if reverse_trusted?,
+        do: SsrfProtection.resolve_reverse_upstream(host, port, allowlist: allowlist),
+        else: SsrfProtection.resolve_connection(host, port, allowlist: allowlist)
+
+    case checked do
       {:ok, targets} ->
         {:ok, targets}
 

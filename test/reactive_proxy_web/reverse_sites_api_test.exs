@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
 
       assert json = json_response(conn, 200)
       assert json["data"]["id"] == site_id
-      assert json["data"]["attributes"]["upstream_host"] == "10.0.0.12"
+      assert json["data"]["attributes"]["upstream_host"] == "origin.example"
       assert json["data"]["attributes"]["upstream_port"] == 8080
     end
 
@@ -226,7 +226,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
       assert json["data"]["id"]
       assert attrs["name"] == "acme-prod-api"
       assert attrs["upstream_scheme"] == "http"
-      assert attrs["upstream_host"] == "10.0.0.12"
+      assert attrs["upstream_host"] == "origin.example"
       assert attrs["upstream_port"] == 8080
       assert attrs["host_header_policy"] == "preserve"
       assert attrs["forward_headers"] == true
@@ -525,7 +525,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
           "name" => "site-#{System.unique_integer([:positive])}",
           "hostnames" => [unique_hostname()],
           "upstream_scheme" => "http",
-          "upstream_host" => "10.0.0.12",
+          "upstream_host" => "origin.example",
           "upstream_port" => 8080,
           "host_header_policy" => "preserve",
           "forward_headers" => true

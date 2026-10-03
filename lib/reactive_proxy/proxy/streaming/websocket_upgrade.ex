@@ -955,9 +955,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
-  # own listeners — runs on BOTH the forward and reverse-trusted paths (unlike
-  # ssrf_check, which the reverse path skips), so a reverse `fixed_upstream` of
-  # loopback:8443 can't recurse into the ingress via a WS upgrade. Parity with
+  # own listeners — runs on BOTH the forward and reverse-trusted paths, so a
+  # reverse `fixed_upstream` of loopback:8443, which the allowlist may admit,
+  # can't recurse into the ingress via a WS upgrade. Parity with
   # H1Connection / H2Connector.
   defp self_loop_check(host, port) do
     if SelfLoopGuard.points_to_self?(host, port) do
@@ -971,28 +971,31 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # SECURITY (SSRF): on the FORWARD path the upstream host/port come from
   # the client-controlled WebSocket upgrade target, so apply the same SSRF
   # guard as the CONNECT tunnel. In REVERSE mode (Feature 026) the dial
-  # target is the site's operator-configured fixed upstream — enforced by
+  # target is the site's fixed upstream — enforced by
   # `reverse_dial_override/1` before any client input can influence it —
-  # and reverse sites legitimately front internal/loopback services, so
-  # the client-SSRF guard does not apply. The reverse H1/H2 paths do the
-  # same via a `reverse_trusted?` flag that is part of their pool/holder key
-  # (H1ConnectionPool / H2ConnectionHolder), so a forward request can never
-  # reuse a reverse-trusted connection and inherit the bypass.
+  # which a tenant admin typed. It gets the guard's reverse check
+  # (`SsrfProtection.resolve_reverse_upstream/3`): loopback and private
+  # upstreams are for the allowlist to admit, and a link-local or metadata
+  # address is refused even there. The reverse H1/H2 paths do the same via
+  # a `reverse_trusted?` flag that is part of their pool/holder key
+  # (H1ConnectionPool / H2ConnectionHolder).
   #
-  # Answers with what to dial: the addresses the guard checked, or the name
-  # itself on the reverse path. The dial never looks the name up a second
-  # time; `host` stays the name for SNI and certificate verification.
+  # Answers with what to dial: the addresses the guard checked. The dial
+  # never looks the name up a second time; `host` stays the name for SNI
+  # and certificate verification.
   defp ssrf_check(state, host, port) do
-    case Map.get(state, :reverse) do
-      %{fixed_upstream: _} -> {:ok, SsrfProtection.unchecked_target(host)}
-      _ -> client_target_ssrf_check(host, port)
-    end
-  end
-
-  defp client_target_ssrf_check(host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
+    checked =
+      case Map.get(state, :reverse) do
+        %{fixed_upstream: _} ->
+          SsrfProtection.resolve_reverse_upstream(host, port, allowlist: ssrf_allowlist)
+
+        _ ->
+          SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist)
+      end
+
+    case checked do
       {:ok, targets} ->
         {:ok, targets}
 

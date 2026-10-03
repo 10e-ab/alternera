@@ -95,6 +95,34 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
     end
   end
 
+  describe "the site's own upstream" do
+    # The upgrade dials through `WebSocketUpgrade`, which has its own copy of
+    # the guard call: a loopback upstream is for the allowlist to admit there
+    # too.
+    test "on loopback is not dialed without the SSRF allowlist", ctx do
+      ReactiveProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
+        {:ok, sock} =
+          :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+        upgrade =
+          "GET /ws/guarded HTTP/1.1\r\n" <>
+            "Host: #{ctx.host}\r\n" <>
+            "Upgrade: websocket\r\n" <>
+            "Connection: Upgrade\r\n" <>
+            "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+
+        :ok = :gen_tcp.send(sock, upgrade)
+        {:ok, head} = read_until_double_crlf(sock, 5_000)
+        :gen_tcp.close(sock)
+
+        assert head =~ "HTTP/1.1 502"
+      end)
+
+      assert :counters.get(ctx.upstream.hits, 1) == 0
+    end
+  end
+
   describe "WebSocket upgrade through the reverse listener" do
     test "upgrade is relayed, frames flow both ways, session + messages recorded", ctx do
       {:ok, sock} =

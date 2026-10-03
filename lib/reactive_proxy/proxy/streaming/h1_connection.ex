@@ -741,31 +741,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
       # metadata address would be forwarded unchecked.
       #
-      # Exception (feature 026): reverse-proxy connections dial the site's
-      # operator-configured `fixed_upstream` (validated at ingress admission,
-      # NOT client-controlled), and reverse sites legitimately front internal/
-      # private origins — so the client-SSRF guard does not apply. This flag is
-      # part of the H1 pool key (see H1ConnectionPool), so a forward request can
-      # never reuse a reverse-trusted pooled connection. The self-loop guard
-      # above still applies.
+      # A reverse-proxy connection dials the site's `fixed_upstream`, which a
+      # tenant admin typed, not the client. It gets the guard's reverse check
+      # (`SsrfProtection.resolve_reverse_upstream/3`): loopback and private
+      # upstreams are for the allowlist to admit, and a link-local or metadata
+      # address is refused even there. `reverse_trusted?` is part of the H1
+      # pool key (see H1ConnectionPool), so a forward request never reuses a
+      # connection that was dialed under the reverse check. The self-loop
+      # guard above applies to both.
       #
       # The dial goes to the addresses the guard checked (`targets`), never
       # to a second lookup of the name; `host` stays the name for SNI,
       # certificate verification and logging.
-      if Keyword.get(opts, :reverse_trusted?, false) do
-        targets = SsrfProtection.unchecked_target(host)
-        connect_by_scheme(scheme, host, targets, port, timeout, opts)
-      else
-        ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+      ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-        case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
-          {:ok, targets} ->
-            connect_by_scheme(scheme, host, targets, port, timeout, opts)
+      checked =
+        if Keyword.get(opts, :reverse_trusted?, false),
+          do: SsrfProtection.resolve_reverse_upstream(host, port, allowlist: ssrf_allowlist),
+          else: SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist)
 
-          {:error, reason} ->
-            Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
-            {:error, {:ssrf_blocked, reason}}
-        end
+      case checked do
+        {:ok, targets} ->
+          connect_by_scheme(scheme, host, targets, port, timeout, opts)
+
+        {:error, reason} ->
+          Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+          {:error, {:ssrf_blocked, reason}}
       end
     end
   end

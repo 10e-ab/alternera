@@ -327,6 +327,152 @@ defmodule ReactiveProxy.Proxy.SsrfProtectionTest do
     end
   end
 
+  describe "resolve_reverse_upstream/3" do
+    test "a public upstream comes back as the addresses that were checked" do
+      resolver = stub_resolver(inet: [{93, 184, 216, 34}])
+
+      assert {:ok, [{93, 184, 216, 34}]} =
+               SsrfProtection.resolve_reverse_upstream("origin.example", 443, resolver: resolver)
+    end
+
+    test "loopback and private upstreams are refused when the host is not allowlisted" do
+      assert {:error, :loopback_address} =
+               SsrfProtection.resolve_reverse_upstream("127.0.0.1", 80)
+
+      assert {:error, :private_ip} = SsrfProtection.resolve_reverse_upstream("10.0.0.5", 80)
+      assert {:error, :private_ip} = SsrfProtection.resolve_reverse_upstream("192.168.1.10", 80)
+
+      resolver = stub_resolver(inet: [{10, 0, 0, 5}])
+
+      assert {:error, :private_ip} =
+               SsrfProtection.resolve_reverse_upstream("app.internal", 80, resolver: resolver)
+    end
+
+    test "an allowlisted loopback or private upstream is dialed at the address that was looked up" do
+      assert {:ok, [{127, 0, 0, 1}]} =
+               SsrfProtection.resolve_reverse_upstream("127.0.0.1", 80, allowlist: ["127.0.0.1"])
+
+      resolver = stub_resolver(inet: [{10, 0, 0, 5}])
+
+      assert {:ok, [{10, 0, 0, 5}]} =
+               SsrfProtection.resolve_reverse_upstream("app.internal", 80,
+                 allowlist: ["app.internal"],
+                 resolver: resolver
+               )
+
+      assert_received {:lookup, ~c"app.internal", :inet}
+    end
+
+    test "the metadata address is refused, allowlisted or not" do
+      assert {:error, :metadata_service} =
+               SsrfProtection.resolve_reverse_upstream("169.254.169.254", 80)
+
+      assert {:error, :metadata_service} =
+               SsrfProtection.resolve_reverse_upstream("169.254.169.254", 80,
+                 allowlist: ["169.254.169.254"]
+               )
+
+      resolver = stub_resolver(inet: [{169, 254, 169, 254}])
+
+      assert {:error, :metadata_service} =
+               SsrfProtection.resolve_reverse_upstream("metadata.internal", 80,
+                 allowlist: ["metadata.internal"],
+                 resolver: resolver
+               )
+
+      v6 = stub_resolver(inet: [{10, 0, 0, 5}], inet6: [{0xFD00, 0x0EC2, 0, 0, 0, 0, 0, 0x0254}])
+
+      assert {:error, :metadata_service} =
+               SsrfProtection.resolve_reverse_upstream("metadata.internal", 80,
+                 allowlist: ["metadata.internal"],
+                 resolver: v6
+               )
+    end
+
+    test "a link-local address is refused, allowlisted or not" do
+      assert {:error, :link_local} = SsrfProtection.resolve_reverse_upstream("169.254.10.1", 80)
+
+      assert {:error, :link_local} =
+               SsrfProtection.resolve_reverse_upstream("169.254.10.1", 80,
+                 allowlist: ["169.254.10.1"]
+               )
+
+      v6 = stub_resolver(inet: [{10, 0, 0, 5}], inet6: [{0xFE80, 0, 0, 0, 0, 0, 0, 1}])
+
+      assert {:error, :link_local} =
+               SsrfProtection.resolve_reverse_upstream("app.internal", 80,
+                 allowlist: ["app.internal"],
+                 resolver: v6
+               )
+    end
+
+    test "one refused answer among allowed ones refuses an allowlisted name" do
+      resolver = stub_resolver(inet: [{10, 0, 0, 5}, {169, 254, 169, 254}])
+
+      assert {:error, :metadata_service} =
+               SsrfProtection.resolve_reverse_upstream("app.internal", 80,
+                 allowlist: ["app.internal"],
+                 resolver: resolver
+               )
+    end
+
+    test "a name that does not resolve is refused, allowlisted or not" do
+      assert {:error, :dns_resolution_failed} =
+               SsrfProtection.resolve_reverse_upstream("app.internal", 80,
+                 allowlist: ["app.internal"],
+                 resolver: stub_resolver([])
+               )
+    end
+
+    test "an invalid port is refused before any lookup" do
+      resolver = stub_resolver(inet: [{93, 184, 216, 34}])
+
+      assert {:error, :invalid_port} =
+               SsrfProtection.resolve_reverse_upstream("origin.example", 0, resolver: resolver)
+
+      refute_received {:lookup, _host, _family}
+    end
+  end
+
+  describe "check_reverse_upstream_literal/2" do
+    test "a name is left to the dial" do
+      assert :ok = SsrfProtection.check_reverse_upstream_literal("origin.example")
+      assert :ok = SsrfProtection.check_reverse_upstream_literal("localhost")
+    end
+
+    test "a public address literal passes" do
+      assert :ok = SsrfProtection.check_reverse_upstream_literal("93.184.216.34")
+    end
+
+    test "a loopback or private literal passes only when it is allowlisted" do
+      assert {:error, :loopback_address} =
+               SsrfProtection.check_reverse_upstream_literal("127.0.0.1")
+
+      assert {:error, :private_ip} = SsrfProtection.check_reverse_upstream_literal("10.0.0.5")
+
+      assert :ok =
+               SsrfProtection.check_reverse_upstream_literal("127.0.0.1",
+                 allowlist: ["127.0.0.1"]
+               )
+    end
+
+    test "a short form of an address is read as the address the dial would reach" do
+      assert {:error, :loopback_address} = SsrfProtection.check_reverse_upstream_literal("127.1")
+    end
+
+    test "a link-local or metadata literal never passes" do
+      assert {:error, :metadata_service} =
+               SsrfProtection.check_reverse_upstream_literal("169.254.169.254",
+                 allowlist: ["169.254.169.254"]
+               )
+
+      assert {:error, :link_local} =
+               SsrfProtection.check_reverse_upstream_literal("169.254.10.1",
+                 allowlist: ["169.254.10.1"]
+               )
+    end
+  end
+
   describe "connect_tcp/4" do
     test "dials the address it is given" do
       {:ok, listener} =

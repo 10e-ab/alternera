@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
   @typedoc """
   What a caller hands to `:gen_tcp.connect/4` as the address: an address
   that passed the check, or the hostname itself for a dial the check does
-  not apply to (an allowlisted host, `unchecked_target/1`).
+  not apply to (an allowlisted host on the forward path).
   """
   @type dial_target :: :inet.ip_address() | charlist()
 
@@ -80,11 +80,55 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
   end
 
   @doc """
-  The dial target of a host the check does not apply to: the name itself,
-  resolved by the dial. For the reverse door's operator-configured upstreams.
+  The check for a reverse site's own upstream, answering with the addresses
+  to dial.
+
+  A site fronts whatever its tenant admin typed, so the upstream gets the
+  same check as a client's target, with two differences. An allowlisted host
+  is still looked up and is dialed at the addresses that were looked up, and
+  a link-local or metadata address among them refuses it: the allowlist is
+  how an installation fronts a service on loopback or a private network, and
+  nothing a site fronts lives on the metadata address. Takes the options of
+  `resolve_connection/3`.
   """
-  @spec unchecked_target(String.t()) :: [dial_target(), ...]
-  def unchecked_target(host) when is_binary(host), do: [String.to_charlist(host)]
+  @spec resolve_reverse_upstream(String.t(), :inet.port_number() | String.t(), keyword()) ::
+          {:ok, [dial_target(), ...]} | {:error, atom()}
+  def resolve_reverse_upstream(host, port, opts \\ []) do
+    with :ok <- validate_port(port) do
+      resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
+
+      case resolve_host(host, resolver) do
+        {:ok, ipv4_addrs, ipv6_addrs} ->
+          case first_refusal(ipv4_addrs ++ ipv6_addrs, reverse_upstream_check(host, opts)) do
+            :ok -> {:ok, ipv4_addrs}
+            error -> error
+          end
+
+        {:error, reason} ->
+          Logger.warning("Failed to resolve reverse upstream #{host}: #{inspect(reason)}")
+          {:error, :dns_resolution_failed}
+      end
+    end
+  end
+
+  @doc """
+  What `resolve_reverse_upstream/3` would answer for an upstream written as
+  an address, without a lookup: the check a site's upstream gets when it is
+  saved. A name passes here and is checked when it is dialed, since what it
+  resolves to can change after the save. The address is read the way the
+  dial reads it, so `127.1` is `127.0.0.1`.
+  """
+  @spec check_reverse_upstream_literal(String.t(), keyword()) :: :ok | {:error, atom()}
+  def check_reverse_upstream_literal(host, opts \\ []) when is_binary(host) do
+    case :inet.parse_address(String.to_charlist(host)) do
+      {:ok, ip} -> reverse_upstream_check(host, opts).(ip)
+      {:error, _not_an_address} -> :ok
+    end
+  end
+
+  # The dial target of an allowlisted host on the forward path: the name
+  # itself, resolved by the dial.
+  defp unchecked_target(host) when is_binary(host), do: [String.to_charlist(host)]
 
   @doc """
   `:gen_tcp.connect/4` over the targets `resolve_connection/3` answered with.
@@ -163,7 +207,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
         {:ok, ipv4_addrs, ipv6_addrs} ->
           # Every answer is checked - if any is private, block the request.
           # The IPv4 answers are the ones a dial walks.
-          case first_refusal(ipv4_addrs ++ ipv6_addrs) do
+          case first_refusal(ipv4_addrs ++ ipv6_addrs, &validate_ip/1) do
             :ok -> {:ok, ipv4_addrs}
             error -> error
           end
@@ -176,13 +220,28 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
     end
   end
 
-  defp first_refusal(ip_addresses) do
+  defp first_refusal(ip_addresses, check) do
     Enum.reduce_while(ip_addresses, :ok, fn ip, _acc ->
-      case validate_ip(ip) do
+      case check.(ip) do
         :ok -> {:cont, :ok}
         error -> {:halt, error}
       end
     end)
+  end
+
+  # The per-address check of a reverse upstream: the whole of `validate_ip/1`,
+  # or for an allowlisted host only its link-local and metadata refusals.
+  defp reverse_upstream_check(host, opts) do
+    if allowed_by_config?(host, opts),
+      do: &validate_allowlisted_upstream_ip/1,
+      else: &validate_ip/1
+  end
+
+  defp validate_allowlisted_upstream_ip(ip) do
+    case validate_ip(ip) do
+      {:error, reason} when reason in [:link_local, :metadata_service] -> {:error, reason}
+      _other -> :ok
+    end
   end
 
   # Check if host is in the allowlist (e.g., from tenant settings)
@@ -336,6 +395,12 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
       # Link-local: fe80::/10
       (a &&& 0xFFC0) == 0xFE80 ->
         {:error, :link_local}
+
+      # The EC2 metadata service over IPv6: fd00:ec2::254. It sits in the ULA
+      # range below; it is named so that an allowlisted reverse upstream,
+      # which may be private, is still refused there.
+      {a, b, c, d, e, f, g, h} == {0xFD00, 0x0EC2, 0, 0, 0, 0, 0, 0x0254} ->
+        {:error, :metadata_service}
 
       # Unique local addresses (ULA): fc00::/7
       (a &&& 0xFE00) == 0xFC00 ->

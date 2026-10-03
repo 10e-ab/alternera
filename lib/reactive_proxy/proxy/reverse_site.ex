@@ -35,7 +35,12 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     ManageHostnames
   }
 
-  alias ReactiveProxy.Proxy.ReverseSite.Validations.{FeatureLicensed, HostnameSyntax}
+  alias ReactiveProxy.Proxy.ReverseSite.Validations.{
+    FeatureLicensed,
+    HostnameSyntax,
+    UpstreamHostAllowed
+  }
+
   alias ReactiveProxy.ReverseProxy.SiteCache.RefreshChange
 
   postgres do
@@ -119,6 +124,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
+      validate {UpstreamHostAllowed, []}
 
       change {EnforceSiteLimit, []}
       change {EnforceCertificateReference, []}
@@ -148,6 +154,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
+      validate {UpstreamHostAllowed, []}
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}

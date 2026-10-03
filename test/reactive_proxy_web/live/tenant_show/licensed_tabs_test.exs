@@ -33,7 +33,7 @@ defmodule ReactiveProxyWeb.TenantShow.LicensedTabsTest do
       name: "Site #{System.unique_integer([:positive])}",
       hostnames: ["site-#{System.unique_integer([:positive])}.rp-lapsed.example"],
       upstream_scheme: :http,
-      upstream_host: "10.0.0.12",
+      upstream_host: "origin.example",
       upstream_port: 8080
     }
 

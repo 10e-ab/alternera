@@ -435,13 +435,35 @@ dialers, treats the forward port as a self-loop on port alone, since no
 legitimate upstream uses it, but treats 8080 and 8443 as a self-loop only
 when the host is loopback, because those are common upstream ports and a
 port-only rule would block legitimate sites fronting an external service.
-This matters on the reverse door in particular, whose dials to a site's
-fixed upstream skip the client-SSRF guard that protects passthrough
-tunnels. The loopback test is a
+This matters on the reverse door in particular, where an installation
+that allowlists loopback for its sites lets a loopback upstream through
+the SSRF guard. The loopback test is a
 literal string match, not a resolution: a DNS name that merely resolves to
-loopback is not caught, which is accepted because `fixed_upstream` is
-operator-configured and per-dial resolution was not worth the hot-path
-cost.
+loopback is not caught by this guard.
+
+=== Upstream check
+
+A site's `upstream_host` is what a tenant admin typed, so it is checked,
+twice. At save, `ReverseSite.Validations.UpstreamHostAllowed` runs on create
+and on an update that changes `upstream_host`, and refuses an upstream
+written as an address that `SsrfProtection.check_reverse_upstream_literal/2`
+refuses; a name passes, since what it resolves to can change after the
+save. At dial, `H1Connection`, `H2Connector` and `WebSocketUpgrade` send a
+reverse-trusted target through `SsrfProtection.resolve_reverse_upstream/3`
+where a forward target goes through `resolve_connection/3`. Both look the
+name up once and answer with the addresses to dial. They differ in what
+the allowlist (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) does:
+on the forward path an allowlisted host is not looked up and is dialed by
+name; on the reverse path it is still looked up, a loopback, private or
+reserved answer is admitted, a link-local or metadata answer
+(`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) still refuses it, and the
+dial goes to the addresses that were looked up. A host that is not
+allowlisted gets the whole of the forward check. A refusal is
+`{:ssrf_blocked, reason}`, answered as a 502, or as `RST_STREAM` where
+an HTTP/2 stream is bridged to an HTTP/1.1 upstream, and classified as a
+`:refused_policy` termination. The validation leaves a stored upstream
+alone until `upstream_host` is edited, so a site saved before the check
+existed keeps serving 502 until its host is allowlisted.
 
 === Recording
 

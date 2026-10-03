@@ -131,7 +131,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletionUnlicensedDestroyTest do
       name: "E2E site",
       hostnames: ["site-#{System.unique_integer([:positive])}.example.com"],
       upstream_scheme: :http,
-      upstream_host: "10.0.0.9",
+      upstream_host: "origin.example",
       upstream_port: 8080,
       server_certificate_id: cert_id
     }

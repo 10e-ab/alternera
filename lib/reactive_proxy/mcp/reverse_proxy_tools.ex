@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.SSL.ServerCertificate
   require Logger
@@ -158,7 +159,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
 
             {:error, error} ->
               Logger.error("Failed to create reverse site: #{inspect(error)}")
-              {:error, "Failed to create reverse site: #{inspect(error)}"}
+              {:error, "Failed to create reverse site: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->
@@ -242,7 +243,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
 
                 {:error, error} ->
                   Logger.error("Failed to update reverse site: #{inspect(error)}")
-                  {:error, "Failed to update reverse site: #{inspect(error)}"}
+                  {:error, "Failed to update reverse site: #{ErrorMessage.detailed(error)}"}
               end
 
             {:error, error} ->

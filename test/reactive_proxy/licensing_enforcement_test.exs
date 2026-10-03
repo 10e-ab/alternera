@@ -1308,7 +1308,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       name: "Site #{System.unique_integer([:positive])}",
       hostnames: ["site-#{System.unique_integer([:positive])}.example.com"],
       upstream_scheme: :http,
-      upstream_host: "10.0.0.9",
+      upstream_host: "origin.example",
       upstream_port: 8080
     }
   end

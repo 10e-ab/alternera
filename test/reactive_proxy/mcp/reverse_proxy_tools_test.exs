@@ -71,6 +71,28 @@ defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
       assert {:ok, _site} =
                Ash.get(ReverseSite, result.id, tenant: tenant.id, authorize?: false)
     end
+
+    test "an upstream the reverse door would not dial is refused in words", %{tenant: tenant} do
+      assert {:error, error} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 %{
+                   name: "mcp-private-upstream",
+                   hostnames: [ReverseProxyTestHelpers.unique_hostname("mcp")],
+                   upstream_scheme: :http,
+                   upstream_host: "10.0.0.5",
+                   upstream_port: 8080
+                 },
+                 tenant,
+                 :tenant_admin
+               )
+
+      message = Exception.message(error)
+      assert message =~ "is a loopback, private or reserved address"
+      assert message =~ "SSRF_CONNECT_ALLOWLIST"
+      refute message =~ "%Ash.Error"
+    end
   end
 
   describe "upload_server_certificate" do

@@ -4341,8 +4341,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            request_end_stream?: not has_body?,
            transport: state.inbound_transport,
            # Feature 026: a reverse H1→H2 bridge that dials the site's fixed
-           # upstream skips the client-SSRF guard (key-isolated in the H2
-           # holder); a rule-rewritten target does not.
+           # upstream gets the guard's reverse check (key-isolated in the H2
+           # holder); a rule-rewritten target gets the client check.
            reverse_trusted?: reverse_trusted?(state, parsed),
            # Tune the translator's per-event idle guard to the tenant's
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
@@ -7707,9 +7707,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     # Feature 026: mark reverse-proxy connections so the H1 pool key isolates
-    # them and H1Connection.connect_upstream skips the client-SSRF guard for the
-    # site's operator-configured fixed upstream. Malformed reverse upstreams
-    # never reach here (handle_connection/2 fails closed).
+    # them and H1Connection.connect_upstream applies the guard's reverse check
+    # to the site's fixed upstream. Malformed reverse upstreams never reach
+    # here (handle_connection/2 fails closed).
     if reverse_trusted?(state, parsed) do
       [{:reverse_trusted?, true} | base]
     else
@@ -7717,8 +7717,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # A reverse request that dials its site's fixed upstream dials an operator-
-  # configured origin, so it skips the client-SSRF guard (key-isolated in the H1
+  # A reverse request that dials its site's fixed upstream dials the origin
+  # the site was configured with, so it gets the guard's reverse check
+  # (`SsrfProtection.resolve_reverse_upstream/3`; key-isolated in the H1
   # pool / H2 holder). Malformed reverse upstreams never reach a dial —
   # handle_connection/2 fails closed first.
   #

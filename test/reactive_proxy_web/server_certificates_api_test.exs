@@ -311,7 +311,7 @@ defmodule ReactiveProxyWeb.ServerCertificatesApiTest do
           "name" => "site-#{System.unique_integer([:positive])}",
           "hostnames" => ["site-#{System.unique_integer([:positive])}.acme.example"],
           "upstream_scheme" => "http",
-          "upstream_host" => "10.0.0.12",
+          "upstream_host" => "origin.example",
           "upstream_port" => 8080,
           "server_certificate_id" => cert_id
         }

@@ -212,9 +212,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # coordinator only matters when no holder exists yet for this key
     # — once one is registered, every caller can find it directly.
     #
-    # `reverse_trusted?` is part of the key so reverse-proxy holders (which skip
-    # the client-SSRF guard on their operator-configured fixed upstream) are
-    # never reused by a forward request — that would inherit the SSRF bypass.
+    # `reverse_trusted?` is part of the key so reverse-proxy holders (which
+    # dial their site's fixed upstream under the guard's reverse check) are
+    # never reused by a forward request, which is dialed under the client check.
     key = holder_key(tenant_id, host, port, scheme, opts)
 
     case pick_holder(key, selection_opts(opts)) do

@@ -537,10 +537,9 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
     end
   end
 
-  # A site's upstream is configuration, so its dial skips the client-SSRF
-  # guard. A `rewrite_host` rule wins over that upstream, and its target is
-  # not the site's configuration: it is dialed under the guard, as it is on
-  # the forward door.
+  # A `rewrite_host` rule wins over the site's upstream, and its target is
+  # not the site's configuration: it is dialed under the client-SSRF guard,
+  # as it is on the forward door.
   describe "a rule that rewrites the target of a reverse request" do
     setup ctx do
       rule_target = start_upstream!(body: "rule-target-ok")
@@ -581,12 +580,25 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
     end
   end
 
+  # A site's upstream is what a tenant admin typed. A loopback or private
+  # upstream is for the installation's allowlist to admit; without it the
+  # dial is refused, as a client's target would be.
   describe "the site's own upstream" do
-    test "is reached on loopback with the SSRF allowlist empty", ctx do
+    test "on loopback is dialed only when the SSRF allowlist admits it", ctx do
+      # Refused first: the guard runs at connect, and an allowed request
+      # could leave a pooled connection for the next one to reuse.
       without_ssrf_allowlist(fn ->
-        assert {:ok, %{status: 200}} =
+        assert {:ok, response} =
                  h1_request(ctx.http_port, "GET", "/site-upstream", [{"Host", ctx.host}])
+
+        assert response.status == 502
+        assert response.body =~ "request blocked by SSRF protection"
       end)
+
+      assert upstream_connection_count(ctx.upstream) == 0
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/site-upstream", [{"Host", ctx.host}])
 
       assert upstream_request_count(ctx.upstream) == 1
     end

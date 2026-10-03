@@ -37,7 +37,7 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
       name: "Site #{System.unique_integer([:positive])}",
       hostnames: ["site-#{System.unique_integer([:positive])}.rp-test.example"],
       upstream_scheme: :http,
-      upstream_host: "10.0.0.12",
+      upstream_host: "origin.example",
       upstream_port: 8080
     }
 
@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
 
       assert html =~ "Docs Site"
       assert html =~ "docs.rp-test.example"
-      assert html =~ "https://10.0.0.12:8443"
+      assert html =~ "https://origin.example:8443"
       assert has_element?(view, "#toggle-site-#{site.id}")
 
       # Master switch + usage counter (site count of max_reverse_sites).
