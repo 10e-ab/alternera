@@ -281,15 +281,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # An h2c connection whose source address resolved no proxy user and that
   # has no other identity — on the plain port, or on the TLS leg without a
   # client certificate or relay channel (`HttpProxyServer` sets
-  # `authenticate_first_headers: true` on both). A preface carries no headers, so the
-  # first HEADERS frame is the earliest point a credential exists; it
-  # authenticates the connection, and later streams ride on it (as on the TLS
-  # leg, where the certificate does). Nothing has gone upstream yet, so
-  # every check the front door would have run for an IP-authenticated tenant
-  # runs here, in the same order: inbound protocol, codec path, quota, then
-  # the inbound row. A failure is refused with GOAWAY(HTTP_1_1_REQUIRED): a
-  # compliant client retries over HTTP/1.1 and gets the 407 (or 429) that
-  # carries the actual answer.
+  # `authenticate_first_headers: true` on both). A preface carries no
+  # headers, so the first HEADERS frame is the earliest point a credential
+  # exists; it authenticates the connection, and later streams ride on it
+  # (as a certificate does on the TLS leg). Nothing has gone upstream yet,
+  # so every check the front door would have run for an IP-authenticated
+  # tenant runs here, in the same order: inbound protocol, codec path,
+  # quota, then the inbound row. A failure is refused with
+  # GOAWAY(HTTP_1_1_REQUIRED): a compliant client retries over HTTP/1.1 and
+  # gets the 407 (or 429) that carries the actual answer.
   defp authenticate_first_headers(inbound_sock, transport, proxy_auth, opts) do
     client_ip = Keyword.get(opts, :client_ip)
     headers = if proxy_auth, do: %{"proxy-authorization" => proxy_auth}, else: %{}
