@@ -2632,10 +2632,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # `rewrite_host` with a port sets `host` to the whole target
+  # ("127.0.0.1:8112") as well as `port`, so a host already carrying a port is
+  # an authority as it stands; appending `port` again produced
+  # "127.0.0.1:8112:8112", which `extract_upstream_target/2` cannot parse.
+  # The H1 door reads the port out of `host` the same way
+  # (`H1PoolForwarder.apply_upstream_target_rewrite/3`).
   defp rule_authority(req, original_decoded) do
     case Map.get(req, :host) do
-      nil -> pseudo_value_from(original_decoded, ":authority") || ""
-      h -> with_port(h, req.port, req.scheme)
+      nil ->
+        pseudo_value_from(original_decoded, ":authority") || ""
+
+      h ->
+        if Regex.match?(~r/^(\[[^\]]*\]|[^:\[\]]+):\d+$/, h),
+          do: h,
+          else: with_port(h, req.port, req.scheme)
     end
   end
 
