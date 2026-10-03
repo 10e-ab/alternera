@@ -298,4 +298,75 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleTransformationsTest do
       assert header_transform["add"]["X-Test"] == "yes"
     end
   end
+
+  # A rule's header names and its rewritten path are written into the request
+  # head the upstream reads; see `H1PoolForwarder` for what happens to a rule
+  # that was stored before this was checked.
+  describe "what a transformation may write into a request head" do
+    setup do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      {:ok, tenant_id: tenant.id}
+    end
+
+    defp create_rule(tenant_id, field, transformations) do
+      RoutingRule
+      |> Ash.Changeset.for_create(
+        :create,
+        Map.put(
+          %{tenant_id: tenant_id, name: "Shape", host_pattern: "*.shape.test", priority: 50},
+          field,
+          transformations
+        ),
+        authorize?: false
+      )
+      |> Ash.create(tenant: tenant_id)
+    end
+
+    test "header names must be tokens, wherever the rule names them", %{tenant_id: tenant_id} do
+      for transformation <- [
+            %{"type" => "headers", "add" => %{"X Space" => "v"}},
+            %{"type" => "headers", "set" => %{"X-Colon: y" => "v"}},
+            %{"type" => "headers", "modify" => %{"Content-Length " => "0"}},
+            %{"type" => "headers", "remove" => ["X-Ok", "not a name"]},
+            %{"type" => "headers", "add" => %{"" => "v"}}
+          ],
+          field <- [:request_transformations, :response_transformations] do
+        assert {:error, error} = create_rule(tenant_id, field, [transformation])
+        assert Exception.message(error) =~ "is not a valid header name"
+      end
+    end
+
+    test "valid header names are accepted in any case", %{tenant_id: tenant_id} do
+      assert {:ok, _rule} =
+               create_rule(tenant_id, :request_transformations, [
+                 %{
+                   "type" => "headers",
+                   "add" => %{"X-Custom-Header" => "v", "x_lower.case~1" => "v"},
+                   "set" => %{"Authorization" => "Bearer {{token}}"},
+                   "remove" => ["X-Debug"]
+                 }
+               ])
+    end
+
+    test "a path may not carry a space or a control character", %{tenant_id: tenant_id} do
+      for transformation <- [
+            %{"type" => "path", "action" => "rewrite", "value" => "/a b"},
+            %{"type" => "path", "action" => "prefix", "value" => "/pre\tfix"},
+            %{"type" => "rewrite", "new_path" => "/a\r\nb"}
+          ] do
+        assert {:error, error} =
+                 create_rule(tenant_id, :request_transformations, [transformation])
+
+        assert Exception.message(error) =~ "space or a control character"
+      end
+    end
+
+    test "an ordinary path is accepted", %{tenant_id: tenant_id} do
+      assert {:ok, _rule} =
+               create_rule(tenant_id, :request_transformations, [
+                 %{"type" => "path", "action" => "rewrite", "value" => "/api/v2/users?x=%20y"},
+                 %{"type" => "path", "action" => "strip_prefix", "value" => "/old"}
+               ])
+    end
+  end
 end

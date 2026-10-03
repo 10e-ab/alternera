@@ -141,11 +141,18 @@ What each one does exactly:
   values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}` and `${path}`; these are the only placeholders
   rules support, and they are not the `{{VAR}}` syntax of
-  [variables](variables-and-auth-profiles.md).
+  [variables](variables-and-auth-profiles.md). A header name has to be a
+  valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no
+  colon — or the rule is refused with "is not a valid header name". A
+  rule cannot change `Content-Length` or `Transfer-Encoding` of a
+  request, in any casing: the body is forwarded as the client framed it,
+  and such a change is ignored.
 - **Path Transformation** replaces the whole path with the literal you
   type, adding the leading `/` if it is missing, and keeps the query
   string. The field's placeholder text shows `$1`, but there are no
-  capture groups: the value is taken as written.
+  capture groups: the value is taken as written. It may not contain a
+  space or a control character (write `%20` for a space); such a rule is
+  refused with "carries a space or a control character".
 - **Query Parameters** Add sets a parameter, Remove drops it, and Modify
   sets it whether or not it exists — unlike Modify for headers.
   Placeholders are not substituted in query values.

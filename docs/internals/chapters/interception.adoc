@@ -246,6 +246,32 @@ parameters, path, host, scheme, port and method, and, through the codecs,
 on bodies (<<body-transformations>>). A transformation of a type the
 transformer does not know is skipped.
 
+What a rule writes ends up in the head of a request on a pooled upstream
+connection, so three things are held to the grammar of that head. On
+HTTP/1.1 `H1PoolForwarder.rule_request_to_h1_parsed/2` rebuilds the head
+and applies them. Framing is not a rule's to change: `content-length` and
+`transfer-encoding` are pinned to what the client sent, because the body
+pump streams by the original parse. The rule engine keys the client's
+headers in lower case while a transformation writes its header under the
+name the author typed, so a framing header written in any other case is
+dropped first (`drop_recased_framing_headers/1`) and the lower-case key is
+then restored or removed. A header the rule adds is sent only if its name
+is a token (`H1Grammar.token?/1`). A rewritten method must be a token and
+a rewritten target must be free of space and control octets; one that is
+not is not used, and the request keeps the client's. Each refusal is
+logged as a warning and the request is still forwarded. On HTTP/2
+`H2HolderCodec` lower-cases the rule's header names and the rewritten
+request then goes through `HeaderTranslator.validate_request/1`, on the
+direct path and before the bridge builds an HTTP/1.1 head from it. That
+refuses a method that is not a token, a path with CR, LF, NUL or a space,
+`transfer-encoding`, and a header name or value with CR, LF or NUL or a
+name with a colon, and it resets the stream rather than dropping the
+change. It does not hold a header name to the token grammar, so a name
+with a space in it still reaches an HTTP/1.1 upstream through the bridge.
+`RoutingRules.Changes.ValidateTransformations` checks header names and
+paths when a rule is saved, so all of this is for rules stored before it
+did.
+
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches
 this host; most requests to most hosts end here without evaluating a

@@ -2066,8 +2066,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
       end)
 
-    # Append headers added by rules (not in original list).
-    new_keys = Enum.reject(Map.keys(mutated_headers_map), &MapSet.member?(seen, &1))
+    # Append headers added by rules (not in original list). Their names are
+    # the rule author's text; the client's own were checked at the door.
+    new_keys =
+      mutated_headers_map
+      |> Map.keys()
+      |> Enum.reject(&MapSet.member?(seen, &1))
+      |> Enum.filter(&sendable_header_name?/1)
+
     appended = Enum.map(new_keys, fn k -> {k, to_string(Map.fetch!(mutated_headers_map, k))} end)
 
     new_headers = Enum.reverse(ordered_known) ++ appended
@@ -2086,8 +2092,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # (seeded by `build_rule_request/2`), so this is a no-op there.
     base = apply_upstream_target_rewrite(base, mutated_req, parsed)
 
-    new_method = mutated_req.method || parsed.method
-    new_target = build_request_target(mutated_req, parsed.target)
+    new_method = sendable_method(mutated_req.method, parsed.method)
+    new_target = sendable_target(build_request_target(mutated_req, parsed.target), parsed.target)
 
     if new_method != parsed.method or new_target != parsed.target do
       %{
@@ -2108,14 +2114,83 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A header a rule adds is written into the request head as `name: value`,
+  # so its name has to be a field name (RFC 9110 §5.1, a token). Anything
+  # else changes what the line means to the upstream: `Content-Length ` with
+  # a trailing space is a framing header to a lenient parser, and a name with
+  # a colon in it is a different header with a different value.
+  defp sendable_header_name?(name) do
+    if H1Grammar.token?(to_string(name)) do
+      true
+    else
+      Logger.warning(
+        "[H1PoolForwarder] rule added a header whose name is not a token " <>
+          "(#{inspect(name)}); not sent"
+      )
+
+      false
+    end
+  end
+
+  # The request line is `method SP target SP version`, so a rule-rewritten
+  # method or target goes onto the wire only if it cannot end its own part of
+  # the line: the method a token, the target free of space and control
+  # octets. A rewrite that fails this is not used and the request keeps what
+  # the client sent. Rules are checked for this when they are saved
+  # (`RoutingRules.Changes.ValidateTransformations`); this is for the rules
+  # stored before that check existed.
+  defp sendable_method(nil, original), do: original
+
+  defp sendable_method(method, original) do
+    if H1Grammar.token?(method) do
+      method
+    else
+      Logger.warning(
+        "[H1PoolForwarder] rule rewrote the method to #{inspect(method)}, which is not a " <>
+          "token; the client's method is kept"
+      )
+
+      original
+    end
+  end
+
+  defp sendable_target(target, original) when target == original, do: original
+
+  defp sendable_target(target, original) do
+    if target_octets?(target) do
+      target
+    else
+      Logger.warning(
+        "[H1PoolForwarder] rule rewrote the request target to #{inspect(target)}, which " <>
+          "carries a space or a control character; the client's target is kept"
+      )
+
+      original
+    end
+  end
+
+  defp target_octets?(<<c, rest::binary>>) when c > 0x20 and c != 0x7F,
+    do: rest == "" or target_octets?(rest)
+
+  defp target_octets?(_), do: false
+
+  @framing_headers ["content-length", "transfer-encoding"]
+
   # Rules must not rewrite request framing headers: `parsed.body_mode` /
   # `parsed.content_length` were derived from the ORIGINAL parse and the body
   # pump streams by them, so a mutated Content-Length / Transfer-Encoding on
   # the rebuilt wire block would desync framing on the pooled upstream
   # connection (request smuggling on the next reuse). Pin both to the
   # original parse and log when a rule tried to change them.
+  #
+  # The rule engine keys the client's headers in lower case, and a
+  # transformation writes its header under the name the rule's author typed,
+  # so `Content-Length` is a different key from `content-length`. Those are
+  # dropped first; what is left to check is the lower-case key.
   defp refuse_framing_header_mutations(mutated_headers_map, parsed) do
-    Enum.reduce(["content-length", "transfer-encoding"], mutated_headers_map, fn key, acc ->
+    mutated_headers_map = drop_recased_framing_headers(mutated_headers_map)
+
+    Enum.reduce(@framing_headers, mutated_headers_map, fn key, acc ->
       original =
         Enum.find_value(parsed.headers, fn {k, v} ->
           if String.downcase(k) == key, do: v
@@ -2155,6 +2230,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
               Map.put(acc, key, original)
           end
+      end
+    end)
+  end
+
+  defp drop_recased_framing_headers(headers) do
+    Enum.reduce(Map.keys(headers), headers, fn key, acc ->
+      name = to_string(key)
+      lower = String.downcase(name)
+
+      if lower in @framing_headers and name != lower do
+        Logger.warning(
+          "[H1PoolForwarder] rule wrote framing header #{name}; ignored (framing is " <>
+            "derived from the original request and cannot be rule-mutated)"
+        )
+
+        Map.delete(acc, key)
+      else
+        acc
       end
     end)
   end
