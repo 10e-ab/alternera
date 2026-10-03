@@ -16,11 +16,30 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
   transient DB error keeps the rows for the next pass. The buffer table is owned
   by `RecordingBufferTables`, so parked rows survive a crash of this process.
 
+  ## The watermark
+
+  The table is bounded by holding its producers, not by shedding rows
+  (`docs/WS_RECORDER_DROP_RETHINK.md` §L4). A producer inserts its row and
+  reads the table's size; above `high_water_rows` it calls this process and
+  waits until a drain pass has brought the table down to `low_water_rows`.
+  The producer is the relay process, so a held producer is a relay that has
+  stopped reading its sockets, and the peers' TCP windows fill: the clients
+  slow down to the rate the database takes rows at. Every queued row is
+  size-bounded before it is queued, so the depth is a bound on memory. The
+  marks are global, with no share per tenant. While the database is away
+  nothing drains, and the producers stay held until it returns.
+
   ## Configuration
   - `flush_interval`: ms between drain passes when idle (default: 50)
   - `flush_batch_size`: rows per `insert_all` round-trip (default: 200)
   - `flush_concurrency`: concurrent inserts per drain pass (default: 10)
   - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
+  - `high_water_rows`: depth above which producers are held (default: 200000)
+  - `low_water_rows`: depth at which they are let go (default: 100000)
+
+  The two marks are read from `config :reactive_proxy,
+  :websocket_message_buffer` each time they are used, by the producers as
+  well as by this process.
   """
 
   use GenServer
@@ -49,6 +68,21 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
   # Upper bound on rows drained in a single pass, so a huge backlog is drained
   # incrementally (the GenServer stays responsive) instead of in one giant call.
   defp default_max_rows_per_tick, do: Defaults.websocket_message_buffer(:max_rows_per_tick, 5_000)
+
+  # The watermark, in rows. The marks come from the load tiers measured in
+  # docs/WS_RECORDER_DROP_RETHINK.md: the heavy tier peaks at about 120,000
+  # buffered rows and drains in seconds, so it stays under the high mark and
+  # is never held; the overload tier peaks at about 400,000 rows and 1 GB,
+  # and is held at half of that.
+  defp high_water_rows, do: Defaults.websocket_message_buffer(:high_water_rows, 200_000)
+
+  defp low_water_rows do
+    min(Defaults.websocket_message_buffer(:low_water_rows, 100_000), high_water_rows())
+  end
+
+  # How long a held producer waits before it asks again when this process
+  # was not there to answer (it is restarting).
+  @await_retry_ms 100
 
   # Client API
 
@@ -127,25 +161,52 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
         "max_rows_per_tick=#{config.max_rows_per_tick}"
     )
 
-    state = %{config: config, flush_timer: schedule_flush(0), flushes: 0}
+    state = %{config: config, flush_timer: schedule_flush(0), flushes: 0, waiters: []}
     {:ok, state}
   end
 
   @impl true
   def handle_call(:flush, _from, state) do
     {total, state} = drain_until_stalled(state, 0)
-    {:reply, {:ok, total}, state}
+    {:reply, {:ok, total}, release_waiters(state)}
   end
 
   @impl true
   def handle_call(:stats, _from, state) do
-    {:reply, %{buffer_size: :ets.info(@buffer_table, :size), flushes: state.flushes}, state}
+    stats = %{
+      buffer_size: :ets.info(@buffer_table, :size),
+      flushes: state.flushes,
+      held_producers: length(state.waiters)
+    }
+
+    {:reply, stats, state}
+  end
+
+  # A producer that found the table above high water. It is answered here
+  # when the table is already down at low water, and otherwise by
+  # `release_waiters/1` after the drain pass that gets it there.
+  @impl true
+  def handle_call(:await_capacity, from, state) do
+    if at_low_water?() do
+      {:reply, :ok, state}
+    else
+      if state.waiters == [] do
+        Logger.warning(
+          "[WebSocketMessageBuffer] #{buffer_size()} rows buffered, above the high-water " <>
+            "mark of #{high_water_rows()}: holding the relays that record until the drain " <>
+            "reaches #{low_water_rows()}"
+        )
+      end
+
+      {:noreply, %{state | waiters: [from | state.waiters]}}
+    end
   end
 
   @impl true
   def handle_info(:flush_tick, state) do
     max_rows = Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick())
     {drained, state} = drain(state, max_rows)
+    state = release_waiters(state)
 
     emit_buffer_telemetry()
     # :ets.info/2 returns the atom :undefined if the table is missing, and
@@ -185,6 +246,76 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
   # Private
 
   defp buffer_insert(db_record, message_attrs) do
+    insert_row(db_record, message_attrs)
+    hold_above_high_water()
+  end
+
+  # The watermark's producer side. The row is already in the table, so the
+  # wait sheds nothing; it only keeps this process from producing the next
+  # one. One `:ets.info/2` per message is the whole cost below the mark.
+  defp hold_above_high_water do
+    if buffer_size() > high_water_rows() do
+      started = System.monotonic_time(:millisecond)
+      await_capacity(false)
+
+      :telemetry.execute(
+        [:reactive_proxy, :websocket_message_buffer, :backpressure],
+        %{wait_ms: System.monotonic_time(:millisecond) - started},
+        %{}
+      )
+    end
+
+    :ok
+  end
+
+  # Waits for the flusher's answer, for as long as it takes: the buffer
+  # table outlives the flusher, so when the flusher is not there (it is
+  # restarting) the rows are still buffered and the producer keeps waiting
+  # for the next one. An exit here must not reach the relay.
+  defp await_capacity(logged?) do
+    GenServer.call(__MODULE__, :await_capacity, :infinity)
+  catch
+    :exit, reason ->
+      if not logged? do
+        Logger.warning(
+          "[WebSocketMessageBuffer] the flusher did not answer a held producer " <>
+            "(#{inspect(reason)}); waiting for it to return"
+        )
+      end
+
+      Process.sleep(@await_retry_ms)
+      await_capacity(true)
+  end
+
+  defp release_waiters(%{waiters: []} = state), do: state
+
+  defp release_waiters(state) do
+    if at_low_water?() do
+      Enum.each(state.waiters, &GenServer.reply(&1, :ok))
+
+      Logger.info(
+        "[WebSocketMessageBuffer] drained to #{buffer_size()} rows: released " <>
+          "#{length(state.waiters)} held producer(s)"
+      )
+
+      %{state | waiters: []}
+    else
+      state
+    end
+  end
+
+  defp at_low_water?, do: buffer_size() <= low_water_rows()
+
+  # :ets.info/2 answers :undefined for a missing table; read as empty, so a
+  # producer is never held on a table that is not there.
+  defp buffer_size do
+    case :ets.info(@buffer_table, :size) do
+      size when is_integer(size) -> size
+      _ -> 0
+    end
+  end
+
+  defp insert_row(db_record, message_attrs) do
     :ets.insert(
       @buffer_table,
       {db_record.id, {db_record, message_attrs, System.monotonic_time(:millisecond)}}

@@ -184,34 +184,56 @@ serially, in the buffer process.
 
 === Backpressure
 
-There is none, by measurement rather than by omission. A producer's cost
-is one `:ets.insert` into a public table; nothing on the ingest path
-checks the table's size, and no codec ever waits for a flusher. The
-flusher drains in bounded parallel batches, drains again immediately while
-a backlog remains, and backs off for a second when a pass makes no
-progress. Rows are size-bounded before they are queued (bodies are
-truncated to the inline threshold or already spilled to a file), so queue
-depth is the memory bound and bytes need not be counted.
+One buffer has it, `WebSocketMessageBuffer`; the other three have none,
+by measurement rather than by omission. A producer's cost is one
+`:ets.insert` into a public table. The flusher drains in bounded parallel
+batches, drains again immediately while a backlog remains, and backs off
+for a second when a pass makes no progress. Rows are size-bounded before
+they are queued (bodies are truncated to the inline threshold or already
+spilled to a file), so queue depth is the memory bound and bytes need not
+be counted.
 
-A high-water and low-water design, where a producer above the mark would
-make a blocking call that the flusher answers once the drain crosses the
-low mark, was specified and then parked. Load tests at the overload tier
-landed every row: the buffer absorbed the whole burst in memory, about
-1 GB at a 400,000-row peak, and repaid it within minutes, and unbounded
-growth needed sustained input above the bulk drain rate, tens of thousands
-of rows per second indefinitely. The tripwire is
-`Telemetry.RecordingBufferDepth`, which samples every buffer's ETS depth
-and mailbox each second and logs a throttled warning past 5,000 rows. It
-observes only. A deployment that logs that warning repeatedly under
-sustained load, not bursts, is the trigger for building the watermark.
+`WebSocketMessageBuffer` holds its producers at a watermark. After its
+insert a producer reads the table's size, and above `high_water_rows`
+(200,000) it makes a blocking `GenServer.call(buffer, :await_capacity,
+:infinity)` that the flusher answers after the drain pass that brings the
+table down to `low_water_rows` (100,000), or at once when it is already
+there. The producer is the relay process, so a held producer is a relay
+that has stopped reading its sockets: the peers' TCP windows fill and the
+clients slow to the rate the database takes rows at. The row is in the
+table before the wait starts, so nothing is shed. A flusher that is not
+there to answer (it is restarting) is asked again every 100 ms, and the
+exit never reaches the relay. The marks are global, with no share per
+tenant, and are read from `config :reactive_proxy,
+:websocket_message_buffer` on every use. They come from the load tiers
+that were measured: the heavy tier peaks at about 120,000 buffered rows
+and drains in seconds, under the high mark, so it is never held; the
+overload tier peaked at about 400,000 rows and 1 GB, and is held at half
+of that. The flusher logs a warning when the first producer is held and
+an info line when it lets them go, each held producer emits
+`[:reactive_proxy, :websocket_message_buffer, :backpressure]` with its
+wait, and `stats/0` reports `held_producers`. The message buffer has it
+and the others do not because one WebSocket peer can produce rows at wire
+speed for as long as it likes, while an HTTP exchange is one row per
+request that an upstream answered.
 
-The consequence is that a database outage costs memory, not traffic:
-inserts fail transiently, the flusher keeps the rows and retries, the
-tables grow at the ingest rate, and everything drains when the database
-returns. Traffic is never stalled for recording's sake and nothing is
-dropped; the only removal path is quarantine of a row the database itself
-rejects. There is no outage mode and no notification machinery beyond the
-depth telemetry.
+For `ExchangeBuffer`, `WebSocketSessionBuffer` and `TestExecutionBuffer`
+nothing on the ingest path checks the table's size, and no codec waits
+for a flusher. The tripwire there is `Telemetry.RecordingBufferDepth`,
+which samples every buffer's ETS depth and mailbox each second and logs a
+throttled warning past 5,000 rows. It observes only. A deployment that
+logs that warning for one of them repeatedly under sustained load, not
+bursts, is the trigger for giving it the same watermark.
+
+The consequence for those three is that a database outage costs memory,
+not traffic: inserts fail transiently, the flusher keeps the rows and
+retries, the tables grow at the ingest rate, and everything drains when
+the database returns. For WebSocket messages an outage costs memory up to
+the high mark and traffic after it: the relays that record are held until
+the database returns. Nothing is dropped either way; the only removal
+path is quarantine of a row the database itself rejects. There is no
+outage mode and no notification machinery beyond the depth telemetry and
+the watermark's two log lines.
 
 The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own

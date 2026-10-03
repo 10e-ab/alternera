@@ -724,5 +724,6 @@ read it. The Passthrough panel is different again, fed by
 depth and mailbox every second, emits a telemetry event per buffer, tracks
 high-water marks and logs a throttled warning past a threshold. It is
 deliberately not a control mechanism: it is the measure-first step whose
-numbers left the watermark design in <<recording>> parked, and its
-warning is the tripwire for revisiting that.
+numbers sized the one watermark that exists, on `WebSocketMessageBuffer`
+(<<recording>>), and its warning is the tripwire for giving another
+buffer one.
