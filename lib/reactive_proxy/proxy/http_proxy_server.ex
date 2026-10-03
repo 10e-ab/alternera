@@ -959,6 +959,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tls_leg_h2c_serve_unidentified(ssl_socket, data, inbound, client_ip) do
     case ConnectionProtocolDetector.validate_http2_preface(ssl_socket, data, :ssl) do
       {:ok, remaining_data} ->
+        # With no identity at handshake, `record_tls_leg_inbound/3` returns
+        # `{:pending, attrs}` — or nil when building those attrs raised (it
+        # logged the error). In the nil case there is no row to materialize,
+        # so `Http2Handler` records a fresh one for the tenant instead.
         pending_inbound =
           case inbound do
             {:pending, _attrs} -> inbound
