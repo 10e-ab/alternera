@@ -529,7 +529,8 @@ read while the table is absent fails open to one real dial.
 Frames are parsed by `H2FrameRouter`, which reassembles `HEADERS` and
 `CONTINUATION` into one logical frame and treats interleaving as a
 protocol error; a bad or oversized `CONTINUATION` sequence is answered
-with `GOAWAY` rather than mis-parsed. `H2HpackCodecPair` preserves header
+with `GOAWAY` rather than mis-parsed. A reassembled header block may be
+256 KiB, four times the header list limit below. `H2HpackCodecPair` preserves header
 order and wire byte forms at the field layer; the HPACK layer itself may
 choose Huffman and table encodings freely. `H2FlowControl` keeps
 connection-level and per-stream windows per side, with receive-side
@@ -628,6 +629,22 @@ has to keep separate from the other two: a stream id at or below
 which is not the same as never having been opened. Treating a forgotten
 stream as idle would let a stale frame open a phantom upstream stream and
 burn a `StreamBudget` claim.
+
+==== Header list size
+
+HPACK is a compression format, and a header block of a few kilobytes can
+stand for a list of gigabytes by referring to one table entry over and
+over. `H2HpackCodecPair.decode/2` therefore refuses a block whose decoded
+list is larger than 64 KiB, counted as RFC 9113 §6.5.2 counts it: name
+length plus value length plus 32 per field. That is the cap the HTTP/1.1
+doors put on a request head and on an upstream response head. Both hops
+advertise it as `SETTINGS_MAX_HEADER_LIST_SIZE`, the codec to clients and
+`H2Connector` to upstreams, and both enforce it: a request over it ends
+the client connection with `GOAWAY(ENHANCE_YOUR_CALM)`, a response over it
+ends the upstream connection the same way and closes its streams. It is a
+connection error because the decoder state is not kept for a refused
+block. The list is still built before it is measured, since HPAX decodes
+a block in one call; what bounds that is the 256 KiB cap on the block.
 
 ==== HPACK table sizes
 

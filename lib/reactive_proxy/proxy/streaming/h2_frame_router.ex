@@ -34,9 +34,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
             header_acc: map() | nil
           }
 
-  # Sanity cap on a reassembled header block. A peer can otherwise stream
-  # CONTINUATION frames forever and grow the accumulator unbounded.
-  @max_header_block_size 1_048_576
+  # Cap on a reassembled header block. A peer can otherwise stream
+  # CONTINUATION frames forever and grow the accumulator unbounded, and the
+  # block is decoded whole before its list is measured, so this is also what
+  # bounds that decode. Four times the header list limit: Huffman coding
+  # spends at most 30 bits on an octet, so no list inside the limit needs a
+  # larger block.
+  @max_header_block_size 4 * ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.max_header_list_size()
 
   # Frame type codes (RFC 7540 §6 + RFC 9218 PRIORITY_UPDATE).
   @data 0x0

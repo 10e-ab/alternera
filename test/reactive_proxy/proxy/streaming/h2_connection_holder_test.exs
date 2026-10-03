@@ -314,6 +314,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert {:ok, %{open_streams: 1, draining?: false}} = H2ConnectionHolder.capacity(holder)
     end
 
+    test "a response header list over the limit is GOAWAY(ENHANCE_YOUR_CALM), streams closed" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      {_, ps} = recv_one_frame(peer, peer_state())
+
+      _ =
+        send_peer_headers(
+          peer,
+          peer_hpack,
+          sid,
+          [{":status", "200"} | List.duplicate({"x-repeated", String.duplicate("v", 3_000)}, 30)],
+          false
+        )
+
+      assert {{:goaway, _last_sid, 0xB, _debug}, _ps} = recv_one_frame(peer, ps)
+
+      assert_receive {:h2_holder, ^holder,
+                      {:closed, {:hpack_decode_error, {:header_list_too_large, 65_536}}}},
+                     1_000
+
+      refute_received {:h2_stream, ^ref, {:headers, _, _}}
+    end
+
     test "bare CONTINUATION from upstream is a connection-level GOAWAY(PROTOCOL_ERROR)" do
       {holder, peer} = loopback_pair_with_holder()
 

@@ -590,7 +590,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp goaway_error_code({:frame_parse, :frame_size_error}), do: 0x06
   defp goaway_error_code({:frame_parse, _reason}), do: 0x01
-  defp goaway_error_code({:hpack_decode, _reason}), do: 0x09
+  defp goaway_error_code({:hpack_decode, reason}), do: H2HpackCodecPair.error_code(reason)
 
   # The connection-level errors the peek answers itself (F15). Same codes the
   # codec would have produced had it been the one to see the frame — the two

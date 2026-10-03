@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecProtocolErrorTest do
   import ReactiveProxy.H2TestClient
 
   alias ReactiveProxy.Proxy.StreamBudget
-  alias ReactiveProxy.Proxy.Streaming.{H2HolderRegistry, H2HpackCodecPair}
+  alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HolderRegistry, H2HpackCodecPair}
 
   defp eventually(fun, tries \\ 100) do
     cond do
@@ -256,6 +256,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecProtocolErrorTest do
       conn = send_raw_headers(conn, 1, <<0x40, 0x01, 0x61, 0x83, 0xFF, 0xFF, 0xFF>>)
 
       assert {{:goaway, _last_sid, @compression_error, _debug}, _conn} = recv_content_frame(conn)
+    end
+  end
+
+  describe "the request header list is limited (RFC 9113 §6.5.2, §10.5.1)" do
+    @enhance_your_calm 0xB
+
+    test "the limit is advertised as SETTINGS_MAX_HEADER_LIST_SIZE" do
+      [settings_frame | _] = H2HolderCodec.initial_server_settings_iodata(nil)
+
+      <<_length::24, 0x4, 0, 0::32, payload::binary>> = IO.iodata_to_binary(settings_frame)
+      settings = for <<id::16, value::32 <- payload>>, into: %{}, do: {id, value}
+
+      assert settings[0x6] == H2HpackCodecPair.max_header_list_size()
+    end
+
+    test "a request whose header list is over it ends the connection with ENHANCE_YOUR_CALM" do
+      {conn, authority} = connect_to_upstream()
+
+      {block, conn} =
+        encode_block(
+          conn,
+          get_headers(authority, "/") ++
+            List.duplicate({"x-repeated", String.duplicate("v", 3_000)}, 30)
+        )
+
+      conn = send_raw_headers(conn, 1, block)
+
+      assert {{:goaway, _last_sid, @enhance_your_calm, _debug}, _conn} = recv_content_frame(conn)
+    end
+
+    test "a request just under it is served" do
+      {conn, authority} = connect_to_upstream()
+
+      {block, conn} =
+        encode_block(
+          conn,
+          get_headers(authority, "/") ++
+            List.duplicate({"x-repeated", String.duplicate("v", 3_000)}, 15)
+        )
+
+      conn = send_raw_headers(conn, 1, block)
+
+      assert {_conn, "200", "hello from h1 upstream", _decoded} = read_response(conn, 1)
     end
   end
 end

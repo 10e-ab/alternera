@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.SSL.CertificateVerifier
 
@@ -34,6 +35,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
   @settings_initial_window_size 0x4
+  @settings_max_header_list_size 0x6
 
   # Cap (and error-path default) for our advertised
   # SETTINGS_INITIAL_WINDOW_SIZE — the per-stream receive window the peer may
@@ -551,7 +553,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # aren't throttled to 65_535/RTT. The holder's lazy WINDOW_UPDATE
     # crediting (every ~32 KB drained) keeps the window replenished; the
     # larger initial value just stops the window from being the bottleneck.
-    settings_payload = <<@settings_initial_window_size::16, stream_recv_window::32>>
+    # SETTINGS_MAX_HEADER_LIST_SIZE is the limit the holder's decoder puts on
+    # a response header list (`H2HpackCodecPair.decode/2`).
+    settings_payload =
+      <<@settings_initial_window_size::16, stream_recv_window::32,
+        @settings_max_header_list_size::16, H2HpackCodecPair.max_header_list_size()::32>>
+
     settings_frame = encode_frame(0x4, 0, 0, settings_payload)
 
     do_send(socket, scheme, [@h2_preface, settings_frame])

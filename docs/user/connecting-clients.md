@@ -307,7 +307,9 @@ there are no `X-Reactive-Proxy-*` headers to look for. A request head of
 more than 100 headers or 8 KiB is refused with
 `431 Request Header Fields Too Large`, a malformed head with
 `400 Bad Request`, and a request body that trickles in below 500 bytes
-per second is cut off. Each client address may hold up to 5,000
+per second is cut off. Over HTTP/2 the proxy advertises a header list
+limit of 64 KiB (`SETTINGS_MAX_HEADER_LIST_SIZE`) and closes a connection
+that sends more with `GOAWAY` (`ENHANCE_YOUR_CALM`). Each client address may hold up to 5,000
 connections, and the node as a whole the same, with at most 1,000 TLS
 handshakes in flight; a burst beyond that is refused at accept time.
 While the node drains for a restart, a kept-alive connection is closed

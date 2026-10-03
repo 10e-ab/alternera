@@ -76,8 +76,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # RFC 9113 §4.3: "A decoding error in a header block MUST be treated as a
   # connection error of type COMPRESSION_ERROR." We used to GOAWAY(PROTOCOL_ERROR)
   # for HPACK failures — and, for the subset HPAX raises on rather than returning,
-  # closed with no GOAWAY at all (see `H2HpackCodecPair.decode/2`).
-  @h2_compression_error 0x9
+  # closed with no GOAWAY at all (see `H2HpackCodecPair.decode/2`). The code
+  # comes from `H2HpackCodecPair.error_code/1`, which answers a header list
+  # over the limit with ENHANCE_YOUR_CALM instead.
   # RFC 9113 §6.3: a PRIORITY frame whose length is not 5 octets is a STREAM
   # error of this type — the one frame-size rule that is not connection-level.
   @h2_frame_size_error 0x6
@@ -542,10 +543,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   def initial_server_settings_iodata(tenant_id \\ nil) do
     max_streams = initial_max_concurrent_streams(tenant_id)
 
-    # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3).
-    # Each setting is 6 bytes (2-byte id + 4-byte value); frame length matches.
+    # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3)
+    # + SETTINGS_MAX_HEADER_LIST_SIZE (0x6), the limit `H2HpackCodecPair.decode/2`
+    # enforces. Each setting is 6 bytes (2-byte id + 4-byte value); frame
+    # length matches.
     settings_payload =
-      <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32>>
+      <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32, 0x6::16,
+        H2HpackCodecPair.max_header_list_size()::32>>
 
     settings_frame = [
       <<byte_size(settings_payload)::24, 0x4::8, 0::8, 0::1, 0::31>>,
@@ -3091,7 +3095,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
           {:error, reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-            send_inbound_goaway(state, @h2_compression_error)
+            send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
             close(state, {:hpack_error, reason})
         end
 
@@ -3480,7 +3484,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -3637,7 +3641,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -3735,7 +3739,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -3892,7 +3896,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
           {:error, hpack_reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(hpack_reason)}")
-            send_inbound_goaway(state, @h2_compression_error)
+            send_inbound_goaway(state, H2HpackCodecPair.error_code(hpack_reason))
             close(state, {:hpack_error, hpack_reason})
         end
     end
@@ -3923,7 +3927,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
