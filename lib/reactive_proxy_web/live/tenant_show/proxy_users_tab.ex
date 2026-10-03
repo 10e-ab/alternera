@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       )
       |> assign(:managing_ip_user, nil)
       |> assign(:managing_ip_addresses, [])
+      |> assign(:can_claim_ip, false)
       |> assign(:ip_error, nil)
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
@@ -524,6 +525,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
          socket
          |> assign(:managing_ip_user, proxy_user)
          |> assign(:managing_ip_addresses, ip_addresses)
+         |> assign(:can_claim_ip, can_claim_ip?(socket, proxy_user))
          |> assign(:ip_error, nil)}
 
       _ ->
@@ -536,6 +538,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
      socket
      |> assign(:managing_ip_user, nil)
      |> assign(:managing_ip_addresses, [])
+     |> assign(:can_claim_ip, false)
      |> assign(:ip_error, nil)}
   end
 
@@ -578,6 +581,21 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
            socket
            |> assign(:managing_ip_addresses, ip_addresses)
            |> assign(:ip_error, nil)}
+
+        # The create policy refused the claim. It carries no field or
+        # message, and the address may be perfectly valid, so this must not
+        # fall through to the "already in use or is invalid" text below.
+        # Leaving the inputs out of the modal stops nobody from pushing the
+        # event, and the installation can gain a second tenant while the
+        # modal is open.
+        {:error, %Ash.Error.Forbidden{}} ->
+          Logger.warning(
+            "[ProxyUsersTab] add_ip_address refused for user " <>
+              "#{inspect(socket.assigns.current_user.id)} in tenant " <>
+              "#{inspect(socket.assigns.tenant.id)}: the user may not claim a source address"
+          )
+
+          {:noreply, assign(socket, :ip_error, ip_claim_refused_message())}
 
         {:error, %Ash.Error.Invalid{errors: errors}} ->
           error_msg =
@@ -668,6 +686,44 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   defp notify_parent(msg) do
     send(self(), {:proxy_users_tab_notify, msg})
   end
+
+  # Whether the modal offers the Add IP inputs. Creating a ProxyIpAddress
+  # claims the address for the whole installation, and who may do that is the
+  # resource's create policy, so the policy is asked rather than restated
+  # here: the licensed super admin always, a tenant admin only while the
+  # installation has a single tenant. Asked once when the modal opens (the
+  # single-tenant check counts tenants), never per render. This decides what
+  # is offered; the insert in "add_ip_address" is still what is authorized.
+  defp can_claim_ip?(socket, proxy_user) do
+    %{current_user: user, tenant: tenant} = socket.assigns
+
+    case ProxyIpAddress.can_create(
+           user,
+           %{proxy_user_id: proxy_user.id, tenant_id: tenant.id},
+           tenant: tenant.id
+         ) do
+      {:ok, false} ->
+        false
+
+      # `true`, or `:maybe` for a check only the insert can settle: offer the
+      # inputs and let the insert answer.
+      {:ok, _} ->
+        true
+
+      {:error, error} ->
+        Logger.error(
+          "[ProxyUsersTab] could not check whether user #{inspect(user.id)} may add an IP " <>
+            "address in tenant #{inspect(tenant.id)}: #{inspect(error)}"
+        )
+
+        false
+    end
+  end
+
+  # Shown where the Add IP inputs would be, and as the answer to a refused
+  # "add_ip_address".
+  defp ip_claim_refused_message,
+    do: "Only a super admin can add an IP address on an installation with more than one tenant."
 
   defp regenerate_proxy_password(socket, proxy_user, proxy_user_id, current_user) do
     case ProxyUser.regenerate(proxy_user, actor: current_user) do

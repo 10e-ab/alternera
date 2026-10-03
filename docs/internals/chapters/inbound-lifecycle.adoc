@@ -300,6 +300,18 @@ still reads the address first: an h2c prior-knowledge connection from a
 registered address is authenticated before any `HEADERS` frame is read, so
 a credential in its first request is not consulted (see below).
 
+A request with no credential is still attributed by address alone, so who
+may register an address decides whose traffic that is. The `:create`
+policy of `Accounts.ProxyIpAddress` admits the licensed super admin
+(`Policies.SuperAdminCheck`) and the system actor; a tenant's
+`tenant_admin` and `test_admin` members are admitted only where
+`Policies.SingleTenantInstallation` holds, which is the `:multi_tenant`
+feature being off and at most one tenant row existing. Both halves are
+needed: the feature alone would admit a lapsed licence that left several
+tenants behind, the count alone a licensed installation that has created
+only its first tenant. Reading, updating and destroying a row stay with
+the tenant's admins.
+
 A proxy user selects its methods from `password`, `ip` and `client_cert`
 and combines them with `auth_match`: `:any` means one satisfied method is
 enough, `:all` means every selected method must hold. Under `:all` with

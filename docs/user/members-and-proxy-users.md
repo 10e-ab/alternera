@@ -289,6 +289,16 @@ may belong to one proxy user in the whole installation ("This IP
 address is already in use or is invalid. Each IP can only be assigned
 once.").
 
+Because an address belongs to one proxy user in the whole installation,
+adding one claims it: every connection from it that presents no
+credential is served as this user. On an installation with more than
+one tenant only a super admin adds an address; a tenant's own admins
+see the list, switch an address off and on and delete it, and read
+"Only a super admin can add an IP address on an installation with more
+than one tenant." where the input would be. On an installation that has
+a single tenant and no licence for more, the tenant's `tenant_admin` and
+`test_admin` members add addresses themselves.
+
 The MCP tools `list_proxy_users`, `create_proxy_user`,
 `update_proxy_user`, `regenerate_proxy_user` and `delete_proxy_user`
 do the same; a minted password comes back once in the tool's response
