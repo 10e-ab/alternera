@@ -165,7 +165,11 @@ most 10,000 entries and 100 MB uncompressed.
 **Changed** and **Unchanged** for tests and rules together, and
 **Settings**, 1 when the file carries a settings block — with a
 **Changes** list showing the field-level diff of every update; an update
-whose diff is empty counts as unchanged. The preview answers for the
+whose diff is empty counts as unchanged. The diff shows the value a
+field has now beside the value it would get; for someone who may not see
+the tenant's recorded values
+([who that is](recording.md#who-sees-the-recorded-values)) the current
+value of a masked field is shown as the mask token. The preview answers for the
 **Import Mode** below it and is recomputed when you change it, because
 the same file does different things per mode: under Create only every
 matching record is unchanged, while under Overwrite all the fields the

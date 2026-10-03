@@ -540,6 +540,17 @@ The surfaces and where each applies the scope:
   demoted viewer's live rows are matched under the old scope until their
   next query. The button is a literal icon span, since it renders inside
   streams;
+* the replay modal holds the recorded value of every masked header and
+  query row server-side and sends it, and sends a body with masked
+  content as recorded, without the viewer seeing either. That is only
+  safe while the request goes where the values were recorded for, so
+  `ReplayModal` checks `MaskingAccess.unmasked?/2` again on send: a viewer
+  who may not see masked values gets them replayed to the recorded
+  scheme, host and port only, on any path. A send that would carry an
+  enabled masked row that is not overridden, or a masked body, to another
+  origin is refused, logged, and nothing leaves. A query value the viewer
+  typed over the mask token is theirs and is not counted. A permitted
+  viewer could peek at the values anyway, and replays anywhere;
 * a body download (`BodyDownload.prepare/4`) is the stored bytes for a
   permitted viewer. For anyone else it goes through `BodyEgress`, which
   the MCP body tools share: `decompress/3` inflates a body stored
@@ -560,7 +571,13 @@ patterns; `target_url` and the query string of a URL condition as
 `conditions` and `assertions`, nested groups included; and
 `source_exchange_snapshot`. The JSON:API (`:api_read`, `:api_get`,
 through `Testing.Preparations.MaskApiResults`) and the MCP test tools
-return that form. `TestsCompiler` is handed the stored values
+return that form. So does the import preview: `Importer.validate/3` diffs
+the file against the stored tests and shows the stored value of every
+field that would change, and it takes that value from the masked form
+under the actor's scope (`MaskingAccess.scope/2`; no actor reads masked),
+with a file-stored body masked through `Exporter.effective_body/3`. A
+file exported masked therefore previews as unchanged where its mask
+tokens stand for stored values, which is what applying it does. `TestsCompiler` is handed the stored values
 (`test_to_map/1`): the compiled matcher compares them with real requests.
 
 The web application reads tests through `:read` and masks at the edge.

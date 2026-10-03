@@ -255,7 +255,10 @@ defmodule ReactiveProxy.Mcp.VersionTools do
 
         case Base.decode64(input.arguments.data) do
           {:ok, data} ->
-            Importer.validate(data, tenant_id, mode: import_mode(input.arguments.mode))
+            Importer.validate(data, tenant_id,
+              mode: import_mode(input.arguments.mode),
+              actor: Map.get(context, :actor)
+            )
 
           :error ->
             {:error, "Invalid base64-encoded data"}
