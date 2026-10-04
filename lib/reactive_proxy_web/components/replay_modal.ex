@@ -29,6 +29,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   `ReactiveProxy.Proxy.ReplayExecutor`), so the replay is processed and
   recorded like any other client request.
 
+  When one of the tenant's auth profiles matches the target host, the replay
+  can be re-authorized: a token is fetched with the profile's stored
+  credentials and replaces the request's `Authorization`. The URL is the
+  sender's to edit and the token is recorded with the replay, so that takes
+  the role that may create tests (`ReactiveProxyWeb.TestWriteAccess`).
+  Everyone else gets no control and replays the request as recorded;
+  `reauthorize_access/2` is where a send is held to it.
+
   Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
   https) — WebSocket upgrades and CONNECT tunnels are excluded at the
   actions-dropdown level.
@@ -58,6 +66,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.TestWriteAccess
 
   # Headers not surfaced for editing: framing headers are recomputed by the
   # transport (Mint sets content-length from the actual body), proxy-control
@@ -194,6 +203,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:mask_headers, fn -> [] end)
     |> assign_new(:mask_query_params, fn -> [] end)
     |> assign_new(:auth_profile_match, fn -> nil end)
+    |> assign_new(:can_reauthorize, fn -> false end)
     |> assign_new(:reauthorize, fn -> false end)
     |> assign_new(:reauthorize_touched, fn -> false end)
   end
@@ -250,6 +260,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           # Reset so compute_auth_match sees a fresh no-match state and applies
           # the default-on rule below on every open, not just the first.
           auth_profile_match: nil,
+          # Read once per open, not per render; a send reads it again.
+          can_reauthorize:
+            TestWriteAccess.granted?(
+              TestWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+            ),
           reauthorize: false,
           reauthorize_touched: false
         )
@@ -409,7 +424,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)
   # against the current URL's host and stores it in `:auth_profile_match`.
   # Re-authorize defaults ON when a profile newly matches (no-match → match,
-  # including modal open) — unless the user has explicitly touched the toggle
+  # including modal open) for a user who may re-authorize, and stays off for
+  # everyone else — unless the user has explicitly touched the toggle
   # this modal session, in which case their choice is preserved across any
   # sequence of URL edits (including no-match round-trips). When the URL no
   # longer matches an enabled profile, `:reauthorize` is reset to false —
@@ -420,7 +436,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
     case match_auth_profile(socket.assigns[:tenant_id], url) do
       {:ok, profile} when newly_matched? and not touched? ->
-        assign(socket, auth_profile_match: profile, reauthorize: true)
+        assign(socket, auth_profile_match: profile, reauthorize: socket.assigns.can_reauthorize)
 
       {:ok, profile} ->
         assign(socket, auth_profile_match: profile)
@@ -637,29 +653,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     {:noreply, set_peeked(socket, ref, false)}
   end
 
-  def handle_event("send_replay", _params, socket) do
-    case masked_values_destination(socket.assigns) do
-      :ok ->
-        {:noreply, start_replay(socket)}
-
-      {:refused, recorded_origin} ->
-        Logger.warning(
-          "[ReplayModal] Refused a replay of exchange #{socket.assigns.exchange_id}: user " <>
-            "#{inspect(socket.assigns[:current_user] && socket.assigns.current_user.id)} may " <>
-            "not see masked values and the request would carry them away from #{recorded_origin}"
-        )
-
-        {:noreply,
-         assign(socket,
-           sending: false,
-           response: nil,
-           response_record: nil,
-           replay_summary: nil,
-           response_error:
-             "Masked values are only replayed to where they were recorded for, " <>
-               "#{recorded_origin}. Uncheck or override them to send this request " <>
-               "elsewhere; a body with masked content cannot be sent elsewhere."
-         )}
+  def handle_event("send_replay", params, socket) do
+    case reauthorize_access(socket, params) do
+      :granted -> {:noreply, send_replay(socket)}
+      access -> {:noreply, refuse_reauthorize(socket, access)}
     end
   end
 
@@ -764,6 +761,83 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
     {:noreply,
      assign(socket, sending: false, response: nil, response_error: "Replay failed unexpectedly")}
+  end
+
+  # Re-authorizing spends the tenant's stored credentials on a request whose
+  # URL the sender can edit, and the token it fetches is recorded with the
+  # replay, so it takes the role that may create tests. The control is drawn
+  # for that role only (`:can_reauthorize`, read when the modal opens), but
+  # that is not what a send is held to: the event can be pushed without the
+  # control, and a role can change while the modal is open. So a send that
+  # asks for re-authorization, in the modal's state or in what was submitted,
+  # has the role read again here. One that does not ask reads nothing.
+  defp reauthorize_access(socket, params) do
+    if socket.assigns.reauthorize or params["reauthorize"] == "true" do
+      TestWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+    else
+      :granted
+    end
+  end
+
+  # Nothing is sent: the form may still show the option on (a role lost while
+  # the modal was open), and a request that differs from what the form says
+  # must not leave. A denied user loses the control and the option with it,
+  # so their next send goes out as recorded. An answer that could not be read
+  # changes nothing, and the same send can be tried again.
+  defp refuse_reauthorize(socket, access) do
+    TestWriteAccess.log_refusal(
+      "ReplayModal send_replay",
+      socket.assigns[:current_user],
+      socket.assigns[:tenant_id],
+      access
+    )
+
+    socket =
+      assign(socket,
+        sending: false,
+        response: nil,
+        response_record: nil,
+        replay_summary: nil,
+        response_error: reauthorize_refusal_message(access)
+      )
+
+    case access do
+      :denied -> assign(socket, can_reauthorize: false, reauthorize: false)
+      :unknown -> socket
+    end
+  end
+
+  defp reauthorize_refusal_message(:denied) do
+    TestWriteAccess.refusal_message(:denied, "re-authorize a replay") <>
+      ". Nothing was sent: send again to replay the request without re-authorizing."
+  end
+
+  defp reauthorize_refusal_message(:unknown),
+    do: TestWriteAccess.refusal_message(:unknown, "re-authorize a replay")
+
+  defp send_replay(socket) do
+    case masked_values_destination(socket.assigns) do
+      :ok ->
+        start_replay(socket)
+
+      {:refused, recorded_origin} ->
+        Logger.warning(
+          "[ReplayModal] Refused a replay of exchange #{socket.assigns.exchange_id}: user " <>
+            "#{inspect(socket.assigns[:current_user] && socket.assigns.current_user.id)} may " <>
+            "not see masked values and the request would carry them away from #{recorded_origin}"
+        )
+
+        assign(socket,
+          sending: false,
+          response: nil,
+          response_record: nil,
+          replay_summary: nil,
+          response_error:
+            "Masked values are only replayed to where they were recorded for, " <>
+              "#{recorded_origin}. Uncheck or override them to send this request " <>
+              "elsewhere; a body with masked content cannot be sent elsewhere."
+        )
+    end
   end
 
   defp start_replay(socket) do
@@ -1580,7 +1654,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     Manage
                   </.link>
 
-                  <label class="ml-auto flex items-center gap-2 cursor-pointer">
+                  <%!-- Drawn for whoever may re-authorize; a send checks again. --%>
+                  <label
+                    :if={@can_reauthorize}
+                    class="ml-auto flex items-center gap-2 cursor-pointer"
+                  >
                     <input
                       type="checkbox"
                       id="replay-reauthorize"

@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   require Logger
 
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
+  alias ReactiveProxy.Testing.ExecutionRedaction
   alias ReactiveProxy.Testing.TestExecutor
 
   @doc """
@@ -52,6 +53,11 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   over the per-tenant cap) evaluates against `<<>>` (partial eval, matching
   the buffer-overflow leg) rather than against compressed bytes.
 
+  A spy on a request that carries credentials (`spy_info.redact_credentials`,
+  stamped by `TestExecutor.execute_spy/3`) is evaluated the same way, but the
+  results come back without the values that were compared — they go into
+  response headers and the `test_executions` row from here.
+
   Returns `{spy_status, assertion_results}` where `spy_status` is
   `:success | :failure` and `assertion_results` is a map carrying the
   per-assertion outcomes plus `:evaluation_duration_us`.
@@ -77,7 +83,8 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
         request,
         response,
         response_time_us,
-        tenant_id
+        tenant_id,
+        redact_credentials: carries_credentials?(spy_info)
       )
 
     results =
@@ -89,9 +96,11 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
     {status, results}
   rescue
     e ->
+      credentials? = carries_credentials?(spy_info)
+
       Logger.error(
         "[SpyInjection] spy evaluation error: " <>
-          Exception.format(:error, e, __STACKTRACE__)
+          ExecutionRedaction.format_crash(e, __STACKTRACE__, credentials?)
       )
 
       # A crashed evaluation must not report success: the client would see
@@ -100,15 +109,21 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
       # failure carrying the crash reason instead — it flows into the
       # `reactive-proxy-test-failure-reason` header and the persisted
       # assertion_results.
-      {:failure,
-       %{
-         assertions: [
-           %{
-             passed: false,
-             reason: "spy evaluation crashed in the proxy: " <> Exception.message(e)
-           }
-         ]
-       }}
+      crashed = %{
+        assertions: [
+          %{
+            passed: false,
+            reason: "spy evaluation crashed in the proxy: " <> Exception.message(e)
+          }
+        ]
+      }
+
+      # An exception message can quote the value it was raised over.
+      if credentials? do
+        {:failure, ExecutionRedaction.assertion_results(crashed)}
+      else
+        {:failure, crashed}
+      end
   end
 
   @doc """
@@ -485,6 +500,17 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   end
 
   ## ── internal helpers ─────────────────────────────────────────────────────
+
+  # The mark `execute_spy/3` put on the map the codec carries; the request the
+  # codec matched on says the same through its `auth_info`.
+  # Also called from the rescue of `evaluate/4`, where `spy_info` may be the
+  # very thing that was malformed: anything that is not a map carries no mark.
+  defp carries_credentials?(%{} = spy_info) do
+    Map.get(spy_info, :redact_credentials) == true or
+      ExecutionRedaction.carries_credentials?(Map.get(spy_info, :rule_request))
+  end
+
+  defp carries_credentials?(_spy_info), do: false
 
   # The response's effective content coding for spy-eval decompression.
   # Repeated `Content-Encoding` headers mean layered codings — unsupported.

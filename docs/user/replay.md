@@ -32,7 +32,10 @@ empty response panel on the right.
   fetches a token and writes it over the recorded credential. Once you
   untick the box it stays unticked while you go on editing the URL,
   instead of coming back on at the next match; a URL whose host no
-  profile matches removes the option, and nothing is re-authorized. A replay has no environment, so
+  profile matches removes the option, and nothing is re-authorized. Re-authorizing spends the
+  tenant's stored credentials, so it needs the `test_admin` or `tenant_admin` role: for everyone
+  else the modal names the matching profile but leaves the option out, and the replay goes out
+  with the recorded header. A replay has no environment, so
   `{{VARS}}` in the profile resolve from global
   [variables](variables-and-auth-profiles.md#variables) only.
 

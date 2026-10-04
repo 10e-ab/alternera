@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   require Logger
 
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Testing.ExecutionRedaction
 
   @doc """
   Creates a test execution record using direct database insert.
@@ -86,12 +87,14 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   Builds an execution struct-like map for broadcasting/downstream use.
 
   This returns a map with the execution data that can be used for
-  PubSub broadcasts without needing to reload from the database.
+  PubSub broadcasts without needing to reload from the database. It shows
+  what the stored row shows: the same redaction applies.
   """
   def build_execution_map(attrs, record_id) do
     now = DateTime.utc_now()
 
     attrs
+    |> ExecutionRedaction.execution()
     |> Map.put(:id, record_id)
     |> Map.put(:inserted_at, now)
     |> Map.put_new(:matched_conditions, %{})
@@ -111,9 +114,15 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
     |> Map.put_new(:environment_id, nil)
   end
 
-  # Convert attrs map to a database-ready record for the bulk insert
+  # Convert attrs map to a database-ready record for the bulk insert.
+  #
+  # Every row of `test_executions` is built here — `create/2` and, through
+  # `build_db_record/1`, `TestExecutionBuffer` — so this is where an
+  # execution for a request that carries credentials loses the values it
+  # compared, whichever path assembled it.
   defp attrs_to_db_record(attrs, record_id, now) do
     attrs
+    |> ExecutionRedaction.execution()
     |> Map.put(:id, dump_uuid(record_id))
     |> Map.put(:inserted_at, now)
     |> Map.update(:tenant_id, nil, &dump_uuid/1)

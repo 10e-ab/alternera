@@ -992,6 +992,24 @@ exchange reaches the recorder, on top of the tenant's own `redact_*`
 settings. The pending row the monitor shows first gets the same header
 redaction.
 
+A test execution is a second record of the same request, and a mock or a
+spy on the token endpoint would otherwise store what the exchange row
+does not. `TestExecutionRecorder` builds every `test_executions` row and
+the live broadcast through `Testing.ExecutionRedaction.execution/1`, which
+for a marked request (`request_snapshot.body_redacted`, set by
+`TestExecutor` from `auth_info`) keeps what is the test's own (the
+assertion's identity, operator, expected value and outcome, a condition's
+pattern) and replaces everything else with a marker: the request body, an
+assertion's `actual`, `details` and `message`, the `actual` of each
+matched condition, and the response body of a spy's snapshot. A failure
+reason becomes one fixed sentence, since the assertion modules write
+values into theirs. It is an allow-list, so a field a new assertion adds
+is withheld until it is listed. Matching and evaluation still run on the
+real bytes; the results are also redacted where they are evaluated, so
+the failure log and the `reactive-proxy-test-failure-reason` header carry
+no value either. On the spy path the mark rides on the map `execute_spy/3`
+returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
+
 `CredentialRedaction` rewrites a form or JSON body field by field,
 replacing the credential fields (nested ones too, in JSON) with the
 redaction marker and keeping the rest, so a failed grant still shows the
