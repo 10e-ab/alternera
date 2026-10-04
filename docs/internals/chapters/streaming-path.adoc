@@ -612,6 +612,27 @@ codec consumes itself (body inspection, a mock already served) are credited
 on receipt; the HTTP/2 to HTTP/1.1 bridge withholds stream and connection
 credit alike until its translator has written the chunk.
 
+Withheld credit bounds what the proxy holds only when the windows are
+enforced, on both hops. `H2FlowControl` keeps a receive window as what the
+peer may still send: the size it was advertised, less the `DATA` that
+arrived, plus every `WINDOW_UPDATE` sent. On the client side that is the
+4 MiB the codec's `SETTINGS` gives each stream and the 4 MiB it lifts the
+connection to; on the upstream side it is the stream window `H2Connector`
+advertised and the connection target the holder grew to at activation.
+The codec and the holder both ask `check_recv/3` before they accept a
+`DATA` frame, padding included. A frame past its stream's window resets
+that stream with `RST_STREAM(FLOW_CONTROL_ERROR)` and leaves the
+connection alone: the codec aborts the stream's upstream side and records
+the exchange as `proxy_refused` with `protocol_error`, the holder hands
+its caller the reset as it would one from the upstream. A frame past the
+connection's window ends the connection with
+`GOAWAY(FLOW_CONTROL_ERROR)`. A stream's own window is asked about only
+while the stream is tracked, since its bookkeeping goes with its entry;
+`DATA` for a stream already released counts against the connection alone.
+A peer that honours flow control cannot trip either check, because a
+`WINDOW_UPDATE` is added to the window when it is written, which is never
+later than the peer can see it.
+
 Every write has a bound. The holder's upstream socket is dialled with a
 30-second `send_timeout` and `send_timeout_close`, and the codec sets the
 same pair on the inbound socket when it takes the connection over, since

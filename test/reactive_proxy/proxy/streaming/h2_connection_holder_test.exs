@@ -814,6 +814,100 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     end
   end
 
+  # Finding H2-5 of `docs/PROXY_SECURITY_REVIEW.md`. The holder withholds
+  # WINDOW_UPDATE until its consumer has taken the bytes; that bounds what a
+  # consumer has queued only if an upstream that sends past the window is
+  # stopped (RFC 9113 §6.9.1).
+  describe "receive windows are enforced" do
+    @get [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}]
+    @flow_control_error 0x3
+
+    test "DATA past a stream's window resets that stream; the connection goes on" do
+      # A stream window below the connection's 65,535, so the stream is over first.
+      {holder, peer} = loopback_pair_with_holder(local_initial_window_size: 20_000)
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid_a, ref: ref_a}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      peer_hpack = send_peer_headers(peer, peer_hpack, sid_a, [{":status", "200"}], false)
+      chunk = String.duplicate("a", 16_000)
+      send_peer_data(peer, sid_a, chunk, false)
+      send_peer_data(peer, sid_a, chunk, false)
+
+      assert_receive {:h2_stream, ^ref_a, {:data, ^chunk, false}}, 1_000
+      assert_receive {:h2_stream, ^ref_a, {:rst_stream, @flow_control_error}}, 1_000
+      refute_received {:h2_stream, ^ref_a, {:data, _, _}}
+
+      {frame, ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid_a, @flow_control_error} = frame
+
+      {:ok, %{upstream_stream_id: sid_b, ref: ref_b}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {_, _ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid_b, [{":status", "200"}], false)
+      send_peer_data(peer, sid_b, "still served", true)
+
+      assert_receive {:h2_stream, ^ref_b, {:data, "still served", true}}, 1_000
+    end
+
+    test "DATA past the connection's window ends the connection" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+      holder_ref = Process.monitor(holder)
+
+      {:ok, %{upstream_stream_id: sid_a}} = H2ConnectionHolder.open_stream(holder, @get, true)
+      {:ok, %{upstream_stream_id: sid_b}} = H2ConnectionHolder.open_stream(holder, @get, true)
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+      {_, ps} = recv_one_frame(peer, ps)
+
+      peer_hpack = send_peer_headers(peer, peer_hpack, sid_a, [{":status", "200"}], false)
+      _ = send_peer_headers(peer, peer_hpack, sid_b, [{":status", "200"}], false)
+
+      # 32,000 on each stream fits both stream windows and, at 64,000, the
+      # connection's. One more frame is inside its stream's window and past
+      # the connection's.
+      chunk = String.duplicate("a", 16_000)
+      for sid <- [sid_a, sid_a, sid_b, sid_b, sid_b], do: send_peer_data(peer, sid, chunk, false)
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:goaway, _last_id, @flow_control_error, _debug} = frame
+      assert_receive {:DOWN, ^holder_ref, :process, _, _}, 2_000
+    end
+
+    test "an upstream that waits for its credit is never refused" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref} = handle} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      ps = peer_state()
+      {_, _ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], false)
+
+      # Four windows' worth, each chunk acknowledged before the next is sent.
+      chunk = String.duplicate("a", 16_000)
+
+      for _ <- 1..16 do
+        send_peer_data(peer, sid, chunk, false)
+        assert_receive {:h2_stream, ^ref, {:data, ^chunk, false}}, 1_000
+        :ok = H2ConnectionHolder.ack_recv(handle, 16_000)
+      end
+
+      # `capacity/1` is a call: every ack before it has been handled.
+      _ = H2ConnectionHolder.capacity(holder)
+      refute_received {:h2_stream, ^ref, {:rst_stream, _}}
+      assert Process.alive?(holder)
+    end
+  end
+
   describe "caller-monitor cleanup" do
     test "RSTs upstream and releases slot when caller process dies" do
       {holder, peer} = loopback_pair_with_holder()

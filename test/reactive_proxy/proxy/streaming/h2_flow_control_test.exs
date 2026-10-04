@@ -304,4 +304,90 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControlTest do
       assert H2FlowControl.available_send(fc, 1) == 0
     end
   end
+
+  # The receive windows are what the PEER may still send: the advertised
+  # initial size, less the DATA that arrived, plus every WINDOW_UPDATE that
+  # went out. A peer that honours them never takes one below zero.
+  describe "check_recv/3 — DATA against the windows the peer was given" do
+    test "a stream takes its advertised window and not one byte more" do
+      fc =
+        H2FlowControl.new(@default_init, 100_000) |> H2FlowControl.grow_connection_recv(1_000_000)
+
+      assert :ok = H2FlowControl.check_recv(fc, 1, 100_000)
+      assert {:error, :stream_window} = H2FlowControl.check_recv(fc, 1, 100_001)
+
+      fc = H2FlowControl.record_recv_unacked(fc, 1, 60_000)
+
+      assert :ok = H2FlowControl.check_recv(fc, 1, 40_000)
+      assert {:error, :stream_window} = H2FlowControl.check_recv(fc, 1, 40_001)
+    end
+
+    test "the connection takes the RFC default until it is grown" do
+      fc = H2FlowControl.new(@default_init, 1_000_000)
+
+      assert :ok = H2FlowControl.check_recv(fc, 1, @default_init)
+      assert {:error, :connection_window} = H2FlowControl.check_recv(fc, 1, @default_init + 1)
+
+      fc = H2FlowControl.grow_connection_recv(fc, 10)
+
+      assert :ok = H2FlowControl.check_recv(fc, 1, @default_init + 10)
+    end
+
+    test "the connection is the sum of every stream's DATA" do
+      fc =
+        H2FlowControl.new(@default_init, @default_init)
+        |> H2FlowControl.record_recv_unacked(1, 40_000)
+
+      assert :ok = H2FlowControl.check_recv(fc, 3, 25_535)
+      assert {:error, :connection_window} = H2FlowControl.check_recv(fc, 3, 25_536)
+    end
+
+    test "stream 0 asks about the connection alone" do
+      fc = H2FlowControl.new(@default_init, 10)
+
+      assert :ok = H2FlowControl.check_recv(fc, 0, @default_init)
+      assert {:error, :connection_window} = H2FlowControl.check_recv(fc, 0, @default_init + 1)
+    end
+  end
+
+  describe "window_update_sent/3" do
+    test "gives the peer back what the WINDOW_UPDATE carried, at that level only" do
+      fc =
+        H2FlowControl.new(@default_init, @default_init)
+        |> H2FlowControl.grow_connection_recv(20_000)
+        |> H2FlowControl.record_recv(1, 40_000)
+
+      # 25,535 left on the stream, 45,535 on the connection.
+      assert {:error, :stream_window} = H2FlowControl.check_recv(fc, 1, 30_000)
+      assert {:ok, 40_000} = H2FlowControl.window_update_to_send(fc, 1)
+
+      fc = H2FlowControl.window_update_sent(fc, 1, 40_000)
+
+      assert :no_update_needed = H2FlowControl.window_update_to_send(fc, 1)
+      # The stream is whole again; the connection is still 40,000 down.
+      assert :ok = H2FlowControl.check_recv(fc, 1, 30_000)
+      assert {:error, :connection_window} = H2FlowControl.check_recv(fc, 1, 50_000)
+
+      assert {:ok, 40_000} = H2FlowControl.window_update_to_send(fc, 0)
+      fc = H2FlowControl.window_update_sent(fc, 0, 40_000)
+
+      assert :no_update_needed = H2FlowControl.window_update_to_send(fc, 0)
+      assert :ok = H2FlowControl.check_recv(fc, 1, @default_init)
+    end
+
+    test "a peer that waits for its credit can send without end" do
+      fc = H2FlowControl.new(@default_init, @default_init)
+
+      fc =
+        Enum.reduce(1..100, fc, fn _, fc ->
+          assert :ok = H2FlowControl.check_recv(fc, 1, 40_000)
+          fc = H2FlowControl.record_recv(fc, 1, 40_000)
+
+          fc = H2FlowControl.window_update_sent(fc, 0, 40_000)
+          H2FlowControl.window_update_sent(fc, 1, 40_000)
+        end)
+
+      assert :ok = H2FlowControl.check_recv(fc, 1, @default_init)
+    end
+  end
 end

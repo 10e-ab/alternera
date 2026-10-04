@@ -431,7 +431,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       bridge_opts: Keyword.get(opts, :bridge_opts, []),
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
-      flow: H2FlowControl.new(@rfc_default_window),
+      flow: initial_flow(),
       # Peer-advertised SETTINGS_MAX_FRAME_SIZE. Initialized at the
       # RFC 7540 §6.5.2 floor (16 KiB) and replaced by the peer's
       # value on receipt of its SETTINGS frame. Used to size DATA
@@ -566,6 +566,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # connection-send window matches the per-stream lift.
   @initial_window_size 4 * 1024 * 1024
   @initial_window_delta @initial_window_size - 65_535
+
+  # The flow-control state of a new connection. Its receive side starts at
+  # what `initial_server_settings_iodata/1` hands the client, because that
+  # is what `H2FlowControl.check_recv/3` holds the client to: the lifted
+  # per-stream window and the connection window after its WINDOW_UPDATE.
+  defp initial_flow do
+    @rfc_default_window
+    |> H2FlowControl.new(@initial_window_size)
+    |> H2FlowControl.grow_connection_recv(@initial_window_delta)
+  end
 
   @doc """
   The SETTINGS_MAX_CONCURRENT_STREAMS a connection for `tenant_id` starts at,
@@ -3219,32 +3229,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # RFC 9113 §6.9.1: DATA past a receive window is a FLOW_CONTROL_ERROR. The
+  # codec withholds WINDOW_UPDATE to pace an upload to what the upstream takes
+  # (see `credit_tracked_data_flow/5`); that bounds what is buffered here, in
+  # a bridge translator's mailbox and in an upstream holder only when a client
+  # that sends on regardless is stopped. A stream's own window is asked about
+  # only while the stream is tracked: its bookkeeping goes with its entry.
   defp handle_inbound_frame({:data, sid, end_stream?, payload, flow_size}, state) do
-    # `flow_size` (Pad Length + Data + Padding) is what the peer debited from
-    # its send window; credit WINDOW_UPDATE against it, not the unpadded
-    # `byte_size(payload)`, or a padded peer under-credits and stalls.
-    state = credit_inbound_data_flow(state, sid, flow_size, byte_size(payload))
+    scope = if Map.has_key?(state.streams, sid), do: sid, else: 0
 
-    # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
-    # request half is finished and DATA on it is a STREAM error of type
-    # STREAM_CLOSED (h2spec `5.1/5`). We used to forward it to the upstream.
-    if inbound_done?(state, sid) do
-      stream_closed_error(state, sid, :data)
-    else
-      # Mark only sids we actually track: for an untracked sid the dispatch
-      # below either refuses the frame or ignores it, and the ignore branch
-      # (a sid evicted from the bounded `closed_sids`) never cleans the mark
-      # up — `inbound_done_sids` would grow one entry per old sid for the
-      # life of the connection, defeating the @max_closed_sids bound.
-      state =
-        if Map.has_key?(state.streams, sid),
-          do: mark_inbound_done(state, sid, end_stream?),
-          else: state
+    case H2FlowControl.check_recv(state.flow, scope, flow_size) do
+      :ok ->
+        accept_inbound_data(state, sid, end_stream?, payload, flow_size)
 
-      case count_request_length(state, sid, byte_size(payload), end_stream?) do
-        {:ok, state} -> dispatch_inbound_data(state, sid, end_stream?, payload)
-        {:malformed, reason} -> refuse_malformed_request(state, sid, reason)
-      end
+      {:error, :connection_window} ->
+        Logger.warning(
+          "[H2HolderCodec] DATA on stream #{sid} overruns the connection's receive window " <>
+            "— GOAWAY(FLOW_CONTROL_ERROR)"
+        )
+
+        state = send_inbound_goaway(state, @h2_flow_control_error)
+        close(state, {:flow_control_error, :connection_window})
+
+      {:error, :stream_window} ->
+        Logger.warning(
+          "[H2HolderCodec] DATA on stream #{sid} overruns the stream's receive window " <>
+            "— RST_STREAM(FLOW_CONTROL_ERROR)"
+        )
+
+        # The frame did arrive, so the connection is debited for it, and
+        # credited: nothing will consume it.
+        state = credit_orphan_data_flow(state, flow_size)
+        state = send_inbound_rst(state, sid, @h2_flow_control_error)
+        state = abort_upstream_side(state, sid, h2_cancel())
+        release_stream(state, sid, termination: {:proxy_refused, :protocol_error})
     end
   end
 
@@ -3630,8 +3648,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # ── handle_inbound_frame HEADERS/DATA branch helpers ────────────────────
+  defp accept_inbound_data(state, sid, end_stream?, payload, flow_size) do
+    # `flow_size` (Pad Length + Data + Padding) is what the peer debited from
+    # its send window; credit WINDOW_UPDATE against it, not the unpadded
+    # `byte_size(payload)`, or a padded peer under-credits and stalls.
+    state = credit_inbound_data_flow(state, sid, flow_size, byte_size(payload))
 
+    # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
+    # request half is finished and DATA on it is a STREAM error of type
+    # STREAM_CLOSED (h2spec `5.1/5`). We used to forward it to the upstream.
+    if inbound_done?(state, sid) do
+      stream_closed_error(state, sid, :data)
+    else
+      # Mark only sids we actually track: for an untracked sid the dispatch
+      # below either refuses the frame or ignores it, and the ignore branch
+      # (a sid evicted from the bounded `closed_sids`) never cleans the mark
+      # up — `inbound_done_sids` would grow one entry per old sid for the
+      # life of the connection, defeating the @max_closed_sids bound.
+      state =
+        if Map.has_key?(state.streams, sid),
+          do: mark_inbound_done(state, sid, end_stream?),
+          else: state
+
+      case count_request_length(state, sid, byte_size(payload), end_stream?) do
+        {:ok, state} -> dispatch_inbound_data(state, sid, end_stream?, payload)
+        {:malformed, reason} -> refuse_malformed_request(state, sid, reason)
+      end
+    end
+  end
+
+  # ── handle_inbound_frame HEADERS/DATA branch helpers ────────────────────
   defp dispatch_inbound_data(state, sid, end_stream?, payload) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{mock_served?: true} = entry} ->
@@ -7686,14 +7732,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, increment} ->
         send_inbound(state, encode_frame(0x8, 0, sid, <<0::1, increment::31>>))
 
-        flow =
-          if sid == 0 do
-            %{state.flow | connection_drained: 0}
-          else
-            %{state.flow | stream_drained: Map.put(state.flow.stream_drained, sid, 0)}
-          end
-
-        %{state | flow: flow}
+        %{state | flow: H2FlowControl.window_update_sent(state.flow, sid, increment)}
 
       :no_update_needed ->
         state
