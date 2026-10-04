@@ -883,7 +883,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {_rule_outcome, parsed} = apply_rules_with_body(state, parsed, match_body)
           state = apply_request_overrides(state, parsed)
 
-          if TestMatcher.auto_mock_mutation?(parsed.headers) do
+          if AutoMockDispatch.mutation?(
+               parsed.headers,
+               state.reverse,
+               state.auth_info,
+               state.tenant_id
+             ) do
             # See `dispatch_after_rules/2`: never served from a mock.
             forward_after_mock_check(state, Map.put(parsed, :prebuffered_body, raw_body))
           else
@@ -907,9 +912,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {_rule_outcome, parsed} = apply_rules_with_body(state, parsed, :unavailable)
     state = apply_request_overrides(state, parsed)
 
-    if TestMatcher.auto_mock_mutation?(parsed.headers),
-      do: forward_after_mock_check(state, parsed),
-      else: dispatch_url_header_mock(state, parsed)
+    # As in `dispatch_after_rules/2`: only a mutation the client may send.
+    if AutoMockDispatch.mutation?(
+         parsed.headers,
+         state.reverse,
+         state.auth_info,
+         state.tenant_id
+       ),
+       do: forward_after_mock_check(state, parsed),
+       else: dispatch_url_header_mock(state, parsed)
   end
 
   # After the body was read for matching: serve the mock the match stashed

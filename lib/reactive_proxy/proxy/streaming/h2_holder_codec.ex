@@ -1271,11 +1271,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # The same, answered as `match_before_dispatch/4` answers, for a stream that
-  # goes through `dispatch_match/5`. An auto-mock mutation never matches.
+  # goes through `dispatch_match/5`. An auto-mock mutation the client may
+  # send (`AutoMockDispatch.mutation?/4`) never matches.
   defp match_without_body(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
 
   defp match_without_body(state, decoded, original_decoded) do
-    if TestMatcher.auto_mock_mutation?(original_decoded || decoded) do
+    if AutoMockDispatch.mutation?(
+         original_decoded || decoded,
+         state.reverse,
+         state.auth_info,
+         state.tenant_id
+       ) do
       :no_match
     else
       exchange_record_id = Uniq.UUID.uuid7()
@@ -1816,9 +1822,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         original_decoded = pending_meta_for(state, sid).original_decoded
 
         deferred_result =
-          if TestMatcher.auto_mock_mutation?(original_decoded || headers),
-            do: :no_mock,
-            else: run_deferred_executor(state, headers, body, original_decoded, body_match)
+          if AutoMockDispatch.mutation?(
+               original_decoded || headers,
+               state.reverse,
+               state.auth_info,
+               state.tenant_id
+             ),
+             do: :no_mock,
+             else: run_deferred_executor(state, headers, body, original_decoded, body_match)
 
         case deferred_result do
           {:mock, mock_response} ->

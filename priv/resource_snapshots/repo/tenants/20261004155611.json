@@ -389,6 +389,18 @@
     },
     {
       "allow_nil?": false,
+      "default": "false",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "body_transformations_enabled",
+      "type": "boolean"
+    },
+    {
+      "allow_nil?": false,
       "default": "65536",
       "generated?": false,
       "precision": null,
@@ -1255,7 +1267,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "09DC71320DFF34FF3426D025BF44C0EE6EF325EAA7C140E764DF274A8EE9FD98",
+  "hash": "D042654033A9D14D27CDCACB123699905E7FBED242A039891A0F50DF484E8FEE",
   "identities": [
     {
       "all_tenants?": false,

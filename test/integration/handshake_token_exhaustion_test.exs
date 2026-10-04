@@ -32,12 +32,6 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
 
   @tag timeout: 120_000
   test "a second address reclaims its fair share from one address holding silent TLS connections" do
-    # `license: false` below leaves the licence as the test before left it.
-    # When that is "licensed", the site cache reads the database as the
-    # listeners start, and with no connection of this test's own it borrowed
-    # the previous test's and failed when that test's owner had just exited.
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
-
     admission = Process.whereis(ConnectionAdmission)
     %{max_pending_handshakes: original_pool} = ConnectionAdmission.stats()
     :sys.replace_state(admission, &%{&1 | max_pending_handshakes: @pool})
