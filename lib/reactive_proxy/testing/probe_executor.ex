@@ -478,16 +478,14 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     end)
   end
 
-  # Host-bound authorization (025): when the probe's substituted target host
-  # matches an enabled AuthProfile, ensure a valid token and inject it into the
+  # Host-bound authorization (025): when the probe's substituted target URL (host,
+  # scheme and port) matches an enabled AuthProfile, ensure a valid token and inject it into the
   # Authorization header (preserving any existing header-name casing). Returns
   # the (possibly header-updated) test, or an error detail when token
   # acquisition fails so the caller can fail the probe loudly (FR-016/017/019).
   defp apply_host_auth(test, substituted_test, tenant_id, environment_id) do
     if host_auth_enabled?(test) do
-      host = AuthHostMatcher.host_of(substituted_test.target_url || "")
-
-      case AuthHostMatcher.match(tenant_id, host) do
+      case AuthHostMatcher.match_url(tenant_id, substituted_test.target_url) do
         {:ok, profile} ->
           ensure_and_inject(substituted_test, tenant_id, profile, environment_id)
 

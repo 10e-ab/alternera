@@ -980,7 +980,7 @@ substitution time and masks them back for display, and caches variables
 in ETS with invalidation on writes. `AuthProfile` binds a host pattern to a
 grant (OAuth2 client credentials, password, refresh token, or a static
 token); at send time `AuthHostMatcher` finds the best profile for the
-target host, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
+target URL, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
 sets `Authorization`. Secrets are stored encrypted through the vault and
 only decrypted for the executor. Traffic that carries these credentials is
 why internal connections are always intercepted rather than tunnelled: the
@@ -1037,7 +1037,7 @@ concurrent callers for one key park on a single in-flight fetch rather than
 stampeding the authorization server. A failed fetch is cached negatively for
 thirty seconds, so a broken profile fails fast instead of retrying on every
 request. The `auth_profiles` licence check lives inside
-`AuthHostMatcher.match/2` rather than in a policy, because the runtime path
+`AuthHostMatcher.match_url/2` rather than in a policy, because the runtime path
 runs with authorization disabled and a resource policy would never be
 consulted there.
 
@@ -1052,11 +1052,19 @@ within five seconds are answered with the last outcome, so the button
 cannot be used to hammer an identity provider. Every create, update and
 destroy of a profile calls `AuthTokenCache.invalidate_profile/1` and
 `AuthHostMatcher.invalidate/1` from its after-action hook. The matcher
-ranks an exact hostname above any wildcard and, among wildcards, the
-longest suffix, over enabled profiles only.
+is asked with the whole URL, `match_url/2`, never with a host alone: a
+profile's token must not travel over cleartext or to another port of the
+same host. Over the tenant's enabled profiles it first keeps those whose
+scheme and port fit (`https`, or `http` when the profile has `allow_http`;
+any other scheme matches nothing; the URL's effective port, explicit or
+the scheme's 443 or 80, must equal the profile's `port`, which is the
+scheme's default when nil), and only then ranks an exact hostname above
+any wildcard and, among wildcards, the longest suffix. Filtering first
+keeps an exact-host profile that fails the test from shadowing a wildcard
+that passes.
 
 There are two callers and they pass different environments.
-`ProbeExecutor` matches the substituted target host, unless the probe has
+`ProbeExecutor` matches the substituted target URL, unless the probe has
 `use_host_auth: false`, and passes its execution's `environment_id`, so
 a profile's `{{NAME}}` references resolve per environment and each
 environment has its own cached token. The replay modal passes `nil`:
@@ -1079,7 +1087,13 @@ with the tenant id, profile id and grant type as metadata.
 Reading a profile is open to any member of the tenant. Creating,
 updating and destroying one needs the `tenant_admin` role, stricter than
 variables, which `test_admin` may also write, because a profile holds
-live credentials for an upstream system.
+live credentials for an upstream system. Spending those credentials needs
+`test_admin` or above (`TestWriteAccess` in the pages, `ApiKeyRole` on the
+MCP tools): running a probe or a scenario by hand, re-authorising a
+replay, and a forced fetch from the button or from
+`fetch_auth_profile_token`. Each page asks when the event arrives and
+leaves the control out for anyone else. Scheduled runs and the scenario
+webhook are not a member's action and are not gated this way.
 
 === Staleness
 

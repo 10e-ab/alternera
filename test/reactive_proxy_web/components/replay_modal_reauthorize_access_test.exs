@@ -73,6 +73,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
         %{
           name: "Profile #{System.unique_integer([:positive])}",
           host_pattern: @host,
+          # the exchange below is recorded over plain http
+          allow_http: true,
           grant_type: :static_token,
           static_token: "expired-tok",
           static_token_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)

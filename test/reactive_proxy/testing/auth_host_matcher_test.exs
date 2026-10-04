@@ -29,34 +29,34 @@ defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
     |> Ash.create!(tenant: tenant_id, authorize?: false)
   end
 
-  describe "match/2" do
+  describe "match_url/2" do
     test "exact hostname match", %{tenant_id: tenant_id} do
       profile = create_profile(tenant_id, %{host_pattern: "api.example.com"})
 
-      assert {:ok, matched} = AuthHostMatcher.match(tenant_id, "api.example.com")
+      assert {:ok, matched} = AuthHostMatcher.match_url(tenant_id, "https://api.example.com/")
       assert matched.id == profile.id
     end
 
     test "match is case-insensitive on the host", %{tenant_id: tenant_id} do
       create_profile(tenant_id, %{host_pattern: "api.example.com"})
 
-      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "API.Example.COM")
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant_id, "https://API.Example.COM/")
     end
 
     test "*.example.com matches one or more leading labels but not the apex",
          %{tenant_id: tenant_id} do
       create_profile(tenant_id, %{host_pattern: "*.example.com"})
 
-      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "a.example.com")
-      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "a.b.example.com")
-      assert :nomatch = AuthHostMatcher.match(tenant_id, "example.com")
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant_id, "https://a.example.com/")
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant_id, "https://a.b.example.com/")
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, "https://example.com/")
     end
 
     test "exact pattern beats a wildcard that also matches", %{tenant_id: tenant_id} do
       exact = create_profile(tenant_id, %{host_pattern: "api.example.com"})
       _wild = create_profile(tenant_id, %{host_pattern: "*.example.com"})
 
-      assert {:ok, matched} = AuthHostMatcher.match(tenant_id, "api.example.com")
+      assert {:ok, matched} = AuthHostMatcher.match_url(tenant_id, "https://api.example.com/")
       assert matched.id == exact.id
     end
 
@@ -64,27 +64,27 @@ defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
       _short = create_profile(tenant_id, %{host_pattern: "*.example.com"})
       long = create_profile(tenant_id, %{host_pattern: "*.svc.example.com"})
 
-      assert {:ok, matched} = AuthHostMatcher.match(tenant_id, "a.svc.example.com")
+      assert {:ok, matched} = AuthHostMatcher.match_url(tenant_id, "https://a.svc.example.com/")
       assert matched.id == long.id
     end
 
     test "disabled profiles are ignored", %{tenant_id: tenant_id} do
       create_profile(tenant_id, %{host_pattern: "api.example.com", enabled: false})
 
-      assert :nomatch = AuthHostMatcher.match(tenant_id, "api.example.com")
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, "https://api.example.com/")
     end
 
     test "nil / empty host is :nomatch", %{tenant_id: tenant_id} do
       create_profile(tenant_id, %{host_pattern: "api.example.com"})
 
-      assert :nomatch = AuthHostMatcher.match(tenant_id, nil)
-      assert :nomatch = AuthHostMatcher.match(tenant_id, "")
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, nil)
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, "")
     end
 
     test "no matching profile is :nomatch", %{tenant_id: tenant_id} do
       create_profile(tenant_id, %{host_pattern: "api.example.com"})
 
-      assert :nomatch = AuthHostMatcher.match(tenant_id, "other.example.org")
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, "https://other.example.org/")
     end
   end
 
@@ -106,13 +106,13 @@ defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
     test "drops the per-tenant cache so a later profile change is seen",
          %{tenant_id: tenant_id} do
       create_profile(tenant_id, %{host_pattern: "api.example.com"})
-      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "api.example.com")
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant_id, "https://api.example.com/")
 
       # A fresh profile added out-of-band is not seen until the cache is dropped.
       create_profile(tenant_id, %{host_pattern: "other.example.com"})
       AuthHostMatcher.invalidate(tenant_id)
 
-      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "other.example.com")
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant_id, "https://other.example.com/")
     end
   end
 end

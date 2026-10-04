@@ -541,14 +541,14 @@ decision; it is not a revert-safe gate in the usual sense.
   `set/fetch_auth_profile_token`) return `feature_not_licensed`.
 - **Data layer:** every authorized `AuthProfile` action is forbidden (top-level
   `forbid_unless` policy, after the AshAuthentication/super-admin/system bypasses).
-- **Runtime:** `AuthHostMatcher.match/2` returns `:nomatch` before touching the
+- **Runtime:** `AuthHostMatcher.match_url/2` returns `:nomatch` before touching the
   DB/cache, so the forward proxy, probes, and replay inject **no** profile token.
 
 **Enforcement:**
 - `lib/reactive_proxy/testing/auth_profile.ex` — top-level `policy always()`
   `forbid_unless {FeatureEnabled, feature: :auth_profiles}` (+ load-bearing
   `authorize_if always()`, per the Variable read-semantics note)
-- `lib/reactive_proxy/testing/auth_host_matcher.ex` — `match/2` short-circuits to
+- `lib/reactive_proxy/testing/auth_host_matcher.ex` — `match_url/2` short-circuits to
   `:nomatch` when the feature is off (the runtime path runs `authorize?: false`,
   so the resource policy above does not cover it — this does)
 - `lib/reactive_proxy/mcp/admin_tools.ex` — the two auth-profile MCP policies

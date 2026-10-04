@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Tests.AssertionHelpers
+  alias ReactiveProxyWeb.TestWriteAccess
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
 
@@ -234,7 +235,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:test_type, assigns[:test_type] || :mock)
     |> assign(:url_params, url_params)
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
-    # Read by the page at mount and on a tenant change (TestWriteAccess).
+    # Read by the page at mount and on a tenant change (TestWriteAccess). It
+    # gates the create controls and the row menu's Run Probe: both need the
+    # same role.
     |> assign(:can_create_test, assigns[:can_create_test] == true)
     |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
     |> assign_masking_scope(current_user, tenant_id)
@@ -1100,8 +1103,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
+  # A manual run sends the saved request with the bearer token of a matching
+  # auth profile, so it needs the role that creates tests. The role is read
+  # again here rather than taken from `@can_create_test`: it can change while
+  # the page is open, and the menu leaving Run Probe out for everyone else
+  # stops nobody from pushing the event.
   def handle_event("run_probe", %{"test-id" => test_id}, socket) do
     running_tests = socket.assigns.running_probes
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    access = TestWriteAccess.check(current_user, tenant_id)
 
     cond do
       # The Run button is hidden with probes off; refuse a crafted event too.
@@ -1110,13 +1121,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         send(self(), {:tests_list_tab_notify, :error, "Probes are not enabled"})
         {:noreply, socket}
 
+      not TestWriteAccess.granted?(access) ->
+        TestWriteAccess.log_refusal("TestsListTab run_probe", current_user, tenant_id, access)
+        message = TestWriteAccess.refusal_message(access, "run probes")
+        send(self(), {:tests_list_tab_notify, :error, message})
+        {:noreply, socket}
+
       MapSet.member?(running_tests, test_id) ->
         send(self(), {:tests_list_tab_notify, :warning, "Test is already running..."})
         {:noreply, socket}
 
       true ->
-        current_user = socket.assigns.current_user
-        tenant_id = socket.assigns.tenant_id
         liveview_pid = self()
         component_id = socket.assigns.id
 

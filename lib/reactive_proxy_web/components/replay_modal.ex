@@ -449,7 +449,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   defp match_auth_profile(nil, _url), do: :nomatch
 
   defp match_auth_profile(tenant_id, url),
-    do: AuthHostMatcher.match(tenant_id, AuthHostMatcher.host_of(url))
+    do: AuthHostMatcher.match_url(tenant_id, url)
 
   # Re-resolves the matched profile at SEND time rather than reusing the
   # struct captured when the modal opened: a profile edit or credential

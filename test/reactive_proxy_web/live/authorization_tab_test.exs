@@ -242,7 +242,8 @@ defmodule ReactiveProxyWeb.AuthorizationTabTest do
   end
 
   describe "fetch token now" do
-    test "is present for all members and updates status", %{
+    # Who gets the button is in `AuthorizationTabFetchAccessTest`.
+    test "is present for a tenant admin and updates status", %{
       conn: conn,
       admin: admin,
       tenant: tenant
@@ -343,7 +344,8 @@ defmodule ReactiveProxyWeb.AuthorizationTabTest do
         )
 
       assert html =~ "Viewer Visible"
-      assert has_element?(view, "#fetch-token-#{profile.id}")
+      # A forced fetch spends the profile's credentials: not for a log_viewer.
+      refute has_element?(view, "#fetch-token-#{profile.id}")
 
       refute has_element?(view, "button[phx-click='show_create_profile_modal']")
       refute has_element?(view, "#edit-profile-#{profile.id}")

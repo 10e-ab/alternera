@@ -677,9 +677,16 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
+  # A manual run sends the saved request with the bearer token of a matching
+  # auth profile, so it needs the role that creates tests. The role is read
+  # again here rather than taken from the assigns: it can change while the
+  # page is open, and hiding the button stops nobody from pushing the event.
   def handle_event("run_probe", %{"test-id" => test_id}, socket) do
     # Prevent double-execution if already running this test
     running_tests = socket.assigns[:running_probes] || MapSet.new()
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    access = TestWriteAccess.check(current_user, tenant_id)
 
     cond do
       # The Run button is hidden with probes off; refuse a crafted event too.
@@ -687,12 +694,13 @@ defmodule ReactiveProxyWeb.TestsLive do
         Logger.warning("[TestsLive] Refused run_probe #{test_id}: probes feature is disabled")
         {:noreply, notify_error(socket, "Probes are not enabled")}
 
+      not TestWriteAccess.granted?(access) ->
+        {:noreply, refuse_test_write(socket, "run_probe", access, "run probes")}
+
       MapSet.member?(running_tests, test_id) ->
         {:noreply, notify_warning(socket, "Test is already running...")}
 
       true ->
-        current_user = socket.assigns.current_user
-        tenant_id = socket.assigns.tenant_id
         liveview_pid = self()
 
         socket =
@@ -3406,14 +3414,19 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:can_create_test, TestWriteAccess.granted?(access))
   end
 
-  defp refuse_test_create(socket, event, access) do
+  defp refuse_test_create(socket, event, access),
+    do: refuse_test_write(socket, event, access, "create tests")
+
+  # `action` completes "You don't have permission to …": creating a test and
+  # running a probe by hand need the same role.
+  defp refuse_test_write(socket, event, access, action) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     TestWriteAccess.log_refusal("TestsLive #{event}", user, tenant_id, access)
 
     socket
     |> assign(:test_write_access, access)
     |> assign(:can_create_test, false)
-    |> notify_error(TestWriteAccess.refusal_message(access, "create tests"))
+    |> notify_error(TestWriteAccess.refusal_message(access, action))
   end
 
   defp save_test(socket, selected_test, updating?, test_params) do

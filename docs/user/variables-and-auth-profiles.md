@@ -124,7 +124,8 @@ given.
 ## Auth profiles
 
 An authorization profile binds a host pattern to credentials. When a
-replay with re-authorization on targets a matching host,
+replay with re-authorization on targets a matching host over https
+(see [Which profile applies](#which-profile-applies)),
 the proxy fetches an access token, caches it, and writes it into the
 request's `Authorization` header before the request leaves the
 application. Existing header casing is kept; if the request already
@@ -155,6 +156,13 @@ reports "Token fetched for <name>" or "Token fetch failed: <detail>". A
 second press within five seconds is not a new fetch: it answers with
 the token or error already in hand and says so.
 
+A forced fetch spends the profile's credentials at its token endpoint,
+so it needs the `tenant_admin` or `test_admin` role, or a super admin
+with the `super_admin_bypass` gate. A user who loses that role while the
+tab is open keeps the list and its **Token Status**; the fetch is
+refused with "You don't have permission to fetch tokens" and the button
+goes.
+
 ### Creating, disabling and deleting a profile
 
 **New Profile** opens the form described under
@@ -179,6 +187,8 @@ list and **Fetch token now** only.
 | **Username**, **Password**    | OAuth2 Password only; the username may contain `{{VARS}}`    |
 | **Refresh Token**             | OAuth2 Refresh Token only                                    |
 | **Static Token**, **Expires At** | Static Token only: a token you paste, with an optional expiry entered in your local time and shown in UTC |
+| **Port**                      | Optional, 1 to 65535. The profile applies to this port only; empty means the scheme's default, 443 — not "any port" |
+| **Allow plain http**          | Off by default. Ticked, the token is also sent over plain `http://` (to **Port**, or 80 when it is empty), for a local or test upstream |
 | **Authorization Header Prefix** | Written before the token with a space; `Bearer` is filled in for a new profile, and an empty field sends the bare token |
 | **Enabled**                   | Disabled profiles are never matched; two disabled profiles may share a pattern, but "An enabled profile with this host pattern already exists" |
 
@@ -193,9 +203,24 @@ an unparseable one keeps the stored value.
 
 ### Which profile applies
 
-Among enabled profiles the exact hostname wins over a wildcard, and
-among wildcards the longest suffix wins. `*.example.com` matches
-`api.example.com` but not `example.com` itself.
+A profile's token goes only to `https`, and only to one port. A request
+to `https://` matches a profile when its port is the profile's **Port**,
+or 443 when that is empty. A request to `http://` matches only a profile
+with **Allow plain http** ticked, and then on **Port**, or 80 when it is
+empty. Any other scheme never matches, and a request that matches no
+profile goes out without an `Authorization` header from this feature.
+
+Among the enabled profiles that pass that test, the exact hostname wins
+over a wildcard, and among wildcards the longest suffix wins. A profile
+that fails the scheme or port test never hides one that passes.
+`*.example.com` matches `api.example.com` but not `example.com` itself.
+
+**Behaviour change for existing profiles.** A profile created before
+**Port** and **Allow plain http** existed has both empty, so it now
+applies only to `https://host/` on port 443. One used against `http://`,
+or against another port, stops injecting its token until you set its
+**Port** or tick **Allow plain http**; the probe or replay then goes out
+without `Authorization`.
 
 ### Tokens
 
@@ -249,7 +274,10 @@ certificate on its own outbound leg according to the tenant's
 
 The MCP tools are `list_auth_profiles`, `get_auth_profile` (with the
 token status, optionally per environment), `create_auth_profile`,
-`update_auth_profile`, `delete_auth_profile`, `set_auth_profile_token`
+`update_auth_profile` (both take `port` and `allow_http`), `delete_auth_profile`, `set_auth_profile_token`
 (a new static token for a Static Token profile) and
 `fetch_auth_profile_token`, which reports success or the failure detail
-and never returns the token itself.
+and never returns the token itself. Like the button, it forces a fetch
+with the stored credentials, so it needs a `tenant_admin` or
+`test_admin` key; a `log_viewer` key reads the status through
+`get_auth_profile` and is refused the fetch.

@@ -5,8 +5,8 @@ defmodule ReactiveProxy.Mcp.AuthProfileToolsTest do
 
   - list/get return masked secrets + `token_status` shape.
   - create/update/delete/set_auth_profile_token allowed for tenant_admin,
-    denied for test_admin/log_viewer; reads (incl. fetch_auth_profile_token)
-    allowed for all three roles.
+    denied for test_admin/log_viewer; reads allowed for all three roles;
+    `fetch_auth_profile_token` for tenant_admin and test_admin.
   - `set_auth_profile_token` only works on a `:static_token` profile.
   - `fetch_auth_profile_token` returns ok/error without ever exposing the
     token value.
@@ -312,13 +312,19 @@ defmodule ReactiveProxy.Mcp.AuthProfileToolsTest do
       assert detail =~ "MISSING_AUTH_PROFILE_VAR"
     end
 
-    test "allowed for tenant_admin, test_admin, and log_viewer", %{tenant: tenant} do
+    # INT-7 of docs/PROXY_SECURITY_REVIEW.md: a forced fetch spends the
+    # profile's credentials at the token endpoint, so it needs the role that
+    # may run a probe by hand, not the one that may read.
+    test "allowed for tenant_admin and test_admin, refused for log_viewer", %{tenant: tenant} do
       profile = create_profile!(tenant)
 
-      for role <- [:tenant_admin, :test_admin, :log_viewer] do
+      for role <- [:tenant_admin, :test_admin] do
         assert {:ok, %{ok: true}} =
                  run(:fetch_auth_profile_token, %{auth_profile_id: profile.id}, tenant, role)
       end
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               run(:fetch_auth_profile_token, %{auth_profile_id: profile.id}, tenant, :log_viewer)
     end
   end
 end

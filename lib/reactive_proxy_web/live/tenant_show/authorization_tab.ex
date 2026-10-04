@@ -3,8 +3,12 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   LiveComponent for managing host-bound authorization profiles in the tenant
   page (025 host-bound authorization). Lets tenant admins bind a hostname
   pattern to OAuth2/static-token credentials so probe/replay requests to that
-  host are automatically authorized; any tenant member can view the list and
-  trigger a manual "Fetch token now".
+  host are automatically authorized. Any tenant member the page admits can
+  view the list and its token status. A manual "Fetch token now" spends the
+  profile's credentials at its token endpoint, so it needs the tenant admin
+  or test admin role (`ReactiveProxyWeb.TestWriteAccess`), the one that may
+  run a probe by hand; `is_admin` (tenant admin only) is narrower and gates
+  the writes.
 
   License gating: while the `:auth_profiles` licensed feature is off the
   parent hides the tab, whatever profiles the tenant still holds. Every write
@@ -19,6 +23,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxyWeb.Live.Shared.Pagination
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.TestWriteAccess
 
   @oauth2_grant_types ~w(oauth2_client_credentials oauth2_password oauth2_refresh_token)
 
@@ -49,6 +54,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       |> assign(:profile_form, default_profile_form())
       |> assign(:profile_form_error, nil)
       |> assign(:fetching_token_id, nil)
+      |> assign(:can_fetch_token, false)
 
     {:ok, socket}
   end
@@ -69,6 +75,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
+        |> assign_fetch_access()
         |> reload_profiles()
       else
         socket
@@ -147,28 +154,18 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     end)
   end
 
-  # Available to all tenant members, not just admins. The fetch is an HTTP
-  # round-trip, so it runs in start_async — a slow token endpoint must not
-  # freeze the whole tenant page (the LiveComponent shares the LiveView
-  # process).
+  # A forced fetch spends the profile's credentials at its token endpoint, so
+  # it needs the tenant admin or test admin role, not just a membership. The
+  # role is read again here rather than taken from `@can_fetch_token`: it can
+  # change while the page is open, and leaving the button out stops nobody
+  # from pushing the event.
+  #
+  # The fetch is an HTTP round-trip, so it runs in start_async — a slow token
+  # endpoint must not freeze the whole tenant page (the LiveComponent shares
+  # the LiveView process).
   def handle_event("fetch_token_now", %{"id" => id}, socket) do
     guard_licensed(socket, fn ->
-      case find_profile(socket, id) do
-        nil ->
-          Logger.warning("Auth profile not found for fetch_token_now: #{id}")
-          notify_parent({:error, "Authorization profile not found"})
-          {:noreply, socket}
-
-        profile ->
-          tenant_id = socket.assigns.tenant.id
-
-          {:noreply,
-           socket
-           |> assign(:fetching_token_id, profile.id)
-           |> start_async(:fetch_token_now, fn ->
-             {profile, AuthTokenCache.fetch_now(tenant_id, profile, nil)}
-           end)}
-      end
+      guard_fetch_access(socket, fn -> fetch_token_now(id, socket) end)
     end)
   end
 
@@ -284,6 +281,47 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
       notify_parent({:error, "You must be a tenant admin to perform this action"})
       {:noreply, socket}
+    end
+  end
+
+  # Read when the tab gets its tenant, never per render. `:unknown` (the
+  # membership read failed) renders like `:denied`; the two differ only in
+  # what a refused event tells the user.
+  defp assign_fetch_access(socket) do
+    access = TestWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant.id)
+    assign(socket, :can_fetch_token, TestWriteAccess.granted?(access))
+  end
+
+  defp guard_fetch_access(socket, fun) do
+    %{current_user: user, tenant: tenant} = socket.assigns
+
+    case TestWriteAccess.check(user, tenant.id) do
+      :granted ->
+        fun.()
+
+      access ->
+        TestWriteAccess.log_refusal("AuthorizationTab fetch_token_now", user, tenant.id, access)
+        notify_parent({:error, TestWriteAccess.refusal_message(access, "fetch tokens")})
+        {:noreply, assign(socket, :can_fetch_token, false)}
+    end
+  end
+
+  defp fetch_token_now(id, socket) do
+    case find_profile(socket, id) do
+      nil ->
+        Logger.warning("Auth profile not found for fetch_token_now: #{id}")
+        notify_parent({:error, "Authorization profile not found"})
+        {:noreply, socket}
+
+      profile ->
+        tenant_id = socket.assigns.tenant.id
+
+        {:noreply,
+         socket
+         |> assign(:fetching_token_id, profile.id)
+         |> start_async(:fetch_token_now, fn ->
+           {profile, AuthTokenCache.fetch_now(tenant_id, profile, nil)}
+         end)}
     end
   end
 
@@ -456,6 +494,8 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       "grant_type" => "oauth2_client_credentials",
       "enabled" => "true",
       "header_prefix" => "Bearer",
+      "port" => "",
+      "allow_http" => "false",
       "token_url" => "",
       "client_id" => "",
       "client_secret" => "",
@@ -476,6 +516,8 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       "grant_type" => to_string(profile.grant_type),
       "enabled" => to_string(profile.enabled),
       "header_prefix" => profile.header_prefix || "Bearer",
+      "port" => if(profile.port, do: to_string(profile.port), else: ""),
+      "allow_http" => to_string(profile.allow_http),
       "token_url" => profile.token_url || "",
       "client_id" => profile.client_id || "",
       "client_secret" => "",
@@ -502,6 +544,9 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       host_pattern: params["host_pattern"],
       grant_type: grant_type,
       enabled: params["enabled"] == "true",
+      # An empty port means the scheme's default (443); Ash casts "" to nil.
+      port: params["port"],
+      allow_http: params["allow_http"] == "true",
       # An empty prefix is a choice (a bare token); only an absent field
       # falls back to the default.
       header_prefix: params["header_prefix"] || "Bearer"

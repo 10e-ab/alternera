@@ -31,10 +31,11 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   @skew_seconds 30
   @failure_ttl_seconds 30
   # Minimum spacing between FORCED fetches (fetch_now) for the same key. fetch_now
-  # deliberately bypasses the token/negative cache, so without this any tenant
-  # member (UI "Fetch token now") or MCP log_viewer (fetch_auth_profile_token)
-  # could hammer the tenant's real IdP token endpoint. A single force still goes
-  # through; only rapid repeats are coalesced onto the last outcome.
+  # deliberately bypasses the token/negative cache, so without this a tenant
+  # admin or test admin (UI "Fetch token now", MCP fetch_auth_profile_token;
+  # a log_viewer can force neither) could hammer the tenant's real IdP token
+  # endpoint. A single force still goes through; only rapid repeats are
+  # coalesced onto the last outcome.
   @force_cooldown_seconds 5
   # Refresh does an HTTP round-trip through the proxy; allow generous headroom.
   @call_timeout 35_000
