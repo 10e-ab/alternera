@@ -27,13 +27,11 @@ defmodule ReactiveProxy.Suite.SharedSandboxInAsyncModulesTest do
           path != __ENV__.file,
           source = File.read!(path),
           Regex.match?(~r/^\s*use\s+\S+,.*async:\s*true/m, source),
-          {line, number} <- source |> String.split("\n") |> Enum.with_index(1),
-          not String.starts_with?(String.trim_leading(line), "#"),
-          shared_checkout?(line),
-          do: "#{Path.relative_to(path, @root)}:#{number}: #{String.trim(line)}"
+          {line, call} <- shared_checkouts(source),
+          do: "#{Path.relative_to(path, @root)}:#{line}: #{call}"
 
     assert offenders == [], """
-    #{length(offenders)} line(s) put the sandbox in shared mode from an async module:
+    #{length(offenders)} call(s) put the sandbox in shared mode from an async module:
 
     #{Enum.join(offenders, "\n")}
 
@@ -43,10 +41,47 @@ defmodule ReactiveProxy.Suite.SharedSandboxInAsyncModulesTest do
     """
   end
 
-  defp shared_checkout?(line) do
-    (String.contains?(line, "checkout_proxy_repos!(") and
-       not String.contains?(line, "shared: false")) or
-      Regex.match?(~r/Sandbox\.mode\(.*\{:shared,/, line) or
-      Regex.match?(~r/start_owner!\(.*shared:\s*true/, line)
+  test "a call is read whole, however many lines it spans" do
+    assert [{2, _}] = shared_checkouts("setup do\n  checkout_proxy_repos!()\nend")
+    assert [{1, _}] = shared_checkouts("TestHelpers.checkout_proxy_repos!(\n  shared: true\n)")
+    assert [{1, _}] = shared_checkouts("Sandbox.start_owner!(\n  Repo,\n  shared: true\n)")
+    assert [{1, _}] = shared_checkouts("Sandbox.mode(\n  Repo,\n  {:shared, self()}\n)")
+
+    assert shared_checkouts("checkout_proxy_repos!(\n  shared: false\n)") == []
+    assert shared_checkouts("Sandbox.start_owner!(Repo, shared: false)") == []
+    assert shared_checkouts("# checkout_proxy_repos!() in a comment") == []
+    assert shared_checkouts(":ets.insert(table, {:shared, value})") == []
+  end
+
+  # `{line, call}` for every call in `source` that takes a shared owner. A
+  # call is matched from its name to its closing parenthesis, so its
+  # arguments may sit on lines of their own; comment lines are blanked first,
+  # keeping the line numbers.
+  defp shared_checkouts(source) do
+    code =
+      source
+      |> String.split("\n")
+      |> Enum.map_join("\n", fn line ->
+        if String.starts_with?(String.trim_leading(line), "#"), do: "", else: line
+      end)
+
+    [
+      # The helper's default is shared: anything but an explicit `false`.
+      {~r/checkout_proxy_repos!\(([^)]*)\)/, &(not String.contains?(&1, "shared: false"))},
+      {~r/start_owner!\(([^)]*)\)/, &Regex.match?(~r/shared:\s*true/, &1)},
+      {~r/Sandbox\.mode\(([^)]*)/, &String.contains?(&1, "{:shared,")}
+    ]
+    |> Enum.flat_map(fn {call, shared?} ->
+      call
+      |> Regex.scan(code, return: :index)
+      |> Enum.filter(fn [_whole, {start, length}] ->
+        shared?.(binary_part(code, start, length))
+      end)
+      |> Enum.map(fn [{start, length}, _args] ->
+        line = code |> binary_part(0, start) |> String.split("\n") |> length()
+        {line, code |> binary_part(start, length) |> String.replace(~r/\s+/, " ")}
+      end)
+    end)
+    |> Enum.sort()
   end
 end
