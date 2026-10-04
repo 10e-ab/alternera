@@ -568,6 +568,7 @@ defmodule ReactiveProxy.SettingsCache do
       recording_mode: tenant.recording_mode || :record_all,
       recorded_hosts: tenant.recorded_hosts || [],
       save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
+      websocket_close_on_recording_stop: tenant.websocket_close_on_recording_stop == true,
       enable_response_decompression: tenant.enable_response_decompression != false
     }
   end

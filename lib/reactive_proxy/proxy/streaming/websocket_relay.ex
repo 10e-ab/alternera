@@ -81,6 +81,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     drain_timeout = Keyword.get(opts, :drain_timeout_ms, @drain_timeout_ms)
     c2u_recorder = Keyword.get(opts, :c2u_recorder)
     u2c_recorder = Keyword.get(opts, :u2c_recorder)
+    # The tenant's `websocket_close_on_recording_stop`: end the session when
+    # a recorder gives up, instead of relaying the rest unrecorded.
+    close_on_stop? = Keyword.get(opts, :close_on_recording_stop, false) == true
 
     seeds = %{
       c2u: Keyword.get(opts, :c2u_seed_bytes, <<>>),
@@ -90,7 +93,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     started_at = System.monotonic_time(:microsecond)
 
     with {:ok, %{c2u_pid: c2u_pid, u2c_pid: u2c_pid}} <-
-           spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder, seeds) do
+           spawn_directions(
+             inbound,
+             upstream,
+             c2u_recorder,
+             u2c_recorder,
+             seeds,
+             close_on_stop?
+           ) do
       summary =
         wait_for_completion(inbound, upstream, c2u_pid, u2c_pid, started_at, drain_timeout)
 
@@ -100,7 +110,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     end
   end
 
-  defp spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder, seeds) do
+  defp spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder, seeds, close_on_stop?) do
     parent = self()
 
     # Direction processes inherit the connection's con_id so their logs stay
@@ -121,7 +131,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
         Logger.metadata(con_id: con_id)
         ReactiveProxy.ScopedEnv.adopt_callers(callers)
         recorder = feed_recorder(c2u_recorder, seeds.c2u)
-        run_direction(inbound, upstream, :c2u, parent, recorder)
+        run_direction(inbound, upstream, :c2u, parent, recorder, close_on_stop?)
       end)
 
     u2c_pid =
@@ -129,7 +139,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
         Logger.metadata(con_id: con_id)
         ReactiveProxy.ScopedEnv.adopt_callers(callers)
         recorder = feed_recorder(u2c_recorder, seeds.u2c)
-        run_direction(upstream, inbound, :u2c, parent, recorder)
+        run_direction(upstream, inbound, :u2c, parent, recorder, close_on_stop?)
       end)
 
     with :ok <- give_socket(inbound, c2u_pid),
@@ -184,13 +194,20 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     end
   end
 
-  defp run_direction(from, to, label, parent, recorder) do
+  defp run_direction(from, to, label, parent, recorder, close_on_stop?) do
     receive do
       {:arm_active_once, ref, sender, ^from} ->
         case set_active_once(from) do
           :ok ->
             send(sender, {ref, :ok})
-            direction_loop(from, to, label, parent, 0, recorder)
+
+            # The seed bytes were fed before this point and may already have
+            # stopped the recorder.
+            if close_on_stop? and recording_stopped?(recorder) do
+              end_for_stopped_recording(label, parent, 0, recorder)
+            else
+              direction_loop(from, to, label, parent, 0, recorder, close_on_stop?)
+            end
 
           {:error, reason} = err ->
             send(sender, {ref, err})
@@ -204,7 +221,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     end
   end
 
-  defp direction_loop(from, to, label, parent, bytes, recorder) do
+  defp direction_loop(from, to, label, parent, bytes, recorder, close_on_stop?) do
     receive do
       {tag, ^from, data} when tag in [:tcp, :ssl] ->
         touch_tracker_activity()
@@ -214,13 +231,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
             new_bytes = bytes + byte_size(data)
             recorder = feed_recorder(recorder, data)
 
-            case set_active_once(from) do
-              :ok ->
-                direction_loop(from, to, label, parent, new_bytes, recorder)
+            if close_on_stop? and recording_stopped?(recorder) do
+              end_for_stopped_recording(label, parent, new_bytes, recorder)
+            else
+              case set_active_once(from) do
+                :ok ->
+                  direction_loop(from, to, label, parent, new_bytes, recorder, close_on_stop?)
 
-              {:error, _} = err ->
-                close_recorder(recorder)
-                send(parent, {:direction_done, label, {:setopts_failed, err}, new_bytes})
+                {:error, _} = err ->
+                  close_recorder(recorder)
+                  send(parent, {:direction_done, label, {:setopts_failed, err}, new_bytes})
+              end
             end
 
           {:error, reason} ->
@@ -272,6 +293,25 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
       nil -> :ok
       conn_id -> ConnectionTracker.touch(conn_id)
     end
+  end
+
+  defp recording_stopped?(nil), do: false
+  defp recording_stopped?(recorder), do: WebSocketFrameRecorder.stopped?(recorder)
+
+  # The chunk that stopped the recorder has gone to the peer already: the
+  # relay copies first and records second. What ends here is everything
+  # after it. No Close frame is written, because this process cannot place
+  # one between the bytes the other direction is relaying to the same
+  # socket; the parent closes both sockets and each peer sees the
+  # connection end.
+  defp end_for_stopped_recording(label, parent, bytes, recorder) do
+    Logger.warning(
+      "[WebSocketRelay] recording stopped on #{label}; closing the session " <>
+        "(websocket_close_on_recording_stop)"
+    )
+
+    close_recorder(recorder)
+    send(parent, {:direction_done, label, :recording_stopped, bytes})
   end
 
   defp feed_recorder(nil, _data), do: nil
@@ -442,6 +482,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   # still nil at this point).
   defp first_done_reason(%{reason_c2u: nil, reason_u2c: r}), do: r
   defp first_done_reason(%{reason_c2u: r}), do: r
+
+  # A direction that ended because its recorder stopped names the session's
+  # close, whatever the other direction reported while it was torn down.
+  defp derive_close_reason(%{reason_c2u: :recording_stopped}), do: :recording_stopped
+  defp derive_close_reason(%{reason_u2c: :recording_stopped}), do: :recording_stopped
 
   defp derive_close_reason(state) do
     cond do

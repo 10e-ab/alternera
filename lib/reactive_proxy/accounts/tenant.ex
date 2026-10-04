@@ -40,7 +40,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :recording_mode,
     :recorded_hosts,
     :ignored_hosts,
-    :save_large_payload_to_file_domains
+    :save_large_payload_to_file_domains,
+    :websocket_close_on_recording_stop
   ]
 
   @protocol_fields [
@@ -754,6 +755,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "List of domain patterns whose large payloads (>64KB) should be saved to files instead of being truncated"
       default []
       public? true
+    end
+
+    attribute :websocket_close_on_recording_stop, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "When recording of a WebSocket session stops (a malformed frame, or compressed data that inflates past the recorder's ceiling), close the session instead of relaying the rest unrecorded. Off by default: the session continues and its row carries the reason recording stopped."
     end
 
     attribute :outbound_protocol_preference, :atom do

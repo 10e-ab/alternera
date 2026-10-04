@@ -962,7 +962,18 @@ zlib context preserved across messages as the extension requires; a
 decompression-output ceiling bounds the CPU cost of a deflate bomb, and
 hitting it, or an unparseable stream, is the one condition that stops
 recording for the session, stamped on the row as `recording_stopped_reason`
-so the gap is visible. Control frames are consumed and not recorded. A
+so the gap is visible. A peer can bring that about on purpose, with one
+unmasked frame, and by default the relay goes on copying what is then
+unrecorded. A tenant that treats recording as an audit trail sets
+`websocket_close_on_recording_stop`: `WebSocketUpgrade` passes it to
+`WebSocketRelay` as `close_on_recording_stop`, the direction whose
+recorder stopped (`WebSocketFrameRecorder.stopped?/1`) ends, both sockets
+are closed and the session's close reason is `recording_stopped`. The
+chunk that stopped the recorder has already gone to the peer, since the
+relay copies first and records second, and no Close frame is written: the
+relay cannot place one between the bytes the other direction is sending
+on the same socket, so each peer sees the connection end. Control frames
+are consumed and not recorded. A
 failure in the recorder must never affect forwarding; the relay wraps
 every callback.
 

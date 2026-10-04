@@ -256,7 +256,21 @@ subdomains. The **Large Payload File Storage** card lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
-instead of being truncated at that size. Fields:
+instead of being truncated at that size.
+
+**Close a WebSocket session when its recording stops**, the checkbox
+below the host list on the **Proxy Settings** card (off by default),
+decides what happens to a WebSocket session when its recording stops: a
+malformed frame, or compressed data that inflates past the recorder's
+ceiling.
+Off, the proxy keeps relaying the session and the rest of it goes
+unrecorded; the session row names the reason under **Recording Stopped**
+(see [WebSocket sessions](monitor-tabs.md#websocket-sessions)). On, the
+proxy closes the session at that point, so nothing is relayed that was
+not recorded; the client sees the connection close. The card shows the
+choice as **WebSocket recording stop**. Over the API and the MCP tool
+`update_tenant_recording` the field is
+`websocket_close_on_recording_stop`. Fields:
 [Recording](reference-settings.md#recording).
 
 ## Protocol

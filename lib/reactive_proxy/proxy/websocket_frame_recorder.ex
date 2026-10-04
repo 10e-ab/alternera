@@ -140,6 +140,15 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   end
 
   @doc """
+  True once the recorder has given up on its direction (a frame it could not
+  parse, or inflated output past the ceiling): `feed/2` ignores everything
+  after that. The relay asks, for a tenant that wants the session closed
+  rather than relayed unrecorded.
+  """
+  @spec stopped?(t()) :: boolean()
+  def stopped?(%__MODULE__{dead: dead}), do: dead == true
+
+  @doc """
   Release zlib resources. Call when the session ends.
   """
   @spec close(t()) :: :ok

@@ -114,7 +114,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Update recording mode and host settings.
 
       Fields: recording_mode ("record_all" or "record_selected"), recorded_hosts (array),
-      ignored_hosts (array), save_large_payload_to_file_domains (array).
+      ignored_hosts (array), save_large_payload_to_file_domains (array),
+      websocket_close_on_recording_stop (boolean).
       """
 
       argument :recording_mode, :atom do
@@ -132,6 +133,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :save_large_payload_to_file_domains, {:array, :string} do
         description "Domains whose large payloads save to files"
+      end
+
+      argument :websocket_close_on_recording_stop, :boolean do
+        description "When recording of a WebSocket session stops (a malformed frame, or compressed data that inflates past the recorder's ceiling), close the session instead of relaying the rest unrecorded. Off by default: the session continues and its session row carries the reason recording stopped."
       end
 
       run fn input, context ->

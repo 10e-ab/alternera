@@ -218,6 +218,22 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Whether a WebSocket session of `tenant_id` is closed when its recording
+  stops (a malformed frame, or compressed data that inflates past the
+  recorder's ceiling), instead of relaying the rest unrecorded.
+
+  Operator setting `websocket_close_on_recording_stop`, off by default.
+  Returns `false` for a `nil` tenant or a settings-cache miss.
+  """
+  @spec get_websocket_close_on_recording_stop(binary() | nil) :: boolean()
+  def get_websocket_close_on_recording_stop(nil), do: false
+
+  def get_websocket_close_on_recording_stop(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :websocket_close_on_recording_stop, false) == true
+  end
+
+  @doc """
   Get the `body_inspect_max_bytes` cap for a tenant.
 
   Per-tenant limit on how many decoded body bytes the streaming path will

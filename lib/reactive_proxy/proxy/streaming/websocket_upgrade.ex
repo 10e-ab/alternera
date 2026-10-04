@@ -181,6 +181,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           |> seed_u2c_carryover(rest)
           |> seed_c2u_carryover(client_carryover)
           |> maybe_put_drain_timeout(state)
+          |> put_close_on_recording_stop(state)
 
         # Record the 101 handshake exchange BEFORE the relay starts so the
         # row lands even if the relay process crashes mid-session.
@@ -1415,6 +1416,18 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       ms when is_integer(ms) -> Keyword.put(relay_opts, :drain_timeout_ms, ms)
       _ -> relay_opts
     end
+  end
+
+  # The tenant's `websocket_close_on_recording_stop`. Only a session that is
+  # recorded has a recorder that can stop, so the setting is read for those.
+  defp put_close_on_recording_stop(relay_opts, state) do
+    recorded? =
+      Keyword.has_key?(relay_opts, :c2u_recorder) or Keyword.has_key?(relay_opts, :u2c_recorder)
+
+    if recorded? and
+         ReactiveProxy.Settings.get_websocket_close_on_recording_stop(Map.get(state, :tenant_id)),
+       do: Keyword.put(relay_opts, :close_on_recording_stop, true),
+       else: relay_opts
   end
 
   defp finalize_session_recording(nil, _summary), do: :ok
