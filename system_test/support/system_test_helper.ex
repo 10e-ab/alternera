@@ -324,6 +324,36 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  @doc """
+  Opts both system test proxy users in to the test-control headers, for a
+  database that was seeded before the flag existed.
+
+  Called by the bootstrap before any test of a file runs. The getters above
+  converge the flag as well, but only for a suite that asks for the proxy
+  user: one that just sends the headers found a user that was not opted in
+  and created nothing. A user that does not exist is left to the getters,
+  which say how to create it.
+  """
+  def opt_in_system_test_proxy_users do
+    for id <- [@system_test_proxy_user_id, @system_test_2_proxy_user_id] do
+      case ProxyUser |> Ash.Query.filter(id == ^id) |> Ash.read_one(authorize?: false) do
+        {:ok, %ProxyUser{} = proxy_user} ->
+          ensure_test_control_headers(proxy_user)
+
+        {:ok, nil} ->
+          :ok
+
+        {:error, error} ->
+          Logger.warning(
+            "[SystemTest] Could not read system test proxy user #{id} to opt it in to " <>
+              "the test-control headers: #{inspect(error)}"
+          )
+      end
+    end
+
+    :ok
+  end
+
   # The auto-mock suites send the REACTIVE-PROXY-TEST-* headers as these
   # users, and a proxy user has to be opted in to those. setup_tenants.exs
   # sets the flag; this converges a database that was seeded before it
