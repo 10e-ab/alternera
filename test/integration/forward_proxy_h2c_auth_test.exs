@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
     %{
       port: port,
       tenant: tenant,
+      proxy_user_id: proxy_user.id,
       origin: start_plain_origin!(),
       username: proxy_user.username,
       password: proxy_user.__metadata__[:plaintext_password]
@@ -75,6 +76,22 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
            "a password-authenticated h2c request must be served under its tenant's settings"
 
     :gen_tcp.close(sock)
+  end
+
+  test "the recorded exchange names the proxy user and the auth method", ctx do
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+    assert recv_h2_status(sock) == {:ok, "200"}
+    :gen_tcp.close(sock)
+
+    assert_eventually(
+      fn ->
+        assert [[proxy_user_id, auth_method]] = exchange_auth_rows(ctx.tenant.id)
+        assert proxy_user_id == Ecto.UUID.dump!(ctx.proxy_user_id)
+        assert auth_method == "basic"
+      end,
+      timeout: 10_000
+    )
   end
 
   test "wrong credentials are refused and never reach the origin", ctx do
@@ -142,6 +159,16 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
   end
 
   ## ── helpers ────────────────────────────────────────────────────────────
+
+  defp exchange_auth_rows(tenant_id) do
+    {:ok, %{rows: rows}} =
+      ReactiveProxy.TrafficRepo.query(
+        "SELECT proxy_user_id, auth_method FROM http_exchanges WHERE tenant_id = $1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    rows
+  end
 
   defp basic(username, password), do: "Basic " <> Base.encode64("#{username}:#{password}")
 

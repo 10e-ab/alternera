@@ -152,13 +152,18 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       # site's tenant.
       assert_eventually(
         fn ->
-          rows = exchange_rows(ctx.tenant.id, "/h2-bridge", "method, url")
+          rows =
+            exchange_rows(ctx.tenant.id, "/h2-bridge", "method, url, auth_method, proxy_user_id")
 
-          assert [[method, url] | _] = rows,
+          assert [[method, url, auth_method, proxy_user_id] | _] = rows,
                  "expected a recorded http_exchange for /h2-bridge"
 
           assert method == "GET"
           assert url =~ "/h2-bridge"
+          # A reverse client is no proxy user; the row names the site door,
+          # as the HTTP/1.1 reverse path does.
+          assert auth_method == "reverse_site"
+          assert proxy_user_id == nil
         end,
         timeout: 10_000
       )
