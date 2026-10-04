@@ -668,8 +668,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         # their password_hash is the "not_used" placeholder, which must
         # never verify (previously auth_mode :ip users skipped Bcrypt
         # entirely and any password "verified" here, gated only later).
-        if :password in proxy_user.auth_methods and
-             Bcrypt.verify_pass(password, proxy_user.password_hash) do
+        if password_verified?(proxy_user, password) do
           {:ok, proxy_user.id, proxy_user.tenant_id, proxy_user.display_name,
            proxy_user.mock_version, proxy_user.spy_version, proxy_user.rule_version,
            proxy_user.auth_methods, proxy_user.auth_match}
@@ -678,10 +677,30 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           {:error, :invalid_credentials}
         end
 
-      _ ->
+      {:ok, []} ->
+        Bcrypt.no_user_verify()
         Logger.warning("No active proxy user found with username: #{username}")
         {:error, :invalid_credentials}
+
+      {:error, error} ->
+        Bcrypt.no_user_verify()
+
+        Logger.error(
+          "Could not look up proxy user #{inspect(username)} to verify a password: " <>
+            inspect(error)
+        )
+
+        {:error, :invalid_credentials}
     end
+  end
+
+  # Every refusal costs one Bcrypt verification, so that how long a refusal
+  # takes does not tell an unknown username, or a user who has no password,
+  # from a wrong password. `no_user_verify/0` hashes and answers false.
+  defp password_verified?(proxy_user, password) do
+    if :password in proxy_user.auth_methods,
+      do: Bcrypt.verify_pass(password, proxy_user.password_hash),
+      else: Bcrypt.no_user_verify()
   end
 
   # IP-based authentication functions

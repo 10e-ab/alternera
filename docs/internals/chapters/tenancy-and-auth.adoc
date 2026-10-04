@@ -441,6 +441,12 @@ write-hook invalidation never reached. IP authentication is the other shape.
 It is served from a periodically refreshed table, so disabling is bound by
 that refresh rather than immediate.
 
+A password that is refused always costs one Bcrypt verification
+(`verify_from_database/2`). A username nobody has, a user who does not
+authenticate by password, and a lookup the database could not answer all
+run `Bcrypt.no_user_verify/0`, which hashes and answers false, so the time
+a refusal takes does not tell them from a wrong password for a real user.
+
 The status re-check has three outcomes, not two. Active serves the cached
 entry, inactive drops it and refuses, and a database that cannot answer is
 treated as no evidence either way and serves the cached entry. A transient
