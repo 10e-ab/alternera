@@ -1360,10 +1360,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             remaining_data: remaining_data,
             connection_id: connection_id,
             client_ip: client_ip,
-            user_id: nil,
+            user_id: Map.get(ip_auth_info, :proxy_user_id),
             # Connection-level attribution from the IP auth above.
             ip_auth_info: ip_auth_info,
-            auth_info: %{},
+            # The same identity goes to the codec, as it does on HTTP/1.1 and
+            # on the TLS leg. Handed an empty map, every exchange of an
+            # address-authenticated connection was anonymous: no proxy user
+            # on the row, no recording opt-out, no pinned rule version, and
+            # the test-control headers refused for want of a proxy user.
+            auth_info: ip_auth_info,
             authenticate_first_headers: is_nil(tenant_id),
             socket_type: :gen_tcp,
             settings_sent: false

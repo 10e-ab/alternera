@@ -187,8 +187,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Inbound-connection recording. HTTPS+ALPN paths record the row during
     # the TLS handshake / auth and carry the id through `auth_info`; h2c
-    # prior-knowledge has `auth_info: %{}`, so record now for that case and
-    # keep `inbound_connections` ahead of anything that links to it. May
+    # prior-knowledge on the plain port has recorded none, so record now for
+    # that case and keep `inbound_connections` ahead of anything that links
+    # to it. May
     # still be nil (tenant-less / insert failure) — nil is threaded through
     # unchanged rather than substituted, see `dispatch_peeked_headers`.
     inbound_connection_id =
