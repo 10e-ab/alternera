@@ -183,39 +183,26 @@ defmodule ReactiveProxy.Testing.Variable do
             |> Ash.Changeset.force_change_attribute(:value, nil)
 
           is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) &&
-            Ash.Changeset.changing_attribute?(changeset, :value) && value ->
+            Ash.Changeset.changing_attribute?(changeset, :value) && fresh_value?(value) ->
             # Converting to non-secret with a fresh value: the old ciphertext
             # is not needed, so an undecryptable one does not block the change.
             Ash.Changeset.force_change_attribute(changeset, :encrypted_value, nil)
 
-          is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) ->
-            # Converting from secret to non-secret: decrypt the value
-            current = Ash.Changeset.get_data(changeset, :encrypted_value)
+          is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) &&
+              Ash.Changeset.get_data(changeset, :is_secret) == true ->
+            # Clearing the flag never reveals the stored secret, for any role:
+            # the update has to bring the new plain value itself.
+            Logger.warning(
+              "[Variable] Refused clearing is_secret on variable " <>
+                "#{changeset.data.id} without a new value"
+            )
 
-            if current do
-              case ReactiveProxy.Vault.safe_decrypt(current) do
-                {:ok, decrypted} ->
-                  changeset
-                  |> Ash.Changeset.force_change_attribute(:value, decrypted)
-                  |> Ash.Changeset.force_change_attribute(:encrypted_value, nil)
-
-                {:error, reason} ->
-                  Logger.error(
-                    "[Variable] Cannot decrypt secret variable while converting to " <>
-                      "non-secret (#{inspect(reason)}) — the CLOAK_KEY encryption key " <>
-                      "likely changed since the value was saved"
-                  )
-
-                  Ash.Changeset.add_error(changeset,
-                    field: :is_secret,
-                    message:
-                      "stored value cannot be decrypted (encryption key changed?) — " <>
-                        "provide a new value to convert this variable"
-                  )
-              end
-            else
-              changeset
-            end
+            Ash.Changeset.add_error(changeset,
+              field: :value,
+              message:
+                "enter a new value to make this variable non-secret; " <>
+                  "the stored secret is not revealed"
+            )
 
           true ->
             changeset
@@ -439,6 +426,10 @@ defmodule ReactiveProxy.Testing.Variable do
       where: expr(is_global == false),
       message: "Variable with this key already exists in this environment"
   end
+
+  # A form that only unticks "secret" submits an empty value or the mask it
+  # displayed; neither is a value the caller chose.
+  defp fresh_value?(value), do: is_binary(value) and value not in ["", @masked_value]
 
   # Ensure a timestamp field is loaded, using current time as fallback
   # This is needed for destroy actions where the record's timestamps may be NotLoaded

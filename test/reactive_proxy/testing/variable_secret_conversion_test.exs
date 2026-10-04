@@ -50,7 +50,7 @@ defmodule ReactiveProxy.Testing.VariableSecretConversionTest do
     assert updated.encrypted_value == nil
   end
 
-  test "without a fresh value the conversion is still refused", %{tenant: tenant, var: var} do
+  test "without a fresh value the conversion is refused", %{tenant: tenant, var: var} do
     assert {:error, error} =
              var
              |> Ash.Changeset.for_update(:update, %{is_secret: false},
@@ -59,6 +59,6 @@ defmodule ReactiveProxy.Testing.VariableSecretConversionTest do
              )
              |> Ash.update()
 
-    assert Exception.message(error) =~ "stored value cannot be decrypted"
+    assert Exception.message(error) =~ "stored secret is not revealed"
   end
 end

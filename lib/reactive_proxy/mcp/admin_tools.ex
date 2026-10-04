@@ -999,7 +999,11 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       argument :key, :string, description: "Updated key"
       argument :value, :string, description: "Updated value"
       argument :description, :string, description: "Updated description"
-      argument :is_secret, :boolean, description: "Updated secret status"
+
+      argument :is_secret, :boolean,
+        description:
+          "Updated secret status. Turning it off needs a new value in the same call; the stored secret is never revealed"
+
       argument :is_global, :boolean, description: "Updated global status"
       argument :environment_id, :string, description: "Updated environment ID"
 

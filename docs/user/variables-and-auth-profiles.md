@@ -99,12 +99,13 @@ empty to keep current)** and leaving it empty keeps the stored value,
 and the API and MCP tools return a mask, never the plaintext. The
 plaintext is decrypted only at the moment of substitution.
 
-Unticking the box on an existing secret decrypts it back into a plain
-value. If the installation's encryption key has changed since the value
-was stored that fails with "stored value cannot be decrypted (encryption
-key changed?) — provide a new value to convert this variable"; typing
-the new value in the same dialog replaces the old one without
-decrypting it. A secret that can no longer be decrypted
+Unticking the box on an existing secret never reveals the stored value,
+for any role: the same save has to carry a new value, which replaces the
+secret as plain text, and without one the save is refused with "enter a
+new value to make this variable non-secret; the stored secret is not
+revealed". The API and the MCP tool follow the same rule. Because the new
+value replaces the ciphertext without decrypting it, this works even after
+the installation's encryption key changed. A secret that can no longer be decrypted
 is left out of substitution entirely, hiding any global value of the
 same key, so the reference stays unresolved; the server log names the
 affected keys, the tab still shows `••••••••`.
