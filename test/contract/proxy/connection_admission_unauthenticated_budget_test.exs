@@ -10,7 +10,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmissionUnauthenticatedBudgetTest do
 
   # async: false — the count of unauthenticated connections is node-wide, and
   # the setup empties it.
-  use ExUnit.Case, async: false
+  #
+  # `DataCase` for the sandbox owner alone: admission asks whether the address
+  # is registered to a proxy user, which reads the database when the address
+  # cache is cold. Without an owner of its own that read rode on the previous
+  # test's shared connection and died with it ("owner exited").
+  use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Proxy.ConnectionAdmission
 
