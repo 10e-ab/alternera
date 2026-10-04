@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SettingsCache
 
@@ -224,6 +225,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       true ->
         case :ets.lookup(@table, conn_id) do
           [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
+            # The connection has an identity from here on: it no longer
+            # counts against the node's budget of unauthenticated ones.
+            ConnectionAdmission.mark_authenticated(pid)
             :ets.insert(@tenant_table, {conn_id, pid, tenant_id})
 
           [] ->

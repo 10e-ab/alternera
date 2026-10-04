@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -63,6 +64,14 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   # the index it is 18 reductions per close at every N.
   # A :bag, because nothing stops one pid claiming slots for two addresses.
   @pid_ip_table :ip_connection_pid_index
+  # Connections that have not authenticated yet, per address, plus one row
+  # keyed `:total`. A row is removed when its count reaches zero, so the
+  # table's size (less the total row) is the number of addresses that hold
+  # such connections. See `unauthenticated_share_exceeded?/2`.
+  @unauth_counts_table :unauthenticated_connection_counts
+  # Which address an unauthenticated connection's process counts against:
+  # {pid, ip_key}. Taken out when the connection authenticates or ends.
+  @unauth_pid_table :unauthenticated_connection_pids
   # Reverse door: open client connections per site, for a site's own
   # `max_concurrent_connections`. Key: site_id, value: count.
   @site_connections_table :reverse_site_connection_counts
@@ -186,7 +195,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   Request admission for a connection from a specific IP address.
   This is called AFTER request_admission() succeeds, to enforce per-IP limits.
 
-  Returns :ok if admitted, {:error, :ip_limit_exceeded} if the IP has too many connections.
+  Returns :ok if admitted, {:error, :ip_limit_exceeded} if the IP has too many connections:
+  more than `max_connections_per_ip`, or, while the node's unauthenticated
+  connections are at their budget (half of `max_total_connections`), its
+  share of that budget (`unauthenticated_share_exceeded?/2`).
 
   The calling process is monitored - when it dies, the IP slot is automatically released.
   """
@@ -198,8 +210,9 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @doc """
   Request admission for a connection from a specific IP on behalf of a process.
   """
-  @spec request_admission_for_ip(tuple() | binary(), pid()) :: :ok | {:error, :ip_limit_exceeded}
-  def request_admission_for_ip(client_ip, pid) when is_pid(pid) do
+  @spec request_admission_for_ip(tuple() | binary(), pid(), keyword()) ::
+          :ok | {:error, :ip_limit_exceeded}
+  def request_admission_for_ip(client_ip, pid, opts \\ []) when is_pid(pid) do
     ip_key = normalize_ip(client_ip)
 
     max_per_ip =
@@ -227,9 +240,57 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         {:error, :ip_limit_exceeded}
 
       _ ->
-        register_ip_pid(ip_key, pid)
-        :ok
+        budget = Keyword.get(opts, :unauthenticated_budget) || unauthenticated_budget()
+
+        if unauthenticated_share_exceeded?(ip_key, budget) do
+          decrement_ip_count(ip_key)
+
+          Logger.warning(
+            "[ConnectionAdmission] Unauthenticated connections are at their budget " <>
+              "(#{budget}) and #{ip_key} holds its share of it: refusing"
+          )
+
+          emit_ip_rejection_telemetry(ip_key, unauthenticated_count(ip_key), budget)
+          {:error, :ip_limit_exceeded}
+        else
+          register_ip_pid(ip_key, pid)
+          note_unauthenticated(ip_key, pid)
+          :ok
+        end
     end
+  end
+
+  @doc """
+  The connection `pid` has an identity now: it leaves the count of
+  unauthenticated connections. Called where a connection is tagged with its
+  tenant (`ConnectionTracker.set_tenant/2`), on every door. Idempotent.
+  """
+  @spec mark_authenticated(pid()) :: :ok
+  def mark_authenticated(pid \\ self()) when is_pid(pid) do
+    case :ets.take(@unauth_pid_table, pid) do
+      [{^pid, ip_key}] -> drop_unauthenticated(ip_key)
+      [] -> :ok
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Connections on this node that have not authenticated yet.
+  """
+  @spec unauthenticated_connection_count() :: non_neg_integer()
+  def unauthenticated_connection_count, do: unauthenticated_count(:total)
+
+  @doc """
+  Empty the unauthenticated-connection counts. For tests.
+  """
+  @spec reset_unauthenticated_counts() :: :ok
+  def reset_unauthenticated_counts do
+    :ets.delete_all_objects(@unauth_counts_table)
+    :ets.delete_all_objects(@unauth_pid_table)
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc """
@@ -252,7 +313,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       decrement_ip_count(ip_key)
     end
 
-    :ok
+    mark_authenticated(pid)
   end
 
   @doc """
@@ -294,6 +355,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   def claim_tenant_slot(nil, _pid), do: :ok
 
   def claim_tenant_slot(tenant_id, pid) when is_binary(tenant_id) and is_pid(pid) do
+    # A tenant slot is claimed after authentication: whatever the outcome
+    # below, this connection has an identity.
+    mark_authenticated(pid)
+
     # Keep-alive reuse: this process already holds a slot for this tenant.
     # Idempotent — never double-count a connection that re-authenticates as
     # the same tenant across multiple requests on the same socket.
@@ -581,8 +646,14 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       {:read_concurrency, true}
     ])
 
-    # Per-site connection counts and their owners (reverse door).
-    for table <- [@site_connections_table, @pid_site_table] do
+    # Per-site connection counts and their owners (reverse door), and the
+    # unauthenticated connections per address.
+    for table <- [
+          @site_connections_table,
+          @pid_site_table,
+          @unauth_counts_table,
+          @unauth_pid_table
+        ] do
       :ets.new(table, [
         :named_table,
         :set,
@@ -598,6 +669,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     # request_admission_for_ip/2 is called directly from connection handlers
     # (not via GenServer), so GenServer state caching is not an option.
     :persistent_term.put({__MODULE__, :max_connections_per_ip}, max_per_ip)
+    # Half the node's connections at most go to clients nobody has identified.
+    :persistent_term.put({__MODULE__, :unauthenticated_budget}, div(max_total, 2))
 
     Logger.info(
       "[ConnectionAdmission] Started with max_pending_handshakes=#{max_pending}, " <>
@@ -1228,13 +1301,90 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       end
     end
 
-    :ok
+    # A connection that ended before it authenticated.
+    mark_authenticated(pid)
   rescue
     _ -> :ok
   end
 
   # See handle_cast({:demonitor, _}): the monitor is this GenServer's.
   defp demonitor(ref), do: GenServer.cast(__MODULE__, {:demonitor, ref})
+
+  defp unauthenticated_budget do
+    :persistent_term.get(
+      {__MODULE__, :unauthenticated_budget},
+      div(get_config(:max_total_connections), 2)
+    )
+  end
+
+  defp unauthenticated_count(key) do
+    case :ets.lookup(@unauth_counts_table, key) do
+      [{^key, count}] -> count
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  # Every connection starts here: nothing is known about its client until a
+  # request head, a certificate or a registered address says who it is.
+  defp note_unauthenticated(ip_key, pid) do
+    if :ets.insert_new(@unauth_pid_table, {pid, ip_key}) do
+      :ets.update_counter(@unauth_counts_table, ip_key, {2, 1}, {ip_key, 0})
+      :ets.update_counter(@unauth_counts_table, :total, {2, 1}, {:total, 0})
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp drop_unauthenticated(ip_key) do
+    :ets.update_counter(@unauth_counts_table, ip_key, {2, -1, 0, 0})
+    # An address with nothing left is no longer one of those sharing the budget.
+    :ets.select_delete(@unauth_counts_table, [{{ip_key, 0}, [], [true]}])
+    :ets.update_counter(@unauth_counts_table, :total, {2, -1, 0, 0}, {:total, 0})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Below the budget nothing is held back but by the per-address limit, so a
+  # burst from one address needs no tuning. At the budget, an address gets a
+  # new connection only while it holds less than its share: the budget
+  # divided by the addresses that hold unauthenticated connections, itself
+  # included. An address alone has the whole budget; five addresses that
+  # filled it are each held to a fifth while a sixth is let in. Nothing is
+  # taken back from an address over its share: its connections end at the
+  # request-head deadline, and it reconnects under the smaller share.
+  #
+  # An address a proxy user is registered for is not held back: its
+  # connections are identified by the address alone, a moment later.
+  defp unauthenticated_share_exceeded?(ip_key, budget) do
+    if unauthenticated_count(:total) < budget do
+      false
+    else
+      own = unauthenticated_count(ip_key)
+      sharing = max(:ets.info(@unauth_counts_table, :size) - 1, 0)
+      addresses = max(if(own == 0, do: sharing + 1, else: sharing), 1)
+
+      own >= max(div(budget, addresses), 1) and not address_registered?(ip_key)
+    end
+  rescue
+    ArgumentError -> false
+  end
+
+  defp address_registered?(ip_key) do
+    match?({:ok, _user_id, _auth_info}, Authenticator.authenticate(%{}, ip_key))
+  rescue
+    error ->
+      Logger.warning(
+        "[ConnectionAdmission] Could not look up address #{ip_key} for the " <>
+          "unauthenticated budget, treating it as unregistered: #{Exception.message(error)}"
+      )
+
+      false
+  end
 
   defp site_tables_exist? do
     :ets.whereis(@site_connections_table) != :undefined and

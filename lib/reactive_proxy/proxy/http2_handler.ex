@@ -319,6 +319,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     with :ok <- check_h2c_inbound_allowed(tenant_id, opts),
          {:streaming_forward, entry_point} <- PathSelector.select(protocol, tenant_id, []),
          :ok <- ConnectionAdmission.claim_tenant_slot(tenant_id) do
+      # The tenant was unknown when `attempt_streaming_forward/4` tagged the
+      # connection, so the tag is set here: it is what lets disabling the
+      # tenant close this connection, and what takes it out of the node's
+      # count of unauthenticated ones.
+      ConnectionTracker.set_tenant(Keyword.get(opts, :connection_id), tenant_id)
       correct_advertised_max_streams(inbound_sock, transport, tenant_id)
 
       inbound_connection_id =

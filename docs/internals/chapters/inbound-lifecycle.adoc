@@ -152,6 +152,26 @@ ceiling on concurrent live connections from one source address, which is
 what makes it the limit that matters behind a NAT or the companion relay,
 where the observed peer address is shared by every client behind it.
 
+The same call applies a second rule, for connections nobody has identified
+yet. Every admitted connection is counted as unauthenticated, per address
+and in a node total, until it gets an identity: a tenant slot is claimed
+for it or `ConnectionTracker.set_tenant/2` tags it
+(`ConnectionAdmission.mark_authenticated/1`), on either door, or its
+process ends. The node's budget for such connections is half of
+`max_total_connections`. Below the budget the rule does nothing, so a
+burst from one address needs no tuning. At the budget, an address is
+admitted only while it holds less than its share: the budget divided by
+the addresses that hold unauthenticated connections, itself included, and
+never less than one. An address alone has the whole budget; five addresses
+that filled it are each held to a fifth while a sixth is let in. The
+refusal is the same 503. Nothing is taken back from an address over its
+share: its connections end at the request-head deadline, and it reconnects
+under the smaller share. An address a proxy user is registered for is not
+held back (`Authenticator.authenticate/2` with no credentials is asked,
+and only once the budget is full). Without this, `max_connections_per_ip`
+at 1,000 and `max_total_connections` at 5,000 let five addresses hold
+every slot of the node with connections that never sent a request.
+
 Every slot's monitor is held by the `ConnectionAdmission` process, so each
 connection that closes sends it a `DOWN`, and that process is also the one
 every new connection makes its admission call to. Handling a `DOWN` is
@@ -874,6 +894,11 @@ call site passed.
 
 | Connections per source IP (`max_connections_per_ip`)
 | `ConnectionAdmission`, before classification
+| 503
+
+| Unauthenticated connections (half of `max_total_connections`, shared
+  between the addresses that hold them)
+| `ConnectionAdmission`, before classification, only once the budget is full
 | 503
 
 | Connections per tenant (tenant quota)

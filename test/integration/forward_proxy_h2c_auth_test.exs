@@ -139,6 +139,23 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
     :gen_tcp.close(sock)
   end
 
+  # FWD-5 of docs/PROXY_SECURITY_REVIEW.md: a connection nobody has
+  # identified counts against the node's budget of such connections, and
+  # stops counting once it has an identity.
+  test "a connection counts as unauthenticated until its credentials are accepted", ctx do
+    ConnectionAdmission.reset_unauthenticated_counts()
+    on_exit(&ConnectionAdmission.reset_unauthenticated_counts/0)
+
+    sock = connect!(ctx.port)
+    assert_eventually(fn -> ConnectionAdmission.unauthenticated_connection_count() == 1 end)
+
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+    assert recv_h2_status(sock) == {:ok, "200"}
+    assert ConnectionAdmission.unauthenticated_connection_count() == 0
+
+    :gen_tcp.close(sock)
+  end
+
   test "wrong credentials are refused and never reach the origin", ctx do
     before_failures = AuthRateLimiter.get_failure_count("127.0.0.1")
 

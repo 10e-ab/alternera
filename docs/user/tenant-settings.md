@@ -514,6 +514,20 @@ second help icon links here — set it with
 `update_tenant_connection_quota` or the API. Fields:
 [Connection quota](reference-settings.md#connection-quota).
 
+A connection meets two limits of the installation before the tenant's
+quota, and the forward proxy answers both with `503 Service Unavailable
+- Too many connections from your IP`. One source address may hold at
+most 1,000 open connections (`REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`).
+And connections that have not authenticated yet may fill at most half of
+the installation's connection limit
+(`REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`): below that half nothing is
+held back, and once it is full each address is admitted only while it
+holds less than its share of it, so a few addresses cannot keep everyone
+else out. An address that is registered for a proxy user is not held to
+a share. A reverse site can carry a cap of its own on top of the
+tenant's quota: see "Capping a site's connections" under
+[Sites](reverse-proxy.md#sites).
+
 ## Testing
 
 [**Testing & Auto-Mock**](app:/tenants/{tenant}?tenants_tab=settings)
