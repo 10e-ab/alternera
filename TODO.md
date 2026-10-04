@@ -20,6 +20,7 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
+- [ ] Should i split Connections in Live to Inbound Connection and Outbound connections. Its like this in Search
 - [ ] When a user navigates to page 2, it can we a bit hidden that they are on page 2, only visible at the bottom. And the pages are not query params..
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
