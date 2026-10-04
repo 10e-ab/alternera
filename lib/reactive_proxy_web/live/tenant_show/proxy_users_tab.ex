@@ -48,6 +48,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:rule_available_versions, [])
       |> assign(:rule_active_version, nil)
       |> assign_compiled_versions_licensed()
+      |> assign_secure_relay_licensed()
 
     {:ok, socket}
   end
@@ -106,6 +107,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   def handle_event("show_create_proxy_user_modal", _params, socket) do
     socket =
       socket
+      |> assign_secure_relay_licensed()
       |> assign(:show_create_proxy_user_modal, true)
       |> assign(:create_proxy_user_form, default_create_proxy_user_form())
       |> assign(:create_proxy_user_error, nil)
@@ -149,14 +151,17 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       {:noreply, socket}
     else
       case ProxyUser.create(
-             %{
-               tenant_id: tenant.id,
-               display_name: display_name,
-               auth_methods: auth_methods,
-               auth_match: auth_match,
-               test_control_headers: parse_test_control_headers(form_params),
-               active: true
-             },
+             Map.merge(
+               %{
+                 tenant_id: tenant.id,
+                 display_name: display_name,
+                 auth_methods: auth_methods,
+                 auth_match: auth_match,
+                 test_control_headers: parse_test_control_headers(form_params),
+                 active: true
+               },
+               relay_client_address_change(form_params)
+             ),
              actor: current_user,
              tenant: tenant.id
            ) do
@@ -220,13 +225,15 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           "method_ip" => to_string(:ip in proxy_user.auth_methods),
           "method_client_cert" => to_string(:client_cert in proxy_user.auth_methods),
           "auth_match" => Atom.to_string(proxy_user.auth_match),
-          "test_control_headers" => to_string(proxy_user.test_control_headers == true)
+          "test_control_headers" => to_string(proxy_user.test_control_headers == true),
+          "relay_client_address" => to_string(proxy_user.relay_client_address == true)
         }
 
         assignable = offerable_certificates(socket, proxy_user.id)
 
         socket =
           socket
+          |> assign_secure_relay_licensed()
           |> assign(:editing_proxy_user, proxy_user)
           # Certificates already bound to this user start checked, so saving
           # without touching them is a no-op rather than a mass unbind.
@@ -307,12 +314,15 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       true ->
         case ProxyUser.update(
                proxy_user,
-               %{
-                 display_name: display_name,
-                 auth_methods: auth_methods,
-                 auth_match: auth_match,
-                 test_control_headers: parse_test_control_headers(form_params)
-               },
+               Map.merge(
+                 %{
+                   display_name: display_name,
+                   auth_methods: auth_methods,
+                   auth_match: auth_match,
+                   test_control_headers: parse_test_control_headers(form_params)
+                 },
+                 relay_client_address_change(form_params)
+               ),
                actor: current_user,
                tenant: tenant.id
              ) do
@@ -770,7 +780,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       "method_ip" => "false",
       "method_client_cert" => "false",
       "auth_match" => "any",
-      "test_control_headers" => "false"
+      "test_control_headers" => "false",
+      "relay_client_address" => "false"
     }
   end
 
@@ -792,6 +803,29 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   # without the key at all reads as off too: the flag lets a proxy user rewrite
   # the tenant's tests, so nothing but an explicit "true" turns it on.
   defp parse_test_control_headers(form_params), do: form_params["test_control_headers"] == "true"
+
+  # What a submit changes about `relay_client_address`, as a map to merge into
+  # the action's input. The box has the hidden "false" partner too, so an
+  # unticked box submits "false" and switches the flag off. A submit without
+  # the key leaves the flag alone: the box is not rendered when licensing does
+  # not cover the companion relay, and an edit of another field must not
+  # clear a flag the modal never showed. For the same reason "true" only
+  # switches the flag on while the relay is covered; a lapsed box that is left
+  # ticked keeps the stored value, it cannot be the way to set one.
+  defp relay_client_address_change(form_params) do
+    case form_params["relay_client_address"] do
+      "false" ->
+        %{relay_client_address: false}
+
+      "true" ->
+        if ReactiveProxy.Licensing.feature_enabled?(:secure_relay),
+          do: %{relay_client_address: true},
+          else: %{}
+
+      _ ->
+        %{}
+    end
+  end
 
   defp parse_auth_match("all"), do: :all
   defp parse_auth_match(_), do: :any
@@ -1010,6 +1044,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :auth_methods,
         :auth_match,
         :test_control_headers,
+        :relay_client_address,
         :mock_version,
         :spy_version,
         :rule_version
@@ -1148,6 +1183,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         # Prefills the edit modal's box, and has to be loaded for unticking
         # it to land, for the same reason as the pins below.
         :test_control_headers,
+        :relay_client_address,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
         # nil on an attribute the record was read without, so with these
         # unselected "Tenant Default" reported success and wrote nothing.
@@ -1381,7 +1417,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   # submits a value.
   defp test_control_headers_field(assigns) do
     ~H"""
-    <div>
+    <div id={"#{@id_prefix}_test_control_headers_field"}>
       <div class="flex items-center gap-2">
         <input type="hidden" name={"#{@name}[test_control_headers]"} value="false" />
         <input
@@ -1412,6 +1448,82 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   defp test_control_headers_hint do
     "Lets this user's requests create, update and delete tests with the " <>
       "REACTIVE-PROXY-TEST-* headers."
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+  attr :lapsed, :boolean, default: false
+
+  # The relay opt-in of the create and edit modals, in the same form as the
+  # test-control one above and with the same hidden "false" partner. The call
+  # sites render it only while `relay_client_address_offered?/2` holds;
+  # `lapsed` adds the note for a box that is shown because the user still
+  # holds the flag although licensing no longer covers the relay.
+  defp relay_client_address_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_relay_client_address_field"}>
+      <div class="flex items-center gap-2">
+        <input type="hidden" name={"#{@name}[relay_client_address]"} value="false" />
+        <input
+          type="checkbox"
+          id={"#{@id_prefix}_relay_client_address"}
+          name={"#{@name}[relay_client_address]"}
+          value="true"
+          checked={@form["relay_client_address"] == "true"}
+          class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+        />
+        <label
+          for={"#{@id_prefix}_relay_client_address"}
+          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          Relay client address
+        </label>
+      </div>
+      <p
+        id={"#{@id_prefix}_relay_client_address_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
+        {relay_client_address_hint()}
+      </p>
+      <p
+        :if={@lapsed}
+        id={"#{@id_prefix}_relay_client_address_lapsed"}
+        class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+      >
+        Licensing no longer covers the companion relay. The box can be switched off here; it
+        cannot be switched on again unless licensing covers the relay.
+      </p>
+    </div>
+    """
+  end
+
+  defp relay_client_address_hint do
+    "Lets a connection that authenticates as this user over the companion relay's channel " <>
+      "say which client it is carrying; that address is then recorded as the client's. " <>
+      "Without it the address the proxy sees is recorded. Switch it on for the user the " <>
+      "relay itself connects as."
+  end
+
+  # The relay channel needs the `:secure_relay` licence feature, so the box is
+  # offered only while that is on. The one exception follows the version
+  # pins: a user that already HOLDS the flag keeps the box in its edit modal,
+  # so a flag set while licensed can still be seen and switched off. The
+  # create modal passes `nil` for the user.
+  defp relay_client_address_offered?(true, _editing_proxy_user), do: true
+
+  defp relay_client_address_offered?(false, editing_proxy_user) do
+    is_map(editing_proxy_user) and Map.get(editing_proxy_user, :relay_client_address) == true
+  end
+
+  # Read when the tab mounts and again each time a modal opens, so a modal
+  # agrees with the licence of the moment it was opened.
+  defp assign_secure_relay_licensed(socket) do
+    assign(
+      socket,
+      :secure_relay_licensed?,
+      ReactiveProxy.Licensing.feature_enabled?(:secure_relay)
+    )
   end
 
   # The full selectors need the licence AND something to select. The licence is

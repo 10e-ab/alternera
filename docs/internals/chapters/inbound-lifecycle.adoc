@@ -526,8 +526,19 @@ limiter and admission in every state. Refusals close with zero bytes,
 because a relay forwards whatever it receives to a client that may be
 speaking h2c or TLS and can only report a status line as a framing error.
 
-On an authenticated channel the asserted address lands in two places. The
-inbound connection row records it instead of the observed peer, as a pair:
+Being authenticated is not enough to assert an address. Any proxy user
+can offer `rpsr/1` and write a preamble, and the address would be
+whatever it liked, in the tenant's own records. The channel's proxy user
+has to hold the `relay_client_address` permission, off by default
+(`Proxy.RelayClientAddressAccess.allowed?/2`: one read of the proxy user
+per channel, made only when an address is asserted, uncached and failing
+closed). Without it the channel is served as before and the asserted pair
+is dropped (`SecureIngress.asserted_address/2`), with an info line that
+names the proxy user.
+
+On a channel whose proxy user may assert it, the address lands in two
+places. The inbound connection row records it instead of the observed
+peer, as a pair:
 `client_ip` and `client_port` are both taken from the preamble, and the
 port is left `nil` when the preamble asserted none, because the asserted
 address beside the relay's own ephemeral port would describe a socket that

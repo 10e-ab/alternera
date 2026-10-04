@@ -150,6 +150,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :auth_methods,
         :auth_match,
         :test_control_headers,
+        :relay_client_address,
         :mock_version,
         :spy_version,
         :rule_version
@@ -212,6 +213,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :auth_methods,
         :auth_match,
         :test_control_headers,
+        :relay_client_address,
         :mock_version,
         :spy_version,
         :rule_version
@@ -433,6 +435,18 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       the tenant's tests from a request. Off by default. The tenant's own
       switches for those headers must be on as well; this flag only opts
       this user in.
+      """
+    end
+
+    attribute :relay_client_address, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether this proxy user may assert the end client's address when it
+      connects as a relay (`rpsr/1`). Without it the address the proxy
+      observes is recorded. Off by default.
       """
     end
 

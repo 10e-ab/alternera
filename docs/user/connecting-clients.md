@@ -195,6 +195,12 @@ attribution — and the tunnels it intercepts are HTTP/1.1 too; on the plain por
 may negotiate HTTP/2 and a client may open cleartext HTTP/2 with prior
 knowledge.
 
+The relay tells the proxy which client each connection carries, and that
+address is recorded as the client's only when the proxy user the relay
+connects as has **Relay client address** switched on
+([proxy users](members-and-proxy-users.md#proxy-users)). Otherwise the
+relay's own address is recorded.
+
 An installation can refuse plain connections altogether with
 `SECURE_INGRESS_PLAINTEXT=deny`: a plain HTTP/1 connection then gets
 `400 Bad Request` with "Plaintext proxy connections are disabled on this

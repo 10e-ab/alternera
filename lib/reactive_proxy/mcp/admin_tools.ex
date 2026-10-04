@@ -371,6 +371,16 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         default false
       end
 
+      argument :relay_client_address, :boolean do
+        description """
+        Whether this user may assert the end client's address when it
+        connects as a relay (rpsr/1). Without it the address the proxy
+        observes is recorded. Default false.
+        """
+
+        default false
+      end
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -381,7 +391,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             auth_methods: input.arguments[:auth_methods] || [:password],
             auth_match: input.arguments[:auth_match] || :any,
             active: input.arguments[:active],
-            test_control_headers: input.arguments[:test_control_headers] || false
+            test_control_headers: input.arguments[:test_control_headers] || false,
+            relay_client_address: input.arguments[:relay_client_address] || false
           }
 
           case Ash.create(ProxyUser, attrs, opts) do
@@ -453,6 +464,15 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         create, overwrite and delete the tenant's tests (true = allow,
         false = refuse, omitted = leave unchanged). The tenant's own
         switches for those headers must be on as well.
+        """
+      end
+
+      argument :relay_client_address, :boolean do
+        description """
+        Whether this user may assert the end client's address when it
+        connects as a relay (rpsr/1). Without it the address the proxy
+        observes is recorded (true = allow, false = refuse, omitted = leave
+        unchanged).
         """
       end
 
@@ -1688,6 +1708,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       auth_methods: Enum.map(user.auth_methods, &to_string/1),
       auth_match: to_string(user.auth_match),
       test_control_headers: user.test_control_headers,
+      relay_client_address: user.relay_client_address,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       rule_version: user.rule_version,

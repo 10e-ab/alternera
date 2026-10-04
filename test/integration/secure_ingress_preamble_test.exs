@@ -54,7 +54,9 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
       create_proxy_user(tenant, %{
         auth_methods: [:password, :client_cert],
         auth_match: :all,
-        display_name: "Tunnel mTLS+Password (test)"
+        display_name: "Tunnel mTLS+Password (test)",
+        # The relay's own user: it may assert the end client's address.
+        relay_client_address: true
       })
 
     password = proxy_user.__metadata__[:plaintext_password]
@@ -189,6 +191,33 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
       assert row.alpn_protocol == "rpsr/1"
       assert row.proxy_user_id == ctx.proxy_user.id
     end
+
+    # TLS-7 in docs/PROXY_SECURITY_REVIEW.md: being authenticated is not
+    # enough to choose the address the row records.
+    test "without the permission the observed address is recorded, not the asserted one",
+         ctx do
+      ctx.proxy_user
+      |> Ash.Changeset.for_update(:update, %{relay_client_address: false}, authorize?: false)
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      path = "/preamble-unpermitted-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :client,
+          auth: {ctx.proxy_user.username, ctx.password},
+          client_ip: "203.0.113.7",
+          client_port: 61_234
+        )
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, path))
+      assert String.starts_with?(resp, "HTTP/1.1 200"), "the channel itself is still served"
+      :ssl.close(sock)
+
+      row = assert_inbound_row_for(ctx.tenant.id, path)
+      assert row.client_ip == "127.0.0.1"
+      assert row.proxy_user_id == ctx.proxy_user.id
+    end
   end
 
   describe "password-only channel — no certificate (Option B, D3)" do
@@ -197,7 +226,8 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
         create_proxy_user(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
-          display_name: "Password-only relay user"
+          display_name: "Password-only relay user",
+          relay_client_address: true
         })
 
       %{pw_user: pw_user, pw_password: pw_user.__metadata__[:plaintext_password]}
@@ -230,6 +260,33 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
       assert row.auth_method == "basic", "the password method attributes the row (D8)"
       assert row.client_ip == "198.51.100.4"
       assert row.proxy_user_id == ctx.pw_user.id
+    end
+
+    test "a password-only user without the permission is recorded at the observed address",
+         ctx do
+      plain =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          display_name: "Password-only user, no relay permission"
+        })
+
+      path = "/preamble-pwonly-unpermitted-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {plain.username, plain.__metadata__[:plaintext_password]},
+          client_ip: "198.51.100.4"
+        )
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, path))
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      row = assert_inbound_row_for(ctx.tenant.id, path)
+      assert row.client_ip == "127.0.0.1"
+      assert row.proxy_user_id == plain.id
     end
 
     test "h2c succeeds for the password-only user", ctx do
@@ -715,7 +772,8 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
         create_proxy_user(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
-          display_name: "Relay-configured channel user"
+          display_name: "Relay-configured channel user",
+          relay_client_address: true
         })
 
       other_user =

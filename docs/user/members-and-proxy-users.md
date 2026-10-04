@@ -264,6 +264,17 @@ ordinary clients share: whoever holds the credential can then overwrite
 and delete mocks. The tenant's **Auto-Mock Headers** switches have to be
 on as well.
 
+**Relay client address**, off by default, lets a connection that
+authenticates as this user over the companion relay's channel say which
+client it is carrying, and has that address recorded as the client's.
+Switch it on for the user the relay itself connects as. Without it the
+connection is served all the same and is recorded with the address the
+proxy sees, the relay's: a proxy user that could name any address would
+decide what the tenant's records say about where its traffic came from.
+The box is offered where licensing covers the companion relay; a user
+that holds the permission shows a **Relay client address** badge in the
+list.
+
 ### Regenerating a lost password
 
 **Regenerate password** in the row mints a new password, shown once in
