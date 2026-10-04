@@ -1399,6 +1399,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:sync_socket, socket, :gen_tcp}
       )
 
+      # The first bytes of the head are `initial_data`: its one budget starts
+      # here (see `start_plain_head_deadline/0`).
+      start_plain_head_deadline()
       do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts)
     end
   end
@@ -1741,6 +1744,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info,
          extra_ctx \\ %{}
        ) do
+    # The head is complete, or the connection would not be here.
+    clear_plain_head_deadline()
+
     # Both streaming H1 entries (plain and the TLS leg) authenticate per
     # request and meet here; the tag lets disabling the tenant close this
     # connection (ConnectionTracker.close_tenant/2).
@@ -1900,18 +1906,58 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # door's raw recv; `:gen_tcp.recv(socket, 0, _)` blocks for at least one byte
   # or a timeout, so the caller's retry loop always makes progress or terminates.
   defp read_more_request_head(socket, buffer) do
-    if byte_size(buffer) >= @max_request_head_bytes do
-      {:error, :head_too_large}
-    else
-      :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
-      timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    remaining = plain_head_remaining()
 
-      case :gen_tcp.recv(socket, 0, timeout) do
-        {:ok, more} -> {:ok, buffer <> more}
-        {:error, _reason} = error -> error
-      end
+    cond do
+      byte_size(buffer) >= @max_request_head_bytes ->
+        {:error, :head_too_large}
+
+      remaining <= 0 ->
+        {:error, :head_timeout}
+
+      true ->
+        :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
+
+        case :gen_tcp.recv(socket, 0, remaining) do
+          {:ok, more} -> {:ok, buffer <> more}
+          {:error, _reason} = error -> error
+        end
     end
   end
+
+  # The plain leg's twin of `start_head_deadline/0`: the first request head
+  # of a connection gets ONE budget, `initial_request_timeout_ms` from the
+  # moment its first bytes are in hand, whichever path reads the rest of it
+  # (the streaming dispatcher's retry loop, or the parse front door a
+  # `CONNECT` takes). A fresh timeout per read let an unauthenticated client
+  # hold its connection by sending a little inside each one. Its own key, so
+  # a TLS leg that follows on this process (a decrypted `CONNECT` tunnel)
+  # never meets a deadline that belonged to the plain head before it.
+  defp start_plain_head_deadline do
+    budget_ms = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    Process.put(:plain_leg_head_deadline, System.monotonic_time(:millisecond) + budget_ms)
+    :ok
+  end
+
+  # Cleared once the first head is complete: the later heads of a keep-alive
+  # connection on the parse path are timed from their own first read.
+  defp clear_plain_head_deadline do
+    Process.delete(:plain_leg_head_deadline)
+    :ok
+  end
+
+  # What is left of the budget; the whole of it when no first head is being
+  # read. May be zero or negative.
+  defp plain_head_remaining do
+    case Process.get(:plain_leg_head_deadline) do
+      nil -> ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+      deadline -> deadline - System.monotonic_time(:millisecond)
+    end
+  end
+
+  # As a `recv` timeout: never negative. Zero makes the read answer
+  # `{:error, :timeout}` at once unless the bytes are already there.
+  defp plain_head_timeout, do: max(plain_head_remaining(), 0)
 
   defp dispatch_after_inbound_check(
          socket,
@@ -2058,6 +2104,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         Logger.debug("Parsed request: #{inspect(request_data_with_protocol, pretty: true)}")
 
+        clear_plain_head_deadline()
         process_request(socket, request_data_with_protocol, connection_id)
 
       {:error, :timeout} ->
@@ -2155,7 +2202,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # fragmentation under load. Read more data from the socket and retry.
           # Socket may be in :http_bin mode (set by handle_http1_connection),
           # so switch to :raw to get binary data for concatenation.
-          timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+          timeout = plain_head_timeout()
           :inet.setopts(socket, [{:packet, :raw}])
 
           case :gen_tcp.recv(socket, 0, timeout) do
@@ -2181,7 +2228,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Read HTTP request headers from socket (body reading deferred until after auth)
   defp read_http_request_headers_from_socket(socket, connection_id, client_ip) do
-    timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    timeout = plain_head_timeout()
 
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :inet.setopts(socket, [{:packet_size, 65_536}])
@@ -2334,7 +2381,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_headers_acc(socket, headers, connection_id, count, max_count, max_size) do
-    headers_timeout = ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 10_000)
+    # Each header line has its own timeout, inside what is left of the first
+    # head's one budget (the whole budget when this is a later head).
+    headers_timeout =
+      min(ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 10_000), plain_head_timeout())
 
     # Check if we've exceeded the header count limit
     if count >= max_count do

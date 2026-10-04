@@ -250,14 +250,18 @@ If the head is incomplete, nothing is authenticated yet and the dispatcher
 reads more from the socket and retries. That holds for a client on a
 registered address too: whether it presents a credential is known only
 once the head is complete, and a presented credential is evaluated before
-the address. On the plain
-leg the only hard bound is the 64 KiB cap: each `recv` gets a fresh
-`initial_request_timeout_ms` (30 s), so a client trickling bytes under
-that timeout holds the connection until it exceeds the cap. The TLS leg is
-stricter: `read_more_request_head_ssl/2` carries one deadline for the
-whole head phase, as does `SecureIngress.read_connect_head/2` for a
-`CONNECT` head, so a trickling client there is bounded in time as well as
-in bytes. The later heads of a keep-alive connection, on either leg, are
+the address. The head is bounded in time as well as in bytes, on both
+legs: it gets one budget, `initial_request_timeout_ms` (30 s), not a fresh
+timeout per `recv`, which a client could renew for ever by sending a little
+inside each one. On the plain leg the budget starts when the first bytes
+are in hand (`start_plain_head_deadline/0`) and is shared by whichever path
+reads the rest: the dispatcher's retry loop (`read_more_request_head/2`),
+which closes the connection when it runs out, and the parse front door a
+`CONNECT` takes, where each header line keeps its own `headers_timeout_ms`
+(10 s) inside it and running out is answered 408. It is cleared once the
+head is complete. On the TLS leg `read_more_request_head_ssl/2` carries
+the same kind of deadline, as does `SecureIngress.read_connect_head/2` for
+a `CONNECT` head. The later heads of a keep-alive connection, on either leg, are
 `H1PoolForwarder`'s, which gives each one 30 seconds from its first byte
 and answers 408 when it runs out. If the head is complete and nothing resolves, the
 connection is definitively unauthenticated: an IP already over the failure
