@@ -283,6 +283,15 @@ rather than dropping the change.
 paths when a rule is saved, so all of this is for rules stored before it
 did.
 
+The response side holds the same line on framing.
+`ResponseRuleTransforms.apply/2`, which every streaming path uses for a
+rule's response-header transformations, keeps `content-length` and
+`transfer-encoding` at the upstream's value, or absent, whatever a rule
+sets, changes or removes (`pin_framing_headers/2`): the body is relayed
+with the framing the upstream's head announced, and a head that said
+otherwise would disagree with it. The attempt is logged as a warning and
+the rest of the rule's changes apply.
+
 A pattern in a rule, a test condition, an assertion or an ignore rule is
 the tenant's, and the value it is matched against is the client's or the
 upstream's. All of them are matched through `ReactiveProxy.RegexCache`
