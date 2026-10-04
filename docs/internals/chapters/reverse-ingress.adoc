@@ -262,7 +262,10 @@ scheme default, and injects a `Host` line when the request carried none;
 appended to the existing chain rather than replacing it,
 `X-Forwarded-Proto` is the listener's transport and not the upstream
 scheme, and `X-Forwarded-Host` is the client's original `Host` captured
-before any rewrite. Client-supplied values are chained or replaced but
+before any rewrite. The upstream gets exactly one `X-Forwarded-Proto` and
+one `X-Forwarded-Host`, on every protocol: the first line a client sent
+under either name takes the proxy's value and every later one is dropped.
+Client-supplied values are chained or replaced but
 never trusted for attribution; the recording uses the connection's peer
 address. Every other byte of the header block keeps its exact casing,
 order and value.

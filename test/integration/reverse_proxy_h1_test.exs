@@ -341,6 +341,28 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
 
       assert chain == ["203.0.113.7", "127.0.0.1"]
     end
+
+    test "a client's X-Forwarded-Proto and X-Forwarded-Host never reach the upstream, however many it sends",
+         ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/fwd-dup", [
+                 {"Host", ctx.host},
+                 {"X-Forwarded-Proto", "https"},
+                 {"X-Forwarded-Host", "first.example"},
+                 {"X-Forwarded-Proto", "https"},
+                 {"x-forwarded-host", "second.example"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      values = fn name ->
+        for {k, v} <- headers, String.downcase(k) == name, do: v
+      end
+
+      assert values.("x-forwarded-proto") == ["http"]
+      assert values.("x-forwarded-host") == [ctx.host]
+    end
   end
 
   describe "not an open proxy" do

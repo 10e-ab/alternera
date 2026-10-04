@@ -838,11 +838,27 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     lines
   end
 
+  # The first line of that name keeps its key bytes and takes the value;
+  # every later line of that name is dropped. A client's copies are
+  # unauthenticated, and one left behind reaches the upstream beside ours.
   defp reverse_replace_or_append(lines, lname, canonical, value) do
     case replace_header_line_value(lines, lname, fn _old -> value end) do
-      {:replaced, lines} -> lines
+      {:replaced, lines} -> drop_later_header_lines(lines, lname)
       :not_found -> lines ++ [canonical <> ": " <> value]
     end
+  end
+
+  defp drop_later_header_lines(lines, lname) do
+    {kept, _seen?} =
+      Enum.reduce(lines, {[], false}, fn line, {acc, seen?} ->
+        case {reverse_header_line_parts(line, lname), seen?} do
+          {nil, _} -> {[line | acc], seen?}
+          {_parts, false} -> {[line | acc], true}
+          {_parts, true} -> {acc, true}
+        end
+      end)
+
+    Enum.reverse(kept)
   end
 
   # Replace the VALUE of the first line whose header name matches `lname`

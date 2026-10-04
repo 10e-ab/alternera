@@ -86,6 +86,25 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
              "WS door must append, not replace, the forwarded chain. Head:\n#{head}"
     end
 
+    test "a client's duplicate X-Forwarded-Proto lines are replaced by one", ctx do
+      head =
+        ws_upgrade_head(ctx, [
+          {"X-Forwarded-Proto", "https"},
+          {"X-Forwarded-Host", "first.example"},
+          {"X-Forwarded-Proto", "https"}
+        ])
+
+      values = fn lname ->
+        for line <- String.split(head, "\r\n"),
+            [k, v] <- [String.split(line, ":", parts: 2)],
+            String.downcase(String.trim(k)) == lname,
+            do: String.trim(v)
+      end
+
+      assert values.("x-forwarded-proto") == ["http"]
+      assert values.("x-forwarded-host") == [ctx.host]
+    end
+
     test "injects the forwarded trio when the client sent none", ctx do
       head = ws_upgrade_head(ctx, [])
 
