@@ -13,6 +13,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecSendStallTest do
       per-connection cap; the stream that would cross it is reset.
   """
 
+  # async: false — `setup` stops every holder in the global `H2HolderRegistry`,
+  # sets the :streaming_bridge_h2_to_h1 app env and attaches a :telemetry handler.
+
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient

@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Proxy.ReverseSiteUpstreamHostTest do
   and not from a failed request. A name passes (it is checked when dialed),
   and an update that leaves `upstream_host` alone is not held to the rule.
   """
+  # async: false — `put_reverse_proxy_feature/1` rewrites the global
+  # :reactive_proxy, :features app env.
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Proxy.ReverseSite

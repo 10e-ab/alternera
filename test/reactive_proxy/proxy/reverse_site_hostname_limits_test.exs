@@ -4,6 +4,8 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
   and a site holds at most 50 hostnames. A site that already holds more stays
   editable while `hostnames` is left out of the update.
   """
+  # async: false — `put_reverse_proxy_feature/1` rewrites the global
+  # :reactive_proxy, :features app env.
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Proxy.ReverseSite

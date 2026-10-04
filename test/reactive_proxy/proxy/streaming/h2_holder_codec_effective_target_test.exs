@@ -14,6 +14,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
   pair, `ReactiveProxy.H2TestClient` as the client.
   """
 
+  # async: false — `setup` stops every holder in the global `H2HolderRegistry`
+  # and sets the :streaming_bridge_h2_to_h1 app env.
+
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient

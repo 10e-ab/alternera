@@ -9,6 +9,9 @@ defmodule ReactiveProxy.Testing.TestExecutorCredentialRedactionTest do
   logged changes.
   """
 
+  # async: false — sets the global Logger level of `TestExecutor` and flushes
+  # the shared `TestExecutionBuffer`.
+
   use ReactiveProxy.DataCase, async: false
 
   import Ecto.Query
