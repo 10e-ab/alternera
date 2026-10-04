@@ -63,7 +63,13 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     # scoping key. Reads are still safe: the resource's policies forbid
     # all direct access except loads reached THROUGH a visible parent
     # `ReverseSite`, which IS attribute-multitenant.
-    ReactiveProxy.Proxy.ReverseSiteHostname
+    ReactiveProxy.Proxy.ReverseSiteHostname,
+
+    # Tombstone of a deleted proxy client certificate: looked up GLOBALLY by
+    # fingerprint ("did ANOTHER tenant delete this certificate?") and must
+    # survive its tenant. `tenant_id` records the deleting tenant. System-only
+    # policies forbid every non-system read.
+    ReactiveProxy.SSL.ProxyClientCertificateTombstone
   ]
 
   # Note: there is no `ReactiveProxy.RateLimiting` domain module (rate limiting

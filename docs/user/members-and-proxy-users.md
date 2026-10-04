@@ -419,6 +419,14 @@ fingerprint with a copy button for the whole value, oldest first, ten
 per page. **Deactivate** keeps the row but stops the certificate from
 authenticating; **Delete** removes it.
 
+A certificate belongs to one tenant, also after it is deleted. Whoever
+holds its key goes on presenting it, so a certificate this tenant deleted
+can be registered again here and nowhere else, and one that another
+tenant registered, or deleted, is refused with "this certificate cannot
+be registered in this tenant". The message is the same in both cases and
+does not say which tenant. A certificate deleted before this rule existed
+is not covered by it.
+
 ### Assigning a certificate to a proxy user
 
 A new certificate can be bound while it is created, through the **Proxy

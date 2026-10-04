@@ -236,10 +236,9 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificateTest do
         )
 
       # One cert ⇒ exactly one proxy user, globally: a second registration
-      # anywhere is rejected, and the error names the fingerprint conflict
-      # (whether via the dedicated error module or the identity violation).
-      assert {:error, error} = result
-      assert inspect(error, limit: :infinity) =~ ~r/fingerprint/i
+      # anywhere is rejected. In ANOTHER tenant the refusal is the opaque
+      # CertificateNotRegistrable (it must not confirm the certificate exists).
+      assert_error(result, ReactiveProxy.SSL.Errors.CertificateNotRegistrable)
     end
 
     test "duplicate registration in the SAME tenant is also rejected", ctx do

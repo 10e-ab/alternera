@@ -490,7 +490,23 @@ dials and fails again.
 
 `SSL.ProxyClientCertificate` stores a public certificate and binds its
 fingerprint to one proxy user. Uniqueness is global, not per tenant, so a
-handshake resolves unambiguously. `SSL.ProxyClientCertStore` is the ETS
+handshake resolves unambiguously. The fingerprint stays its tenant's after
+a delete: the `:destroy` action writes an
+`SSL.ProxyClientCertificateTombstone` (fingerprint, deleting tenant, time)
+in its own transaction, through the change `TombstoneProxyClientCertificate`,
+and `ValidateProxyClientCertificate` refuses to register a fingerprint
+that another tenant holds or has deleted. Whoever has the key keeps
+presenting the certificate, so without the tombstone a second tenant
+could register a deleted certificate and have the first tenant's client
+authenticate into it. Both refusals are the one error
+`certificate_not_registrable`, which names neither the case nor the
+tenant; a fingerprint registered in the caller's own tenant keeps
+`fingerprint_already_registered`. The tombstone table has no tenant key
+and is readable and writable by the system actor only, it survives its
+tenant, and a tenant may register its own deleted certificate again. The
+unique identity remains the backstop for two tenants registering at the
+same moment, where the loser gets the generic uniqueness error.
+`SSL.ProxyClientCertStore` is the ETS
 table the secure ingress reads after every handshake that presented a
 certificate; it is a full reload in the calling process on every write,
 because the cardinality is small and the key is global. Validity and the
