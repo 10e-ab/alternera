@@ -530,8 +530,10 @@ host's rules and be dialed to another, and a `rewrite_host` rule moves the
 dial on a connection with an override as on any other. The override is one
 value for the connection: a later stream without an absolute URI is served
 as the first stream's host whatever its own `:authority` or `host` says. A
-reverse connection skips all of this; its target is the site's upstream
-(<<reverse-ingress>>).
+reverse connection has none of these conventions; its target is the site's
+upstream (<<reverse-ingress>>). Only the `host` field is treated the same
+way there, so an HTTP/2 upstream of a site that preserves the client's
+`Host` is not handed a `host` the stream was not admitted by.
 
 The upstream side is shared. `H2ConnectionHolder` is a long-lived
 GenServer wrapping one upstream HTTP/2 connection, keyed like the H1 pools,

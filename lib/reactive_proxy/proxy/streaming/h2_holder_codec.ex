@@ -344,6 +344,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   def test_check_send_stall(state, sid), do: check_send_stall(state, sid)
 
   @doc false
+  def test_resolve_forward_target(state, decoded), do: resolve_forward_target(state, decoded)
+
+  @doc false
   def test_apply_stream_budget_update(state, per_connection),
     do: apply_stream_budget_update(state, per_connection)
 
@@ -5686,10 +5689,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # else is set to the same value, as the H2→H1 bridge does when it builds
   # `Host` from `:authority`, so the upstream is not handed two names either.
   #
-  # Not on a reverse connection: its clients speak origin-form to a site and
-  # the site's upstream is the target.
+  # A reverse connection has no such conventions: its clients speak
+  # origin-form to a site and the site's upstream is the target. Only the
+  # `host` field is treated the same way, so that an HTTP/2 upstream of a
+  # site with the `:preserve` policy is not handed a `host` the stream was
+  # never admitted, routed or matched by.
   defp resolve_forward_target(%{reverse: reverse}, decoded) when not is_nil(reverse),
-    do: decoded
+    do: align_host_field(decoded)
 
   defp resolve_forward_target(state, decoded) do
     path = find_pseudo(decoded, ":path")
