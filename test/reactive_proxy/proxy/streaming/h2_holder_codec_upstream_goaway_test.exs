@@ -21,7 +21,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecUpstreamGoawayTest do
   @enhance_your_calm 0xB
 
   setup do
-    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: this module is async, and a shared owner would take
+    # over the connections of every test running beside it.
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
     :ok
   end
 
