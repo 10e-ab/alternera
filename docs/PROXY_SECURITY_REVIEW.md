@@ -11,9 +11,9 @@ commit and will drift; treat them as pointers to the function, not the line.
 > **Status of this document:** a dated record of one review. Nothing here was
 > exercised against a running proxy: the findings are code traces, and memory,
 > rate and ratio figures are estimates. Each finding says how far it was
-> verified. REV-1 to REV-4, REV-8, FWD-1 to FWD-7, TLS-1 to TLS-6, H1-1 to H1-5, H1-7, REC-1, INT-1, H2-1 to H2-9,
+> verified. REV-1 to REV-4, REV-8, REV-9, FWD-1 to FWD-7, TLS-1 to TLS-6, H1-1 to H1-5, H1-7, REC-1, INT-1, H2-1 to H2-9,
 > INT-3 to INT-6 and INT-8 to INT-10 are fixed (see Remediation status, which also names what
-> each fix leaves); REV-5, REV-6, REV-7 and INT-7 are fixed in part; every other finding is
+> each fix leaves); REV-5, REV-6, REV-7, INT-7, H2-10, H1-8, TLS-7 and INT-11 are fixed in part; every other finding is
 > open.
 
 ## Remediation status
@@ -63,6 +63,11 @@ commit and will drift; treat them as pointers to the function, not the line.
 | H2-4 | **FIXED** | `H2HolderCodec` counts client resets of streams it is still working on against a per-connection allowance (burst 1,000, refilled at 33 a second) and ends the connection with `GOAWAY(ENHANCE_YOUR_CALM)` past it. Pinned by `test/reactive_proxy/proxy/streaming/h2_holder_codec_reset_limit_test.exs`. The allowance is per connection, so the tenant's connection quota is what bounds the total. |
 | H2-5 | **FIXED** | The receive windows are real and enforced on both hops. `H2FlowControl` keeps a window as what the peer may still send: the size it was advertised, less the DATA that arrived, plus every `WINDOW_UPDATE` sent (`window_update_sent/3`; before, the windows were only ever decremented). `H2HolderCodec` and `H2ConnectionHolder` ask `check_recv/3` before they accept a DATA frame: a frame past its stream's window resets the stream with `RST_STREAM(FLOW_CONTROL_ERROR)`, a frame past the connection's window ends the connection with `GOAWAY(FLOW_CONTROL_ERROR)`. The codec's model starts at what its SETTINGS and first `WINDOW_UPDATE` give a client (4 MiB each); the holder's at the stream window `H2Connector` advertised and the connection target it grows to. Pinned by `test/reactive_proxy/proxy/streaming/h2_flow_control_test.exs`, `h2_holder_codec_recv_window_test.exs` and `h2_connection_holder_test.exs`. Not run: h2spec, the HTTP/2 load tests and the live system tests, which is where a false refusal of a compliant peer would show. |
 | H2-6 | **FIXED, with a residual** | On the forward door `H2HolderCodec.resolve_forward_target/2` settles a stream's target before the rules run: an absolute URI in `:path` is folded into `:authority`, `:scheme` and `:path`; otherwise the connection's host override replaces `:authority`; a `host` field that disagrees is set to the result. Rules, test matching, the recorded URL and the dial read that one `:authority`, and `extract_upstream_target/2` no longer lets the override win over it, so a `rewrite_host` rule moves the dial on such a connection too. Pinned by `test/reactive_proxy/proxy/streaming/h2_holder_codec_effective_target_test.exs`. **Behaviour change:** rules and mocks written for the target host now apply to an h2c request that names it in `:path` or `host`, where before the rules of the host in `:authority` ran; the recorded URL is the target's (it used to be the client's `:authority` followed by the absolute URI); the upstream receives the target as `:authority`. **Not done:** a `host` that contradicts `:authority` is not refused, because on a cleartext connection that is how a client behind a relay names its target; it is overwritten instead. **Residual:** the override is still one value per connection, taken from the first stream, so a later stream that names another host without an absolute URI is served, and now also recorded, as the first stream's host. An absolute URI's default port is written out (`example.com:80`), in the recorded URL as well. Not run: the live h2c system tests, including those through the relay. |
+| REV-9 | **FIXED** | Both items. `H2HolderCodec` sets a `host` field that contradicts `:authority` to `:authority` on a reverse stream too (`resolve_forward_target/2`, as H2-6 does on the forward door), so an HTTP/2 upstream of a `:preserve` site is not handed two names. `HttpUtils.parse_host_port/1` takes `[v6]`, `[v6]:port` and a bare IPv6 literal; it used to raise on them, and the forwarder's rescue then served the request with every rule skipped. Pinned by `test/reactive_proxy/proxy/streaming/h2_holder_codec_host_field_test.exs` and `test/reactive_proxy/proxy/http_utils_host_port_test.exs`. |
+| H2-10 | **PARTLY FIXED** | Done: the encoder's HPACK table stops at 64 KiB however much the peer's `SETTINGS_HEADER_TABLE_SIZE` offers (`H2HpackCodecPair.apply_settings/2`); an `:authority` whose port is outside 1 to 65535 is refused and the stream reset (`parse_authority/2`). Pinned by `h2_hpack_codec_pair_test.exs` and `h2_holder_codec_effective_target_test.exs`. Open: deferred streams hold no budget claim; an upstream `GOAWAY` is relayed to client connections that carry other origins' streams; response HEADERS are not split to the peer's `MAX_FRAME_SIZE`; holder selection calls every holder of the key synchronously. |
+| H1-8 | **PARTLY FIXED** | Done: a response rule cannot change, remove or add `Content-Length` or `Transfer-Encoding`; `ResponseRuleTransforms.pin_framing_headers/2` keeps the upstream's, on every streaming path. Pinned by `test/reactive_proxy/proxy/streaming/response_rule_transforms_test.exs`. Open: `body_inspect_max_bytes` and `body_match_max_bytes` have no maximum (a number to choose); a pool process is spawned per host and port before the SSRF check; upstream HTTP/1.1 sockets have no `send_timeout`. The last was looked at and left: a blocked write is ended by the tracker's idle sweep today, and `send_timeout` bounds one whole `send` call, so it would cut a large single write to an upstream that is slow but taking bytes unless the writes are split first. |
+| TLS-7 | **PARTLY FIXED** | Done: `CertificateHelper.generate_ca_certificate/1` checks the key size (2048 to 4096) and the validity (1 to 7300 days) before `openssl` runs; a CA key is written through `write_private_key_file!/2`, which closes the directory (`0700`) and restricts the empty file (`0600`) before the key goes in. Pinned by `test/reactive_proxy/ssl/certificate_helper_limits_test.exs`. Open: the other seven items of the list. |
+| INT-11 | **PARTLY FIXED** | Done: `:create` on `CompiledModule` and `CompiledTestModule` is system-only (`forbid_if always()` under the existing system bypass); both compilers already wrote as the system actor and neither resource has an update action. Pinned by `test/reactive_proxy/compiled_bytecode_write_policy_test.exs`, which showed a tenant admin and a test admin creating rows before the change. Open: node-initiated clients buffer a whole response; compiled versions are not purged from the code server; whether a `test_admin` may clear `is_secret` on a variable (a question for the owner); the recording rate limit is by design. |
 | INT-3 | **FIXED** | `ReplayModal` checks `MaskingAccess.unmasked?/2` on send: a viewer who may not see masked values gets the recorded value of a masked header or query row, and a body with masked content, replayed to the recorded scheme, host and port only; a send that would carry them elsewhere is refused and logged. Pinned by `test/reactive_proxy_web/live/proxy_monitor/masking_reveal_test.exs`. Replay is not gated on a role, and an upstream that echoes a request header in its response body still shows it to the viewer unless a body pattern masks it. |
 | INT-4 | **FIXED** | `Importer.validate/3` masks each stored test under the actor's scope before diffing (`TestMasking.mask/2`, and `Exporter.effective_body/3` for a file-stored body); no actor reads masked; the MCP `import_validate` tool now passes its actor. Pinned by `test/reactive_proxy/export_import/import_preview_masking_test.exs` and `test/reactive_proxy_web/controllers/import_preview_masking_test.exs`. The preview is not gated on a write role: it now shows nothing a read of the test does not. |
 | INT-5 | **FIXED** | The CREATE, UPDATE and DELETE headers act for forward-door clients only: `AutoMockDispatch.mutation?/2` and `dispatch/5` take the connection's reverse context, and on a reverse site nothing is created, updated or deleted. A client's URL filter is matched through `RegexCache.match_untrusted/2`, under the match limit and outside the compiled-pattern cache. Pinned by `test/integration/reverse_proxy_recording_test.exs`, `test/integration/reverse_proxy_h2_test.exs`, `test/reactive_proxy/testing/auto_mock_creator_test.exs` and `test/reactive_proxy/regex_cache_untrusted_test.exs`. On the forward door the headers act only for a proxy user that has `test_control_headers` set (off by default, on the proxy user form and the MCP tools): `AutoMockDispatch.mutation?/4` and `dispatch/6` take the connection's `auth_info` and ask `Testing.TestControlAccess.allowed?/2`, which reads the flag for each request that carries a control header and answers false when the read fails. Pinned by `test/reactive_proxy/testing/auto_mock_dispatch_test.exs`, `test/reactive_proxy/proxy/streaming/h1_pool_forwarder_test.exs`, `test/reactive_proxy/proxy/streaming/h2_holder_codec_dispatch_test.exs` and `test/reactive_proxy/accounts/proxy_user_test_control_headers_test.exs`. **Behaviour change:** existing proxy users are not opted in, so a suite that creates its mocks with the headers stops creating them until its proxy user is; the system-test and load-test setup and the test API's minted identities opt their own users in. |
@@ -287,6 +292,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 
 ### REV-9. Smaller items
 
+- **Status:** fixed. The description below is the behaviour at the reviewed commit.
 - An H2 `host` header that contradicts `:authority` is not removed on the H2→H2 path under `:preserve` (`h2_holder_codec.ex:5280`). Suspected.
 - An IPv6-literal host with a transforming rule crashes `HttpUtils.parse_host_port/1` (`lib/reactive_proxy/proxy/http_utils.ex:146-157`); the rescue at `h1_pool_forwarder.ex:1601-1608` proceeds with all rules skipped. Traced once.
 
@@ -380,6 +386,7 @@ enforced).
 
 ### H2-10. Smaller items
 
+- **Status:** partly fixed: see Remediation status for which items. The description below is the behaviour at the reviewed commit.
 - Streams deferred for body inspection hold no budget claim (`h2_holder_codec.ex:1403-1443`). Low-medium, traced once.
 - The peer's `SETTINGS_HEADER_TABLE_SIZE` is applied to the encoder without a ceiling (`lib/reactive_proxy/proxy/streaming/h2_hpack_codec_pair.ex:143-147`). Low, traced once.
 - An upstream `GOAWAY` is relayed, once per stream, to client connections that may carry streams for other origins (`h2_holder_codec.ex:5650-5690`). Low.
@@ -459,6 +466,7 @@ enforced).
 
 ### H1-8. Smaller items
 
+- **Status:** partly fixed: see Remediation status for which items. The description below is the behaviour at the reviewed commit.
 - `body_inspect_max_bytes` and `body_match_max_bytes` have a minimum and no maximum (`lib/reactive_proxy/accounts/tenant.ex:830-852`). Suspected; depends on who may edit them.
 - A pool process is spawned per host and port before the SSRF check, with no cap on keys (`lib/reactive_proxy/proxy/streaming/h1_connection_pool.ex:84-90`). Low.
 - Response-rule transformations may change or remove framing headers while framing follows the original head (`lib/reactive_proxy/proxy/streaming/response_rule_transforms.ex:86-116`). Low, own tenant only.
@@ -528,6 +536,7 @@ enforced).
 
 ### TLS-7. Smaller items
 
+- **Status:** partly fixed: see Remediation status for which items. The description below is the behaviour at the reviewed commit.
 - Tightening verification mode, the skip list or the custom CA does not retire pooled upstream connections (`h1_connection_pool.ex:76-77`, `h2_connection_holder.ex:382-386`). Low.
 - CA generation runs `openssl` with a caller-chosen key size before the constraint is applied (`certificates_tab.ex:93-98`, `lib/reactive_proxy/ssl/certificate_helper.ex:57-78`). Low.
 - Client-certificate fingerprints are globally unique with no proof of possession (`lib/reactive_proxy/ssl/proxy_client_certificate.ex:353`): a tenant can register a certificate another tenant just deleted, and the uniqueness error reveals registration. Low.
@@ -642,6 +651,7 @@ enforced).
 
 ### INT-11. Smaller items
 
+- **Status:** partly fixed: see Remediation status for which items. The description below is the behaviour at the reviewed commit.
 - Node-initiated clients buffer the whole response with no size cap (`internal_http_client.ex:250-255`, `replay_executor.ex:291-295`). Low.
 - Loaded compiled versions are never purged, and compile runs on the caller with no concurrency guard. Low.
 - `CompiledModule` and `CompiledTestModule` `:create` accept `beam_bytecode` under a tenant role policy. No external route exposes it today; make it system-only.
@@ -682,7 +692,7 @@ enforced).
 3. **H2-1 to H2-4** — done. H2-2 leaves a residual, described under Remediation status.
 4. **INT-3, INT-4, INT-5** — done.
 5. **FWD-1, FWD-2, FWD-3, REV-2, REV-3** — done. FWD-1 and REV-2 leave residuals, described under Remediation status.
-6. The remaining medium items, then the low ones. Done so far: TLS-2, TLS-3, TLS-4, TLS-6, H1-2, H1-3, H1-4, H1-5, H2-5, H2-6, H2-7, H2-8, H2-9, TLS-5, REV-5, REV-6, REV-7 and INT-7 (each in part), INT-8, INT-9, INT-10, FWD-4, FWD-5, FWD-6, FWD-7, H1-7, REV-8.
+6. The remaining medium items, then the low ones. Done so far: TLS-2, TLS-3, TLS-4, TLS-6, H1-2, H1-3, H1-4, H1-5, H2-5, H2-6, H2-7, H2-8, H2-9, TLS-5, REV-5, REV-6, REV-7 and INT-7 (each in part), INT-8, INT-9, INT-10, FWD-4, FWD-5, FWD-6, FWD-7, H1-7, REV-8, REV-9, and items of H2-10, H1-8, TLS-7 and INT-11.
 
 Each fix should land with a test that fails on `a900935ee`, and the matching
 chapter of `docs/internals/` should be updated where the mechanism it
