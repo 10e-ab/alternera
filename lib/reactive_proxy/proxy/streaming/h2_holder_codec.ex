@@ -412,12 +412,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           @idle_timeout_ms,
       body_min_rate:
         Keyword.get(opts, :body_min_rate_bytes_per_sec) || tenant_body_min_rate(tenant_id),
-      # Override for upstream resolution: when set, all streams on this
-      # connection use this value as the effective `:authority` for
-      # picking the upstream host:port. Set by Http2Handler when the
-      # client's `:authority` pseudo-header points at the proxy itself
-      # (Mint h2c forward-proxy pattern); the override is the host
-      # request header value. Forwarded `:authority` bytes are unchanged.
+      # The target of every stream on this connection that names none in
+      # an absolute-URI `:path`: it replaces the stream's `:authority`
+      # before the rules run (`resolve_forward_target/2`), so the rules,
+      # the recording, the dial and the upstream all see it. Set by
+      # Http2Handler when the first stream's `:authority` is the address
+      # the client dialed (the proxy itself, or a relay in front of it);
+      # the value is that stream's `host` field.
       upstream_authority_override: Keyword.get(opts, :upstream_authority_override),
       # Reverse-proxy ingress context (feature 026); nil on the forward
       # path (behavior unchanged). See the `:reverse` opt doc on
@@ -1060,6 +1061,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # own clock would date the exchange after the sleep and report only the
     # tail — the client's wait would vanish from the row.
     arrival = {DateTime.utc_now(), System.monotonic_time(:microsecond)}
+
+    # The target is settled before anything reads the head: what follows
+    # (rules, test matching, the recorded URL, the dial) takes it from
+    # `:authority`, and must not disagree about which host that is.
+    decoded = resolve_forward_target(state, decoded)
 
     # T010: routing-rule engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
@@ -4432,25 +4438,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
-    # Forward-proxy h2c clients send the upstream URL as an absolute URI in
-    # the `:path` pseudo-header while `:authority` points at the proxy
-    # itself. Rewrite `:path` to the URI's origin-form, replace
-    # `:authority` and `:scheme` with the URI's host:port and scheme, then
-    # let `extract_upstream_target/2` resolve the upstream from the
-    # rewritten `:authority`. Byte-faithfulness of the request target is
-    # lost; body and other headers are preserved.
-    #
-    # Skipped in reverse mode (feature 026): reverse-ingress clients speak
-    # origin-form to a site, never the forward-proxy absolute-URI pattern,
-    # and the upstream target is the site's `fixed_upstream` (or a rule's
-    # rewritten `:authority`), never the client's `:path` — rewriting the
-    # pseudo-headers here would corrupt the recorded request and the
-    # `:authority` sent upstream.
-    decoded_headers =
-      if state.reverse,
-        do: decoded_headers,
-        else: rewrite_absolute_uri_path(decoded_headers)
-
+    # The forward door's target conventions (an absolute URI in `:path`, the
+    # connection's host override) were folded into `:authority` before the
+    # rules ran (`resolve_forward_target/2`), so the dial reads `:authority`
+    # as the rules left it.
     case upstream_target(state, inbound_sid, decoded_headers) do
       {:ok, host, port, scheme} ->
         # Reverse mode: apply forwarded-header injection + Host/:authority
@@ -5675,22 +5666,66 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # When `:path` is an absolute URI (forward-proxy h2c pattern), rewrite
-  # `:path` to origin-form and update `:authority` + `:scheme` to match the
-  # URI. Each H2 request can target a different upstream (the holder caches
-  # per host:port:scheme), so the rewrite runs per request — never via the
-  # connection-wide `upstream_authority_override`.
-  defp rewrite_absolute_uri_path(decoded_headers) do
-    case find_pseudo(decoded_headers, ":path") do
-      path when is_binary(path) ->
-        if absolute_uri_path?(path) do
-          rewrite_headers_from_absolute_path(decoded_headers, path)
-        else
-          decoded_headers
-        end
+  # The forward door lets a client name its target in three ways, and the
+  # codec settles on one before the rules run (`do_dispatch_new_stream/4`):
+  #
+  #   * an absolute URI in `:path`, the forward-proxy h2c pattern, with
+  #     `:authority` naming the proxy or anything else. `:path` becomes
+  #     origin-form and `:authority` and `:scheme` are the URI's. Decided
+  #     per stream: every request can name another upstream.
+  #   * the connection's `upstream_authority_override`, the `host` that
+  #     `Http2Handler` took from the first stream of a cleartext connection
+  #     whose `:authority` is the address the client dialed. It replaces
+  #     `:authority` on every stream that carries no absolute URI.
+  #   * `:authority` itself, otherwise.
+  #
+  # Rules, test matching, the recorded URL and the dial all read the
+  # `:authority` this leaves. Resolved after the rules, as it used to be, a
+  # stream ran the rules of the host in `:authority` and was dialed to the
+  # host in `:path` or to the override. A `host` field that names something
+  # else is set to the same value, as the H2→H1 bridge does when it builds
+  # `Host` from `:authority`, so the upstream is not handed two names either.
+  #
+  # Not on a reverse connection: its clients speak origin-form to a site and
+  # the site's upstream is the target.
+  defp resolve_forward_target(%{reverse: reverse}, decoded) when not is_nil(reverse),
+    do: decoded
 
-      _ ->
-        decoded_headers
+  defp resolve_forward_target(state, decoded) do
+    path = find_pseudo(decoded, ":path")
+
+    resolved =
+      cond do
+        is_binary(path) and absolute_uri_path?(path) ->
+          rewrite_headers_from_absolute_path(decoded, path)
+
+        is_binary(state.upstream_authority_override) ->
+          put_authority(decoded, state.upstream_authority_override)
+
+        true ->
+          decoded
+      end
+
+    align_host_field(resolved)
+  end
+
+  # A request may leave `:authority` out; pseudo-headers go first.
+  defp put_authority(decoded, authority) do
+    if List.keymember?(decoded, ":authority", 0),
+      do: List.keyreplace(decoded, ":authority", 0, {":authority", authority}),
+      else: [{":authority", authority} | decoded]
+  end
+
+  defp align_host_field(decoded) do
+    with true <- List.keymember?(decoded, "host", 0),
+         authority when is_binary(authority) and authority != "" <-
+           find_pseudo(decoded, ":authority") do
+      Enum.map(decoded, fn
+        {"host", _} -> {"host", authority}
+        other -> other
+      end)
+    else
+      _ -> decoded
     end
   end
 
@@ -5822,15 +5857,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp extract_upstream_target(headers, state) do
-    # Override (set by Http2Handler when :authority points at the proxy)
-    # takes precedence — see :upstream_authority_override doc in init_state.
-    # Falls back to the request's :authority pseudo-header.
+    # The connection's `upstream_authority_override` is already in
+    # `:authority` (`resolve_forward_target/2`), so a rule that rewrites the
+    # host moves the dial on such a connection as on any other.
     authority =
-      state.upstream_authority_override ||
-        Enum.find_value(headers, fn
-          {":authority", v} -> v
-          _ -> false
-        end)
+      Enum.find_value(headers, fn
+        {":authority", v} -> v
+        _ -> false
+      end)
 
     scheme =
       headers
