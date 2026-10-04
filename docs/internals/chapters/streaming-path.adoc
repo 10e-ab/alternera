@@ -156,7 +156,13 @@ would be the only authority the origin sees and would name a host the
 proxy never dialled. On the H1→H2 bridge the same value becomes
 `:authority`, which in HTTP/2 is the routing authority itself. The
 replacement uses the target actually dialled, so a `rewrite_host` rule
-still wins.
+still wins. Only the two schemes the forwarder reads an authority from
+count as absolute-form, spelled `http://` and `https://`: `route_check/2`
+answers 400 to a request whose target is neither that, origin-form nor `*`
+(`H1Grammar.served_request_target?/1`), on the forward door as on the
+reverse one. A target such as `HTTP://a/x`, `ws://a/x` or `a:80` would
+otherwise be routed, matched and recorded by `Host` and sent to that origin
+as it stands, naming another host. `CONNECT` is not judged by it.
 `proxy-authorization` and `proxy-connection` are dropped: the proxy is
 their sole consumer. And `Expect: 100-continue` is answered at the proxy
 boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself

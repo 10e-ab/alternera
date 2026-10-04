@@ -257,7 +257,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
       # The foreign-authority check in `check_absolute_form/3` sees the
       # authority of an `http(s)://` target only. Every other non-origin
       # form would pass it unread and go upstream as written.
-      not H1Grammar.reverse_request_target?(H1Grammar.request_target(parsed.raw_request_line)) ->
+      not H1Grammar.served_request_target?(H1Grammar.request_target(parsed.raw_request_line)) ->
         {:refuse, 400, :invalid_request_target,
          "request target in a form this door does not serve " <>
            "(#{inspect(H1Grammar.request_target(parsed.raw_request_line))} client=#{client_ip}) — " <>

@@ -818,6 +818,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  # Finding H1-7 of `docs/PROXY_SECURITY_REVIEW.md`. The forwarder reads the
+  # authority of an absolute-form target only for `http://` and `https://`,
+  # spelled that way. Any other target was routed, matched and recorded by
+  # `Host` and then sent to that origin verbatim, naming another host.
+  describe "request-target form at the forward door" do
+    test "a target that is not origin-form, `*` or http(s) absolute-form is 400" do
+      for {label, target} <- [
+            {"upper-case scheme", "HTTP://127.0.0.1:9/x"},
+            {"mixed-case scheme", "Https://127.0.0.1:9/x"},
+            {"another scheme", "ws://127.0.0.1:9/x"},
+            {"authority-form on a GET", "127.0.0.1:9"},
+            {"no leading slash", "x"}
+          ] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET #{target} HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "#{label}: expected 400, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+  end
+
   describe "Host-field syntax at the forward door (F9)" do
     test "a Host we would have to guess at is 400" do
       # We route on this field AND forward it verbatim, so every hop

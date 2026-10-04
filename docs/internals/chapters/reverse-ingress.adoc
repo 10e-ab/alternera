@@ -145,7 +145,7 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
   open proxy.
 * The request target must be origin-form, `*`, or absolute-form with an
   `http://` or `https://` scheme in lower case
-  (`H1Grammar.reverse_request_target?/1`), else 400. The cross-check
+  (`H1Grammar.served_request_target?/1`), else 400. The cross-check
   above can read the authority of those two schemes only, and the
   forwarder relays any other target verbatim, so `ws://other.example/x`,
   `HTTP://other.example/x` or a bare `other.example:80` would otherwise
@@ -305,7 +305,7 @@ read by `H1PoolForwarder`. The dial target is the site's fixed upstream
 and never the client's `Host`, but the `Host` is what rules and mocks
 match on, what the `:preserve` policy forwards and what
 `X-Forwarded-Host` repeats, so the forwarder runs
-`reverse_route_check/2` on each request before anything else looks at
+`route_check/2` on each request before anything else looks at
 it: `CONNECT` is 405, an absent `Host` is 400, and a `Host` or an
 absolute-form authority that does not resolve to the pinned site's id in
 `SiteCache` is 421. A malformed `Host` value is already a 400 from the
@@ -331,7 +331,7 @@ carrying the reason. The ingress emits its refusal counter from the one
 place the wire response is written, so a new refusal path cannot be added
 without being measured; the forwarder's per-request route check emits the
 same event, attributed to the pinned site, from
-`refuse_reverse_route/4`. Attribution follows what routing actually
+`refuse_route/4`. Attribution follows what routing actually
 resolved: refusals on a TLS connection carry the pinned site's tenant and
 site and land in that tenant's front-door refusals, as do the post-routing
 503 and 500 on either listener, and so does the 421 for a foreign

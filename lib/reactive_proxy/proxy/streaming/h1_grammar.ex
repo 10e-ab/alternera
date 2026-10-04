@@ -330,24 +330,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   def request_target(_), do: nil
 
   @doc """
-  Whether a request-target is in a form the reverse door serves: origin-form,
-  `*` (which is `OPTIONS` only, checked elsewhere), or absolute-form with an
+  Whether a request-target is in a form the doors serve: origin-form, `*`
+  (which is `OPTIONS` only, checked elsewhere), or absolute-form with an
   `http://` or `https://` scheme.
 
-  The reverse door checks the authority of an absolute-form target against
-  the site the connection is pinned to, and it can only read the authority
-  of the two schemes the forwarder recognises, spelled the way it recognises
-  them. A target in any other form (`ws://host/x`, `HTTP://host/x`,
-  `host:80`, `x`) carries no authority that check can see and would reach
-  the upstream verbatim, naming whatever host the client chose. `CONNECT`'s
-  authority-form never gets here: the method is refused first.
+  The forwarder reads the authority of an absolute-form target for those two
+  schemes only, spelled the way it recognises them. A target in any other
+  form (`ws://host/x`, `HTTP://host/x`, `host:80`, `x`) carries no authority
+  it can see: it would be routed, matched and recorded by `Host` and reach
+  the upstream verbatim, naming whatever host the client chose. On the
+  reverse door that is also what the pinned-site check would miss.
+  `CONNECT`'s authority-form is not judged here: the reverse door refuses
+  the method first, and the forward door takes a `CONNECT` elsewhere.
   """
-  @spec reverse_request_target?(term) :: boolean
-  def reverse_request_target?("/" <> _), do: true
-  def reverse_request_target?("*"), do: true
-  def reverse_request_target?("http://" <> _), do: true
-  def reverse_request_target?("https://" <> _), do: true
-  def reverse_request_target?(_), do: false
+  @spec served_request_target?(term) :: boolean
+  def served_request_target?("/" <> _), do: true
+  def served_request_target?("*"), do: true
+  def served_request_target?("http://" <> _), do: true
+  def served_request_target?("https://" <> _), do: true
+  def served_request_target?(_), do: false
 
   @doc """
   True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.

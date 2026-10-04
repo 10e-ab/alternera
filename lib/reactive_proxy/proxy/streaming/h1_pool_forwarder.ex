@@ -389,12 +389,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # original_host_header` were captured at parse time and keep the
         # client-facing identity for recording. Everything is a no-op when
         # `state.reverse` is nil (forward path).
-        case reverse_route_check(state, parsed) do
+        case route_check(state, parsed) do
           :ok ->
             handle_parsed_request(state, parsed)
 
           {:refuse, status, reason, detail} ->
-            refuse_reverse_route(state, status, reason, detail)
+            refuse_route(state, status, reason, detail)
         end
 
       {:error, :closed} ->
@@ -442,9 +442,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The lookup reads the live vhost table, so a site that is disabled or
   # deleted while the connection is open is refused at its next request. A
   # reverse context without a `site_id` matches no site and is refused too.
-  defp reverse_route_check(%{reverse: nil}, _parsed), do: :ok
+  # The forward door: only the form of the target is checked. `CONNECT` is
+  # left as it was; its authority-form is not a target this check judges.
+  defp route_check(%{reverse: nil}, parsed) do
+    if parsed.method != "CONNECT" and not H1Grammar.served_request_target?(parsed.target) do
+      {:refuse, 400, :invalid_request_target,
+       "request target #{inspect(parsed.target)} in a form this door does not serve"}
+    else
+      :ok
+    end
+  end
 
-  defp reverse_route_check(%{reverse: reverse}, parsed) do
+  defp route_check(%{reverse: reverse}, parsed) do
     pinned_site_id = Map.get(reverse, :site_id)
     host_header = parsed.original_host_header
 
@@ -452,9 +461,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       parsed.method == "CONNECT" ->
         {:refuse, 405, :connect_refused, "CONNECT #{inspect(parsed.target)} is never tunneled"}
 
-      # See `H1Grammar.reverse_request_target?/1`: the authority check below
+      # See `H1Grammar.served_request_target?/1`: the authority check below
       # reads `http(s)://` targets only.
-      not H1Grammar.reverse_request_target?(parsed.target) ->
+      not H1Grammar.served_request_target?(parsed.target) ->
         {:refuse, 400, :invalid_request_target,
          "request target #{inspect(parsed.target)} in a form this door does not serve"}
 
@@ -498,7 +507,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The same answer and the same count the ingress gives the same request
   # when it opens a connection: logged, counted as a front-door refusal of
   # the pinned site's tenant, not recorded as an exchange, connection closed.
-  defp refuse_reverse_route(state, status, reason, detail) do
+  defp refuse_route(%{reverse: nil} = state, status, reason, detail) do
+    Logger.warning(
+      "[H1PoolForwarder] request refused: #{detail} " <>
+        "(tenant=#{inspect(state.tenant_id)} client=#{inspect(state.client_ip)}) -> #{status}"
+    )
+
+    send_error_safe(state, status)
+    {:error, reason}
+  end
+
+  defp refuse_route(state, status, reason, detail) do
     site_id = Map.get(state.reverse, :site_id)
 
     Logger.warning(
