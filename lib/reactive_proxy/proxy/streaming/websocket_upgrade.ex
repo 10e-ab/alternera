@@ -59,8 +59,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
+  alias ReactiveProxy.Proxy.Streaming.SpyInjection
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.UpstreamFailure
@@ -1776,6 +1778,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         request_trailing_headers: []
       }
       |> put_reverse_exchange_fields(state)
+      |> put_rule_fields(parsed)
+      |> put_spy_test_info(parsed, status, response_headers_list, response_time_us, body)
 
     response_struct = %Response{
       status: status,
@@ -1806,6 +1810,73 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
       :ok
   end
+
+  # The rules ran on the handshake before it got here, and what they did
+  # belongs on its row as on any request's: the fields `Recording` copies
+  # from `ctx.rule_meta`, from which the recorder also writes the rule
+  # execution when the rules ask for one. Without them a rule could change a
+  # handshake and leave no trace.
+  defp put_rule_fields(prepared_request, parsed) do
+    case Map.get(parsed, :rule_meta) do
+      %{} = rule_meta ->
+        Map.merge(prepared_request, %{
+          routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
+          matching_rules: Map.get(rule_meta, :matching_rules, []),
+          compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
+          rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
+          rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
+          record_execution: Map.get(rule_meta, :record_execution, false)
+        })
+
+      _ ->
+        prepared_request
+    end
+  end
+
+  # A spy the handshake matched is evaluated against the answer the client
+  # got: the 101, or a declined upgrade's status, headers and relayed body.
+  # The result goes to the recorder, which writes the test execution. The
+  # spy's result headers are NOT added to the response, as they are on a
+  # plain request: a 101 head goes to the client as the upstream wrote it.
+  defp put_spy_test_info(prepared_request, parsed, status, response_headers, time_us, body) do
+    case Map.get(parsed, :spy_info) do
+      %{} = spy_info when map_size(spy_info) > 0 ->
+        {spy_status, results} =
+          SpyInjection.evaluate(
+            spy_info,
+            [{":status", Integer.to_string(status)} | header_pairs(response_headers)],
+            time_us,
+            body
+          )
+
+        duration = if is_map(results), do: Map.get(results, :evaluation_duration_us, 0), else: 0
+
+        spy_test_info =
+          H1PoolForwarder.build_spy_test_info(%{
+            spy_result: %{
+              spy_info: spy_info,
+              status: spy_status,
+              assertion_results: results,
+              evaluation_duration_us: duration
+            }
+          })
+
+        Map.put(prepared_request, :spy_test_info, spy_test_info)
+
+      _ ->
+        prepared_request
+    end
+  end
+
+  # This path keeps response headers as a map of name to value or values;
+  # `SpyInjection` reads a list of pairs, one per value.
+  defp header_pairs(headers) when is_map(headers) do
+    Enum.flat_map(headers, fn {name, value} ->
+      for v <- List.wrap(value), do: {name, v}
+    end)
+  end
+
+  defp header_pairs(headers) when is_list(headers), do: headers
 
   # An upgrade attempt IS a request the proxy served, and it already leaves an
   # http_exchange row — but this path records directly rather than through

@@ -62,14 +62,22 @@ upgrade happens, and only a request that no mock answered leaves for
 (`forward_after_mock_check/2`). On the forward door a rule that rewrites
 the host or the scheme moves the WebSocket dial, through the client-SSRF
 guard like any dial; on a reverse site `WebSocketUpgrade` pins the dial to
-the site's fixed upstream whatever a rule rewrote. What does not apply to
-a WebSocket is everything on the response side: a matched spy is not
-evaluated, response transformations do not run, the rule executions are
-not written, and `WebSocketRelay` copies frames without consulting either
-family (<<streaming-path>>). The upgrade's exchange row records the
-request as it was dialed, and when the upstream declines the upgrade the
-bytes of its answer that were relayed are recorded as the response body
-(`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
+the site's fixed upstream whatever a rule rewrote. The handshake's
+exchange row carries what the rules did, the fields `Recording` copies
+from `rule_meta` on any request, so the rule executions are written when
+the rules ask for them; and a spy the handshake matched is evaluated
+against the answer the client got, the `101` or a declined upgrade's
+status, headers and relayed body, and leaves its test execution
+(`WebSocketUpgrade.put_rule_fields/2`, `put_spy_test_info/6`). What does
+not apply to a WebSocket: response transformations do not run, the spy's
+result headers are not added to the response (a `101` head goes to the
+client as the upstream wrote it), the handoff claims no `StreamBudget`
+slot (the session holds a tenant connection slot for its whole life, and
+the budget is sized for HTTP/2 streams), and `WebSocketRelay` copies
+frames without consulting either family (<<streaming-path>>). The
+upgrade's exchange row records the request as it was dialed, and when the
+upstream declines the upgrade the bytes of its answer that were relayed
+are recorded as the response body (`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
 request head is parsed and the h2c upgrade check has passed:
 
 ifdef::env-github[]

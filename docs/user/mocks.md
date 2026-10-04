@@ -87,8 +87,10 @@ module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
 
 A WebSocket handshake is matched like any other request: a mock whose
 conditions it meets answers it, and the upgrade does not happen. A spy
-that matches a handshake writes no execution; the session's frames are
-recorded as for any WebSocket.
+that matches a handshake is evaluated against the answer the client got
+(the `101`, or the response of an upstream that declined the upgrade)
+and writes an execution like any other; its result headers are not added
+to that response. The session's frames are recorded as for any WebSocket.
 
 A mock with no conditions at all never matches, but one whose
 conditions are all unticked matches every request, so always leave at

@@ -228,6 +228,86 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     assert {:ok, [200, @upstream_body]} = await_recorded(tenant.id)
   end
 
+  # H1-4 of docs/PROXY_SECURITY_REVIEW.md, the audit half: a rule could act
+  # on a handshake and leave no trace of having done so.
+  @tag :capture_log
+  test "the exchange row says a rule was applied" do
+    tenant = create_tenant()
+    upstream_port = start_capturing_upstream()
+
+    rule!(tenant, "127.0.0.1:#{upstream_port}", [
+      %{"type" => "headers", "add" => %{"X-Rule" => "applied"}}
+    ])
+
+    exchange(tenant, "127.0.0.1:#{upstream_port}")
+    assert_receive {:upstream_head, _head}, 5_000
+
+    assert {:ok, [true]} =
+             await_row(TrafficRepo, "SELECT rules_applied FROM http_exchanges", tenant.id)
+  end
+
+  @tag :capture_log
+  test "a spy that matches it is evaluated and leaves a test execution" do
+    tenant = create_tenant()
+    upstream_port = start_capturing_upstream()
+
+    {:ok, _spy} =
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "GET /data",
+        type: :spy,
+        enabled: true,
+        priority: 100,
+        status_code: 200,
+        conditions: %{
+          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+          "2" => %{
+            "type" => "path",
+            "pattern" => "/data",
+            "operator" => "equals",
+            "enabled" => true
+          }
+        },
+        assertions: %{
+          "combinator" => "and",
+          "groups" => [],
+          "assertions" => [
+            %{"id" => "s1", "type" => "status_code", "operator" => "equals", "value" => "200"}
+          ]
+        }
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+
+    response = exchange(tenant, "127.0.0.1:#{upstream_port}")
+    assert response =~ "HTTP/1.1 200 OK"
+
+    assert {:ok, ["spy", "success"]} =
+             await_row(
+               TrafficRepo,
+               "SELECT execution_type, execution_result FROM test_executions",
+               tenant.id
+             )
+  end
+
+  # One row of the tenant, once the asynchronous write has landed.
+  defp await_row(repo, select, tenant_id, attempts \\ 150) do
+    case repo.query(select <> " WHERE tenant_id = $1 LIMIT 1", [Ecto.UUID.dump!(tenant_id)]) do
+      {:ok, %{rows: [row]}} ->
+        {:ok, row}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_row(repo, select, tenant_id, attempts - 1)
+
+      other ->
+        {:error, other}
+    end
+  end
+
   # Recording is asynchronous.
   defp await_recorded(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
