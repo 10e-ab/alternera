@@ -69,6 +69,9 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         Map.has_key?(assigns, :collapsed_row_id) && assigns[:action] == :collapse ->
           handle_row_collapse(socket, assigns.collapsed_row_id)
 
+        Map.has_key?(assigns, :execution_finished) ->
+          handle_execution_finished(socket, assigns.execution_finished)
+
         true ->
           # Normal update - copy assigns
           socket
@@ -99,6 +102,23 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
       end
 
     {:ok, socket}
+  end
+
+  # A run of `scenario_id` finished (forwarded by the parent from the
+  # `tenant:<id>:scenarios` broadcast). The row's Last Run column and, when its
+  # executions were already loaded, the expanded panel's list are stale: reload
+  # both. Executions first, so the stream reset renders the fresh list.
+  defp handle_execution_finished(socket, scenario_id) do
+    scenario_id_str = to_string(scenario_id)
+
+    socket =
+      if Map.has_key?(socket.assigns.scenario_executions, scenario_id_str) do
+        load_scenario_executions(socket, scenario_id_str)
+      else
+        socket
+      end
+
+    load_scenarios(socket)
   end
 
   # Handle row expand forwarded from parent LiveView via send_update
