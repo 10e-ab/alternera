@@ -31,9 +31,14 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   synchronous `refresh/0` invoked from Ash write hooks
   (`ReactiveProxy.ReverseProxy.SiteCache.RefreshChange`) so the local node
   is coherent before a write returns (contracts/reverse_sites_api.md
-  "Cache-coherence contract"). The table swap is
-  `delete_all_objects` + `insert` — a brief window where lookups miss is
-  accepted for v1 (in-flight connections keep the config they resolved).
+  "Cache-coherence contract"). A reload inserts the new rows and then
+  deletes the keys that are no longer among them, so a lookup never meets
+  an empty table. It then closes the established connections of every site
+  that is no longer in the table (`ConnectionTracker.close_sites_not_in/2`):
+  a connection is pinned to its site when it is admitted, and would
+  otherwise go on being served after the site was disabled or deleted. A
+  site that is still served keeps its connections, with the configuration
+  they resolved when they were admitted.
   """
 
   use GenServer
@@ -41,6 +46,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.Proxy.ReverseSiteHostname
   alias ReactiveProxy.ReverseProxy.SiteCache.Matcher
@@ -260,11 +266,16 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
 
   defp store_rows(rows) do
     if table_exists?(@vhosts_table) do
-      # Brief empty window between delete_all and insert is accepted for
-      # v1: lookups in that window miss (client sees a refusal/retry);
-      # in-flight connections are unaffected.
-      :ets.delete_all_objects(@vhosts_table)
+      # The new rows go in first and the keys that are no longer among them
+      # are deleted after, so a lookup never meets an empty table.
       :ets.insert(@vhosts_table, rows)
+      current = MapSet.new(rows, fn {key, _entry} -> key end)
+
+      for {key, _entry} <- :ets.tab2list(@vhosts_table), not MapSet.member?(current, key) do
+        :ets.delete(@vhosts_table, key)
+      end
+
+      close_unserved_connections(rows)
       :ok
     else
       Logger.error(
@@ -273,6 +284,18 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
 
       {:error, :vhosts_table_missing}
     end
+  end
+
+  # A connection is pinned to its site when the ingress admits it, and a
+  # WebSocket or an idle keep-alive connection asks nothing of this table
+  # again. A site that has left the table (disabled, deleted, or absent
+  # because a gating layer went off) therefore has its connections closed
+  # here, on every reload: the one a write on this node triggers, and the
+  # periodic one that brings in a write made on another node.
+  defp close_unserved_connections(rows) do
+    served = for {_key, entry} <- rows, do: entry.site_id
+    _closed = ConnectionTracker.close_sites_not_in(served)
+    :ok
   end
 
   defp load_rows do

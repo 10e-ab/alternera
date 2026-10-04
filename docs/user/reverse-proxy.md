@@ -123,9 +123,11 @@ sites have them, and restarts.
 without touching the others, and **Delete** asks for confirmation.
 
 A change to a site is live on the node that made it before the save
-returns and on the other nodes within 30 seconds; connections already
-open keep the configuration they resolved, so deleting a site does not
-cut them.
+returns and on the other nodes within 30 seconds. An edit applies to new
+connections: one that is already open keeps the upstream and the header
+settings it resolved. Disabling or deleting a site closes the connections
+that are open to it, WebSockets included, as does switching the tenant's
+**Reverse Proxy** off.
 
 ### How a request is served and refused
 
@@ -280,7 +282,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a rule rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full. |
-| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Disabling or deleting the site, or taking the hostname off it, is the exception: the next request on an open connection gets `421`. On an installation with several nodes the other nodes follow within 30 seconds. |
+| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Taking a hostname off the site is the exception: the next request on an open connection under that name gets `421`. Disabling or deleting the site closes its open connections. On an installation with several nodes the other nodes follow within 30 seconds. |
 
 Every refusal is written to the server log with the client address and
 the hostname it asked for, so a request that never shows in the

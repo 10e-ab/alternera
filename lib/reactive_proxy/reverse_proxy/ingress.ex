@@ -86,6 +86,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     case ConnectionAdmission.claim_tenant_slot(pinned_entry.tenant_id) do
       :ok ->
         ConnectionTracker.tag_current_tenant(pinned_entry.tenant_id)
+        ConnectionTracker.tag_current_site(pinned_entry.site_id)
 
         # `H2HolderCodec` (like every H2 dispatch site) expects the 24-byte
         # client connection preface to have been consumed by its caller —
@@ -189,6 +190,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     case ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
       :ok ->
         ConnectionTracker.tag_current_tenant(entry.tenant_id)
+        ConnectionTracker.tag_current_site(entry.site_id)
         connection_type = if meta.transport == :tls, do: :https, else: :http
         inbound_id = record_inbound(socket, entry, meta, connection_type)
         dispatch(socket, entry, meta, :h1, client_ip, inbound_id, initial_data: initial_data)

@@ -32,6 +32,15 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   connection's row is. It exists for `close_tenant/2`: disabling a tenant
   refuses new identities at the auth caches, and this is what reaches the
   connections that already have one.
+
+  ## Site tags
+
+  A reverse connection is pinned to one site for its life. The site lives in
+  a second companion table of the same shape, `{conn_id, pid, site_id}`,
+  written by `set_site/2` where the reverse ingress admits the connection.
+  It exists for `close_sites_not_in/2`: a site that is disabled or deleted
+  drops out of the vhost table, which refuses new connections, and this is
+  what reaches the ones already pinned to it.
   """
 
   require Logger
@@ -41,6 +50,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   @table :proxy_connections
   @tenant_table :proxy_connection_tenants
+  @site_table :proxy_connection_sites
   # How long `close_tenant/2` lets an HTTP/2 GOAWAY or a WebSocket
   # Close(1001) drain before the connection is killed outright.
   @tenant_close_grace_ms 5_000
@@ -70,8 +80,8 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       :ets.new(@table, [:named_table, :public, :set, {:write_concurrency, true}])
     end
 
-    if :ets.info(@tenant_table, :name) == :undefined do
-      :ets.new(@tenant_table, [:named_table, :public, :set, {:write_concurrency, true}])
+    for table <- [@tenant_table, @site_table], :ets.info(table, :name) == :undefined do
+      :ets.new(table, [:named_table, :public, :set, {:write_concurrency, true}])
     end
 
     :ok
@@ -269,7 +279,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec unregister(term()) :: true
   def unregister(conn_id) do
     if table_exists?() do
-      delete_tenant_tag(conn_id)
+      delete_tags(conn_id)
       :ets.delete(@table, conn_id)
     else
       true
@@ -282,7 +292,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec cleanup_by_pid(pid()) :: true
   def cleanup_by_pid(pid) do
     if table_exists?() do
-      if tenant_table_exists?(), do: :ets.match_delete(@tenant_table, {:_, pid, :_})
+      for table <- [@tenant_table, @site_table], tag_table_exists?(table) do
+        :ets.match_delete(table, {:_, pid, :_})
+      end
+
       :ets.match_delete(@table, {:_, pid, :_, :_, :_})
     else
       true
@@ -306,7 +319,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec close_tenant(String.t(), non_neg_integer()) :: non_neg_integer()
   def close_tenant(tenant_id, grace_ms \\ @tenant_close_grace_ms) when is_binary(tenant_id) do
-    rows = tenant_rows(tenant_id)
+    rows = tagged_rows(@tenant_table, tenant_id)
 
     if rows != [] do
       Logger.warning(
@@ -314,11 +327,120 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
           "#{length(rows)} established connection(s)"
       )
 
-      Enum.each(rows, &signal_tenant_close/1)
-      kill_after_grace(Enum.map(rows, fn {_id, pid, _, _, _} -> pid end), grace_ms)
+      close_rows(rows, grace_ms)
     end
 
     length(rows)
+  end
+
+  @doc """
+  Tags a connection with the reverse site it is pinned to. Called where the
+  reverse ingress admits the connection. A `nil` site, an unknown connection
+  or a missing table is a no-op.
+  """
+  @spec set_site(term(), String.t() | nil) :: true
+  def set_site(_conn_id, nil), do: true
+
+  def set_site(conn_id, site_id) when is_binary(site_id) do
+    if tag_table_exists?(@site_table) do
+      case :ets.lookup(@table, conn_id) do
+        [{^conn_id, pid, _last_activity, _conn_type, _target}] ->
+          :ets.insert(@site_table, {conn_id, pid, site_id})
+
+        [] ->
+          Logger.debug(
+            "[ConnectionTracker] no row for #{inspect(conn_id)}; site #{site_id} not " <>
+              "tagged, so disabling or deleting it will not close this connection"
+          )
+
+          true
+      end
+    else
+      true
+    end
+  end
+
+  @doc """
+  `set_site/2` for the calling handler, whose connection id every door
+  stamps into Logger metadata as `:con_id`.
+  """
+  @spec tag_current_site(String.t() | nil) :: true
+  def tag_current_site(site_id) do
+    case Logger.metadata()[:con_id] do
+      nil when is_binary(site_id) ->
+        Logger.warning(
+          "[ConnectionTracker] no con_id in Logger metadata; site #{site_id} not " <>
+            "tagged, so disabling or deleting it will not close this connection"
+        )
+
+        true
+
+      nil ->
+        true
+
+      conn_id ->
+        set_site(conn_id, site_id)
+    end
+  end
+
+  @doc "The reverse site a connection is tagged with, or `nil`."
+  @spec site_of(term()) :: String.t() | nil
+  def site_of(conn_id) do
+    if tag_table_exists?(@site_table) do
+      case :ets.lookup(@site_table, conn_id) do
+        [{^conn_id, _pid, site_id}] -> site_id
+        [] -> nil
+      end
+    end
+  end
+
+  @doc """
+  Closes every connection on this node whose site tag is not in
+  `served_site_ids`, with the signals `close_tenant/2` gives: GOAWAY for
+  HTTP/2, Close(1001) for a WebSocket, the socket shut down at once for
+  HTTP/1.1, and a kill for whatever is still alive after `grace_ms`.
+
+  `ReverseProxy.SiteCache` calls it with the sites of the vhost table each
+  time it has reloaded that table, on the node where a site was written and,
+  through the periodic reload, on every other. A site leaves the table when
+  it is disabled or deleted, when its tenant's reverse switch or the tenant
+  itself is turned off, and when the installation flag or the licence is.
+  A connection with no site tag, which is every forward-door connection, is
+  never touched. Returns the number of connections signalled.
+  """
+  @spec close_sites_not_in(Enumerable.t(), non_neg_integer()) :: non_neg_integer()
+  def close_sites_not_in(served_site_ids, grace_ms \\ @tenant_close_grace_ms) do
+    if tag_table_exists?(@site_table) do
+      served = MapSet.new(served_site_ids)
+
+      rows =
+        @site_table
+        |> :ets.select([{{:_, :_, :"$1"}, [], [:"$1"]}])
+        |> Enum.uniq()
+        |> Enum.reject(&MapSet.member?(served, &1))
+        |> Enum.flat_map(fn site_id ->
+          rows = tagged_rows(@site_table, site_id)
+
+          if rows != [] do
+            Logger.warning(
+              "[ConnectionTracker] reverse site #{site_id} is no longer served — " <>
+                "closing #{length(rows)} established connection(s)"
+            )
+          end
+
+          rows
+        end)
+
+      if rows != [], do: close_rows(rows, grace_ms)
+      length(rows)
+    else
+      0
+    end
+  end
+
+  defp close_rows(rows, grace_ms) do
+    Enum.each(rows, &signal_close/1)
+    kill_after_grace(Enum.map(rows, fn {_id, pid, _, _, _} -> pid end), grace_ms)
   end
 
   @doc """
@@ -342,15 +464,16 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     :ok
   end
 
-  defp tenant_rows(tenant_id) do
-    if tenant_table_exists?() do
-      @tenant_table
-      |> :ets.match({:"$1", :_, tenant_id})
+  # The connection rows whose tag in `tag_table` is `value`.
+  defp tagged_rows(tag_table, value) do
+    if tag_table_exists?(tag_table) do
+      tag_table
+      |> :ets.match({:"$1", :_, value})
       |> Enum.flat_map(fn [conn_id] ->
         case :ets.lookup(@table, conn_id) do
           [] ->
             # A tag that outlived its row: drop it rather than skip it forever.
-            delete_tenant_tag(conn_id)
+            :ets.delete(tag_table, conn_id)
             []
 
           rows ->
@@ -362,19 +485,19 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     end
   end
 
-  defp signal_tenant_close({_id, _pid, _last, _type, {:http2, h2_pid}}),
+  defp signal_close({_id, _pid, _last, _type, {:http2, h2_pid}}),
     do: send(h2_pid, :graceful_shutdown)
 
-  defp signal_tenant_close({_id, _pid, _last, _type, {:websocket, ws_pid}}),
+  defp signal_close({_id, _pid, _last, _type, {:websocket, ws_pid}}),
     do: send(ws_pid, :graceful_shutdown)
 
-  defp signal_tenant_close({_id, _pid, _last, _type, {:sync_socket, socket, socket_mod}}) do
+  defp signal_close({_id, _pid, _last, _type, {:sync_socket, socket, socket_mod}}) do
     socket_mod.shutdown(socket, :read_write)
   catch
     _, _ -> :ok
   end
 
-  defp signal_tenant_close({_id, pid, _last, _type, _target}), do: kill_and_forget(pid)
+  defp signal_close({_id, pid, _last, _type, _target}), do: kill_and_forget(pid)
 
   # :kill, not :shutdown — the H2 codec traps exits (see force_kill_survivors/1).
   # A killed handler never reaches its `after` block, and only the forward
@@ -406,11 +529,17 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   defp tracked_pid?(pid),
     do: table_exists?() and :ets.match(@table, {:_, pid, :_, :_, :_}) != []
 
-  defp delete_tenant_tag(conn_id) do
-    if tenant_table_exists?(), do: :ets.delete(@tenant_table, conn_id)
+  defp delete_tags(conn_id) do
+    for table <- [@tenant_table, @site_table], tag_table_exists?(table) do
+      :ets.delete(table, conn_id)
+    end
+
+    :ok
   end
 
-  defp tenant_table_exists?, do: :ets.info(@tenant_table, :size) != :undefined
+  defp tenant_table_exists?, do: tag_table_exists?(@tenant_table)
+
+  defp tag_table_exists?(table), do: :ets.info(table, :size) != :undefined
 
   @doc """
   Returns the current connection count.
@@ -485,7 +614,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
           Process.exit(pid, :timeout)
         end
 
-        delete_tenant_tag(conn_id)
+        delete_tags(conn_id)
         :ets.delete(@table, conn_id)
       end)
 

@@ -312,10 +312,11 @@ absolute-form authority that does not resolve to the pinned site's id in
 shared head grammar. The refused request is answered with an empty body
 and `Connection: close`, is not recorded as an exchange, and ends the
 connection. The first request is checked twice, once by the ingress and
-once here. Because the check reads the live table, a site that is
-disabled or deleted while an HTTP/1.1 connection is open is refused at
-that connection's next request; the connection itself is not closed
-before then. On HTTP/2
+once here. Because the check reads the live table, a hostname taken off
+a site while an HTTP/1.1 connection is open is refused at that
+connection's next request. A site that is disabled or deleted does not
+wait for a next request: its connections are closed when the table is
+reloaded (<<The site cache>>). On HTTP/2
 `H2HolderCodec` checks every stream's `:authority` against the pinned site
 before doing any work for it: a foreign or unknown authority gets a 421 on
 that stream (plus `RST_STREAM(NO_ERROR)` if the client is still uploading)
@@ -364,10 +365,28 @@ Refresh is periodic (`cache_refresh_ms`, default 30 seconds) and
 synchronous on writes: the Ash resources run
 `SiteCache.RefreshChange` as a change hook, so the local node is coherent
 before a create or update returns. Other nodes pick the change up on their
-next periodic tick; see <<multi-instance>>. The swap is a delete-all
-followed by inserts, and the brief window in which a lookup can miss is
-accepted; connections already in flight keep the configuration they
-resolved. The cert-path table is not part of that swap: certificates are
+next periodic tick; see <<multi-instance>>. A reload inserts the new rows
+and then deletes the keys that are no longer among them, so a lookup never
+meets an empty table.
+
+A connection is pinned to its site when the ingress admits it, and it is
+tagged with the site id in `ConnectionTracker` at the same point
+(`tag_current_site/1`). After every reload the cache hands the tracker the
+ids of the sites in the table, and `close_sites_not_in/2` closes the
+connections tagged with any other: `GOAWAY` on HTTP/2, Close(1001) on a
+WebSocket, the socket shut down on HTTP/1.1, and a kill for what is still
+alive five seconds later, the signals a disabled tenant's connections get
+(<<tenancy-and-auth>>). Without it a relayed WebSocket, which asks nothing
+of the table after its handshake, and an HTTP/2 client that sends no
+`:authority` went on being served by a site that had been disabled or
+deleted. A site leaves the table for any failed gating layer, so the same
+happens when the tenant's reverse switch, the installation flag or the
+licence goes off. Because it rides the reload, it reaches the node that
+made the write before the write returns and every other node within the
+refresh interval. A site that is still in the table keeps its connections,
+and they keep the configuration they resolved when they were admitted: an
+edited upstream or header policy applies to new connections. The
+cert-path table is not part of that swap: certificates are
 materialised on the first handshake that needs them and cached until the
 write hook invalidates that certificate, dropping the row and the files
 together.

@@ -142,6 +142,36 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
     end
   end
 
+  # Finding REV-8 of `docs/PROXY_SECURITY_REVIEW.md`: a relayed WebSocket asks
+  # nothing of the vhost table after its handshake, so nothing ended it when
+  # its site was disabled.
+  describe "a site that is disabled" do
+    test "has its established WebSocket closed", ctx do
+      # The tracker tables belong to the forward listener's init; production
+      # runs both listeners.
+      ReactiveProxy.SecureIngressTestHelpers.start_forward_proxy!()
+
+      {:ok, sock} =
+        :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+      upgrade =
+        "GET /ws/live HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+          "Sec-WebSocket-Version: 13\r\n\r\n"
+
+      :ok = :gen_tcp.send(sock, upgrade)
+      {:ok, head, _buf} = read_head_keep_rest(sock, 5_000)
+      assert head =~ "HTTP/1.1 101"
+
+      RP.set_reverse_site_enabled!(ctx.site, false)
+
+      assert closed_within?(sock, 8_000)
+    end
+  end
+
   describe "WebSocket upgrade through the reverse listener" do
     test "upgrade is relayed, frames flow both ways, session + messages recorded", ctx do
       {:ok, sock} =
@@ -250,6 +280,15 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
 
   # Drives an upgrade through the reverse listener and returns the head the
   # UPSTREAM received — which is where forwarded-header injection is visible.
+  # Reads past whatever frames arrive; true once the peer has closed.
+  defp closed_within?(sock, timeout) do
+    case :gen_tcp.recv(sock, 0, timeout) do
+      {:ok, _frames} -> closed_within?(sock, timeout)
+      {:error, :closed} -> true
+      {:error, :timeout} -> false
+    end
+  end
+
   defp ws_upgrade_head(ctx, extra_headers) do
     {:ok, sock} =
       :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
