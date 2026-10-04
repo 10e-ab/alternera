@@ -1039,6 +1039,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       tenant_id: tenant_id,
       name: "#{host} CA Certificate",
       description: "Imported from SSL error",
+      # The certificate the host presented: trusted as that host's only.
+      pinned_host: host,
       cert_pem: error_record.server_certificate_pem,
       subject: cert_info.subject,
       issuer: cert_info.issuer,
@@ -1089,6 +1091,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       tenant_id: tenant_id,
       name: "#{host} CA Certificate",
       description: "Extracted from #{host}:#{port}",
+      pinned_host: host,
       cert_pem: cert_info.pem,
       subject: cert_info.subject,
       issuer: cert_info.issuer,

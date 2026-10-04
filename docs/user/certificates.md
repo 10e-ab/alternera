@@ -186,7 +186,14 @@ The list is used only in the **Verify with Custom CA Certificates**
 mode below; it replaces the system bundle rather than extending it. A
 certificate in the list may itself be a leaf: the proxy accepts it as
 a trust anchor, the way a Java trust store does, which is why
-extracting a server's own certificate is enough. Every certificate in
+extracting a server's own certificate is enough. A server's own
+certificate is trusted for one host: the one it was extracted from or
+imported for, which is stored with it, or a host its own names cover.
+Presented by any other host it is refused, so the key of one internal
+server cannot answer for the tenant's other upstreams. A certificate
+uploaded as a file has no host stored with it, so as a server's own
+certificate it works only where its names match; extract it from the
+host instead. Every certificate in
 the list is trusted; there is no active flag. MCP:
 `list_upstream_ca_certs`, `create_upstream_ca_cert` (name, description
 and the PEM; the subject, validity and fingerprint are derived from

@@ -370,7 +370,18 @@ Custom-CA mode is deliberately laxer than a CA store. It installs a
 `partial_chain` callback and a `verify_fun` that accept any uploaded
 certificate found anywhere in the presented chain as the trust anchor,
 including a self-signed leaf, which is what makes "upload the server's own
-certificate" work the way a Java truststore does. It also has a sharp
+certificate" work the way a Java truststore does. The peer's own
+certificate is the one case OTP checks no hostname for: with the anchor
+last in the path it validates an empty path under it, and a self-signed
+peer that the `verify_fun` accepts ends validation there, so the
+`valid_peer` event that carries the hostname check never fires. Both
+places therefore ask `peer_anchor_allowed?/2` first: the certificate
+stands as the peer's own only for the host in its row's `pinned_host`
+(set by the extract and import actions, normalised to lower case), or for
+a host its own names cover (`:public_key.pkix_verify_hostname/3` with the
+HTTPS match function), or when the tenant has hostname verification off.
+A CA above the peer is taken as before and the path under it gets OTP's
+own hostname check. It also has a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
 `:verify_peer` but supplies no `cacerts`, so every dial fails rather than
 quietly falling back to the system store. Unlike the client identities,

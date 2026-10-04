@@ -273,7 +273,10 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
     case CertificateExtractor.extract_from_host(host, port) do
       {:ok, cert_info} ->
-        extracted_cert = Map.put(cert_info, :extracted_from, "#{host}:#{port}")
+        extracted_cert =
+          cert_info
+          |> Map.put(:extracted_from, "#{host}:#{port}")
+          |> Map.put(:extracted_host, host)
 
         socket =
           socket
@@ -367,7 +370,10 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         valid_until: extracted_cert.valid_until,
         fingerprint_sha256: extracted_cert.fingerprint_sha256,
         key_type: extracted_cert.key_type,
-        key_size: extracted_cert.key_size
+        key_size: extracted_cert.key_size,
+        # What was extracted is the host's own certificate, so it is trusted
+        # as that host's and no other's.
+        pinned_host: Map.get(extracted_cert, :extracted_host)
       },
       actor: current_user,
       tenant: tenant_id

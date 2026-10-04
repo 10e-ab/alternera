@@ -121,6 +121,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
 
     assert cert.fingerprint_sha256 == fingerprint
     assert cert.cert_pem =~ "BEGIN CERTIFICATE"
+    # The host's own certificate is trusted for that host only.
+    assert cert.pinned_host == "localhost"
     refute has_element?(view, "#extracted-cert-form")
   end
 

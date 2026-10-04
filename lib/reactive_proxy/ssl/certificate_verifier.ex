@@ -228,7 +228,10 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
     ssl_opts =
       if verification_mode == :verify_peer do
         ssl_opts ++
-          trust_store_options(ssl_settings.trust_store_source, tenant_id) ++
+          trust_store_options(ssl_settings.trust_store_source, tenant_id, %{
+            hostname: hostname,
+            verify_hostname?: ssl_settings.verify_hostname
+          }) ++
           hostname_verification_options(ssl_settings.verify_hostname, hostname)
       else
         ssl_opts
@@ -242,7 +245,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   end
 
   # Get trust store options (cacerts or cacertfile)
-  defp trust_store_options(:system, _tenant_id) do
+  defp trust_store_options(:system, _tenant_id, _peer) do
     # Use system CA bundle
     case :public_key.cacerts_get() do
       [] ->
@@ -254,7 +257,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
     end
   end
 
-  defp trust_store_options(:custom, tenant_id) do
+  defp trust_store_options(:custom, tenant_id, peer) do
     # Use only custom CA certificates
     Logger.info("Loading custom CA trust store for tenant #{tenant_id}")
 
@@ -266,20 +269,22 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
         []
 
-      cacerts ->
+      pinned ->
+        cacerts = Enum.map(pinned, fn {der, _pinned_host} -> der end)
         Logger.info("Using #{length(cacerts)} custom CA certificates for tenant #{tenant_id}")
+        peer = Map.put(peer, :pinned_hosts, pinned_hosts(pinned))
 
         # Add both partial_chain and verify_fun to accept leaf certificates as trust anchors
         # This mimics Java truststore behavior where leaf certs can be trust anchors
         [
           cacerts: cacerts,
-          partial_chain: &partial_chain_anchor(cacerts, &1),
-          verify_fun: {&verify_peer_custom/3, %{trusted_certs: cacerts}}
+          partial_chain: &partial_chain_anchor(cacerts, peer, &1),
+          verify_fun: {&verify_peer_custom/3, %{trusted_certs: cacerts, peer: peer}}
         ]
     end
   end
 
-  defp trust_store_options(:combined, tenant_id) do
+  defp trust_store_options(:combined, tenant_id, peer) do
     # Use both system and custom CA certificates
     system_cas =
       case :public_key.cacerts_get() do
@@ -287,15 +292,25 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
         cacerts -> cacerts
       end
 
-    custom_cas = load_custom_ca_certs(tenant_id)
+    pinned = load_custom_ca_certs(tenant_id)
+    custom_cas = Enum.map(pinned, fn {der, _pinned_host} -> der end)
     all_cacerts = system_cas ++ custom_cas
+    peer = Map.put(peer, :pinned_hosts, pinned_hosts(pinned))
 
     # Add partial_chain and verify_fun callbacks for custom certificates in combined mode
     [
       cacerts: all_cacerts,
-      partial_chain: &partial_chain_anchor(custom_cas, &1),
-      verify_fun: {&verify_peer_custom/3, %{trusted_certs: custom_cas}}
+      partial_chain: &partial_chain_anchor(custom_cas, peer, &1),
+      verify_fun: {&verify_peer_custom/3, %{trusted_certs: custom_cas, peer: peer}}
     ]
+  end
+
+  # The hosts each trusted certificate is pinned to, by certificate.
+  defp pinned_hosts(pinned) do
+    Enum.reduce(pinned, %{}, fn
+      {_der, nil}, acc -> acc
+      {der, host}, acc -> Map.update(acc, der, [host], &[host | &1])
+    end)
   end
 
   # Load custom CA certificates from database
@@ -341,8 +356,12 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
                   "Decoded #{length(pem_entries)} PEM entries from certificate #{ca_cert.name}"
                 )
 
+                # Every certificate of the row carries the row's pinned host
+                # (see `peer_anchor_allowed?/2`).
+                pinned_host = Map.get(ca_cert, :pinned_host)
+
                 Enum.map(pem_entries, fn
-                  {:Certificate, der_cert, :not_encrypted} -> der_cert
+                  {:Certificate, der_cert, :not_encrypted} -> {der_cert, pinned_host}
                   _ -> nil
                 end)
                 |> Enum.reject(&is_nil/1)
@@ -389,16 +408,23 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
           "Checking if self-signed certificate matches one of #{length(trusted_certs)} trusted certificates"
         )
 
-        # Check if this certificate is in our trusted list
-        if Enum.member?(trusted_certs, der_cert) do
-          Logger.info("Self-signed certificate matches a trusted certificate, accepting")
-          {:valid, user_state}
-        else
-          Logger.warning(
-            "Self-signed certificate does not match any trusted certificate, rejecting"
-          )
+        # Check if this certificate is in our trusted list, and trusted for
+        # this host: accepting it here ends the validation, so the hostname
+        # check that follows a validated path never runs for it.
+        cond do
+          not Enum.member?(trusted_certs, der_cert) ->
+            Logger.warning(
+              "Self-signed certificate does not match any trusted certificate, rejecting"
+            )
 
-          {:fail, :selfsigned_peer}
+            {:fail, :selfsigned_peer}
+
+          peer_anchor_allowed?(der_cert, Map.get(user_state, :peer)) ->
+            Logger.info("Self-signed certificate matches a trusted certificate, accepting")
+            {:valid, user_state}
+
+          true ->
+            {:fail, :hostname_check_failed}
         end
 
       {:bad_cert, reason} ->
@@ -428,7 +454,14 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   # Partial chain anchor function
   # This allows leaf certificates to act as trust anchors, similar to Java truststores
   # If any certificate in the chain matches one of our trusted certificates, accept it
-  defp partial_chain_anchor(trusted_certs, chain) do
+  #
+  # The chain arrives as OTP's path: the peer's own certificate is last. When
+  # the match is that certificate, OTP validates an empty path under it and
+  # the hostname check, which runs for a validated peer, never does. So the
+  # peer's own certificate is taken as an anchor only for a host it is
+  # trusted for (`peer_anchor_allowed?/2`); a CA above it is taken as before,
+  # and the path below it is validated, hostname included.
+  defp partial_chain_anchor(trusted_certs, peer, chain) do
     Logger.info(
       "partial_chain_anchor called with #{length(chain)} certificates in chain, #{length(trusted_certs)} trusted certificates"
     )
@@ -454,12 +487,68 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
         :unknown_ca
 
       idx ->
-        # Found a matching certificate, use it as trust anchor
-        Logger.info(
-          "Found matching certificate at index #{idx} in chain, accepting as trust anchor"
-        )
+        anchor = Enum.at(chain, idx)
 
-        {:trusted_ca, Enum.at(chain, idx)}
+        if idx == length(chain) - 1 and not peer_anchor_allowed?(anchor, peer) do
+          :unknown_ca
+        else
+          # Found a matching certificate, use it as trust anchor
+          Logger.info(
+            "Found matching certificate at index #{idx} in chain, accepting as trust anchor"
+          )
+
+          {:trusted_ca, anchor}
+        end
     end
+  end
+
+  # Whether a trusted certificate may stand as the peer's own certificate for
+  # the host being dialed. It may when the tenant has hostname verification
+  # off, when the certificate is pinned to this host (`pinned_host` of its
+  # `UpstreamCaCertificate`, set when it was extracted from or imported for
+  # the host), or when its own names cover the host. A pin is what makes a
+  # self-signed certificate with other names usable for one host without
+  # making it a credential for every host.
+  defp peer_anchor_allowed?(_der, nil), do: true
+  defp peer_anchor_allowed?(_der, %{verify_hostname?: false}), do: true
+
+  defp peer_anchor_allowed?(der, %{hostname: hostname} = peer) do
+    host = normalize_host(hostname)
+    pinned = peer |> Map.get(:pinned_hosts, %{}) |> Map.get(der, [])
+
+    allowed? = host in pinned or certificate_names_cover?(der, host)
+
+    if not allowed? do
+      Logger.warning(
+        "Trusted certificate presented by #{hostname} is not pinned to that host and its " <>
+          "names do not cover it, rejecting"
+      )
+    end
+
+    allowed?
+  end
+
+  defp normalize_host(host) do
+    host |> String.trim() |> String.downcase() |> String.trim_trailing(".")
+  end
+
+  defp certificate_names_cover?(der, host) do
+    reference =
+      case :inet.parse_address(String.to_charlist(host)) do
+        {:ok, ip} -> {:ip, ip}
+        {:error, _} -> {:dns_id, String.to_charlist(host)}
+      end
+
+    :public_key.pkix_verify_hostname(der, [reference],
+      match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+    )
+  rescue
+    error ->
+      Logger.warning(
+        "Could not check the names of a trusted certificate against #{host}: " <>
+          Exception.message(error)
+      )
+
+      false
   end
 end
