@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.ProxyProtocol
   alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.TlsInfoExtractor
 
@@ -401,7 +402,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp resolve_client_ip(socket) do
     if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
-      case read_proxy_protocol_header(socket) do
+      case ProxyProtocol.read_header(socket) do
         {:ok, client_ip} ->
           Logger.info("PROXY protocol: Real client IP is #{client_ip}")
           client_ip
@@ -3014,100 +3015,4 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Removed record_connect_response_async and record_connection_failure_async
   # We don't record CONNECT requests/responses anymore since they're just tunnel setup
-
-  # Parse PROXY protocol v1 header
-  # Format: PROXY TCP4 <src_ip> <dst_ip> <src_port> <dst_port>\r\n
-  defp read_proxy_protocol_header(socket) do
-    # Read just enough to check for "PROXY " (6 bytes)
-    case :gen_tcp.recv(socket, 6, 100) do
-      {:ok, <<"PROXY ">>} ->
-        # It's a PROXY header, read the rest of the line
-        case read_proxy_line(socket) do
-          {:ok, line} ->
-            parse_proxy_v1_header(line)
-
-          {:error, _} ->
-            {:error, :invalid_proxy_header}
-        end
-
-      {:ok, other} ->
-        # Not a PROXY header, and we have already consumed 6 bytes of whatever
-        # the client actually sent — put them back before anyone else reads.
-        # Dropping them left protocol detection looking at a TLS ClientHello
-        # with its record header missing, which classifies as :http1 and
-        # answers the handshake with a plaintext 400 (the client reports
-        # `{:unsupported_record_type, 72}`); plain H1 lost its method just
-        # as silently.
-        restore_sniffed_bytes(socket, other)
-        Logger.warning("Expected PROXY protocol header but got regular data")
-        {:error, :no_proxy_header}
-
-      {:error, :timeout} ->
-        # Nothing to restore: a byte-counted `recv` that times out leaves the
-        # bytes it did receive in the socket buffer for the next read.
-        {:error, :no_proxy_header}
-
-      {:error, _reason} ->
-        {:error, :no_proxy_header}
-    end
-  end
-
-  # Best-effort: an unrecv only fails on a socket that is already unusable, and
-  # the caller's next read fails with it, so there is nothing to salvage beyond
-  # saying why the connection became unclassifiable.
-  defp restore_sniffed_bytes(socket, bytes) do
-    case :gen_tcp.unrecv(socket, bytes) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[PROXY protocol] failed to restore #{byte_size(bytes)} sniffed bytes: " <>
-            "#{inspect(reason)} — this connection can no longer be classified"
-        )
-
-        :ok
-    end
-  end
-
-  defp read_proxy_line(socket) do
-    # Read until we find \r\n
-    read_proxy_line_acc(socket, <<>>)
-  end
-
-  defp read_proxy_line_acc(socket, acc) do
-    case :gen_tcp.recv(socket, 1, 1000) do
-      {:ok, <<"\r">>} ->
-        case :gen_tcp.recv(socket, 1, 1000) do
-          {:ok, <<"\n">>} ->
-            {:ok, acc}
-
-          _ ->
-            {:error, :invalid_line_ending}
-        end
-
-      {:ok, byte} ->
-        read_proxy_line_acc(socket, <<acc::binary, byte::binary>>)
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp parse_proxy_v1_header(data) do
-    # Parse: TCP4 <src_ip> <dst_ip> <src_port> <dst_port>\r\n
-    case String.split(data, [" ", "\r\n"], parts: 6) do
-      ["TCP4", src_ip, _dst_ip, _src_port, _dst_port | _] ->
-        Logger.debug("PROXY protocol v1: Client IP #{src_ip}")
-        {:ok, src_ip}
-
-      ["TCP6", src_ip, _dst_ip, _src_port, _dst_port | _] ->
-        Logger.debug("PROXY protocol v1 (IPv6): Client IP #{src_ip}")
-        {:ok, src_ip}
-
-      _ ->
-        Logger.warning("Invalid PROXY protocol header format")
-        {:error, :invalid_proxy_header}
-    end
-  end
 end

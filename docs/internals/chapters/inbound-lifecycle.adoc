@@ -119,7 +119,15 @@ parked in `accept/2` cannot service its mailbox.
 
 With `PROXY_PROTOCOL_ENABLED` set, the listener reads a PROXY protocol v1
 header before anything else and believes the source address it carries.
-Version 2, the binary form, is not parsed.
+Version 2, the binary form, is not parsed. `ProxyProtocol.read_header/1`
+reads the line a byte at a time, since what follows it belongs to the
+protocol detector, and gives up at the 107 bytes the protocol allows a v1
+line. The source is taken only when it parses strictly as an address of the
+family the line names (`TCP4` or `TCP6`), and is returned in the form
+`:inet.ntoa/1` gives a socket's own peer address, because it becomes an ETS
+key, a log field and a recorded column. A line that is too long, ends
+wrongly or names no such address is not believed: the connection goes on
+under the socket's own address, minus the bytes the reader consumed.
 
 This is a trust boundary, and it is not defended in code because it cannot
 be: the header is authoritative by design, so anything that can reach the
