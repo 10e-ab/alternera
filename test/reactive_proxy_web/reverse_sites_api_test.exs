@@ -324,6 +324,32 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
       assert json["errors"] != []
     end
 
+    test "returns 422 invalid_hostname for a wildcard with one label after the star", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["*.com"]}))
+
+      assert %{"errors" => [error]} = json_response(conn, 422)
+      assert error["code"] == "invalid_hostname"
+      assert error["detail"] =~ "a wildcard needs at least two labels after `*.`"
+    end
+
+    test "returns 400 invalid_argument on hostnames over 50 hostnames", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      tag = System.unique_integer([:positive])
+      hostnames = for i <- 1..51, do: "h#{i}-#{tag}.reverse.test"
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => hostnames}))
+
+      # An argument error, which AshJsonApi renders as 400 invalid_argument.
+      assert %{"errors" => [error]} = json_response(conn, 400)
+      assert error["code"] == "invalid_argument"
+      assert error["source"]["pointer"] == "/data/attributes/hostnames"
+      assert error["detail"] == "a site can have at most 50 hostnames"
+    end
+
     test "returns 422 invalid_certificate_reference for a missing certificate", %{
       conn: conn,
       tenant_id: tenant_id

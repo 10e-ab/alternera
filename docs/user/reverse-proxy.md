@@ -194,7 +194,10 @@ is normalised to lowercase without a trailing dot and must be a valid
 DNS name of at most 253 characters; a single leading `*.` label makes
 it a wildcard, so `*.acme.example.com` is allowed and
 `api.*.acme.example.com` is refused with "must be a plain hostname or
-a single leading `*.` wildcard".
+a single leading `*.` wildcard". A wildcard needs at least two labels
+after the `*.`, so `*.example.com` is allowed and `*.com` is refused
+with "a wildcard needs at least two labels after `*.`", and a site can
+have at most 50 hostnames.
 
 Hostnames are claimed **globally**, across all tenants of the
 installation. A second site — in any tenant — asking for a name that is

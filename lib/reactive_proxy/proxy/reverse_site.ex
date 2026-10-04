@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
   alias ReactiveProxy.Proxy.ReverseSite.Validations.{
     FeatureLicensed,
+    HostnameCount,
     HostnameSyntax,
     UpstreamHostAllowed
   }
@@ -124,6 +125,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
+      validate {HostnameCount, []}
       validate {UpstreamHostAllowed, []}
 
       change {EnforceSiteLimit, []}
@@ -154,6 +156,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
+      validate {HostnameCount, []}
       validate {UpstreamHostAllowed, []}
 
       change {EnforceCertificateReference, []}

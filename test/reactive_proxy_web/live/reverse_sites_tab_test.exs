@@ -278,6 +278,34 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
       assert html =~ "invalid hostname"
       assert has_element?(view, "form#reverse-site-form")
     end
+
+    test "a one-label wildcard says why it is refused", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+      view |> element("#new-reverse-site") |> render_click()
+
+      html = submit_site_form(view, %{"name" => "Broad", "hostnames" => "*.com"})
+
+      assert html =~ "a wildcard needs at least two labels after"
+      assert has_element?(view, "form#reverse-site-form")
+    end
+
+    test "over 50 hostnames names the limit", %{conn: conn, admin: admin, tenant: tenant} do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+      view |> element("#new-reverse-site") |> render_click()
+
+      tag = System.unique_integer([:positive])
+      hostnames = Enum.map_join(1..51, "\n", &"h#{&1}-#{tag}.rp-test.example")
+
+      html = submit_site_form(view, %{"name" => "Many", "hostnames" => hostnames})
+
+      assert html =~ "a site can have at most 50 hostnames"
+    end
   end
 
   describe "pagination" do

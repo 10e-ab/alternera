@@ -10,6 +10,12 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
       label — `*.acme.example` is valid, `api.*.acme.example` is not,
       because `*` never satisfies the label regex once it's not stripped
       as a leading wildcard.
+    * a wildcard needs at least two labels after the `*.`: `*.example.com`
+      is valid, `*.com` is not. Hostnames are unique across the whole
+      installation and the first claim wins, so a one-label wildcard would
+      take a whole top-level domain from every other tenant. There is no
+      public-suffix list, so `*.co.uk` still passes; the rule bounds the
+      claim, it does not name which suffixes are public.
 
   Does not normalize/mutate the changeset — `ReverseSite.Changes.ManageHostnames`
   does the actual normalization when building the child rows. This
@@ -17,6 +23,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
   invalid_hostname` before any database work happens.
   """
   use Ash.Resource.Validation
+
+  require Logger
 
   alias ReactiveProxy.Proxy.ReverseSite.Errors.InvalidHostname
 
@@ -26,6 +34,9 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
   # Without this bound a many-label hostname passes the per-label checks and
   # only fails later, at the database column, as an opaque 500.
   @max_hostname_bytes 253
+
+  # Labels a wildcard must have after its `*.`; see the moduledoc.
+  @min_wildcard_labels 2
 
   @impl true
   def validate(changeset, _opts, _context) do
@@ -41,10 +52,13 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
   end
 
   defp check(hostname) do
-    if valid?(hostname) do
-      nil
-    else
-      {:error, InvalidHostname.exception(hostname: hostname)}
+    case verdict(hostname) do
+      :ok ->
+        nil
+
+      {:error, reason} ->
+        Logger.warning("Refused reverse site hostname #{inspect(hostname)}: #{reason}")
+        {:error, InvalidHostname.exception(hostname: hostname, reason: reason)}
     end
   end
 
@@ -56,13 +70,22 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
     |> String.trim_trailing(".")
   end
 
-  defp valid?(hostname) when byte_size(hostname) == 0, do: false
-  defp valid?(hostname) when byte_size(hostname) > @max_hostname_bytes, do: false
+  defp verdict(hostname) when byte_size(hostname) == 0, do: {:error, :syntax}
+  defp verdict(hostname) when byte_size(hostname) > @max_hostname_bytes, do: {:error, :syntax}
 
-  defp valid?(hostname) do
+  defp verdict(hostname) do
     case String.split(hostname, ".") do
-      ["*" | rest] when rest != [] -> Enum.all?(rest, &label_valid?/1)
-      labels -> Enum.all?(labels, &label_valid?/1) and "*" not in labels
+      ["*" | rest] when rest != [] ->
+        cond do
+          not Enum.all?(rest, &label_valid?/1) -> {:error, :syntax}
+          length(rest) < @min_wildcard_labels -> {:error, :wildcard_too_broad}
+          true -> :ok
+        end
+
+      labels ->
+        if Enum.all?(labels, &label_valid?/1) and "*" not in labels,
+          do: :ok,
+          else: {:error, :syntax}
     end
   end
 
