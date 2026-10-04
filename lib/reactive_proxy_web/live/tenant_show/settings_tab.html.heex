@@ -1621,16 +1621,24 @@
             </p>
           </:item>
           <:item label="Body matching cap">
-            <.reactive_badge color="blue" variant="small">
-              {format_bytes(@tenant.body_match_max_bytes || 65_536)}
+            <.reactive_badge
+              id="tenant-settings-body-match-cap-value"
+              color="blue"
+              variant="small"
+            >
+              {format_bytes(body_match_cap_in_force(@tenant))}
             </.reactive_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Largest request body read before matching, for body conditions only.
             </p>
           </:item>
           <:item label="Body inspection cap">
-            <.reactive_badge color="blue" variant="small">
-              {format_bytes(@tenant.body_inspect_max_bytes || 1_048_576)}
+            <.reactive_badge
+              id="tenant-settings-body-inspect-cap-value"
+              color="blue"
+              variant="small"
+            >
+              {format_bytes(body_inspect_cap_in_force(@tenant))}
             </.reactive_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Bodies read for assertions after a test has matched, and response bodies recorded on bridged exchanges. Not used for body conditions.

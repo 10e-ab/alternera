@@ -341,8 +341,8 @@ header is not read for matching either. Emptying the box writes the
 default back. The cap cannot exceed 1,048,576 bytes (1 MiB), because
 the body is held in memory before the request is forwarded; a larger
 value is refused when you save. A value stored before this maximum
-existed is treated as 1 MiB; the box still shows the stored number, and
-the card cannot be saved until it is lowered.
+existed is treated as 1 MiB: the box and the card show 1 MiB, and the
+next save of the card stores it.
 
 **Body inspection cap (bytes)** has nothing to do with body conditions.
 It limits four things:
@@ -362,9 +362,9 @@ turn the cap off: the inline storage threshold is used in its place.
 The cap cannot exceed 2,097,152 bytes (2 MiB): the buffer has to stay
 below the HTTP/2 per-stream window of about 4 MiB, or the upstream
 stalls before the buffer can fill. A larger value is refused when you
-save. A value stored before this maximum existed is treated as 2 MiB;
-the box still shows the stored number, and the card cannot be saved
-until it is lowered.
+save. A value stored before this maximum existed is treated as 2 MiB:
+the box and the card show 2 MiB, and the next save of the card stores
+it.
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All
