@@ -11,8 +11,8 @@ defmodule ReactiveProxyWeb.SearchWebSocketSessionsTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ListFixtures
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Search.QueryEncoder
+  alias ReactiveProxy.UUIDv7TestHelper
 
   @type_path "/search?search_type=websocket_sessions&time_range=60"
 
@@ -114,7 +114,7 @@ defmodule ReactiveProxyWeb.SearchWebSocketSessionsTest do
 
     old =
       ListFixtures.create_ws_session(ctx.tenant, %{
-        id: uuid_at(three_hours_ago),
+        id: UUIDv7TestHelper.uuid7_from_datetime(three_hours_ago),
         upstream_url: "wss://delta-old.example.test/long",
         upstream_host: "delta-old.example.test",
         status: "connected",
@@ -279,15 +279,6 @@ defmodule ReactiveProxyWeb.SearchWebSocketSessionsTest do
   defp advanced_path(query) do
     "/search?search_type=websocket_sessions&search_tab=advanced&time_range=60&advanced_query=" <>
       URI.encode_www_form(QueryEncoder.encode(query))
-  end
-
-  # A random UUIDv7 dated at `dt`: the timestamp prefix `from_datetime/1`
-  # gives, the random bits of a fresh id. `from_datetime/1` alone is the
-  # millisecond's lowest id, the same for every caller in that millisecond,
-  # and the session partitions are shared by every async test.
-  defp uuid_at(dt) do
-    String.slice(UUIDv7.from_datetime(dt), 0, 14) <>
-      String.slice(Ash.UUIDv7.generate(), 14..-1//1)
   end
 
   # Results and the scan status land asynchronously.
