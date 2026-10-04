@@ -1,10 +1,12 @@
 defmodule ReactiveProxy.Telemetry.PassthroughMetricsTest do
   @moduledoc """
-  `PassthroughMetrics` turns the proxy's three passthrough telemetry events
+  `PassthroughMetrics` turns the proxy's two passthrough telemetry events
   into `PassthroughStatsCollector` records. Each event lands in its own bucket
-  (intentional HTTPS, fallback HTTPS, plain HTTP), and an event without a
-  tenant is dropped rather than crashing the handler — a raising handler is
-  detached by `:telemetry` for good.
+  (intentional HTTPS, plain HTTP), and an event without a tenant is dropped
+  rather than crashing the handler — a raising handler is detached by
+  `:telemetry` for good. The fallback bucket is written by `Connect` directly,
+  when no leaf can be minted; the `:fallback` event went with the blind tunnel
+  after a failed inner handshake, its only emitter.
 
   Calls `handle_event/4` directly — what is under test is the mapping, not
   `:telemetry`'s dispatch. Every test works on a tenant id of its own, and
@@ -42,24 +44,6 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetricsTest do
     assert %{count: 1} = stats.intentional.hosts["bank.example.com"]
     assert stats.fallback.count == 0
     assert stats.http.requests == 0
-  end
-
-  test "a fallback event counts under its reason" do
-    tenant_id = Ecto.UUID.generate()
-
-    emit(:fallback, %{count: 1}, %{
-      tenant_id: tenant_id,
-      host: "pinned.example.com",
-      port: 443,
-      reason: :certificate_pinning
-    })
-
-    stats = PassthroughStatsCollector.get_current_stats(tenant_id)
-
-    assert stats.fallback.count == 1
-    assert stats.fallback.reasons == %{certificate_pinning: 1}
-    assert %{count: 1} = stats.fallback.hosts["pinned.example.com"]
-    assert stats.intentional.connections == 0
   end
 
   test "an http event counts a request with its status and timing" do

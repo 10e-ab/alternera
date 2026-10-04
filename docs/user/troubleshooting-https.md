@@ -61,6 +61,11 @@ A client that pins the upstream's real certificate can never accept an
 intercepted one. Put such a host on the ignored list so it is tunnelled
 untouched ([ignoring a host or domain](recording.md#ignoring-a-host-or-domain)).
 
+When the handshake inside the tunnel fails, the proxy closes the
+connection; it does not fall back to tunnelling the host unread. The same
+goes for a protocol that is not TLS or HTTP sent through `CONNECT` to an
+intercepted host: it needs the host on the ignored list.
+
 ## The proxy refuses the upstream's certificate
 
 The request fails with an error from the proxy and the SSL Errors tab

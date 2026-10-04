@@ -730,8 +730,7 @@ counted in the passthrough statistics with its reason. The fallback is
 always a blind tunnel, never a silent downgrade of the client's TLS. An
 internal client is the exception, for the reason it is always intercepted:
 where its tunnel cannot be intercepted, `Connect` answers its `CONNECT`
-with a 502 and dials nothing, and where its handshake with the forged leaf
-fails the connection is closed, since a blind tunnel would run its
+with a 502 and dials nothing, since a blind tunnel would run its
 unverified TLS against the real upstream. That
 counting is the plain leg's; the TLS leg's passthrough is thinner. It logs
 the missing CA and relays, without the fallback statistic, the connection
@@ -739,21 +738,20 @@ telemetry, or the ClientHello/ServerHello capture, so a passthrough behind
 the companion relay reaches the byte counters but not the connection
 counts and leaves an inbound row with no TLS facts on it.
 
-There is a second fallback, on the other side of the handshake. If the
-client refuses the minted leaf (certificate pinning, an unsupported
-cipher, or a first byte that only looked like TLS), `perform_ssl_handshake`
-records a certificate error against the tenant, evicts the leaf from the
-cache when the failure names the certificate file itself, and hands the
-connection to `fallback_to_tunnel/6`, which relays blind. That fallback
-dials through `dial_passthrough/3` like every other blind relay, and for a
-specific reason: an intercepted target is otherwise SSRF-checked only
-after a successful inner handshake, so a client that deliberately fails
-the handshake would otherwise reach a raw TCP tunnel to an internal
-address. The TLS leg deliberately does *not* do this.
-`SecureIngress.mitm_inner_tls/7` closes the tunnel on the same failure:
-the client has already been told the tunnel is established, and relaying
-its bytes onward at that point would hand an unverified origin a
-connection the tenant asked the proxy to inspect.
+There is no fallback on the other side of the handshake. If the client
+refuses the minted leaf (certificate pinning, an unsupported cipher, a
+first byte that only looked like TLS, or a protocol the detection does
+not know and tries as TLS), `perform_ssl_handshake` records a certificate
+error against the tenant, evicts the leaf from the cache when the failure
+names the certificate file itself, and closes the connection with the
+reason `handshake_error`. The plain leg used to relay blind from there:
+the client has already been told the tunnel is established, the tenant
+asked for the host to be intercepted, and a client that failed the
+handshake on purpose got an unrecorded tunnel past the rules. Both legs
+now close, the TLS leg in `SecureIngress.mitm_inner_tls/7`. A protocol
+that is not TLS reaches a host through `CONNECT` only when the host is
+passed through (ignored, or not selected for recording), not when it is
+intercepted.
 
 ==== Passthrough
 

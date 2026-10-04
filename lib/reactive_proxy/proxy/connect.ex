@@ -1104,7 +1104,6 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       {:error, reason} ->
         Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-        Logger.debug("[CONNECT] Falling back to tunnel for #{host}")
 
         # A `:certfile`/`:no_certs` handshake error means the MITM leaf cert on
         # disk is broken (e.g. a 0-byte `.pem` left by a failed signing). The
@@ -1125,17 +1124,20 @@ defmodule ReactiveProxy.Proxy.Connect do
             auth_info
           )
 
-        # An internal client is never relayed blind (see `internal_client?/1`).
-        if internal_client?(auth_info) do
-          Logger.warning(
-            "[CONNECT] closing an internal client's tunnel to #{host}:#{port}: the " <>
-              "handshake with the forged leaf failed and it is not relayed blind"
-          )
+        # The tenant asked for this host to be intercepted, and the client
+        # has been told the tunnel is established. Relaying its bytes blind
+        # from here would give any client that fails the handshake on purpose
+        # an unrecorded tunnel past the rules (and would run an internal
+        # client's unverified TLS against the real upstream). The tunnel is
+        # closed, as `SecureIngress.mitm_inner_tls/7` closes it on the TLS
+        # leg. A protocol that is not TLS reaches a host through `CONNECT`
+        # only when the host is passed through, not intercepted.
+        Logger.warning(
+          "[CONNECT] closing the tunnel to #{host}:#{port}: the handshake with the " <>
+            "forged leaf failed and an intercepted host is not relayed blind"
+        )
 
-          ProxyHelpers.close_connection(socket, inbound_id, :handshake_error)
-        else
-          fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip, inbound_id)
-        end
+        ProxyHelpers.close_connection(socket, inbound_id, :handshake_error)
     end
   end
 
@@ -1959,55 +1961,6 @@ defmodule ReactiveProxy.Proxy.Connect do
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
-    end
-  end
-
-  defp fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip, inbound_id) do
-    # Fall back to simple tunneling if SSL termination fails
-    Logger.debug("Falling back to simple tunnel for #{host}:#{port}")
-
-    # Ensure client socket is in passive mode before tunnel_data takes over
-    # (it may be in active mode from a prior SSL handshake attempt)
-    :inet.setopts(client_socket, [{:active, false}])
-
-    # SECURITY (SSRF): intercepted CONNECT targets skip SSRF validation until
-    # AFTER a successful TLS handshake, so a client can deliberately fail the
-    # inner handshake (non-TLS / garbled first byte) to force this fallback and
-    # reach a raw TCP tunnel to an internal/link-local address. This fallback
-    # is a blind relay, so it dials through the guarded dialer like every
-    # other one.
-    case dial_passthrough(host, port, label: "[Connect] tunnel fallback", client_ip: client_ip) do
-      {:ok, upstream_socket} ->
-        Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
-        tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id)
-
-      {:error, {:ssrf_blocked, _reason}} ->
-        emit_fallback_telemetry(tenant_id, client_ip, host, port, :ssrf_blocked)
-        ProxyHelpers.close_connection(client_socket, inbound_id, :ssrf_blocked)
-
-      {:error, {:connect_failed, tunnel_reason}} ->
-        Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
-
-        emit_fallback_telemetry(tenant_id, client_ip, host, port, :upstream_connection_failed)
-        ProxyHelpers.close_connection(client_socket, inbound_id, :upstream_connection_failed)
-    end
-  end
-
-  # Track a failed/blocked tunnel-fallback connection.
-  defp emit_fallback_telemetry(tenant_id, client_ip, host, port, reason) do
-    if tenant_id && client_ip do
-      :telemetry.execute(
-        [:reactive_proxy, :passthrough, :fallback],
-        %{count: 1},
-        %{
-          tenant_id: tenant_id,
-          host: host,
-          port: port,
-          client_ip: client_ip,
-          timestamp: System.system_time(:millisecond),
-          reason: reason
-        }
-      )
     end
   end
 
