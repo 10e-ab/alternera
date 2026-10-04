@@ -316,6 +316,22 @@ mid-flight. The row carries the caller pid rather than a count because
 caller's row can be pruned, where a stuck counter wedged the pool as busy
 for ever. A new pool gets one full grace period.
 
+A pool is spawned per key before anything is dialled: the SSRF guard and
+the self-loop guard run at the dial, inside the caller's transaction,
+where the refusal is answered and recorded. A client that walks hosts or
+ports would therefore leave a process, and the connections it opened,
+behind per target until the sweeper's next pass. `H1ConnectionPool`
+bounds that per tenant. A tenant holds at most 1,000 pools
+(`max_pools_per_tenant/0`), and a spawn at the bound first terminates the
+tenant's idle pool with the oldest activity stamp. A pool with a caller
+in flight is never terminated, so the bound is passed only by as many
+pools as the tenant has requests in flight, which its connection quota
+bounds. Nothing is refused at the bound: what the tenant loses is the
+reuse of its coldest connection. A caller that acquired a pool and lost
+it to an eviction before its checkout sees `:noproc` and re-acquires, the
+same path a settings save takes. The count and the spawn are not atomic,
+so spawns that race can pass the bound by the number of callers racing.
+
 [[applying-pool-settings]]
 ==== Applying changed pool settings
 

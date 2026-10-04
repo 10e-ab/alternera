@@ -68,6 +68,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
   end
 
   @doc """
+  When the pool last saw activity, as `System.monotonic_time(:millisecond)`,
+  or `nil` when it has no row. `H1ConnectionPool` orders a tenant's idle
+  pools by it when the tenant is at its pool bound.
+  """
+  @spec last_activity(pid()) :: integer() | nil
+  def last_activity(pool_pid) do
+    case :ets.whereis(@activity_table) do
+      :undefined ->
+        nil
+
+      _ ->
+        case :ets.lookup(@activity_table, pool_pid) do
+          [{^pool_pid, last_ms}] -> last_ms
+          [] -> nil
+        end
+    end
+  end
+
+  @doc """
   Register the calling process as holding an in-flight transaction on a
   pool. Called by `H1ConnectionPool.transaction/3` before checkout. Pair
   with `mark_idle/1` in an `after` block. A caller has at most one

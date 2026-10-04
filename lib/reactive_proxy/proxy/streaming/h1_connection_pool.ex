@@ -24,6 +24,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   (`PoolManager.generation/1`). A settings save bumps it, so the next
   `acquire/5` misses the registry and spawns a pool under the new settings
   while the previous generation's pools drain (`PoolManager`).
+
+  ## Pools per tenant
+
+  A pool is spawned per key before anything is dialed: the SSRF guard and
+  the self-loop guard run at the dial, inside the caller's transaction,
+  where the refusal is answered and recorded. A client that walks hosts or
+  ports would therefore leave a process, and whatever connections it
+  opened, behind per target until `H1PoolSweeper` passes. `acquire/5`
+  bounds that: a tenant holds at most `max_pools_per_tenant/0` pools, and a
+  spawn at the bound first terminates the tenant's idle pool that was used
+  longest ago. A pool with a caller in flight is never terminated, so the
+  bound is exceeded only by as many pools as the tenant has requests in
+  flight, which its connection quota bounds. Nothing is refused: what a
+  tenant past the bound loses is the reuse of its coldest connection. The
+  count and the spawn are not atomic, so concurrent spawns can pass the
+  bound by the number of callers racing.
   """
 
   require Logger
@@ -40,10 +56,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
   @default_size 16
   @default_checkout_timeout_ms 5_000
+  @max_pools_per_tenant 1_000
 
   @doc "Workers per pool key when the tenant sets no `streaming_h1_pool_size`."
   @spec default_size() :: pos_integer()
   def default_size, do: @default_size
+
+  @doc """
+  Pools one tenant may hold before a spawn evicts its least recently used
+  idle pool (see "Pools per tenant" in the module documentation).
+  """
+  @spec max_pools_per_tenant() :: pos_integer()
+  def max_pools_per_tenant, do: @max_pools_per_tenant
 
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
@@ -342,6 +366,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   defp spawn_pool(key, host, port, scheme, opts) do
     {tenant_id, _, _, _, _, _, _generation} = key
 
+    make_room(tenant_id, Keyword.get(opts, :max_pools, @max_pools_per_tenant))
+
     worker_args =
       [
         tenant_id: tenant_id,
@@ -376,6 +402,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
     case DynamicSupervisor.start_child(H1PoolSupervisor, child_spec) do
       {:ok, pid} ->
+        # Stamped at birth so the pool is the tenant's most recently used
+        # one: a spawn racing this one evicts an older pool, not the pool
+        # this caller is about to check out from.
+        H1PoolSweeper.mark_activity(pid)
         {:ok, pid}
 
       {:error, {:already_started, pid}} ->
@@ -384,6 +414,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  # Keeps the tenant below `max_pools` before a spawn by terminating its
+  # idle pools, least recently used first. A caller that acquired an evicted
+  # pool and has not checked out yet sees `:noproc` and re-acquires
+  # (`transaction/4`).
+  defp make_room(tenant_id, max_pools) do
+    pids =
+      Registry.select(H1PoolRegistry, [
+        {{{:"$1", :_, :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+      ])
+
+    excess = length(pids) - max(max_pools, 1) + 1
+
+    if excess > 0 do
+      pids
+      |> Enum.filter(&H1PoolSweeper.idle?/1)
+      |> Enum.sort_by(&(H1PoolSweeper.last_activity(&1) || 0))
+      |> Enum.take(excess)
+      |> Enum.each(&terminate_pool/1)
+    end
+
+    :ok
   end
 
   defp maybe_put(kw, _key, nil), do: kw
