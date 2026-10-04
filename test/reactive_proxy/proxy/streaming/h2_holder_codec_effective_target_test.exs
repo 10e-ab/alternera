@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
   import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
   alias ReactiveProxy.TrafficRepo
 
@@ -166,5 +167,147 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
     assert {"200", body} = get(conn, headers)
     assert body == "named=- target=1 host=127.0.0.1"
     assert recorded_url(tenant.id) == "http://127.0.0.1:#{port}/pinned"
+  end
+
+  describe "the default port of an absolute URI" do
+    @forward %{
+      reverse: nil,
+      entry_point: :h2_cleartext,
+      upstream_authority_override: nil,
+      dialed_authority: nil
+    }
+
+    defp resolved_authority(path) do
+      head = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "proxy.example:9999"},
+        {":path", path}
+      ]
+
+      resolved = H2HolderCodec.test_resolve_forward_target(@forward, head)
+      {_, authority} = List.keyfind(resolved, ":authority", 0)
+      {_, scheme} = List.keyfind(resolved, ":scheme", 0)
+      {_, path} = List.keyfind(resolved, ":path", 0)
+      {scheme, authority, path}
+    end
+
+    test "is left out of :authority, written or not" do
+      assert resolved_authority("http://example.com:80/a?b=1") ==
+               {"http", "example.com", "/a?b=1"}
+
+      assert resolved_authority("http://example.com/a") == {"http", "example.com", "/a"}
+      assert resolved_authority("https://example.com:443/") == {"https", "example.com", "/"}
+    end
+
+    test "a port that is not the scheme's default stays" do
+      assert resolved_authority("http://example.com:443/") == {"http", "example.com:443", "/"}
+      assert resolved_authority("https://example.com:8443/") == {"https", "example.com:8443", "/"}
+    end
+  end
+
+  describe "a cleartext connection whose streams name their targets in host" do
+    # The address the client dialed: a relay in front of the proxy.
+    @relay "relay.example:9999"
+
+    defp get(conn, sid, headers) do
+      conn = send_request(conn, sid, headers)
+      {conn, status, body, _headers} = read_response(conn, sid)
+      {conn, status, body}
+    end
+
+    defp via_relay(path, host), do: get_headers(@relay, path) ++ [{"host", host}]
+
+    defp recorded_url_ending(tenant_id, suffix, attempts \\ 100) do
+      case TrafficRepo.query(
+             "SELECT url FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2",
+             [Ecto.UUID.dump!(tenant_id), "%" <> suffix]
+           ) do
+        {:ok, %{rows: [[url]]}} ->
+          url
+
+        _ when attempts > 0 ->
+          Process.sleep(30)
+          recorded_url_ending(tenant_id, suffix, attempts - 1)
+
+        other ->
+          flunk("no exchange row recorded for #{suffix}: #{inspect(other)}")
+      end
+    end
+
+    setup %{tenant: tenant} do
+      first = start_bandit(__MODULE__.PortPlug)
+      second = start_bandit(__MODULE__.PortPlug)
+
+      # What `Http2Handler` hands the codec after the first stream named
+      # `first` in its `host` field.
+      conn =
+        connect(tenant.id,
+          auth_info: %{},
+          entry_point: :h2_cleartext,
+          upstream_authority_override: "127.0.0.1:#{first}",
+          dialed_authority: @relay
+        )
+
+      %{conn: conn, first: first, second: second}
+    end
+
+    test "each stream is served and recorded as the host it names",
+         %{tenant: tenant, conn: conn, first: first, second: second} do
+      assert {conn, "200", body} = get(conn, 1, via_relay("/one", "127.0.0.1:#{first}"))
+      assert body == "#{first}"
+
+      assert {_conn, "200", body} = get(conn, 3, via_relay("/two", "127.0.0.1:#{second}"))
+      assert body == "#{second}"
+
+      # Both rows, whichever is written first.
+      assert recorded_url_ending(tenant.id, "/one") == "http://127.0.0.1:#{first}/one"
+      assert recorded_url_ending(tenant.id, "/two") == "http://127.0.0.1:#{second}/two"
+    end
+
+    test "a later stream that names its target in :authority is served there",
+         %{conn: conn, first: first, second: second} do
+      assert {conn, "200", body} = get(conn, 1, via_relay("/one", "127.0.0.1:#{first}"))
+      assert body == "#{first}"
+
+      assert {_conn, "200", body} = get(conn, 3, get_headers("127.0.0.1:#{second}", "/two"))
+      assert body == "#{second}"
+    end
+
+    test "a stream that names nothing but the dialed address gets the connection's target",
+         %{conn: conn, first: first} do
+      assert {conn, "200", body} = get(conn, 1, get_headers(@relay, "/one"))
+      assert body == "#{first}"
+
+      # A `host` that repeats the dialed address names nothing either.
+      assert {_conn, "200", body} = get(conn, 3, via_relay("/two", @relay))
+      assert body == "#{first}"
+    end
+  end
+
+  test "on the MITM entry point a host field never moves the target" do
+    state = %{
+      reverse: nil,
+      entry_point: :h2_alpn,
+      upstream_authority_override: nil,
+      dialed_authority: nil
+    }
+
+    head = get_headers("origin.example", "/x") ++ [{"host", "other.example"}]
+    resolved = H2HolderCodec.test_resolve_forward_target(state, head)
+
+    assert {":authority", "origin.example"} in resolved
+    assert {"host", "origin.example"} in resolved
+  end
+
+  # Answers with the port the request arrived on.
+  defmodule PortPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts), do: Plug.Conn.send_resp(conn, 200, Integer.to_string(conn.port))
   end
 end

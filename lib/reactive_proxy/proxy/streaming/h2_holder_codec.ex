@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
+    H2HostOverride,
     H2HpackCodecPair,
     InspectionBuffer,
     Recording,
@@ -415,14 +416,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           @idle_timeout_ms,
       body_min_rate:
         Keyword.get(opts, :body_min_rate_bytes_per_sec) || tenant_body_min_rate(tenant_id),
-      # The target of every stream on this connection that names none in
-      # an absolute-URI `:path`: it replaces the stream's `:authority`
-      # before the rules run (`resolve_forward_target/2`), so the rules,
-      # the recording, the dial and the upstream all see it. Set by
-      # Http2Handler when the first stream's `:authority` is the address
-      # the client dialed (the proxy itself, or a relay in front of it);
-      # the value is that stream's `host` field.
+      # The target of a stream on this connection that names none of its
+      # own: no absolute-URI `:path`, no `host` that differs, and an
+      # `:authority` that is only the address the client dialed. It
+      # replaces that stream's `:authority` before the rules run
+      # (`resolve_forward_target/2`), so the rules, the recording, the dial
+      # and the upstream all see it. Set by Http2Handler when the first
+      # stream's `:authority` is the address the client dialed (the proxy
+      # itself, or a relay in front of it); the value is that stream's
+      # `host` field, and `dialed_authority` is that stream's `:authority`.
       upstream_authority_override: Keyword.get(opts, :upstream_authority_override),
+      dialed_authority: Keyword.get(opts, :dialed_authority),
       # Reverse-proxy ingress context (feature 026); nil on the forward
       # path (behavior unchanged). See the `:reverse` opt doc on
       # `handle_connection/2`. Drives fixed-upstream target resolution,
@@ -5676,10 +5680,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   #     `:authority` naming the proxy or anything else. `:path` becomes
   #     origin-form and `:authority` and `:scheme` are the URI's. Decided
   #     per stream: every request can name another upstream.
+  #   * its own `host` field, where `H2HostOverride.for_stream/3` says the
+  #     field names the target: on a cleartext connection when it differs
+  #     from `:authority`, which is then the address the client dialed (the
+  #     proxy itself, or a relay in front of it). Decided per stream too.
   #   * the connection's `upstream_authority_override`, the `host` that
-  #     `Http2Handler` took from the first stream of a cleartext connection
-  #     whose `:authority` is the address the client dialed. It replaces
-  #     `:authority` on every stream that carries no absolute URI.
+  #     `Http2Handler` took from the first stream, for a stream that names
+  #     nothing of its own: its `:authority` is the address the first
+  #     stream dialed, or carries the proxy's own port.
   #   * `:authority` itself, otherwise.
   #
   # Rules, test matching, the recorded URL and the dial all read the
@@ -5705,8 +5713,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         is_binary(path) and absolute_uri_path?(path) ->
           rewrite_headers_from_absolute_path(decoded, path)
 
-        is_binary(state.upstream_authority_override) ->
-          put_authority(decoded, state.upstream_authority_override)
+        override = stream_authority_override(state, decoded) ->
+          put_authority(decoded, override)
 
         true ->
           decoded
@@ -5714,6 +5722,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     align_host_field(resolved)
   end
+
+  # The stream's own `host`, then the connection's override. A connection
+  # used to have the one override for all of its streams, so a later stream
+  # that named another host, in `host` or in `:authority`, was served and
+  # recorded as the first stream's.
+  defp stream_authority_override(state, decoded) do
+    authority = find_pseudo(decoded, ":authority")
+
+    case List.keyfind(decoded, "host", 0) do
+      {"host", host} -> H2HostOverride.for_stream(state.entry_point, authority, host)
+      nil -> nil
+    end || connection_authority_override(state, authority)
+  end
+
+  defp connection_authority_override(%{upstream_authority_override: override} = state, authority)
+       when is_binary(override) do
+    if state.dialed_authority in [nil, authority] or H2HostOverride.points_to_self?(authority),
+      do: override,
+      else: nil
+  end
+
+  defp connection_authority_override(_state, _authority), do: nil
 
   # A request may leave `:authority` out; pseudo-headers go first.
   defp put_authority(decoded, authority) do
@@ -5742,8 +5772,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case URI.parse(path) do
       %URI{host: host, scheme: uri_scheme} = uri
       when is_binary(host) and is_binary(uri_scheme) ->
-        port = uri.port || default_port_for_scheme(uri_scheme)
-        authority = "#{host}:#{port}"
+        # The scheme's default port is left out, written or not: that is how
+        # a client writes the authority, and how rules name a host.
+        authority =
+          if uri.port in [nil, default_port_for_scheme(uri_scheme)],
+            do: host,
+            else: "#{host}:#{uri.port}"
 
         relative_path =
           case {uri.path || "/", uri.query} do
@@ -5863,9 +5897,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp extract_upstream_target(headers, state) do
-    # The connection's `upstream_authority_override` is already in
-    # `:authority` (`resolve_forward_target/2`), so a rule that rewrites the
-    # host moves the dial on such a connection as on any other.
+    # A target named in `host`, or the connection's
+    # `upstream_authority_override`, is already in `:authority`
+    # (`resolve_forward_target/2`), so a rule that rewrites the host moves
+    # the dial on such a connection as on any other.
     authority =
       Enum.find_value(headers, fn
         {":authority", v} -> v

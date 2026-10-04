@@ -516,20 +516,25 @@ On the forward door a stream's target is settled before anything reads its
 head (`resolve_forward_target/2`), because a client can name it in three
 places. An absolute URI in `:path`, the forward-proxy h2c pattern, wins:
 `:path` becomes origin-form and `:authority` and `:scheme` are the URI's,
-the port always written out. Otherwise the connection's
-`upstream_authority_override` replaces `:authority`. `Http2Handler` sets it
-from the first stream's `host` field when that stream's `:authority`
-carries the proxy's own port, or, on a cleartext entry point, when `host`
-names something else than `:authority` (behind a byte relay `:authority`
-is the relay's address); a `host` on the proxy's own port is not used.
-Otherwise `:authority` stands. A `host` field that disagrees with the
-result is set to it, as the HTTP/2 to HTTP/1.1 bridge does when it builds
-`Host` from `:authority`. Rules, test matching, the recorded URL and the
-dial all read the `:authority` this leaves, so a stream cannot run one
-host's rules and be dialed to another, and a `rewrite_host` rule moves the
-dial on a connection with an override as on any other. The override is one
-value for the connection: a later stream without an absolute URI is served
-as the first stream's host whatever its own `:authority` or `host` says. A
+the port left out when it is the scheme's default. Otherwise the stream's
+own `host` field replaces `:authority` where `H2HostOverride.for_stream/3`
+says it names the target: when `:authority` carries the proxy's own port,
+or, on a cleartext entry point, when `host` names something else than
+`:authority` (behind a byte relay `:authority` is the relay's address); a
+`host` on the proxy's own port is not used. `Http2Handler` asks the same
+rule for a connection's first stream and hands the answer to the codec as
+`upstream_authority_override`, with that stream's `:authority` as
+`dialed_authority`. That override is the target of a later stream only
+when the stream names nothing of its own: no usable `host`, and an
+`:authority` that is the dialed one or carries the proxy's own port.
+Otherwise `:authority` stands, so two streams of one connection that name
+two hosts are served, matched and recorded as two hosts. A `host` field
+that disagrees with the result is set to it, as the HTTP/2 to HTTP/1.1
+bridge does when it builds `Host` from `:authority`. Rules, test matching,
+the recorded URL and the dial all read the `:authority` this leaves, so a
+stream cannot run one host's rules and be dialed to another, and a
+`rewrite_host` rule moves the dial on a connection with an override as on
+any other. A
 reverse connection has none of these conventions; its target is the site's
 upstream (<<reverse-ingress>>). Only the `host` field is treated the same
 way there, so an HTTP/2 upstream of a site that preserves the client's
