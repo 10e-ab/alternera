@@ -152,7 +152,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RuleBodyMatchTest do
     end
   end
 
-  defp request(tenant, raw) do
+  defp request(tenant, raw, opts \\ []) do
     upstream_port = start_upstream()
 
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
@@ -178,7 +178,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RuleBodyMatchTest do
 
     task =
       Task.async(fn ->
-        H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
+        H1PoolForwarder.handle_connection(
+          inbound,
+          [tenant_id: tenant.id, upstream_scheme: :http] ++ opts
+        )
       end)
 
     :ok = :gen_tcp.send(client, String.replace(raw, "{upstream}", "127.0.0.1:#{upstream_port}"))
@@ -344,6 +347,79 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RuleBodyMatchTest do
 
       assert post(tenant, "/orders", ~s({"kind":"needle"})) == "marked"
       assert post(tenant, "/orders", ~s({"kind":"hay"})) == "upstream"
+    end
+  end
+
+  # INT-5 in docs/PROXY_SECURITY_REVIEW.md: the test-control headers are
+  # acted on only for a proxy user that is opted in to them. A request that
+  # carries one goes past a matching mock to the upstream, so the header of a
+  # client that may not send it must not decide that here either.
+  describe "a test-control header and a rule with a body condition" do
+    @update_headers "Reactive-Proxy-Test-Id: update-me\r\nReactive-Proxy-Test-Update: mock\r\n"
+
+    defp post_update(tenant, path, body, opts \\ []) do
+      request(
+        tenant,
+        "POST #{path} HTTP/1.1\r\nHost: {upstream}\r\n" <>
+          @update_headers <>
+          "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body,
+        opts
+      )
+    end
+
+    defp opted_in(tenant) do
+      proxy_user = create_proxy_user(tenant, %{test_control_headers: true})
+      [auth_info: %{proxy_user_id: proxy_user.id, tenant_id: tenant.id, method: "basic"}]
+    end
+
+    setup %{tenant: tenant} do
+      create_rule(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
+      :ok
+    end
+
+    test "body read: a client that may not send it is answered by the mock", %{tenant: tenant} do
+      create_mock(
+        tenant,
+        %{"1" => path_condition("/orders"), "2" => body_condition("needle")},
+        "mock"
+      )
+
+      tenant = allow_body_matching(tenant)
+
+      assert post_update(tenant, "/orders", ~s({"kind":"needle"})) == "mock"
+      refute_receive {:upstream_request, _}, 50
+    end
+
+    test "body read: an opted-in proxy user's request goes to the upstream", %{tenant: tenant} do
+      create_mock(
+        tenant,
+        %{"1" => path_condition("/orders"), "2" => body_condition("needle")},
+        "mock"
+      )
+
+      tenant = allow_body_matching(tenant)
+
+      assert post_update(tenant, "/orders", ~s({"kind":"needle"}), opted_in(tenant)) == "upstream"
+    end
+
+    test "body over the cap: a client that may not send it is answered by the mock", %{
+      tenant: tenant
+    } do
+      create_mock(tenant, %{"1" => path_condition("/orders")}, "head-mock")
+      tenant = allow_body_matching(tenant, 16)
+
+      assert post_update(tenant, "/orders", String.duplicate("needle ", 10)) == "head-mock"
+      refute_receive {:upstream_request, _}, 50
+    end
+
+    test "body over the cap: an opted-in proxy user's request goes to the upstream", %{
+      tenant: tenant
+    } do
+      create_mock(tenant, %{"1" => path_condition("/orders")}, "head-mock")
+      tenant = allow_body_matching(tenant, 16)
+
+      assert post_update(tenant, "/orders", String.duplicate("needle ", 10), opted_in(tenant)) ==
+               "upstream"
     end
   end
 end
