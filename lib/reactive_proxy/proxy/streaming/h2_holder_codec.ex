@@ -5401,6 +5401,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           upstream_protocol: refusal.upstream_protocol,
           record_exchange: record_exchange?(state),
           redact_credentials: redact_credentials?(state),
+          auth_method: auth_info_field(state, :method),
+          proxy_user_id: auth_info_field(state, :proxy_user_id),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -7181,7 +7183,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       multiplexed?: state.streams_total > 1,
       client_protocol: "HTTP/2",
       record_exchange: record_exchange?(state),
-      redact_credentials: redact_credentials?(state)
+      redact_credentials: redact_credentials?(state),
+      # Who authenticated the connection, as `H1PoolForwarder` records it: the
+      # proxy user and method on the forward door, `:reverse_site` and no user
+      # on a reverse ingress.
+      auth_method: auth_info_field(state, :method),
+      proxy_user_id: auth_info_field(state, :proxy_user_id)
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction
@@ -7264,6 +7271,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       state
     )
   end
+
+  defp auth_info_field(state, key), do: get_in(Map.get(state, :auth_info) || %{}, [key])
 
   # An internal-token replay can opt out of being recorded as a new exchange.
   # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by
