@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyGatingTest do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.ReverseProxyTestHelpers
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -162,6 +163,46 @@ defmodule ReactiveProxy.Integration.ReverseProxyGatingTest do
       assert first_response.status == 200
       assert first_response.body =~ "slow-ok"
       close_client(first)
+    end
+  end
+
+  # REV-5 of docs/PROXY_SECURITY_REVIEW.md. Both doors draw on the tenant's
+  # quota, so a site that anonymous clients can fill would refuse the
+  # tenant's forward-proxy users; a site's own cap bounds it below that.
+  describe "site connection cap" do
+    test "with max_concurrent_connections=1 a second concurrent connection gets 503, and only on that site",
+         ctx do
+      slow_upstream = start_upstream!(delay_ms: 1_500, body: "slow-ok")
+      capped_host = unique_hostname("capped")
+      other_host = unique_hostname("uncapped")
+
+      capped =
+        create_reverse_site!(ctx.tenant, hostname: capped_host, upstream_port: slow_upstream.port)
+
+      update_reverse_site!(capped, %{max_concurrent_connections: 1})
+
+      create_reverse_site!(ctx.tenant, hostname: other_host, upstream_port: ctx.upstream.port)
+
+      # First connection: the slow upstream keeps it in the site's only slot.
+      assert {:ok, first} = open_http_client(ctx.http_port)
+      :ok = send_raw(first, build_h1_request("GET", "/slow", [{"Host", capped_host}]))
+      Process.sleep(300)
+
+      assert {:ok, second_response} =
+               h1_request(ctx.http_port, "GET", "/", [{"Host", capped_host}])
+
+      assert second_response.status == 503
+
+      # The tenant's other site is not at any cap, and the refused connection
+      # gave the tenant's slot back.
+      assert request_status(ctx.http_port, other_host) == 200
+
+      assert {:ok, first_response} = recv_http_response(first)
+      assert first_response.status == 200
+      close_client(first)
+
+      # The slot comes back with the connection.
+      assert_eventually(fn -> request_status(ctx.http_port, capped_host) == 200 end)
     end
   end
 

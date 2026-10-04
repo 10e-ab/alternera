@@ -83,7 +83,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     meta = Map.put(tls_meta, :transport, :tls)
     client_ip = ProxyHelpers.get_client_ip(socket)
 
-    case ConnectionAdmission.claim_tenant_slot(pinned_entry.tenant_id) do
+    case claim_slots(pinned_entry) do
       :ok ->
         ConnectionTracker.tag_current_tenant(pinned_entry.tenant_id)
         ConnectionTracker.tag_current_site(pinned_entry.site_id)
@@ -124,6 +124,15 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         )
 
         refuse_h2(socket, reason: :tenant_quota_exceeded, entry: pinned_entry)
+
+      {:error, :site_quota_exceeded} ->
+        Logger.warning(
+          "[ReverseProxy.Ingress] site connection cap reached " <>
+            "(tenant=#{pinned_entry.tenant_id} site=#{pinned_entry.site_id} " <>
+            "client=#{client_ip} protocol=h2) — refusing with GOAWAY"
+        )
+
+        refuse_h2(socket, reason: :site_quota_exceeded, entry: pinned_entry)
     end
   end
 
@@ -187,7 +196,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   end
 
   defp admit_h1(socket, entry, meta, client_ip, initial_data) do
-    case ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
+    case claim_slots(entry) do
       :ok ->
         ConnectionTracker.tag_current_tenant(entry.tenant_id)
         ConnectionTracker.tag_current_site(entry.site_id)
@@ -204,6 +213,37 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           reason: :tenant_quota_exceeded,
           entry: entry
         )
+
+      {:error, :site_quota_exceeded} ->
+        refuse(
+          socket,
+          503,
+          "site connection cap reached (tenant=#{entry.tenant_id} " <>
+            "site=#{entry.site_id} client=#{client_ip})",
+          reason: :site_quota_exceeded,
+          entry: entry
+        )
+    end
+  end
+
+  # The tenant's quota first, then the site's own cap. Both doors share the
+  # tenant's quota, so a site that anonymous clients can fill would refuse
+  # the tenant's forward-proxy users; a cap on the site below that quota
+  # leaves them room. A connection the site refuses gives its tenant slot
+  # back at once rather than when its process ends.
+  defp claim_slots(entry) do
+    with :ok <- ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
+      case ConnectionAdmission.claim_site_slot(
+             entry.site_id,
+             Map.get(entry, :max_concurrent_connections)
+           ) do
+        :ok ->
+          :ok
+
+        {:error, :site_quota_exceeded} = refused ->
+          ConnectionAdmission.release_tenant_slot(entry.tenant_id)
+          refused
+      end
     end
   end
 

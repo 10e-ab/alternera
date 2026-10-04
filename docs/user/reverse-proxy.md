@@ -81,6 +81,7 @@ need the `tenant_admin` role on the tenant you are switched to.
 | **Host Header Policy**  | **Preserve inbound Host header** (the default) or **Rewrite Host to upstream host** |
 | **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
 | **Forward headers**     | Send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` upstream, in place of what the client sent (on by default) |
+| **Max connections**     | Most client connections the site holds open at once, 1 or more; empty (the default) means no cap of the site's own |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the
@@ -134,6 +135,23 @@ connections: one that is already open keeps the upstream and the header
 settings it resolved. Disabling or deleting a site closes the connections
 that are open to it, WebSockets included, as does switching the tenant's
 **Reverse Proxy** off.
+
+#### Capping a site's connections
+
+**Max connections** limits how many client connections one site holds
+open at once, so a single busy or abused site cannot use up
+the tenant's whole [connection quota](tenant-settings.md#connection-quota).
+The count is per node: on an installation with several nodes each node
+applies the cap to its own connections, and the site may hold that many
+on every node. The tenant's quota still applies on top of the cap; a
+connection must fit under both. Empty means the site has no cap of its
+own. A client over the cap is refused: HTTP/1.1 gets `503`, and HTTP/2
+gets a `GOAWAY` frame instead. Connections already open are not closed
+when the cap is lowered; the cap applies to new connections. A value
+below 1 is refused when you save, and the form says so. Emptying the box
+on an edit removes the cap. Over the API and the MCP tools
+(`create_reverse_site`, `update_reverse_site`) the field is
+`max_concurrent_connections`; send null to clear it.
 
 ### How a request is served and refused
 
@@ -291,7 +309,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a rule rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
-| `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full. |
+| `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full, or the site's own [connection cap](#capping-a-sites-connections) is. |
 | A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Taking a hostname off the site is the exception: the next request on an open connection under that name gets `421`. Disabling or deleting the site closes its open connections. On an installation with several nodes the other nodes follow within 30 seconds. |
 
 Every refusal is written to the server log with the client address and

@@ -224,6 +224,19 @@ the drain starts is the only one left `:pending` and killed outright.
 
 After routing, the third gate applies: the tenant's connection quota is
 claimed (`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted),
+then the site's own cap (`claim_site_slot/3` with the site's
+`max_concurrent_connections`, which `SiteCache` carries in the vhost
+entry). Both doors draw on the one tenant quota, so a site that anonymous
+clients can fill would refuse the tenant's forward-proxy users; a cap on
+the site below that quota leaves them room. A site with no cap is counted
+all the same, so a cap set later starts from the connections that are
+open. The count is per node, in two ETS tables of `ConnectionAdmission`
+(`:reverse_site_connection_counts`, `:reverse_site_connection_pids`), and
+a slot comes back when the connection's process ends. A connection over
+the cap gets 503, or `GOAWAY(ENHANCE_YOUR_CALM)` when HTTP/2 was
+negotiated, with the refusal reason `:site_quota_exceeded`, and gives its
+tenant slot back at once. The cap is read when a connection is admitted:
+lowering it closes nothing that is open. Then
 one inbound connection row is recorded per client connection with the SNI
 hostname, local address and ALPN, and the connection is dispatched through
 `Streaming.Forwarder.handle_connection/3` with a `reverse` context:

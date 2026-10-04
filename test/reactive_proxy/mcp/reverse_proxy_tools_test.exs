@@ -39,6 +39,89 @@ defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
     |> Ash.run_action()
   end
 
+  describe "max_concurrent_connections" do
+    defp site_args(extra) do
+      Map.merge(
+        %{
+          name: "mcp-cap-#{System.unique_integer([:positive])}",
+          hostnames: [ReverseProxyTestHelpers.unique_hostname("mcp")],
+          upstream_scheme: :http,
+          upstream_host: "127.0.0.1",
+          upstream_port: 8080
+        },
+        extra
+      )
+    end
+
+    test "create sets it, reads show it, update changes and clears it", %{tenant: tenant} do
+      assert {:ok, created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 site_args(%{max_concurrent_connections: 7}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert created.max_concurrent_connections == 7
+
+      assert {:ok, updated} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, max_concurrent_connections: 9},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert updated.max_concurrent_connections == 9
+
+      assert {:ok, same} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, name: "renamed"},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert same.max_concurrent_connections == 9
+
+      assert {:ok, cleared} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, max_concurrent_connections: nil},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert cleared.max_concurrent_connections == nil
+
+      assert {:ok, got} =
+               run(
+                 ReverseProxyTools,
+                 :get_reverse_site,
+                 %{reverse_site_id: created.id},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert Map.fetch!(got, :max_concurrent_connections) == nil
+    end
+
+    test "a value below 1 is refused", %{tenant: tenant} do
+      assert {:error, _} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 site_args(%{max_concurrent_connections: 0}),
+                 tenant,
+                 :tenant_admin
+               )
+    end
+  end
+
   describe "create_reverse_site" do
     test "tenant_admin creates a site with claimed hostnames", %{tenant: tenant} do
       hostname = ReverseProxyTestHelpers.unique_hostname("mcp")

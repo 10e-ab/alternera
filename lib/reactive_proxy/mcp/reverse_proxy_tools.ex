@@ -134,6 +134,11 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
         description "UUID of a server certificate for TLS serving (null = plain HTTP only)"
       end
 
+      argument :max_concurrent_connections, :integer do
+        description "Most client connections this site holds open at once, counted per node (minimum 1). Null or omitted on create means no cap of its own; the tenant's connection quota still applies on top. Further connections are refused with 503, or GOAWAY on HTTP/2."
+        constraints min: 1
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -149,7 +154,8 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
               :enabled,
               :host_header_policy,
               :forward_headers,
-              :server_certificate_id
+              :server_certificate_id,
+              :max_concurrent_connections
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
@@ -213,6 +219,11 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
         description "UUID of a server certificate for TLS serving"
       end
 
+      argument :max_concurrent_connections, :integer do
+        description "Most client connections this site holds open at once, counted per node (minimum 1). Send null to clear the cap (no cap of its own; the tenant's connection quota still applies); leave it out to keep the current value. Further connections are refused with 503, or GOAWAY on HTTP/2."
+        constraints min: 1
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -228,9 +239,11 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
               :enabled,
               :host_header_policy,
               :forward_headers,
-              :server_certificate_id
+              :server_certificate_id,
+              :max_concurrent_connections
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
+            |> keep_explicit_cap_nil(input.arguments)
 
           case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
             {:ok, nil} ->
@@ -625,9 +638,21 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
       server_certificate_id: site.server_certificate_id,
+      max_concurrent_connections: site.max_concurrent_connections,
       inserted_at: site.inserted_at,
       updated_at: site.updated_at
     }
+  end
+
+  # A null sent for the cap is a write (clear it); an omitted argument is
+  # absent from the map and leaves the stored value alone.
+  defp keep_explicit_cap_nil(attrs, arguments) do
+    if Map.has_key?(arguments, :max_concurrent_connections) and
+         is_nil(arguments.max_concurrent_connections) do
+      Map.put(attrs, :max_concurrent_connections, nil)
+    else
+      attrs
+    end
   end
 
   defp format_hostnames(%Ash.NotLoaded{}), do: nil

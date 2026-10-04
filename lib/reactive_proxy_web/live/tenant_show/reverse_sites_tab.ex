@@ -391,6 +391,7 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       "upstream_port" => "",
       "host_header_policy" => "preserve",
       "forward_headers" => "true",
+      "max_concurrent_connections" => "",
       "enabled" => "true",
       "server_certificate_id" => ""
     }
@@ -405,6 +406,8 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       "upstream_port" => to_string(site.upstream_port),
       "host_header_policy" => to_string(site.host_header_policy),
       "forward_headers" => to_string(site.forward_headers),
+      # nil (no cap of the site's own) shows as an empty box.
+      "max_concurrent_connections" => to_string(site.max_concurrent_connections),
       "enabled" => to_string(site.enabled),
       "server_certificate_id" => site.server_certificate_id || ""
     }
@@ -419,6 +422,10 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       upstream_port: params["upstream_port"],
       host_header_policy: params["host_header_policy"],
       forward_headers: params["forward_headers"] == "true",
+      # An empty box is nil: no cap, and on an edit it clears a stored one.
+      # Anything else goes to the resource as typed, which refuses what is
+      # not an integer of 1 or more.
+      max_concurrent_connections: blank_to_nil(params["max_concurrent_connections"]),
       server_certificate_id: blank_to_nil(params["server_certificate_id"]),
       hostnames: hostnames
     }

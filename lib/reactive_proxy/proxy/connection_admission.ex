@@ -63,6 +63,13 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   # the index it is 18 reductions per close at every N.
   # A :bag, because nothing stops one pid claiming slots for two addresses.
   @pid_ip_table :ip_connection_pid_index
+  # Reverse door: open client connections per site, for a site's own
+  # `max_concurrent_connections`. Key: site_id, value: count.
+  @site_connections_table :reverse_site_connection_counts
+  # Which site a connection's process holds a slot for: {pid, site_id,
+  # monitor_ref}. A reverse connection belongs to one site for its life, so
+  # this is a set keyed by pid, and the DOWN handler finds the slot by it.
+  @pid_site_table :reverse_site_connection_pids
 
   # Client API
 
@@ -373,6 +380,89 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     release_pid_tenant_slots(pid, nil)
   end
 
+  # Per-site connection cap (reverse door)
+
+  @doc """
+  Claim a connection slot of a reverse site for `pid`, the connection's
+  process. `max` is the site's `max_concurrent_connections`; nil means the
+  site has no cap of its own, and the connection is counted all the same,
+  so a cap set later starts from the connections that are open.
+
+  Returns `{:error, :site_quota_exceeded}` when the site already holds
+  `max` connections on this node. The slot is released when the process
+  ends, or by `release_site_slot/1`. A process that holds a slot already
+  keeps the one it has.
+  """
+  @spec claim_site_slot(String.t(), pos_integer() | nil, pid()) ::
+          :ok | {:error, :site_quota_exceeded}
+  def claim_site_slot(site_id, max, pid \\ self())
+
+  def claim_site_slot(site_id, max, pid) when is_binary(site_id) and is_pid(pid) do
+    cond do
+      not site_tables_exist?() ->
+        :ok
+
+      :ets.member(@pid_site_table, pid) ->
+        :ok
+
+      true ->
+        # The same optimistic claim as a tenant slot: the increment is
+        # atomic, and a claim that overshoots the cap takes itself back.
+        count = :ets.update_counter(@site_connections_table, site_id, {2, 1}, {site_id, 0})
+
+        if is_integer(max) and count > max do
+          decrement_site_count(site_id)
+
+          Logger.warning(
+            "[ConnectionAdmission] Site connection cap reached for #{site_id}: " <>
+              "#{count - 1}/#{max}"
+          )
+
+          {:error, :site_quota_exceeded}
+        else
+          register_site_pid(site_id, pid)
+        end
+    end
+  rescue
+    # The tables went away under the call (the server is restarting):
+    # admit, as a tenant claim does.
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Give back the site slot `pid` holds, if any. Idempotent.
+  """
+  @spec release_site_slot(pid()) :: :ok
+  def release_site_slot(pid \\ self()) when is_pid(pid) do
+    if site_tables_exist?() do
+      case :ets.take(@pid_site_table, pid) do
+        [{^pid, site_id, ref}] ->
+          demonitor(ref)
+          decrement_site_count(site_id)
+
+        [] ->
+          :ok
+      end
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Open client connections of a reverse site on this node.
+  """
+  @spec get_site_connection_count(String.t()) :: non_neg_integer()
+  def get_site_connection_count(site_id) when is_binary(site_id) do
+    case :ets.lookup(@site_connections_table, site_id) do
+      [{^site_id, count}] -> count
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
   @doc """
   Get current connection count for a tenant.
   """
@@ -490,6 +580,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       {:write_concurrency, true},
       {:read_concurrency, true}
     ])
+
+    # Per-site connection counts and their owners (reverse door).
+    for table <- [@site_connections_table, @pid_site_table] do
+      :ets.new(table, [
+        :named_table,
+        :set,
+        :public,
+        {:write_concurrency, true},
+        {:read_concurrency, true}
+      ])
+    end
 
     max_per_ip = get_config(:max_connections_per_ip)
 
@@ -648,9 +749,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    # A monitor ref is one of three things: a pending handshake's, a tenant
-    # slot's or an IP slot's. Each is an O(1) lookup by that ref or by the pid;
-    # the monitor that fired is already gone, so no demonitor is needed here.
+    # A monitor ref is one of four things: a pending handshake's, a tenant
+    # slot's, an IP slot's or a site slot's. Each is an O(1) lookup by that
+    # ref or by the pid; the monitor that fired is already gone, so no
+    # demonitor is needed here.
     state =
       case Map.fetch(state.pending_refs, ref) do
         :error -> state
@@ -659,6 +761,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
     release_tenant_slot_by_monitor(ref, pid)
     release_ip_slot_by_monitor(ref, pid)
+    release_site_slot_by_monitor(ref, pid)
 
     {:noreply, state}
   end
@@ -1132,6 +1235,52 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   # See handle_cast({:demonitor, _}): the monitor is this GenServer's.
   defp demonitor(ref), do: GenServer.cast(__MODULE__, {:demonitor, ref})
+
+  defp site_tables_exist? do
+    :ets.whereis(@site_connections_table) != :undefined and
+      :ets.whereis(@pid_site_table) != :undefined
+  end
+
+  # Floors at 0, like the tenant counter.
+  defp decrement_site_count(site_id) do
+    :ets.update_counter(@site_connections_table, site_id, {2, -1, 0, 0})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # The slot is counted already; it needs an owner whose exit gives it back.
+  # Without a monitor it would never be released, so a failed call takes the
+  # count back and lets the connection through uncounted.
+  defp register_site_pid(site_id, pid) do
+    ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
+    :ets.insert(@pid_site_table, {pid, site_id, ref})
+    :ok
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "[ConnectionAdmission] Could not monitor a connection of site #{site_id}, " <>
+          "leaving it uncounted: #{inspect(reason)}"
+      )
+
+      decrement_site_count(site_id)
+      :ok
+  end
+
+  # The ref is matched against the stored one so a stale DOWN (the pid's
+  # tenant or IP monitor) does not release the site slot twice.
+  defp release_site_slot_by_monitor(ref, pid) do
+    case :ets.lookup(@pid_site_table, pid) do
+      [{^pid, site_id, ^ref}] ->
+        :ets.delete(@pid_site_table, pid)
+        decrement_site_count(site_id)
+
+      _ ->
+        :ok
+    end
+  rescue
+    ArgumentError -> :ok
+  end
 
   defp emit_ip_rejection_telemetry(ip_key, current, limit) do
     :telemetry.execute(

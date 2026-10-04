@@ -64,6 +64,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
           upstream: %{scheme: :http | :https, host: String.t(), port: pos_integer()},
           host_header_policy: :preserve | :rewrite,
           forward_headers: boolean(),
+          max_concurrent_connections: pos_integer() | nil,
           cert_id: String.t() | nil,
           hostname: String.t()
         }
@@ -369,6 +370,9 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
       },
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
+      # The site's own connection cap, nil for none. `Ingress` reads it when
+      # it admits a connection, so an edit applies to the next connection.
+      max_concurrent_connections: site.max_concurrent_connections,
       cert_id: site.server_certificate_id,
       hostname: hostname_row.hostname
     }
