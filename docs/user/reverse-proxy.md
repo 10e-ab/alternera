@@ -145,7 +145,8 @@ The count is per node: on an installation with several nodes each node
 applies the cap to its own connections, and the site may hold that many
 on every node. The tenant's quota still applies on top of the cap; a
 connection must fit under both. Empty means the site has no cap of its
-own. A client over the cap is refused: HTTP/1.1 gets `503`, and HTTP/2
+own, and a site that has one shows it under its hostnames in the list
+("max 50 connections"). A client over the cap is refused: HTTP/1.1 gets `503`, and HTTP/2
 gets a `GOAWAY` frame instead. Connections already open are not closed
 when the cap is lowered; the cap applies to new connections. A value
 below 1 is refused when you save, and the form says so. Emptying the box

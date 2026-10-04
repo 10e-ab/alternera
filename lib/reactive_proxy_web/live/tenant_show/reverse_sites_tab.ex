@@ -253,6 +253,11 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     "#{site.upstream_scheme}://#{site.upstream_host}:#{site.upstream_port}"
   end
 
+  # The secondary line under a capped site's hostnames. Only called for a
+  # site that has a cap; a site without one renders no line at all.
+  def connection_cap_label(1), do: "max 1 connection"
+  def connection_cap_label(cap) when is_integer(cap), do: "max #{cap} connections"
+
   def certificate_label(nil, _cert_names), do: "None"
 
   def certificate_label(cert_id, cert_names) do

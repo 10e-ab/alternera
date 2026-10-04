@@ -81,6 +81,16 @@
         <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
           {Enum.join(site.hostnames || [], ", ")}
         </code>
+        <%!-- The site's own connection cap, only when it has one: the cap
+             counts the client connections arriving on these hostnames. --%>
+        <div
+          :if={site.max_concurrent_connections}
+          id={"site-max-connections-#{site.id}"}
+          class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
+          title="Most client connections this site holds open at once"
+        >
+          {connection_cap_label(site.max_concurrent_connections)}
+        </div>
       </:col>
       <:col :let={site} label="Upstream" class="w-56 flex-shrink-0">
         <div class="font-mono text-gray-700 dark:text-gray-300 truncate">
