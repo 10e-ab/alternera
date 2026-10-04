@@ -96,7 +96,9 @@ through the proxy — not recorded* or *sent directly to upstream — not
 recorded* — and the response **Headers** and body with the same
 masking and pretty-printing as an exchange view. A recorded replay
 appears in the [monitor](app:/monitor?monitor_tab=http) as a new
-exchange.
+exchange. A response body over 32 MiB is not read to its end: the replay
+stops with an error that says so. The same limit applies to the response
+of a probe and of an auth profile's token request.
 
 ### Reproducing a failing request with a change
 

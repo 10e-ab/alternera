@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
 
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
+  alias ReactiveProxy.Proxy.ResponseBodyLimit
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.CertificateVerifier
 
@@ -82,6 +83,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   """
   def replay(attrs, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
+    # The response body is read up to this size (`ResponseBodyLimit`).
+    max_body_bytes = Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
     mode = Map.get(attrs, :mode, :proxy)
     uri = URI.parse(attrs.url || "")
 
@@ -108,7 +111,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
              body,
              proxy_headers,
              timeout,
-             Map.get(attrs, :tenant_id)
+             Map.get(attrs, :tenant_id),
+             max_body_bytes
            ) do
         {:ok, result} ->
           {:ok, Map.put(result, :time_us, System.monotonic_time(:microsecond) - start_time)}
@@ -151,7 +155,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          body,
          proxy_headers,
          timeout,
-         tenant_id
+         tenant_id,
+         max_body_bytes
        ) do
     with {:ok, targets} <- direct_dial_targets(mode, host, port),
          {:ok, connect_opts} <-
@@ -166,7 +171,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
         path,
         headers,
         body,
-        timeout
+        timeout,
+        max_body_bytes
       )
     end
   end
@@ -206,7 +212,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          path,
          headers,
          body,
-         timeout
+         timeout,
+         max_body_bytes
        ) do
     # Mint bounds each connect itself, so the walk over the addresses
     # carries no budget of its own.
@@ -217,7 +224,15 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
     case SsrfProtection.dial(targets, :infinity, connect) do
       {:ok, conn} ->
         try do
-          send_and_receive(conn, normalize_method(method), path, headers, body, timeout)
+          send_and_receive(
+            conn,
+            normalize_method(method),
+            path,
+            headers,
+            body,
+            timeout,
+            max_body_bytes
+          )
         after
           # best-effort close; ignore result
           safe_close(conn)
@@ -303,11 +318,12 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
     end
   end
 
-  defp send_and_receive(conn, method, path, headers, body, timeout) do
+  defp send_and_receive(conn, method, path, headers, body, timeout, max_body_bytes) do
     case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} ->
         deadline = System.monotonic_time(:millisecond) + timeout
-        recv_loop(conn, ref, deadline, %{status: nil, headers: [], body: []})
+        acc = ResponseBodyLimit.new(%{status: nil, headers: []}, max_body_bytes)
+        recv_loop(conn, ref, deadline, acc)
 
       {:error, _conn, reason} ->
         {:error, "Request rejected: #{format_reason(reason)}"}
@@ -348,12 +364,15 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
         apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
 
       {:data, ^ref, data} ->
-        # O(1) iodata APPEND that preserves chunk order: `[acc.body | data]`
-        # nests the existing iodata as the head with the new binary as the
-        # (improper) tail — valid iodata, flattened once in `finalize/1`.
-        # NOT the same as `[data | acc.body]`, which would prepend and
-        # yield the body reversed since finalize never re-reverses.
-        apply_responses(rest, ref, %{acc | body: [acc.body | data]})
+        # A body past the limit ends the replay here; `do_connect_and_run/11`
+        # closes the connection, so the rest is never read.
+        case ResponseBodyLimit.append(acc, data) do
+          {:ok, acc} ->
+            apply_responses(rest, ref, acc)
+
+          {:error, too_large} ->
+            {:error, "Upstream error: #{ResponseBodyLimit.format(too_large)}"}
+        end
 
       {:done, ^ref} ->
         {:done, acc}

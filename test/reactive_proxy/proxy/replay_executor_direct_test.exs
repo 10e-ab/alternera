@@ -55,6 +55,16 @@ defmodule ReactiveProxy.Proxy.ReplayExecutorDirectTest do
     assert request =~ ~r/host: 127\.0\.0\.1:#{ctx.port}/i
   end
 
+  # INT-11 in docs/PROXY_SECURITY_REVIEW.md. The listener of `setup` answers
+  # with a two-byte body.
+  test "a response body over the limit ends the replay with an error", ctx do
+    assert {:error, message} =
+             ReplayExecutor.replay(attrs(ctx.port), timeout: 5_000, max_body_bytes: 1)
+
+    assert message ==
+             "Upstream error: the response body is larger than 1 bytes and was not read further"
+  end
+
   test "an upstream the guard refuses is not dialed", ctx do
     previous = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
     Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, [])
