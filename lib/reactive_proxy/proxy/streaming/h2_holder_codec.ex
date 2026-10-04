@@ -6082,11 +6082,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     BodyStorage.overflow_strategy_for(url, tenant_id)
   end
 
+  # A port outside 1..65535 is no port: `Integer.parse/1` takes "-1", "0" and
+  # "70000" alike, and the stream is refused rather than handed to a dial.
   defp parse_authority(authority, scheme) do
     case String.split(authority, ":", parts: 2) do
       [host, port_str] ->
         case Integer.parse(port_str) do
-          {port, ""} -> {host, port}
+          {port, ""} when port in 1..65_535 -> {host, port}
           _ -> nil
         end
 

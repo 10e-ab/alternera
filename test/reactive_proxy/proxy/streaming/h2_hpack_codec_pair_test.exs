@@ -204,6 +204,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       assert decoded == headers
     end
 
+    # The peer's value is the most its decoder will keep, not what our
+    # encoder has to keep for it: a table is memory on our side of every
+    # connection, so it stops at a ceiling of our own.
+    test "the encoder's table stops at 64 KiB however much the peer allows" do
+      huge = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 4_000_000_000})
+
+      assert huge.encoder.protocol_max_table_size == 65_536
+      assert huge.encoder.max_table_size == 65_536
+
+      # What it encodes with that table decodes on the peer's side: the
+      # block opens with the size update to 64 KiB, which a decoder that
+      # offered more accepts.
+      peer = H2HpackCodecPair.new(1_048_576, @default_table)
+      headers = [{":method", "GET"}, {"x-tenant", "beta"}]
+      {:ok, block, _huge} = H2HpackCodecPair.encode(huge, headers)
+      assert {:ok, ^headers, _} = H2HpackCodecPair.decode(peer, block)
+
+      # A size inside the ceiling is taken as it is.
+      modest = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 8_192})
+      assert modest.encoder.protocol_max_table_size == 8_192
+    end
+
     test "does NOT resize the decoder (peer header_table_size bounds our encoder only)" do
       # The peer's SETTINGS_HEADER_TABLE_SIZE constrains what WE encode; our
       # decoder's max is what WE advertised (4096). Shrinking the decoder here

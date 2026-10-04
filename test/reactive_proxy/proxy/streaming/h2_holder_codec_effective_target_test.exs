@@ -108,6 +108,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
     end
   end
 
+  # H2-10 of the same review: any integer was taken for a port.
+  test "an :authority whose port is not a port is refused, not dialed", %{tenant: tenant} do
+    conn = connect(tenant.id, auth_info: %{})
+
+    conn =
+      Enum.reduce([{1, "0"}, {3, "70000"}, {5, "-1"}], conn, fn {sid, port}, conn ->
+        conn = send_request(conn, sid, get_headers("127.0.0.1:#{port}", "/"))
+        assert {{:rst_stream, ^sid, _code}, conn} = recv_content_frame(conn)
+        conn
+      end)
+
+    # The connection is still there for a stream that names a real port.
+    port = start_bandit(__MODULE__.MarksPlug)
+    conn = send_request(conn, 7, get_headers("127.0.0.1:#{port}", "/after"))
+    assert {_conn, "200", _body, _headers} = read_response(conn, 7)
+  end
+
   test "a request that names its target in :authority is the baseline",
        %{tenant: tenant, port: port} do
     conn = connect(tenant.id, auth_info: %{})

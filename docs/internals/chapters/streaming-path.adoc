@@ -533,7 +533,9 @@ as the first stream's host whatever its own `:authority` or `host` says. A
 reverse connection has none of these conventions; its target is the site's
 upstream (<<reverse-ingress>>). Only the `host` field is treated the same
 way there, so an HTTP/2 upstream of a site that preserves the client's
-`Host` is not handed a `host` the stream was not admitted by.
+`Host` is not handed a `host` the stream was not admitted by. An
+`:authority` whose port is outside 1 to 65535 names no target and the
+stream is reset.
 
 The upstream side is shared. `H2ConnectionHolder` is a long-lived
 GenServer wrapping one upstream HTTP/2 connection, keyed like the H1 pools,
@@ -777,6 +779,13 @@ Resizing the decoder to the peer's value would shrink it below what we told
 the peer we accept, so a compliant peer using dynamic-table entries up to
 our advertised size would fail to decode — a spurious
 `GOAWAY(COMPRESSION_ERROR)` that kills every stream on the connection.
+
+The peer's value is a limit on our encoder, not a size it has to use. The
+table is memory on our side of every connection and a peer may offer up to
+4 GiB of it, so `apply_settings/2` resizes the encoder to the peer's value
+or to 64 KiB, whichever is smaller. HPAX opens the next block with the
+dynamic table size update RFC 7541 §4.2 asks for, so the peer's decoder
+follows.
 
 === Bridging
 

@@ -179,12 +179,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   defp to_binary(nil), do: ""
   defp to_binary(v), do: to_string(v)
 
+  # Ceiling on our encoder's dynamic table, whatever size the peer's decoder
+  # offers to keep. Sixteen times the protocol default of 4096.
+  @max_encoder_table_size 65_536
+
   @doc """
   Apply a peer SETTINGS frame's `SETTINGS_HEADER_TABLE_SIZE`.
 
   The peer's advertised `header_table_size` bounds ONLY our **encoder**'s
   dynamic table (it is the largest table the peer's decoder will keep, so we
-  must not encode against a larger one). It says nothing about our **decoder**:
+  must not encode against a larger one). It is not what our encoder has to
+  keep, though: an encoder may use a smaller table, which `HPAX.Table.resize/2`
+  signals with a dynamic table size update at the start of the next block
+  (RFC 7541 §4.2). The table is memory on our side of every connection and
+  the peer may ask for up to 4 GiB of it, so the encoder's stops at
+  `@max_encoder_table_size`. It says nothing about our **decoder**:
   our decoder's max is the size WE advertised in our own SETTINGS
   (`new/2`'s first arg — never changed here). Resizing the decoder to the
   peer's value would shrink it below what we told the peer we accept, so a
@@ -196,7 +205,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   def apply_settings(%__MODULE__{} = state, settings) when is_map(settings) do
     case Map.fetch(settings, :header_table_size) do
       {:ok, new_size} when is_integer(new_size) and new_size >= 0 ->
-        %{state | encoder: HPAX.Table.resize(state.encoder, new_size)}
+        size = min(new_size, @max_encoder_table_size)
+        %{state | encoder: HPAX.Table.resize(state.encoder, size)}
 
       _ ->
         state
