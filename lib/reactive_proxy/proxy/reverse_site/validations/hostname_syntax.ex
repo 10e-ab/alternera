@@ -24,7 +24,10 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
       `url: [host: ...]`, `PHX_HOST`) is reserved, and so is a wildcard
       that covers it. Cookies are scoped by host and not by port, so a site
       under that name on the reverse listeners would be handed the
-      dashboard's session cookies.
+      dashboard's session cookies. `localhost`, the endpoint's host when no
+      `PHX_HOST` is set, is not reserved: it reaches only the machine
+      itself, and it is the name local tools and the conformance suites
+      register for their own sites.
 
   Does not normalize/mutate the changeset — `ReverseSite.Changes.ManageHostnames`
   does the actual normalization when building the child rows. This
@@ -79,17 +82,23 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
     |> String.trim_trailing(".")
   end
 
+  # The endpoint's host on an installation that set none. Not a name a
+  # client elsewhere can be sent to, so there is nothing to keep it from.
+  @unconfigured_host "localhost"
+
   @doc """
   The hostname the application is served on, normalized, or nil when none
-  is configured. Read from the endpoint's application environment, which
-  `config/runtime.exs` fills from `PHX_HOST` before anything starts.
+  is configured (the endpoint's host is unset, empty or `localhost`). Read
+  from the endpoint's application environment, which `config/runtime.exs`
+  fills from `PHX_HOST` before anything starts.
   """
   @spec control_plane_host() :: String.t() | nil
   def control_plane_host do
     with config when is_list(config) <-
            Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint),
-         host when is_binary(host) and host != "" <- get_in(config, [:url, :host]) do
-      normalize(host)
+         host when is_binary(host) and host != "" <- get_in(config, [:url, :host]),
+         host when host != @unconfigured_host <- normalize(host) do
+      host
     else
       _ -> nil
     end

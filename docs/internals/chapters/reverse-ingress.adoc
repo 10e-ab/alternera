@@ -449,7 +449,9 @@ JSON:API error with a stable `code`:
   `url: [host: ...]`, set from `PHX_HOST`) and any wildcard that covers it.
   The last is refused because cookies are scoped by host and not by port: a
   site under that name on the reverse listeners would be sent the
-  dashboard's session cookies.
+  dashboard's session cookies. `localhost`, the endpoint's host when no
+  `PHX_HOST` is set, is not reserved: it reaches only the machine itself,
+  and it is the name the conformance suites register for their sites.
 
 | `site_limit_reached`
 | 422

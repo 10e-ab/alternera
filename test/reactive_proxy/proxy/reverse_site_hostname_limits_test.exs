@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
   editable while `hostnames` is left out of the update.
   """
   # async: false — `put_reverse_proxy_feature/1` rewrites the global
-  # :reactive_proxy, :features app env.
+  # :reactive_proxy, :features app env, and `serve_application_on/1` the
+  # endpoint's.
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Proxy.ReverseSite
@@ -42,6 +43,17 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
   end
 
   defp base, do: "wc-#{System.unique_integer([:positive])}.reverse.test"
+
+  # The test build's endpoint is served on `localhost`, like any installation
+  # with no `PHX_HOST`. Gives it a hostname for one test.
+  defp serve_application_on(host) do
+    endpoint = ReactiveProxyWeb.Endpoint
+    config = Application.get_env(:reactive_proxy, endpoint)
+    on_exit(fn -> Application.put_env(:reactive_proxy, endpoint, config) end)
+
+    url = config |> Keyword.get(:url, []) |> Keyword.put(:host, host)
+    Application.put_env(:reactive_proxy, endpoint, Keyword.put(config, :url, url))
+  end
 
   defp many(count) do
     tag = System.unique_integer([:positive])
@@ -95,8 +107,9 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
     end
 
     test "refuses the hostname the application itself is served on", %{tenant: tenant} do
+      serve_application_on("proxy.acme.example")
       own = HostnameSyntax.control_plane_host()
-      assert is_binary(own) and own != ""
+      assert own == "proxy.acme.example"
 
       assert {:error, error} = create_site(tenant, [String.upcase(own) <> "."])
       message = ReactiveProxy.ErrorMessage.detailed(error)
@@ -105,6 +118,7 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
     end
 
     test "an update refuses them too", %{tenant: tenant} do
+      serve_application_on("proxy.acme.example")
       {:ok, site} = create_site(tenant, [base()])
       assert {:error, _} = update_site(site, %{hostnames: ["192.0.2.1"]})
       assert {:error, _} = update_site(site, %{hostnames: [HostnameSyntax.control_plane_host()]})
@@ -125,6 +139,16 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
 
     test "with no application hostname configured nothing is reserved" do
       assert HostnameSyntax.verdict("proxy.acme.example", nil) == :ok
+    end
+
+    # An installation with no `PHX_HOST` is served on `localhost`: a name
+    # that reaches only the machine itself, and the one the conformance
+    # suites and local tools register for their own sites.
+    test "an application served on localhost reserves nothing", %{tenant: tenant} do
+      serve_application_on("localhost")
+
+      assert HostnameSyntax.control_plane_host() == nil
+      assert {:ok, _site} = create_site(tenant, ["localhost"])
     end
   end
 
