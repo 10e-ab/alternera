@@ -398,6 +398,34 @@ A failed read is logged and treated as an empty list, so a database
 problem lands in the same state as an empty trust store, and every dial
 for that tenant fails closed.
 
+A pooled connection was verified under the rules in force when it was
+dialled, so a change of the rules retires the tenant's pools
+(`PoolManager.retire_pools/2`, a pool generation bump with the drain
+described under <<applying-pool-settings>>). The settings cache does it
+when a write changes a tenant's `ssl_verification_mode` or
+`ssl_skip_verification_hostnames`: every write of a tenant's settings goes
+through `SettingsCache.put_settings/4`, the save on the node that made it
+and the periodic reload on the others, so each node retires its own pools
+when it learns of the change. A deleted `UpstreamCaCertificate` reaches
+the other nodes no other way, so its notifier
+(`SSL.Notifiers.RetireUpstreamPools`, on `:destroy`) calls
+`PoolManager.retire_pools_everywhere/2`, which also announces the
+retirement on the `pool_manager:retire` PubSub topic for every other
+node's manager to act on. Adding a CA retires nothing. Requests in flight
+finish on the connection they have, up to the drain timeout.
+
+A dial with no tenant has no policy to read and gets the default one:
+`CertificateVerifier.default_ssl_options/1`, the system roots and the
+hostname check, with no client identity. `H2Connector` and
+`WebSocketUpgrade` use it; `H1Connection` adds no tenant options for a nil
+tenant, which leaves OTP's own default of `verify_peer`.
+
+`:ssl.connect` answers an option it refuses with the option's value
+(`{:options, {:key, value}}`), and the options of a dial with a client
+identity carry the decrypted key. The three dial sites pass the error
+through `CertificateVerifier.scrub_connect_error/1`, which replaces the
+value with `:redacted`, before returning it to code that logs the reason.
+
 `get_ssl_options_with_identity/3` adds the upstream client identity when
 one matches the host, as `certs_keys`, and returns the identity's
 fingerprint. That fingerprint becomes the last element of the pool and
@@ -530,7 +558,12 @@ The injection uses exported but undocumented `:ssl` functions. A failure
 in the stages that run before the socket is handed to an `:ssl` connection
 process falls back to a ticketless handshake, logs one warning and latches
 resumption off until the next listener start, so a change in those
-internals costs resumption and never TLS.
+internals costs resumption and never TLS. The latch is set only when the
+socket still answers (`:inet.port/1`). Every one of those stages touches
+the socket, and the handshake pool's fair-share reclaim closes a pending
+socket in exactly that window: a failure on a socket that is gone falls
+back for that connection alone, where it used to switch resumption off for
+the node.
 
 Anti-replay is left off, and 0-RTT early data is never enabled anywhere:
 early data is the only thing a replayed ticket could replay.

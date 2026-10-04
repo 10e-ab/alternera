@@ -1184,7 +1184,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
       {:error, reason} ->
         _ = :gen_tcp.close(tcp_socket)
-        classify_tls_connect_error(reason, host, expected_fp)
+
+        reason
+        |> CertificateVerifier.scrub_connect_error()
+        |> classify_tls_connect_error(host, expected_fp)
     end
   end
 

@@ -353,7 +353,11 @@ polls every `drain_poll_interval_ms` (100 ms) and, after
 whatever is still busy; only the requests in flight on those fail. A
 caller that acquired an old pool just before it was terminated sees the
 checkout fail with `:noproc` and re-acquires, as described above. One
-recreation runs per tenant at a time. The card's "Force Apply Pools"
+recreation runs per tenant at a time. A retirement for a trust change
+(`retire_pools/2`, see the TLS chapter) is the exception: it is never
+refused. While a drain runs it bumps the generation again and moves the
+running drain up to it, so the next pass also collects the pools of the
+generation just retired, under the drain's first deadline. The card's "Force Apply Pools"
 button is the ungraceful sibling: `stop_tenant/1` on both registries,
 every generation, at once. A protocol settings save (allowed protocols or
 bridging) still uses that path, since a pool dialled under the old policy

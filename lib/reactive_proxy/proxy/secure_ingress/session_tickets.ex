@@ -187,6 +187,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress.SessionTickets do
     end
   end
 
+  @doc false
+  # Has a failure switched resumption off until the next listener start?
+  @spec fallback_latched?() :: boolean()
+  def fallback_latched?, do: :persistent_term.get(@fallback_latch_key, false)
+
   ## ── handshake ──────────────────────────────────────────────────────
 
   @doc """
@@ -267,10 +272,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress.SessionTickets do
       # resumption-only problems, not handshake verdicts — surfacing them
       # as handshake errors would refuse every ingress TLS connection.
       {:error, _} = error ->
-        fall_back({:setup, error})
+        setup_failed(tcp_socket, {:setup, error})
 
       unexpected ->
-        fall_back({:unexpected_shape, unexpected})
+        setup_failed(tcp_socket, {:unexpected_shape, unexpected})
     end
   catch
     # ssl option validation THROWS {:error, reason} (ssl.erl handshake/3
@@ -278,10 +283,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress.SessionTickets do
     # by do_handshake, not OTP drift; fallback_message/1 keeps the two
     # apart. A dead ssl supervisor exits; the generic clause covers it.
     :throw, {:error, reason} ->
-      fall_back({:ssl_options, reason})
+      setup_failed(tcp_socket, {:ssl_options, reason})
 
     kind, reason ->
-      fall_back({kind, reason})
+      setup_failed(tcp_socket, {kind, reason})
   end
 
   # Past the point of no return: tls_gen_connection:start_fsm/6 spawns the
@@ -314,6 +319,42 @@ defmodule ReactiveProxy.Proxy.SecureIngress.SessionTickets do
   # again means running ssl option processing twice per connection forever.
   # The latch write doubles as the log throttle — concurrent handlers can
   # race it into a few duplicate lines once, never a sustained burst.
+  # Whose failure was it? Every preparation step touches the socket
+  # (`:ssl_config.handle_options/4` reads its options and raises a badmatch
+  # when it cannot), so a socket closed under the handshake fails one of
+  # them, and the handshake pool's fair-share reclaim closes a pending
+  # socket in exactly this window. A socket that no longer answers owns the
+  # failure: this connection alone takes the plain handshake (which fails on
+  # the same socket, and that is what the caller reports) and resumption
+  # stays on for the others. Only a failure on a socket that still answers
+  # is evidence about the node, and sets the latch.
+  defp setup_failed(tcp_socket, detail) do
+    case socket_error(tcp_socket) do
+      nil ->
+        fall_back(detail)
+
+      reason ->
+        # Debug, not warning: clients filling the handshake pool produce it
+        # at will, and the plain handshake's failure is logged by the caller.
+        Logger.debug(
+          "[SecureIngress] socket unusable before the resumption handshake " <>
+            "(#{inspect(reason)}) — plain handshake for this connection"
+        )
+
+        :fallback
+    end
+  end
+
+  defp socket_error(tcp_socket) do
+    case :inet.port(tcp_socket) do
+      {:ok, _port} -> nil
+      {:error, reason} -> reason
+    end
+  catch
+    # Not a socket `:inet` can ask: no evidence that it is gone.
+    _kind, _reason -> nil
+  end
+
   defp fall_back(detail) do
     unless :persistent_term.get(@fallback_latch_key, false) do
       :persistent_term.put(@fallback_latch_key, true)

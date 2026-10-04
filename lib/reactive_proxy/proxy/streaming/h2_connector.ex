@@ -335,7 +335,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
               {:error, reason} ->
                 _ = :gen_tcp.close(tcp_socket)
-                classify_connect_error(reason, host, Keyword.get(opts, :client_identity_fp))
+
+                reason
+                |> CertificateVerifier.scrub_connect_error()
+                |> classify_connect_error(host, Keyword.get(opts, :client_identity_fp))
             end
 
           {:error, _} = err ->
@@ -540,12 +543,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     end
   end
 
-  # `nil` tenant carries no policy to resolve; keep the pre-existing behavior.
-  # `get_ssl_options_with_identity/2` already returns {:ok,_,_} | {:error,_} —
-  # an {:error,_} (tenant missing / DB error / build failure, NOT the benign
-  # no-CA case) now fails the connection closed rather than downgrading to
-  # verify_none.
-  defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none], nil}
+  # `nil` tenant carries no policy to resolve, so it gets the default one:
+  # the peer verified against the system roots and for the hostname
+  # (`CertificateVerifier.default_ssl_options/1`). It used to be dialled with
+  # verify_none. `get_ssl_options_with_identity/2` already returns
+  # {:ok,_,_} | {:error,_} — an {:error,_} (tenant missing / DB error / build
+  # failure, NOT the benign no-CA case) fails the connection closed rather
+  # than downgrading to verify_none.
+  defp tenant_tls_opts(nil, host),
+    do: {:ok, CertificateVerifier.default_ssl_options(host), nil}
 
   defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
     CertificateVerifier.get_ssl_options_with_identity(tenant_id, host)

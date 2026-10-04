@@ -79,7 +79,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   describe "TLS upstream" do
     setup :proxy_inbound_only
 
-    test "connects, upgrades to TLS and relays the 101 and frames", ctx do
+    # The fixture server's certificate is signed by the fixture CA, which no
+    # trust store of this machine holds.
+    defp fixture_tls_listener do
       fx = MtlsFixtures.fixtures()
 
       {:ok, listener} =
@@ -93,9 +95,37 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
 
       on_exit(fn -> :ssl.close(listener) end)
       {:ok, {_addr, port}} = :ssl.sockname(listener)
+      {listener, port}
+    end
+
+    # TLS-7 in docs/PROXY_SECURITY_REVIEW.md: a dial with no tenant has no
+    # verification policy to read, and used to go out with verify_none.
+    test "with no tenant, a certificate that cannot be verified is refused with a 502", ctx do
+      {listener, port} = fixture_tls_listener()
 
       parsed = make_parsed_ws_get("127.0.0.1", port, "dGhlIHNhbXBsZSBub25jZQ==")
       state = %{make_state(ctx.proxy_inbound) | upstream_scheme: :https}
+      relay_task = run_upgrade_in_owner_task(state, parsed)
+
+      {:ok, accepted} = :ssl.transport_accept(listener, 5_000)
+      assert {:error, {:tls_alert, _alert}} = :ssl.handshake(accepted, 5_000)
+
+      head = read_until_double_crlf(ctx.client, 5_000)
+      assert String.starts_with?(head, "HTTP/1.1 502 ")
+
+      _ = await_owner_task(relay_task, 5_000)
+    end
+
+    test "connects, upgrades to TLS and relays the 101 and frames", ctx do
+      {listener, port} = fixture_tls_listener()
+
+      parsed = make_parsed_ws_get("127.0.0.1", port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      state =
+        ctx.proxy_inbound
+        |> make_state()
+        |> Map.merge(%{upstream_scheme: :https, upstream_tls_opts: [verify: :verify_none]})
+
       relay_task = run_upgrade_in_owner_task(state, parsed)
 
       {:ok, accepted} = :ssl.transport_accept(listener, 5_000)

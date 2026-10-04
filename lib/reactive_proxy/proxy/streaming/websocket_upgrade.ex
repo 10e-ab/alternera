@@ -963,7 +963,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id} = state, parsed) do
     with :ok <- self_loop_check(parsed.host, parsed.port),
          {:ok, targets} <- ssrf_check(state, parsed.host, parsed.port) do
-      connect_tls(parsed.host, targets, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
+      connect_tls(
+        parsed.host,
+        targets,
+        parsed.port,
+        tenant_id,
+        ws_connect_timeout(tenant_id),
+        # Tests only (a listener with a certificate of its own); production
+        # state never sets this key. Parity with the `:tls_opts` option of
+        # `H1Connection` and `H2Connector`.
+        Map.get(state, :upstream_tls_opts, [])
+      )
     end
   end
 
@@ -1048,7 +1058,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
-  defp connect_tls(host, targets, port, tenant_id, connect_timeout) do
+  defp connect_tls(host, targets, port, tenant_id, connect_timeout, explicit_tls_opts) do
     base_opts = [
       :binary,
       {:active, false},
@@ -1070,7 +1080,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, connect_timeout) do
           {:ok, tcp_sock} ->
             tls_timeout = connect_timeout - (System.monotonic_time(:millisecond) - started)
-            upgrade_to_tls(tcp_sock, base_opts ++ tenant_opts, tls_timeout)
+            tls_opts = base_opts ++ Keyword.merge(tenant_opts, explicit_tls_opts)
+            upgrade_to_tls(tcp_sock, tls_opts, tls_timeout)
 
           {:error, reason} ->
             {:error, {:upstream_connect, reason}}
@@ -1093,13 +1104,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
       {:error, reason} ->
         _ = :gen_tcp.close(tcp_sock)
-        {:error, {:upstream_connect, reason}}
+        {:error, {:upstream_connect, CertificateVerifier.scrub_connect_error(reason)}}
     end
   end
 
-  # nil tenant carries no per-tenant cert config to verify against — verify_none
-  # is the established policy for that case (unchanged).
-  defp tenant_tls_opts(nil, _host), do: {:ok, [{:verify, :verify_none}]}
+  # nil tenant carries no per-tenant policy to read, so it gets the default
+  # one: the peer verified against the system roots and for the hostname. It
+  # used to be dialled with verify_none.
+  defp tenant_tls_opts(nil, host), do: {:ok, CertificateVerifier.default_ssl_options(host)}
 
   defp tenant_tls_opts(tenant_id, host) do
     case CertificateVerifier.get_ssl_options(tenant_id, host) do

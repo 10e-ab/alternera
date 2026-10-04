@@ -60,6 +60,70 @@ defmodule ReactiveProxy.Proxy.PoolManagerTest do
     end
   end
 
+  # TLS-7 in docs/PROXY_SECURITY_REVIEW.md: a pooled connection was dialled
+  # under the verification rules of its time, so tightening them has to
+  # retire the pools, and must not be refused because a drain is running.
+  describe "retire_pools/2" do
+    test "bumps the generation and terminates an idle pool" do
+      tenant = tenant_id()
+      old = acquire!(tenant)
+      ref = Process.monitor(old)
+
+      assert {:ok, :completed} = PoolManager.retire_pools(tenant, :upstream_verification_changed)
+      assert PoolManager.generation(tenant) == 1
+      assert_receive {:DOWN, ^ref, :process, ^old, _}, 2_000
+    end
+
+    test "during a drain it still retires the pools of the current generation" do
+      tenant = tenant_id()
+      old = acquire!(tenant)
+      caller = hold_pool(old)
+
+      assert {:ok, :in_progress} = PoolManager.recreate_pools(tenant, %{}, poll_interval_ms: 20)
+
+      # Dialled after the first bump, under the rules about to be tightened.
+      current = acquire!(tenant)
+      ref = Process.monitor(current)
+
+      assert {:ok, :in_progress} =
+               PoolManager.retire_pools(tenant, :upstream_verification_changed)
+
+      assert PoolManager.generation(tenant) == 2
+
+      # The running drain takes it in: it is idle, so it goes on the next pass.
+      assert_receive {:DOWN, ^ref, :process, ^current, _}, 2_000
+      refute acquire!(tenant) == current
+
+      send(caller, :finish)
+      assert {:ok, :completed} = PoolManager.await_recreation(tenant, timeout: 2_000)
+    end
+
+    test "another node's announcement retires the pools here; this node's own is ignored" do
+      tenant = tenant_id()
+      manager = Process.whereis(PoolManager)
+
+      send(manager, {:retire_pools, tenant, :upstream_ca_removed, node()})
+      # `generation/1` reads ETS: a call makes sure the message was handled.
+      _ = PoolManager.recreate_pools(tenant_id(), %{})
+      assert PoolManager.generation(tenant) == 0
+
+      send(manager, {:retire_pools, tenant, :upstream_ca_removed, :"other@127.0.0.1"})
+      _ = PoolManager.recreate_pools(tenant_id(), %{})
+      assert PoolManager.generation(tenant) == 1
+    end
+
+    test "retire_pools_everywhere/2 retires here and announces it with this node as origin" do
+      tenant = tenant_id()
+      :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, PoolManager.pubsub_topic())
+
+      assert {:ok, :completed} = PoolManager.retire_pools_everywhere(tenant, :upstream_ca_removed)
+      assert PoolManager.generation(tenant) == 1
+
+      origin = node()
+      assert_receive {:retire_pools, ^tenant, :upstream_ca_removed, ^origin}, 1_000
+    end
+  end
+
   describe "recreate_pools/3" do
     test "completes at once when the tenant has no pools" do
       tenant = tenant_id()

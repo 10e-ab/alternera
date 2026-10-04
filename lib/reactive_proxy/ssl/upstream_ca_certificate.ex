@@ -10,7 +10,10 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
     domain: ReactiveProxy.SSL,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    # Deleting a CA removes trust that pooled upstream connections were
+    # verified under; the notifier retires the tenant's pools.
+    notifiers: [ReactiveProxy.SSL.Notifiers.RetireUpstreamPools]
 
   postgres do
     table "upstream_ca_certificates"

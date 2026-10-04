@@ -332,6 +332,11 @@ certificates deep. The custom mode with an empty list trusts nothing,
 so every `https://` upstream fails to verify until a CA is added; the
 proxy logs a warning but the tab shows nothing.
 
+A change of the mode or of the skip list, and the deletion of a custom
+CA, also applies to upstream connections the proxy already holds open:
+they are retired, requests in flight finish on them, and the next request
+dials again under the new rules.
+
 ### Skipping verification for specific hosts
 
 **Skip Verification for Specific Hostnames** lists hosts — one per

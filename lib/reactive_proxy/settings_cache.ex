@@ -22,6 +22,7 @@ defmodule ReactiveProxy.SettingsCache do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.SandboxError
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.TenantCertificate
@@ -466,6 +467,13 @@ defmodule ReactiveProxy.SettingsCache do
   # the writer is attributable from the logs either way.
   @transition_logged_keys [:outbound_protocol_preference, :inbound_protocol_preference]
 
+  # What an upstream connection is verified against when it is dialled. A
+  # pooled connection outlives a change of these, so a change retires the
+  # tenant's pools (`PoolManager.retire_pools/2`). Every write of a tenant's
+  # settings comes through `put_settings/4`: the save on this node, and the
+  # periodic reload that brings in a save made on another node.
+  @upstream_trust_keys [:ssl_verification_mode, :ssl_skip_verification_hostnames]
+
   defp put_settings(table, normalized_id, new_settings, op) do
     case :ets.lookup(table, {:settings, normalized_id}) do
       [{_, old_settings}] ->
@@ -481,11 +489,34 @@ defmodule ReactiveProxy.SettingsCache do
           end
         end)
 
+        if Enum.any?(
+             @upstream_trust_keys,
+             &(Map.get(old_settings, &1) != Map.get(new_settings, &1))
+           ) do
+          retire_upstream_pools(normalized_id, op)
+        end
+
       [] ->
         :ok
     end
 
     :ets.insert(table, {{:settings, normalized_id}, new_settings})
+  end
+
+  # Best-effort: the settings are cached whatever happens here. A pool
+  # manager that does not answer within the call's timeout is logged.
+  defp retire_upstream_pools(tenant_id, op) do
+    {:ok, _status} = PoolManager.retire_pools(tenant_id, :upstream_verification_changed)
+
+    Logger.info(
+      "SettingsCache #{op}: tenant #{tenant_id} upstream verification changed, pools retired"
+    )
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "SettingsCache #{op}: could not retire the pools of tenant #{tenant_id} after an " <>
+          "upstream verification change: #{inspect(reason)}"
+      )
   end
 
   # Populate ETS table with tenant settings

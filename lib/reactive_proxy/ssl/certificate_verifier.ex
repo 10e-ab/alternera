@@ -109,6 +109,45 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
     end
   end
 
+  @doc """
+  The options for a dial that has no tenant, and so no verification policy
+  to read: the peer is verified against the system roots and for
+  `hostname`, which is what a tenant gets until it changes its settings.
+  No client identity is attached, since an identity belongs to a tenant.
+  """
+  @spec default_ssl_options(String.t()) :: keyword()
+  def default_ssl_options(hostname) when is_binary(hostname) do
+    {:ok, ssl_opts} =
+      build_ssl_options(
+        %{
+          verification_mode: :verify_peer,
+          trust_store_source: :system,
+          verification_skip_hosts: [],
+          verify_hostname: true,
+          max_chain_depth: 4
+        },
+        hostname,
+        nil
+      )
+
+    ssl_opts
+  end
+
+  @doc """
+  An `:ssl.connect` error reason with the value of a refused option taken
+  out.
+
+  `:ssl` answers an option it does not accept with the option's value
+  (`{:options, {:key, value}}`), and the options of an upstream dial carry
+  the tenant's decrypted client key (`certs_keys`). Every dial site passes
+  its error through here before returning it, because the callers log the
+  reason with `inspect/1`.
+  """
+  @spec scrub_connect_error(term()) :: term()
+  def scrub_connect_error({:options, {option, _value}}), do: {:options, {option, :redacted}}
+  def scrub_connect_error({:options, _value}), do: {:options, :redacted}
+  def scrub_connect_error(reason), do: reason
+
   # Attach the tenant's upstream client identity (feature 028), if one is
   # scoped to this hostname. Deliberately OUTSIDE build_ssl_options/3's
   # verify-mode branching: presenting OUR identity is orthogonal to whether
