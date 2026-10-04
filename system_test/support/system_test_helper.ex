@@ -2131,8 +2131,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   # Every tenant-scoped resource that must be emptied before a tenant row can
   # be deleted, in deletion order. The tenants FK on each of these tables has
-  # NO on_delete action, so a single leftover row makes `Tenant.destroy` fail
-  # with "would leave records behind". Order matters where the children point
+  # NO on_delete action, so a single leftover row makes the tenant destroy
+  # fail with "would leave records behind". Order matters where the children point
   # at each other: IP addresses before proxy users, scenario executions before
   # scenarios, reverse sites before the server certificates they restrict.
   # Tables whose FK already cascades (tests' candidates, reverse-site
@@ -2410,7 +2410,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp disable_tenant_for_delete(tenant) do
     case Ash.update(tenant, %{disabled: true}, action: :update, authorize?: false) do
       {:ok, disabled} ->
-        Tenant.destroy(disabled, authorize?: false)
+        # The same primary `:destroy` the admin UI runs (TenantShowLive).
+        Ash.destroy(disabled, authorize?: false)
 
       {:error, error} ->
         Logger.error(
