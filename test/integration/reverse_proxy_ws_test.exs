@@ -68,22 +68,32 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
   end
 
   describe "forwarded headers (forward_headers: true)" do
-    # The WebSocket door carries its own verbatim copy of `reverse_chain_xff/2`
-    # and friends (websocket_upgrade.ex), separate from H1PoolForwarder's. It
-    # had no coverage at all, so a divergence between the two copies would go
-    # unnoticed. These pin the WS copy against the same contract the H1 door's
-    # tests pin: append our observed address, never replace the client's chain.
-    test "appends the client IP to a client-supplied X-Forwarded-For chain", ctx do
-      head = ws_upgrade_head(ctx, [{"X-Forwarded-For", "203.0.113.7"}])
+    # The WebSocket door carries its own verbatim copy of the forwarded-header
+    # functions (websocket_upgrade.ex), separate from H1PoolForwarder's. These
+    # pin the WS copy against the same contract the H1 door's tests pin: the
+    # address the proxy saw replaces the client's chain (REV-6 of
+    # docs/PROXY_SECURITY_REVIEW.md; the chain used to be appended to).
+    test "a client's X-Forwarded-For chain is replaced by the address the proxy saw", ctx do
+      head =
+        ws_upgrade_head(ctx, [
+          {"X-Forwarded-For", "203.0.113.7"},
+          {"x-forwarded-for", "203.0.113.8"}
+        ])
 
-      chain =
-        head
-        |> raw_head_value("x-forwarded-for")
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
+      assert head_values(head, "x-forwarded-for") == ["127.0.0.1"],
+             "WS door must replace the forwarded chain. Head:\n#{head}"
+    end
 
-      assert chain == ["203.0.113.7", "127.0.0.1"],
-             "WS door must append, not replace, the forwarded chain. Head:\n#{head}"
+    test "a client's Forwarded and X-Real-IP never reach the upstream", ctx do
+      head =
+        ws_upgrade_head(ctx, [
+          {"Forwarded", "for=203.0.113.7;proto=https"},
+          {"X-Real-IP", "203.0.113.7"}
+        ])
+
+      assert head_values(head, "forwarded") == []
+      assert head_values(head, "x-real-ip") == []
+      assert head_values(head, "x-forwarded-for") == ["127.0.0.1"]
     end
 
     test "a client's duplicate X-Forwarded-Proto lines are replaced by one", ctx do
@@ -94,15 +104,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
           {"X-Forwarded-Proto", "https"}
         ])
 
-      values = fn lname ->
-        for line <- String.split(head, "\r\n"),
-            [k, v] <- [String.split(line, ":", parts: 2)],
-            String.downcase(String.trim(k)) == lname,
-            do: String.trim(v)
-      end
-
-      assert values.("x-forwarded-proto") == ["http"]
-      assert values.("x-forwarded-host") == [ctx.host]
+      assert head_values(head, "x-forwarded-proto") == ["http"]
+      assert head_values(head, "x-forwarded-host") == [ctx.host]
     end
 
     test "injects the forwarded trio when the client sent none", ctx do
@@ -322,6 +325,14 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
         _ -> nil
       end
     end)
+  end
+
+  # Every value of a header in a raw head, in order.
+  defp head_values(head, lname) do
+    for line <- String.split(head, "\r\n"),
+        [k, v] <- [String.split(line, ":", parts: 2)],
+        String.downcase(String.trim(k)) == lname,
+        do: String.trim(v)
   end
 
   defp ws_query(sql, params) do

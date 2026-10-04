@@ -80,17 +80,23 @@ need the `tenant_admin` role on the tenant you are switched to.
 | **Upstream Scheme**, **Upstream Host**, **Upstream Port** | Where requests go, e.g. `https` / `app.internal.example.com` / `8443`; `http` is the default scheme |
 | **Host Header Policy**  | **Preserve inbound Host header** (the default) or **Rewrite Host to upstream host** |
 | **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
-| **Forward headers**     | Inject `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` (on by default) |
+| **Forward headers**     | Send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` upstream, in place of what the client sent (on by default) |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the
 port appended only when it is not the scheme's default. With forwarding
-on, `X-Forwarded-For` gets the proxy's observed client address appended
-to whatever the client sent, `X-Forwarded-Proto` says which listener
-took the connection (`https` on 8443, `http` on 8080 — not the upstream
-scheme), and `X-Forwarded-Host` carries the client's original `Host`.
-Recording always attributes the exchange to the observed peer address,
-never to a client-supplied header.
+on, `X-Forwarded-For` is the client address the proxy observed,
+`X-Forwarded-Proto` says which listener took the connection (`https` on
+8443, `http` on 8080 — not the upstream scheme), and `X-Forwarded-Host`
+carries the client's original `Host`. The upstream gets exactly one of
+each: whatever the client sent under those names is replaced, an
+`X-Forwarded-For` chain included, and a client's `Forwarded` and
+`X-Real-IP` headers are removed, so the upstream can trust what it reads
+there. A rule cannot set these five headers on such a site. With
+forwarding off the proxy adds nothing and removes nothing; use that for
+a site that sits behind another proxy whose `X-Forwarded-For` chain the
+upstream needs. Recording always attributes the exchange to the observed
+peer address, never to a client-supplied header.
 
 #### Which upstreams a site may front
 

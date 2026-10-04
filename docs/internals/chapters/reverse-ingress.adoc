@@ -258,17 +258,24 @@ The two policies are what a site operator actually configures.
 key, original key bytes kept and the port appended only when it is not the
 scheme default, and injects a `Host` line when the request carried none;
 `:preserve`, and any unrecognised value, forwards it verbatim.
-`forward_headers: true` adds the standard trio: `X-Forwarded-For` is
-appended to the existing chain rather than replacing it,
-`X-Forwarded-Proto` is the listener's transport and not the upstream
-scheme, and `X-Forwarded-Host` is the client's original `Host` captured
-before any rewrite. The upstream gets exactly one `X-Forwarded-Proto` and
-one `X-Forwarded-Host`, on every protocol: the first line a client sent
-under either name takes the proxy's value and every later one is dropped.
-Client-supplied values are chained or replaced but
-never trusted for attribution; the recording uses the connection's peer
-address. Every other byte of the header block keeps its exact casing,
-order and value.
+`forward_headers: true` adds the standard trio: `X-Forwarded-For` is the
+connection's peer address, alone, `X-Forwarded-Proto` is the listener's
+transport and not the upstream scheme, and `X-Forwarded-Host` is the
+client's original `Host` captured before any rewrite. The upstream gets
+exactly one of each, on every protocol: the first line a client sent under
+one of the names takes the proxy's value and every later one is dropped.
+A client's `X-Forwarded-For` chain is therefore not kept. Appended to, its
+leftmost entries, the ones an origin reads as the client, were whatever the
+client wrote. `Forwarded` and `X-Real-IP` are dropped for the same reason:
+the proxy writes neither, so a copy that arrives is the client's. These
+run after the rules, so a rule cannot set any of the five names on such a
+site. The proxy has no notion of a trusted hop in front of the reverse
+door: a site that sits behind another proxy and needs that proxy's chain
+turns `forward_headers` off, which leaves every one of these headers as it
+arrived and adds none. Client-supplied values are never used for
+attribution either way; the recording uses the connection's peer address.
+Every other byte of the header block keeps its exact casing, order and
+value.
 
 The reverse path always streams. The ingress hands `PathSelector` the full
 outbound protocol set, because the upstream is site configuration rather

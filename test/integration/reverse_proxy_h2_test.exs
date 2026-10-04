@@ -206,7 +206,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     # H1PoolForwarder's line-based copy. It had no coverage, so a divergence
     # between the two would go unnoticed. These pin it against the same
     # contract the H1 door's tests pin.
-    test "appends the client IP to a client-supplied X-Forwarded-For chain", ctx do
+    # REV-6 of docs/PROXY_SECURITY_REVIEW.md: the chain used to be appended to.
+    test "a client's forwarded headers are replaced by what the proxy saw", ctx do
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)
 
@@ -216,7 +217,10 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
           {":scheme", "https"},
           {":authority", ctx.host_a},
           {":path", "/h2-fwd-chain"},
-          {"x-forwarded-for", "203.0.113.7"}
+          {"x-forwarded-for", "203.0.113.7"},
+          {"x-forwarded-for", "203.0.113.8"},
+          {"forwarded", "for=203.0.113.7;proto=http"},
+          {"x-real-ip", "203.0.113.7"}
         ])
 
       {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
@@ -224,14 +228,18 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
 
       assert_receive {:upstream_h1_head, head}, 10_000
 
-      chain =
-        head
-        |> raw_head_value("x-forwarded-for")
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
+      values = fn lname ->
+        for line <- String.split(head, "\r\n"),
+            [k, v] <- [String.split(line, ":", parts: 2)],
+            String.downcase(String.trim(k)) == lname,
+            do: String.trim(v)
+      end
 
-      assert chain == ["203.0.113.7", "127.0.0.1"],
-             "H2 door must append, not replace, the forwarded chain. Head:\n#{head}"
+      assert values.("x-forwarded-for") == ["127.0.0.1"],
+             "H2 door must replace the forwarded chain. Head:\n#{head}"
+
+      assert values.("forwarded") == []
+      assert values.("x-real-ip") == []
 
       :ssl.close(sock)
     end

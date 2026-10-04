@@ -5978,19 +5978,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp apply_reverse_request_headers(decoded_headers, _state), do: decoded_headers
 
-  # `forward_headers: true` — inject the standard reverse-proxy trio:
+  # `forward_headers: true` — the proxy states the standard reverse-proxy
+  # trio itself. What the client sent under those names is unauthenticated
+  # and never reaches the upstream:
   #
-  #   * `x-forwarded-for` — the client's IP, APPENDED to any client-sent
-  #     value(s) ("existing, ip" — standard XFF chaining; client-sent
-  #     values are carried, never trusted as attribution).
+  #   * `x-forwarded-for` — the address the proxy saw, alone. The client's
+  #     chain is not kept: appended to, its leftmost entries, the ones an
+  #     origin reads as the client, were the client's own words.
   #   * `x-forwarded-proto` — what the CLIENT spoke to us: "https" on the
   #     TLS reverse listener, "http" for a plaintext (h2c) inbound.
-  #     Client-sent values are replaced (they are unauthenticated).
-  #   * `x-forwarded-host` — the original `:authority` (pre-rewrite);
-  #     client-sent values are replaced.
+  #   * `x-forwarded-host` — the original `:authority` (pre-rewrite).
+  #
+  # `forwarded` and `x-real-ip` say the same things in other words and are
+  # dropped: the proxy writes neither, so a copy that arrived could only be
+  # the client's.
   #
   # H2 field names are lowercase per RFC 9113 §8.2.1, so name matching
   # and synthesis are lowercase — no casing concerns on this path.
+  @client_forwarded_fields ~w(x-forwarded-for x-forwarded-proto x-forwarded-host forwarded x-real-ip)
+
   defp inject_reverse_forwarded_headers(
          headers,
          %{forward_headers: true} = reverse,
@@ -6000,22 +6006,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
 
-    {existing_xff, headers} =
-      Enum.split_with(headers, fn {k, _v} -> String.downcase(k) == "x-forwarded-for" end)
-
     headers =
-      Enum.reject(headers, fn {k, _v} ->
-        String.downcase(k) in ["x-forwarded-proto", "x-forwarded-host"]
-      end)
-
-    xff_value =
-      (Enum.map(existing_xff, fn {_k, v} -> v end) ++ [client_ip])
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.join(", ")
+      Enum.reject(headers, fn {k, _v} -> String.downcase(k) in @client_forwarded_fields end)
 
     forwarded =
       [{"x-forwarded-proto", proto}] ++
-        if(xff_value == "", do: [], else: [{"x-forwarded-for", xff_value}]) ++
+        if(client_ip in [nil, ""], do: [], else: [{"x-forwarded-for", client_ip}]) ++
         case original_authority do
           a when is_binary(a) and a != "" -> [{"x-forwarded-host", a}]
           _ -> []

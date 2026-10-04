@@ -3716,45 +3716,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp reverse_default_port(:https), do: 443
   defp reverse_default_port(_), do: 80
 
-  # `forward_headers: true` — inject the standard X-Forwarded-* trio.
-  # Client-supplied values are chained/replaced, never trusted for
-  # attribution (the recording uses `reverse.client_ip`, not the header):
+  # `forward_headers: true` — the proxy states the standard X-Forwarded-*
+  # trio itself. What the client sent under those names is unauthenticated
+  # and never reaches the upstream (the recording uses `reverse.client_ip`,
+  # not the header):
   #
-  #   * X-Forwarded-For   — append our client IP to the existing chain
-  #     (comma-space, on the LAST existing line so overall chain order is
-  #     kept), else append a new line.
+  #   * X-Forwarded-For   — the address the proxy saw, alone. The client's
+  #     chain is not kept: appended to, its leftmost entries, the ones an
+  #     origin reads as the client, were the client's own words.
   #   * X-Forwarded-Proto — the LISTENER transport ("https"/"http" from
-  #     the inbound socket type, NOT the upstream scheme), replacing any
-  #     client-supplied value under its existing key.
+  #     the inbound socket type, NOT the upstream scheme).
   #   * X-Forwarded-Host  — the ORIGINAL client Host value captured at
-  #     parse time (before any Host rewrite), same replace-or-append.
+  #     parse time (before any Host rewrite).
+  #
+  # Each takes the first existing line of its name, key bytes kept, and
+  # drops the later ones, else is appended. `Forwarded` and `X-Real-IP`
+  # say the same things in other words and are dropped: the proxy writes
+  # neither, so a copy that arrived could only be the client's.
   defp reverse_apply_forwarded_headers(lines, state, parsed, %{forward_headers: true} = reverse) do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
     original_host = Map.get(parsed, :original_host_header)
 
     lines
-    |> reverse_chain_xff(client_ip)
+    |> reverse_set_xff(client_ip)
     |> reverse_replace_or_append("x-forwarded-proto", "X-Forwarded-Proto", proto)
     |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
+    |> drop_header_lines("forwarded")
+    |> drop_header_lines("x-real-ip")
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
 
-  defp reverse_chain_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "" do
-    # Chain onto the LAST existing X-Forwarded-For line: with multiple XFF
-    # lines the chain is their in-order concatenation, so the nearest-hop
-    # entry belongs at the end of the last one. Implemented by replacing
-    # the FIRST match over the reversed list.
-    case replace_header_line_value(Enum.reverse(lines), "x-forwarded-for", fn old ->
-           old <> ", " <> client_ip
-         end) do
-      {:replaced, reversed} -> Enum.reverse(reversed)
-      :not_found -> lines ++ ["X-Forwarded-For: " <> client_ip]
-    end
-  end
+  defp reverse_set_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "",
+    do: reverse_replace_or_append(lines, "x-forwarded-for", "X-Forwarded-For", client_ip)
 
-  defp reverse_chain_xff(lines, _client_ip), do: lines
+  # No address to state: the client's chain is dropped all the same.
+  defp reverse_set_xff(lines, _client_ip), do: drop_header_lines(lines, "x-forwarded-for")
+
+  defp drop_header_lines(lines, lname),
+    do: Enum.reject(lines, &reverse_header_line_parts(&1, lname))
 
   defp reverse_replace_or_append(lines, _lname, _canonical, value)
        when not is_binary(value) or value == "" do

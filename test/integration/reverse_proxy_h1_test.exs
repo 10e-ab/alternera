@@ -323,23 +323,42 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert header_value(headers, "x-forwarded-host") == ctx.host
     end
 
-    test "appends the client IP to an existing X-Forwarded-For chain", ctx do
+    # REV-6 of docs/PROXY_SECURITY_REVIEW.md. The chain used to be appended
+    # to, which left its leftmost entries, the ones an origin reads as the
+    # client, to the client.
+    test "a client's X-Forwarded-For chain is replaced by the address the proxy saw", ctx do
       assert {:ok, %{status: 200}} =
                h1_request(ctx.http_port, "GET", "/fwd-chain", [
                  {"Host", ctx.host},
-                 {"X-Forwarded-For", "203.0.113.7"}
+                 {"X-Forwarded-For", "203.0.113.7"},
+                 {"x-forwarded-for", "203.0.113.8, 203.0.113.9"}
                ])
 
       assert [raw] = upstream_requests(ctx.upstream)
       {_line, headers} = parse_h1_head(raw)
 
-      chain =
-        headers
-        |> header_value("x-forwarded-for")
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
+      assert for({k, v} <- headers, String.downcase(k) == "x-forwarded-for", do: v) ==
+               ["127.0.0.1"]
+    end
 
-      assert chain == ["203.0.113.7", "127.0.0.1"]
+    test "a client's Forwarded and X-Real-IP never reach the upstream", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/fwd-other", [
+                 {"Host", ctx.host},
+                 {"Forwarded", "for=203.0.113.7;proto=https"},
+                 {"X-Real-IP", "203.0.113.7"},
+                 {"forwarded", "for=203.0.113.8"},
+                 {"X-Kept", "1"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      names = for {k, _v} <- headers, do: String.downcase(k)
+      refute "forwarded" in names
+      refute "x-real-ip" in names
+      assert header_value(headers, "x-kept") == "1"
+      assert header_value(headers, "x-forwarded-for") == "127.0.0.1"
     end
 
     test "a client's X-Forwarded-Proto and X-Forwarded-Host never reach the upstream, however many it sends",
