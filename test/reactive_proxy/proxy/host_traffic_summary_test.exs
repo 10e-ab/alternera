@@ -35,6 +35,15 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummaryTest do
 
   defp by_host(rows), do: Map.new(rows, &{&1.host, &1})
 
+  # A random UUIDv7 dated at `dt`: the timestamp prefix `from_datetime/1`
+  # gives, the random bits of a fresh id. `from_datetime/1` alone is the
+  # millisecond's lowest id, so two rows stamped in the same millisecond
+  # collide on the primary key.
+  defp uuid_at(dt) do
+    String.slice(UUIDv7.from_datetime(dt), 0, 14) <>
+      String.slice(Ash.UUIDv7.generate(), 14..-1//1)
+  end
+
   # An outbound row whose id carries `connected_at`, so it can sit outside the
   # window; the fixtures stamp insert time, which is always inside it.
   defp outbound_at(tenant, host, connected_at, opts) do
@@ -47,7 +56,7 @@ defmodule ReactiveProxy.Proxy.HostTrafficSummaryTest do
       connection_type: :https,
       connected_at: connected_at
     })
-    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(connected_at))
+    |> Ash.Changeset.force_change_attribute(:id, uuid_at(connected_at))
     |> Ash.Changeset.force_change_attribute(:disconnected_at, opts[:disconnected_at])
     |> Ash.Changeset.force_change_attribute(:bytes_sent, opts[:bytes_sent] || 0)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
