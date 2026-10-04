@@ -637,7 +637,10 @@ The pipeline around both compilers is the same shape:
   the editor and the MCP tool, on the caller's process, with no timeout
   and no concurrency guard.
 . `Storage` (or `TestsStorage`) writes the bytecode and source to the
-  database as a versioned `CompiledModule`, and tracks a
+  database as a versioned `CompiledModule`, as the system actor: the
+  bytecode is loaded and run by the node, so `:create` on `CompiledModule`
+  and `CompiledTestModule` admits no tenant role and neither resource has
+  an update action. It also tracks a
   `CompilationStatus`. Each tenant can hold many versions with one active
   per type; clearing the active version means "interpret".
 . `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`,
