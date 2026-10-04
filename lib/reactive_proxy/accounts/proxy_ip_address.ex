@@ -41,6 +41,10 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
       primary? true
       accept [:proxy_user_id, :tenant_id, :ip_address, :description, :active]
 
+      # The proxy user must be one of the row's tenant (the update action
+      # cannot change either, so create is the only place this can be wrong).
+      validate ReactiveProxy.Accounts.Validations.ProxyUserInTenant
+
       # Validate IP format and uniqueness
       change fn changeset, _context ->
         ip = Ash.Changeset.get_attribute(changeset, :ip_address)
