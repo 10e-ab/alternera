@@ -6,8 +6,8 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
   editable while `hostnames` is left out of the update.
   """
   # async: false — `put_reverse_proxy_feature/1` rewrites the global
-  # :reactive_proxy, :features app env, and `serve_application_on/1` the
-  # endpoint's.
+  # :reactive_proxy, :features app env, `serve_application_on/1` the
+  # endpoint's, and one test sets `PHX_HOST` in the OS environment.
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Proxy.ReverseSite
@@ -149,6 +149,23 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
 
       assert HostnameSyntax.control_plane_host() == nil
       assert {:ok, _site} = create_site(tenant, ["localhost"])
+    end
+
+    # A release never falls back to `localhost` on its own, so an endpoint on
+    # that name with `PHX_HOST` set is an operator's choice (a local tunnel, a
+    # port-forward), and the dashboard's cookies live on it.
+    test "localhost stays reserved for an operator who set PHX_HOST to it", %{tenant: tenant} do
+      serve_application_on("localhost")
+      previous = System.get_env("PHX_HOST")
+      System.put_env("PHX_HOST", "localhost")
+
+      on_exit(fn ->
+        if previous, do: System.put_env("PHX_HOST", previous), else: System.delete_env("PHX_HOST")
+      end)
+
+      assert HostnameSyntax.control_plane_host() == "localhost"
+      assert {:error, error} = create_site(tenant, ["localhost"])
+      assert ReactiveProxy.ErrorMessage.detailed(error) =~ "reserved"
     end
   end
 

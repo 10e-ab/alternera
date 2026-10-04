@@ -229,8 +229,10 @@ have at most 50 hostnames. Two kinds of name can never be claimed: an
 address such as `192.0.2.1` ("an address is not a hostname"), and the
 hostname this application's own pages are served on, or a wildcard that
 covers it ("reserved"), since a site under that name would receive the
-browser's session cookies for the application. An installation with no
-hostname of its own, served on `localhost`, reserves nothing.
+browser's session cookies for the application. A development build
+served on `localhost`, with no `PHX_HOST` set, reserves nothing; an
+installation whose `PHX_HOST` is `localhost` reserves it like any other
+name.
 
 Hostnames are claimed **globally**, across all tenants of the
 installation. A second site — in any tenant — asking for a name that is
