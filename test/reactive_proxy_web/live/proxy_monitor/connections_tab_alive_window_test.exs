@@ -14,8 +14,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabAliveWindowTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.InboundConnection
+  alias ReactiveProxy.UUIDv7TestHelper
 
   @tab "/monitor?monitor_tab=connections&time_range=60"
 
@@ -48,7 +48,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabAliveWindowTest do
         target_port: 443,
         connected_at: connected_at
       })
-      |> Ash.Changeset.force_change_attribute(:id, uuid_at(connected_at))
+      |> Ash.Changeset.force_change_attribute(
+        :id,
+        UUIDv7TestHelper.uuid7_from_datetime(connected_at)
+      )
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     case Keyword.get(opts, :disconnected_at) do
@@ -97,14 +100,4 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabAliveWindowTest do
 
   defp hours_ago(n), do: DateTime.add(DateTime.utc_now(), -n * 3600, :second)
   defp minutes_ago(n), do: DateTime.add(DateTime.utc_now(), -n * 60, :second)
-
-  # A random UUIDv7 dated at `dt`: the timestamp prefix `from_datetime/1`
-  # gives, the random bits of a fresh id. `from_datetime/1` alone is the
-  # millisecond's lowest id, the same for every caller in that millisecond —
-  # rows created back to back collide on the primary key, and the partitions
-  # are shared by every async test.
-  defp uuid_at(dt) do
-    String.slice(UUIDv7.from_datetime(dt), 0, 14) <>
-      String.slice(Ash.UUIDv7.generate(), 14..-1//1)
-  end
 end
