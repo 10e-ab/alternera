@@ -2410,7 +2410,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp disable_tenant_for_delete(tenant) do
     case Ash.update(tenant, %{disabled: true}, action: :update, authorize?: false) do
       {:ok, disabled} ->
-        Tenant.destroy(disabled, authorize?: false)
+        # The same primary `:destroy` the admin UI runs (TenantShowLive).
+        Ash.destroy(disabled, authorize?: false)
 
       {:error, error} ->
         Logger.error(
