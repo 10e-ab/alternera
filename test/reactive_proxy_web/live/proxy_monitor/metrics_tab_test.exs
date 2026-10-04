@@ -22,11 +22,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   import ReactiveProxy.ListFixtures
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
+  alias ReactiveProxy.UUIDv7TestHelper
   alias ReactiveProxyWeb.ProxyMonitor.MetricsTab
 
   setup %{conn: conn} do
@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     PerformanceMetricSnapshot
     |> Ash.Changeset.for_create(:create, attrs, tenant: tenant_id)
-    |> Ash.Changeset.force_change_attribute(:id, uuid_at(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false)
   end
 
@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     SystemMetricSnapshot
     |> Ash.Changeset.for_create(:create, attrs)
-    |> Ash.Changeset.force_change_attribute(:id, uuid_at(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false)
   end
 
@@ -87,15 +87,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
         DateTime.add(DateTime.utc_now(), -@seed_offset_seconds, :second)
 
     {at, attrs |> Map.put(:snapshot_at, at) |> Map.put_new(:interval_seconds, 60)}
-  end
-
-  # A random UUIDv7 dated at `at`: the timestamp prefix `from_datetime/1`
-  # gives, the random bits of a fresh id. `from_datetime/1` alone is the
-  # millisecond's lowest id, so two snapshots seeded in the same millisecond
-  # collide on the primary key.
-  defp uuid_at(at) do
-    String.slice(UUIDv7.from_datetime(at), 0, 14) <>
-      String.slice(Ash.UUIDv7.generate(), 14..-1//1)
   end
 
   defp populated_snapshot_attrs(overrides \\ %{})

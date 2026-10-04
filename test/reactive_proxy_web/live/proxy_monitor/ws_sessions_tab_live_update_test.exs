@@ -23,9 +23,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxyWeb.ListHelpers
 
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketRecorder
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.UUIDv7TestHelper
 
   @table "#websocket-sessions-stream"
   @tab "/monitor?monitor_tab=websocket&time_range=60"
@@ -47,7 +47,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
   # A live payload, as the recorder broadcasts it. Not in the database.
   defp payload(tenant, connected_at, overrides \\ %{}) do
     %{
-      id: uuid_at(connected_at),
+      id: UUIDv7TestHelper.uuid7_from_datetime(connected_at),
       session_id: "session-#{System.unique_integer([:positive])}",
       tenant_id: tenant.id,
       client_ip: "127.0.0.1",
@@ -76,20 +76,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
       protocol: "wss",
       connected_at: connected_at
     })
-    |> Ash.Changeset.force_change_attribute(:id, uuid_at(connected_at))
+    |> Ash.Changeset.force_change_attribute(
+      :id,
+      UUIDv7TestHelper.uuid7_from_datetime(connected_at)
+    )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   defp ago(seconds), do: DateTime.add(DateTime.utc_now(), -seconds, :second)
-
-  # A random UUIDv7 dated at `dt`: the timestamp prefix `from_datetime/1`
-  # gives, the random bits of a fresh id. `from_datetime/1` alone is the
-  # millisecond's lowest id, so two sessions stamped in the same millisecond
-  # share an id.
-  defp uuid_at(dt) do
-    String.slice(UUIDv7.from_datetime(dt), 0, 14) <>
-      String.slice(Ash.UUIDv7.generate(), 14..-1//1)
-  end
 
   describe "a row on the page" do
     test "is removed when a close stops it matching the active filter",

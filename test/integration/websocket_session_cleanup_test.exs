@@ -15,10 +15,10 @@ defmodule ReactiveProxy.Integration.WebSocketSessionCleanupTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Partition.Manager
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.UUIDv7TestHelper
 
   setup do
     tenant = create_tenant(%{name: "WS Session Cleanup Test"})
@@ -106,20 +106,11 @@ defmodule ReactiveProxy.Integration.WebSocketSessionCleanupTest do
     |> Ash.create(authorize?: false, tenant: tenant.id)
   end
 
-  # A random UUIDv7 dated at `dt`: the timestamp prefix `from_datetime/1`
-  # gives, the random bits of a fresh id. `from_datetime/1` alone is the
-  # millisecond's lowest id, so two rows aged to the same millisecond
-  # collide on the primary key.
-  defp uuid_at(dt) do
-    String.slice(UUIDv7.from_datetime(dt), 0, 14) <>
-      String.slice(Ash.UUIDv7.generate(), 14..-1//1)
-  end
-
   # A row whose UUIDv7 id (the partition key) sits `at` — the id is what the
   # sweep's window filters on, so backdating `inserted_at` alone proves
   # nothing.
   defp aged_session!(tenant, at) do
-    id = uuid_at(at)
+    id = UUIDv7TestHelper.uuid7_from_datetime(at)
     {year, week} = :calendar.iso_week_number(at |> DateTime.to_date() |> Date.to_erl())
     :ok = Manager.create_week_partition(:websocket_sessions, tenant.id, year, week)
 
