@@ -481,15 +481,19 @@ the id on the exchanges it recorded, where it no longer resolves, so
 recordings outlive the site. Inbound connection rows reuse the existing fields.
 The monitor's HTTP tab has a direction filter. Rules, mocks and spies run
 on reverse traffic exactly as on forward traffic. A rule that rewrites the
-target moves the dial on HTTP/1.1 only: `H1PoolForwarder` applies the fixed
+target moves the dial on both protocols. `H1PoolForwarder` applies the fixed
 upstream after the rules ran and leaves a rewritten target alone
-(`apply_reverse_baseline/2`), while `H2HolderCodec` takes the fixed
-upstream whatever the pseudo-headers say after the rules. A WebSocket
-handshake runs through the rules as well, but
+(`apply_reverse_baseline/2`); `H2HolderCodec.upstream_target/3` dials the
+rule's `:authority` and `:scheme` when that `:authority` names another host
+or port than the client's, captured before the rules ran, and the fixed
+upstream otherwise. Both compare host and port, not text: a rule that
+changes anything has the `:authority` rebuilt without a default port, so
+`site.test:443` comes back as `site.test` and is still the client's target.
+A WebSocket handshake runs through the rules as well, but
 `WebSocketUpgrade.reverse_dial_override/1` pins its dial to the site's
 fixed upstream, so a rule never moves it. A rewritten target is not the
 site's configuration, so its dial is not reverse-trusted:
-`reverse_trusted?/2` holds only when the target being dialed is the
-site's fixed upstream host and port, and anything else goes through the
-client-SSRF guard and into the pool under an untrusted key, exactly as a
-forward request would.
+`reverse_trusted?/2` in the forwarder and `reverse_trusted?/3` in the codec
+hold only when the target being dialed is the site's fixed upstream host
+and port, and anything else goes through the client-SSRF guard and into the
+pool under an untrusted key, exactly as a forward request would.

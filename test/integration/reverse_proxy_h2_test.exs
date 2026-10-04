@@ -27,9 +27,12 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
   @moduletag timeout: 120_000
 
   import Bitwise
+  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
@@ -259,6 +262,138 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  # A site's upstream is configuration, so its dial skips the client-SSRF
+  # guard. A `rewrite_host` rule wins over that upstream, as it does on the
+  # HTTP/1.1 door, and its target is not the site's configuration: it is
+  # dialed under the guard, as it is on the forward door.
+  describe "a rule that rewrites the target of a reverse request" do
+    setup ctx do
+      rule_target = start_h1_upstream("rule-target-body")
+      on_exit(fn -> :gen_tcp.close(rule_target.listener) end)
+
+      insert_routing_rule(%{
+        tenant_id: ctx.tenant.id,
+        name: "h2 site -> another loopback port",
+        host_pattern: ctx.host_a,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{rule_target.port}"},
+          # The client spoke https to this door; the rule target is plaintext.
+          %{"type" => "protocol", "target_protocol" => "http"}
+        ]
+      })
+
+      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      %{rule_target: rule_target}
+    end
+
+    test "is dialed under the SSRF guard", ctx do
+      # Guarded first: the guard runs at connect, and an allowed request
+      # would leave a pooled connection for the next one to reuse.
+      # The H2->H1 bridge (this upstream is plaintext HTTP/1.1) refuses a
+      # failed dial with RST_STREAM; the H2 holder path answers 502 instead.
+      without_ssrf_allowlist(fn ->
+        {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+        pair = H2HpackCodecPair.new(4096, 4096)
+
+        _pair =
+          send_request(sock, pair, 1, [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", "/guarded"}
+          ])
+
+        assert {{:rst_stream, 1, _code}, _ps} = recv_content_frame(sock, ps)
+        :ssl.close(sock)
+      end)
+
+      assert :counters.get(ctx.rule_target.hits, 1) == 0
+
+      # With loopback allowlisted (the test configuration) the rule's target
+      # is reached: the rule matches and wins over the site's upstream.
+      assert {"200", "rule-target-body"} = h2_get(ctx.tls_port, ctx.host_a, "/allowed")
+      assert :counters.get(ctx.rule_target.hits, 1) == 1
+      assert :counters.get(ctx.upstream_a.hits, 1) == 0
+    end
+  end
+
+  # A rule that leaves the target alone still has the `:authority` rebuilt
+  # from the rule engine's request, which drops a default port. The rebuilt
+  # text then differs from the client's, and that alone must not count as a
+  # rule having moved the dial.
+  describe "a rule that does not rewrite the target" do
+    setup ctx do
+      insert_routing_rule(%{
+        tenant_id: ctx.tenant.id,
+        name: "h2 site, header only",
+        host_pattern: ctx.host_a,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-rule-ran" => "1"}}
+        ]
+      })
+
+      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      :ok
+    end
+
+    test "leaves the dial on the site's upstream when :authority names the default port",
+         ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a <> ":443"},
+          {":path", "/default-port"}
+        ])
+
+      assert {"200", "bridged-h1-body-a", _ps, _pair} = read_response(sock, ps, pair, 1)
+      :ssl.close(sock)
+
+      # The rule matched: its header reached the site's upstream.
+      assert_receive {:upstream_h1_head, head}, 10_000
+      assert raw_head_value(head, "x-rule-ran") == "1"
+    end
+  end
+
+  # A site's upstream is what a tenant admin typed. A loopback or private
+  # upstream is for the installation's allowlist to admit; without it the
+  # dial is refused, as a client's target would be.
+  describe "the site's own upstream" do
+    test "on loopback is dialed only when the SSRF allowlist admits it", ctx do
+      # Refused first, for the reason given above; the bridge refuses a
+      # failed dial with RST_STREAM here too.
+      without_ssrf_allowlist(fn ->
+        {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+        pair = H2HpackCodecPair.new(4096, 4096)
+
+        _pair =
+          send_request(sock, pair, 1, [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", "/site-upstream"}
+          ])
+
+        assert {{:rst_stream, 1, _code}, _ps} = recv_content_frame(sock, ps)
+        :ssl.close(sock)
+      end)
+
+      assert :counters.get(ctx.upstream_a.hits, 1) == 0
+
+      assert {"200", "bridged-h1-body-a"} =
+               h2_get(ctx.tls_port, ctx.host_a, "/site-upstream")
+
+      assert :counters.get(ctx.upstream_a.hits, 1) == 1
+    end
+  end
+
   describe ":authority routing and per-stream mismatch refusal" do
     test "stream naming a different site than the SNI is refused; the connection survives",
          ctx do
@@ -470,6 +605,24 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     :ok = :ssl.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
 
     {sock, ps}
+  end
+
+  # One GET on a fresh connection; returns `{status, body}`.
+  defp h2_get(tls_port, host, path) do
+    {sock, ps} = h2_connect(tls_port, host)
+    pair = H2HpackCodecPair.new(4096, 4096)
+
+    pair =
+      send_request(sock, pair, 1, [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", host},
+        {":path", path}
+      ])
+
+    {status, body, _ps, _pair} = read_response(sock, ps, pair, 1)
+    :ssl.close(sock)
+    {status, body}
   end
 
   defp await_server_settings(sock, ps) do

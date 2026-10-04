@@ -209,12 +209,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
       :http | :https, host: binary, port: 1..65535}, host_header_policy:
       :preserve | :rewrite, forward_headers: boolean, client_ip: binary}`.
-      When present, every stream's upstream target is `fixed_upstream`
+      When present, a stream's upstream target is `fixed_upstream`
       (the request's `:authority`/`:scheme` pseudo-headers route and are
-      validated against the pinned site, but never pick the upstream),
-      forwarded headers / Host policy are applied toward the upstream,
-      a stream whose `:authority` resolves to a DIFFERENT site than the
-      connection's pinned `site_id` is refused per-stream (421), and
+      validated against the pinned site, but do not pick the upstream)
+      unless a routing rule rewrote `:authority` to another host or port,
+      in which case the rule's target is dialed under the client-SSRF
+      guard. Forwarded headers / Host policy are applied toward the
+      upstream, a stream whose `:authority` resolves to a DIFFERENT site
+      than the connection's pinned `site_id` is refused per-stream (421), and
       recorded exchanges carry `direction: :reverse` + `reverse_site_id`.
   """
   @spec handle_connection(
@@ -1141,8 +1143,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            state.auth_info,
            state.tenant_id
          ),
-        do: :no_match,
-        else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
+         do: :no_match,
+         else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
 
     case match do
       :read_body -> dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
@@ -4394,15 +4396,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     #
     # Skipped in reverse mode (feature 026): reverse-ingress clients speak
     # origin-form to a site, never the forward-proxy absolute-URI pattern,
-    # and the upstream target is the site's `fixed_upstream` regardless of
-    # what the pseudo-headers say — rewriting them here would corrupt the
-    # recorded request and the `:authority` sent upstream.
+    # and the upstream target is the site's `fixed_upstream` (or a rule's
+    # rewritten `:authority`), never the client's `:path` — rewriting the
+    # pseudo-headers here would corrupt the recorded request and the
+    # `:authority` sent upstream.
     decoded_headers =
       if state.reverse,
         do: decoded_headers,
         else: rewrite_absolute_uri_path(decoded_headers)
 
-    case extract_upstream_target(decoded_headers, state) do
+    case upstream_target(state, inbound_sid, decoded_headers) do
       {:ok, host, port, scheme} ->
         # Reverse mode: apply forwarded-header injection + Host/:authority
         # policy toward the upstream ONCE here, so both downstream dispatch
@@ -4898,7 +4901,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     upstream_headers = HeaderTranslator.scrub_h2_request_headers(decoded_headers)
 
     with {:ok, acquire_opts} <-
-           holder_acquire_opts(state, host, scheme),
+           holder_acquire_opts(state, host, port, scheme),
          {:ok, holder} <-
            H2ConnectionHolder.acquire(
              state.tenant_id,
@@ -5299,7 +5302,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            decoded_headers,
            {host, port, scheme},
            [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
-             reverse_trusted_opts(state) ++
+             reverse_trusted_opts(state, host, port) ++
              [
                # Honour the tenant's upstream connect timeout (was silently falling
                # back to the pool's 10s default).
@@ -5687,10 +5690,67 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp default_port_for_scheme("https"), do: 443
   defp default_port_for_scheme(_), do: 80
 
-  # Reverse mode (feature 026): the upstream is ALWAYS the pinned site's
-  # `fixed_upstream` — the request's `:authority`/`:scheme` pseudo-headers
-  # were already validated against the pinned site in
-  # `reverse_authority_admission/2` (they route, but never pick the
+  # Reverse mode: a `rewrite_host`/`rewrite_url` rule wins over the site's
+  # fixed upstream, as it does on the HTTP/1.1 door
+  # (`H1PoolForwarder.apply_reverse_baseline/2`). The rule moved the target
+  # when the host and port its `:authority` names differ from those of the
+  # client's, captured before the rules ran (`stash_pending_rule_meta/6`);
+  # the rule's `:authority` and `:scheme` are then the target, and
+  # `reverse_trusted?/3` leaves that dial under the client-SSRF guard. The
+  # comparison is of host and port, as on the HTTP/1.1 door
+  # (`reverse_rule_rewrote_target?/1`), never of the text: any rule that
+  # changes the request has its `:authority` rebuilt without a default port
+  # (`rule_authority/2`), so "site.test:443" comes back as "site.test". A
+  # client `:authority` that is absent or does not parse leaves the dial on
+  # the fixed upstream. A malformed fixed upstream still fails closed in
+  # `extract_upstream_target/2`, rule or no rule.
+  defp upstream_target(
+         %{reverse: %{fixed_upstream: %{scheme: fixed_scheme, host: h, port: p}}} = state,
+         sid,
+         headers
+       )
+       when is_binary(h) and is_integer(p) and fixed_scheme in [:http, :https, "http", "https"] do
+    default_scheme = normalize_scheme(fixed_scheme)
+
+    client_target =
+      case pending_meta_for(state, sid).original_decoded do
+        original when is_list(original) -> authority_target(original, default_scheme)
+        _ -> nil
+      end
+
+    case {client_target, authority_target(headers, default_scheme)} do
+      {nil, _rule_target} ->
+        extract_upstream_target(headers, state)
+
+      {_client_target, nil} ->
+        {:error, :missing_authority}
+
+      {{client_host, client_port, _}, {host, port, scheme}} ->
+        if String.downcase(host) == String.downcase(client_host) and port == client_port,
+          do: extract_upstream_target(headers, state),
+          else: {:ok, host, port, scheme}
+    end
+  end
+
+  defp upstream_target(state, _sid, headers), do: extract_upstream_target(headers, state)
+
+  # The host, port and scheme a header list's `:authority` and `:scheme`
+  # name, or nil when the `:authority` is absent or does not parse.
+  defp authority_target(headers, default_scheme) do
+    scheme = normalize_scheme(find_pseudo(headers, ":scheme"), default_scheme)
+
+    with authority when is_binary(authority) <- find_pseudo(headers, ":authority"),
+         {host, port} <- parse_authority(authority, scheme) do
+      {host, port, scheme}
+    else
+      _ -> nil
+    end
+  end
+
+  # Reverse mode (feature 026), no rule moved the target: the upstream is the
+  # pinned site's `fixed_upstream` — the request's `:authority`/`:scheme`
+  # pseudo-headers were already validated against the pinned site in
+  # `reverse_authority_admission/2` (they route, but do not pick the
   # upstream). The forward-path clause below (incl. its
   # `:upstream_authority_override` h2c behavior) is untouched.
   defp extract_upstream_target(_headers, %{
@@ -5740,35 +5800,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Feature 026: reverse holders/bridges dial the site's operator-configured
-  # fixed upstream, so they skip the client-SSRF guard. Emitted as acquire opts
-  # so the H2 holder / H1 bridge-pool key isolates them (see H2ConnectionHolder /
-  # H1ConnectionPool) — a forward request can never reuse the trusted connection.
-  # Empty on the forward path and for a malformed reverse upstream (which never
-  # reaches dispatch — the stream is refused in extract_upstream_target/2).
-  defp reverse_trusted_opts(state) do
-    if reverse_trusted?(state), do: [reverse_trusted?: true], else: []
+  # Feature 026: reverse holders/bridges that dial the site's operator-
+  # configured fixed upstream skip the client-SSRF guard. Emitted as acquire
+  # opts so the H2 holder / H1 bridge-pool key isolates them (see
+  # H2ConnectionHolder / H1ConnectionPool) — a forward request can never reuse
+  # the trusted connection. Empty on the forward path, for a rule-rewritten
+  # target, and for a malformed reverse upstream (which never reaches dispatch
+  # — the stream is refused in extract_upstream_target/2).
+  defp reverse_trusted_opts(state, host, port) do
+    if reverse_trusted?(state, host, port), do: [reverse_trusted?: true], else: []
   end
 
   # Feature 028: resolve the tenant's upstream client identity for this
   # dial and fold its fingerprint into the holder-acquire opts (part of
   # the holder key — FR-010). Pure ETS read; :https only. Poisoned
   # (stored key unrecoverable) fails CLOSED (FR-011).
-  defp holder_acquire_opts(state, host, scheme) do
+  defp holder_acquire_opts(state, host, port, scheme) do
     ClientIdentityStore.acquire_opts(
       state.tenant_id,
       host,
       scheme,
-      reverse_trusted_opts(state),
+      reverse_trusted_opts(state, host, port),
       "H2HolderCodec"
     )
   end
 
-  defp reverse_trusted?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
+  # The trust belongs to the TARGET, not to the connection: only a dial to the
+  # site's fixed upstream is operator configuration. A rule's target is dialed
+  # under the guard, as `H1PoolForwarder.reverse_trusted?/2` does.
+  defp reverse_trusted?(
+         %{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}},
+         host,
+         port
+       )
        when is_binary(h) and is_integer(p) and s in [:http, :https, "http", "https"],
-       do: true
+       do: host == h and port == p
 
-  defp reverse_trusted?(_), do: false
+  defp reverse_trusted?(_state, _host, _port), do: false
 
   ## ── Feature 026: reverse-ingress upstream header policies ──────────────
 
