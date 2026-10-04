@@ -429,7 +429,14 @@ JSON:API error with a stable `code`:
 
 | `invalid_hostname`
 | 422
-| `HostnameSyntax` rejects a hostname.
+| `HostnameSyntax` rejects a hostname: not a DNS name, a wildcard that is
+  not a single leading `*.` or has fewer than two labels after it, an
+  address (a name whose last label is a number, such as `192.0.2.1`), or
+  the hostname the application itself is served on (the endpoint's
+  `url: [host: ...]`, set from `PHX_HOST`) and any wildcard that covers it.
+  The last is refused because cookies are scoped by host and not by port: a
+  site under that name on the reverse listeners would be sent the
+  dashboard's session cookies.
 
 | `site_limit_reached`
 | 422

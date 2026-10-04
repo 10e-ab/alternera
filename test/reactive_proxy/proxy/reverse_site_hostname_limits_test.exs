@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
   @moduledoc """
   What one site may claim: a wildcard needs at least two labels after `*.`,
-  and a site holds at most 50 hostnames. A site that already holds more stays
+  an address and the application's own hostname are refused (REV-7 of
+  `docs/PROXY_SECURITY_REVIEW.md`), and a site holds at most 50 hostnames. A site that already holds more stays
   editable while `hostnames` is left out of the update.
   """
   # async: false — `put_reverse_proxy_feature/1` rewrites the global
@@ -74,9 +75,56 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
       assert {:error, _} = update_site(site, %{hostnames: ["*.com"]})
     end
 
-    test "a single label and an IPv4 literal still pass", %{tenant: tenant} do
+    test "a single label still passes", %{tenant: tenant} do
       assert {:ok, _} = create_site(tenant, ["intranet-#{System.unique_integer([:positive])}"])
-      assert {:ok, _} = create_site(tenant, ["10.#{:rand.uniform(200)}.1.7"])
+    end
+  end
+
+  describe "names no site may claim" do
+    alias ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax
+
+    test "refuses an IPv4 literal, and any name whose last label is a number",
+         %{tenant: tenant} do
+      assert {:error, error} = create_site(tenant, ["10.#{:rand.uniform(200)}.1.7"])
+      message = ReactiveProxy.ErrorMessage.detailed(error)
+      assert message =~ "invalid_hostname"
+      assert message =~ "an address is not a hostname"
+
+      assert {:error, _} = create_site(tenant, ["127.1"])
+      assert {:error, _} = create_site(tenant, ["8080"])
+    end
+
+    test "refuses the hostname the application itself is served on", %{tenant: tenant} do
+      own = HostnameSyntax.control_plane_host()
+      assert is_binary(own) and own != ""
+
+      assert {:error, error} = create_site(tenant, [String.upcase(own) <> "."])
+      message = ReactiveProxy.ErrorMessage.detailed(error)
+      assert message =~ "invalid_hostname"
+      assert message =~ "reserved"
+    end
+
+    test "an update refuses them too", %{tenant: tenant} do
+      {:ok, site} = create_site(tenant, [base()])
+      assert {:error, _} = update_site(site, %{hostnames: ["192.0.2.1"]})
+      assert {:error, _} = update_site(site, %{hostnames: [HostnameSyntax.control_plane_host()]})
+    end
+
+    test "a wildcard that covers the application's hostname is reserved as well" do
+      own = "proxy.acme.example"
+
+      assert HostnameSyntax.verdict("proxy.acme.example", own) == {:error, :reserved}
+      assert HostnameSyntax.verdict("*.acme.example", own) == {:error, :reserved}
+
+      # A name beside it, under it, or a wildcard that does not reach it.
+      assert HostnameSyntax.verdict("api.acme.example", own) == :ok
+      assert HostnameSyntax.verdict("x.proxy.acme.example", own) == :ok
+      assert HostnameSyntax.verdict("*.proxy.acme.example", own) == :ok
+      assert HostnameSyntax.verdict("*.other.example", own) == :ok
+    end
+
+    test "with no application hostname configured nothing is reserved" do
+      assert HostnameSyntax.verdict("proxy.acme.example", nil) == :ok
     end
   end
 

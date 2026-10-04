@@ -16,6 +16,15 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
       take a whole top-level domain from every other tenant. There is no
       public-suffix list, so `*.co.uk` still passes; the rule bounds the
       claim, it does not name which suffixes are public.
+    * an address is not a hostname: a name whose last label is a number
+      (`192.0.2.1`, `127.1`) is refused. No DNS name ends in a numeric
+      label, and such a claim would answer for whoever reaches the node by
+      that address.
+    * the hostname the application itself is served on (the endpoint's
+      `url: [host: ...]`, `PHX_HOST`) is reserved, and so is a wildcard
+      that covers it. Cookies are scoped by host and not by port, so a site
+      under that name on the reverse listeners would be handed the
+      dashboard's session cookies.
 
   Does not normalize/mutate the changeset — `ReverseSite.Changes.ManageHostnames`
   does the actual normalization when building the child rows. This
@@ -52,7 +61,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
   end
 
   defp check(hostname) do
-    case verdict(hostname) do
+    case verdict(hostname, control_plane_host()) do
       :ok ->
         nil
 
@@ -70,24 +79,64 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
     |> String.trim_trailing(".")
   end
 
-  defp verdict(hostname) when byte_size(hostname) == 0, do: {:error, :syntax}
-  defp verdict(hostname) when byte_size(hostname) > @max_hostname_bytes, do: {:error, :syntax}
-
-  defp verdict(hostname) do
-    case String.split(hostname, ".") do
-      ["*" | rest] when rest != [] ->
-        cond do
-          not Enum.all?(rest, &label_valid?/1) -> {:error, :syntax}
-          length(rest) < @min_wildcard_labels -> {:error, :wildcard_too_broad}
-          true -> :ok
-        end
-
-      labels ->
-        if Enum.all?(labels, &label_valid?/1) and "*" not in labels,
-          do: :ok,
-          else: {:error, :syntax}
+  @doc """
+  The hostname the application is served on, normalized, or nil when none
+  is configured. Read from the endpoint's application environment, which
+  `config/runtime.exs` fills from `PHX_HOST` before anything starts.
+  """
+  @spec control_plane_host() :: String.t() | nil
+  def control_plane_host do
+    with config when is_list(config) <-
+           Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint),
+         host when is_binary(host) and host != "" <- get_in(config, [:url, :host]) do
+      normalize(host)
+    else
+      _ -> nil
     end
   end
+
+  @doc false
+  # `hostname` is already normalized. Public for the tests of the reserved
+  # name, which cannot change the endpoint's configuration.
+  @spec verdict(String.t(), String.t() | nil) :: :ok | {:error, atom()}
+  def verdict(hostname, _reserved) when byte_size(hostname) == 0, do: {:error, :syntax}
+
+  def verdict(hostname, _reserved) when byte_size(hostname) > @max_hostname_bytes,
+    do: {:error, :syntax}
+
+  def verdict(hostname, reserved) do
+    case String.split(hostname, ".") do
+      ["*" | rest] when rest != [] -> wildcard_verdict(rest, reserved)
+      labels -> plain_verdict(hostname, labels, reserved)
+    end
+  end
+
+  defp wildcard_verdict(rest, reserved) do
+    cond do
+      not Enum.all?(rest, &label_valid?/1) -> {:error, :syntax}
+      length(rest) < @min_wildcard_labels -> {:error, :wildcard_too_broad}
+      address?(rest) -> {:error, :address}
+      covers?(rest, reserved) -> {:error, :reserved}
+      true -> :ok
+    end
+  end
+
+  defp plain_verdict(hostname, labels, reserved) do
+    cond do
+      "*" in labels or not Enum.all?(labels, &label_valid?/1) -> {:error, :syntax}
+      address?(labels) -> {:error, :address}
+      hostname == reserved -> {:error, :reserved}
+      true -> :ok
+    end
+  end
+
+  defp address?(labels), do: Regex.match?(~r/^[0-9]+$/, List.last(labels))
+
+  # `*.suffix` covers a name with at least one label in front of the suffix.
+  defp covers?(_suffix_labels, nil), do: false
+
+  defp covers?(suffix_labels, reserved),
+    do: String.ends_with?(reserved, "." <> Enum.join(suffix_labels, "."))
 
   defp label_valid?(label), do: Regex.match?(@label_re, label)
 end

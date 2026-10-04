@@ -206,7 +206,11 @@ it a wildcard, so `*.acme.example.com` is allowed and
 a single leading `*.` wildcard". A wildcard needs at least two labels
 after the `*.`, so `*.example.com` is allowed and `*.com` is refused
 with "a wildcard needs at least two labels after `*.`", and a site can
-have at most 50 hostnames.
+have at most 50 hostnames. Two kinds of name can never be claimed: an
+address such as `192.0.2.1` ("an address is not a hostname"), and the
+hostname this application's own pages are served on, or a wildcard that
+covers it ("reserved"), since a site under that name would receive the
+browser's session cookies for the application.
 
 Hostnames are claimed **globally**, across all tenants of the
 installation. A second site — in any tenant — asking for a name that is
