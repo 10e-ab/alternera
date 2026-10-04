@@ -587,7 +587,14 @@ Frames are parsed by `H2FrameRouter`, which reassembles `HEADERS` and
 protocol error; a bad or oversized `CONTINUATION` sequence is answered
 with `GOAWAY` rather than mis-parsed. A reassembled header block may be
 256 KiB, four times the header list limit below, and 256 frames, since an
-empty `CONTINUATION` adds no bytes for the size limit to count. `H2HpackCodecPair` preserves header
+empty `CONTINUATION` adds no bytes for the size limit to count. It may
+stay open for 30 seconds from its first frame, the budget the HTTP/1.1
+doors give a request head: every frame is socket activity, so without a
+deadline of its own a block fed one `CONTINUATION` inside each idle
+timeout stayed open for 256 of them. The deadline is checked when a frame
+of the block arrives (`:header_block_timeout`, answered with
+`GOAWAY(PROTOCOL_ERROR)` like the other router errors); a peer that sends
+nothing more is the idle timeout's to close. `H2HpackCodecPair` preserves header
 order and wire byte forms at the field layer; the HPACK layer itself may
 choose Huffman and table encodings freely. `H2FlowControl` keeps
 connection-level and per-stream windows per side, with receive-side
