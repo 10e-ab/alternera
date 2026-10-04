@@ -40,10 +40,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
 
   import ReactiveProxy.TestHelpers,
-    only: [create_proxy_user: 1, create_proxy_user: 2, create_tenant: 0]
+    only: [assert_eventually: 1, create_proxy_user: 1, create_proxy_user: 2, create_tenant: 0]
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
+  alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
   alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
@@ -676,6 +677,96 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       assert body == "head"
 
       refute_receive {:upstream_hit, _}, 300
+    end
+  end
+
+  # H2-10 in docs/PROXY_SECURITY_REVIEW.md: a stream held for its body is a
+  # stream in flight, and counts against the tenant's stream budget from the
+  # moment it is held, not from the moment it is forwarded.
+  describe "a stream held for its body and the stream budget (integration)" do
+    @describetag :integration
+
+    setup do
+      port = start_upstream()
+      tenant = create_tenant()
+      create_mock(tenant, "POST /held", body_mock_conditions("/held", "needle"), "body")
+      allow_body_matching(tenant, 1_024)
+
+      %{tenant: tenant, authority: "127.0.0.1:#{port}"}
+    end
+
+    test "holds one slot while it waits, released when a mock answers it", ctx do
+      body = ~s({"kind":"needle"})
+      conn = connect(ctx.tenant.id)
+      conn = send_head(conn, 1, post_headers(ctx.authority, "/held"), byte_size(body))
+
+      assert_eventually(fn -> assert active_streams(ctx.tenant) == 1 end)
+
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, body))
+      {_conn, "200", "body", _} = read_response(conn, 1)
+
+      assert_eventually(fn -> assert active_streams(ctx.tenant) == 0 end)
+      refute_receive {:upstream_hit, _}, 300
+    end
+
+    test "keeps that one slot when it is forwarded, released when the exchange ends", ctx do
+      body = ~s({"kind":"other"})
+      conn = connect(ctx.tenant.id)
+      conn = send_head(conn, 1, post_headers(ctx.authority, "/held"), byte_size(body))
+
+      assert_eventually(fn -> assert active_streams(ctx.tenant) == 1 end)
+
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, body))
+      {_conn, "200", _upstream_body, _} = read_response(conn, 1)
+      assert_receive {:upstream_hit, %{body: ^body}}, 2_000
+
+      # Claimed twice and released once, it would rest at 1.
+      assert_eventually(fn -> assert active_streams(ctx.tenant) == 0 end)
+    end
+
+    test "releases its slot when the client resets it", ctx do
+      conn = connect(ctx.tenant.id)
+      conn = send_head(conn, 1, post_headers(ctx.authority, "/held"), 16)
+
+      assert_eventually(fn -> assert active_streams(ctx.tenant) == 1 end)
+
+      # RST_STREAM(CANCEL)
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0x0, 1, <<8::32>>))
+
+      assert_eventually(fn -> assert active_streams(ctx.tenant) == 0 end)
+    end
+
+    test "is refused, not held, when the tenant's budget is spent", ctx do
+      spend_budget(ctx.tenant)
+
+      conn = connect(ctx.tenant.id)
+      conn = send_head(conn, 1, post_headers(ctx.authority, "/held"), 16)
+
+      # RST_STREAM(REFUSED_STREAM)
+      assert {{:rst_stream, 1, 7}, _conn} = recv_content_frame(conn)
+    end
+  end
+
+  # HEADERS without END_STREAM and no DATA: the stream is left waiting for
+  # its body.
+  defp send_head(conn, sid, headers, content_length) do
+    headers = headers ++ [{"content-length", Integer.to_string(content_length)}]
+    {:ok, block, hpack} = H2HpackCodecPair.encode(conn.hpack, headers)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x1, 0x4, sid, block))
+    %{conn | hpack: hpack}
+  end
+
+  defp active_streams(%{id: tenant_id}) do
+    {active, _budget} = StreamBudget.get_budget(tenant_id)
+    active
+  end
+
+  # Claims from the test process until the budget refuses. The budget's
+  # janitor gives the slots back when this process exits.
+  defp spend_budget(%{id: tenant_id} = tenant) do
+    case StreamBudget.claim_stream(tenant_id) do
+      :ok -> spend_budget(tenant)
+      {:error, :budget_exhausted} -> :ok
     end
   end
 end

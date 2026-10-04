@@ -106,8 +106,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
   defmodule BadCapacityStub do
     @moduledoc false
-    # Stands in for a registered holder whose :capacity call yields something
-    # the scan can't use (mid-teardown holder, future shape drift). Stays
+    # Stands in for a registrant the scan can't use: it published no load
+    # (mid-teardown holder, future shape drift, a non-holder process). Stays
     # alive so BOTH the fast-path scan and the coordinator's re-scan see it
     # — a stub that crashes once would be pruned from the registry and let
     # the second scan self-heal.
@@ -166,6 +166,77 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       assert {:ok, ^healthy} =
                H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
+    end
+  end
+
+  # H2-10 in docs/PROXY_SECURITY_REVIEW.md: selection used to make a
+  # synchronous `:capacity` call to every holder of the key on every acquire,
+  # so one holder blocked in a send held up every caller for that upstream.
+  describe "acquire/5 — a holder's published load" do
+    defp load_key do
+      {"load-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https,
+       false, nil, 0}
+    end
+
+    defp published(key) do
+      [{_pid, load}] = Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
+      H2ConnectionHolder.published_capacity(load)
+    end
+
+    test "is what capacity/1 answers, through a stream, a SETTINGS change and a GOAWAY" do
+      key = load_key()
+      {holder, peer} = loopback_pair_with_holder(registry_key: key)
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      assert published(key) == {:ok, %{open_streams: 0, max_streams: 100, draining?: false}}
+
+      {:ok, %{upstream_stream_id: sid}} =
+        H2ConnectionHolder.open_stream(holder, [{":method", "GET"}, {":path", "/"}], true)
+
+      assert published(key) == H2ConnectionHolder.capacity(holder)
+      assert {:ok, %{open_streams: 1}} = published(key)
+
+      # SETTINGS_MAX_CONCURRENT_STREAMS = 7
+      :ok = :gen_tcp.send(peer, encode_frame(0x4, 0, 0, <<0x3::16, 7::32>>))
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], true)
+      send_peer_goaway(peer, sid, 0)
+
+      # The three frames reach the holder through its socket, in their own time.
+      ReactiveProxy.TestHelpers.assert_eventually(fn ->
+        assert published(key) == {:ok, %{open_streams: 0, max_streams: 7, draining?: true}}
+      end)
+
+      assert published(key) == H2ConnectionHolder.capacity(holder)
+    end
+
+    test "is read without a call to the holder" do
+      key = load_key()
+      parent = self()
+
+      # Registered like a holder with one of 100 streams open, and never
+      # answering a call: a holder blocked in a send.
+      stub =
+        spawn(fn ->
+          load = H2ConnectionHolder.new_load(1, 100, false)
+
+          {:ok, _} =
+            Registry.register(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key, load)
+
+          send(parent, :registered)
+          Process.sleep(:infinity)
+        end)
+
+      on_exit(fn -> Process.exit(stub, :kill) end)
+      assert_receive :registered, 1_000
+
+      {tenant, host, port, scheme, _reverse_trusted?, _client_identity_fp, _generation} = key
+
+      task =
+        Task.async(fn ->
+          H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
+        end)
+
+      assert Task.yield(task, 1_000) == {:ok, {:ok, stub}}
     end
   end
 

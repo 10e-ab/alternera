@@ -568,11 +568,19 @@ owns which upstream stream, and the GOAWAY drain and idle-close timers.
 preface and the initial `SETTINGS` exchange are complete, then hands the
 socket to a new holder.
 
-A key holds a *set* of holders, not one. `acquire/5` asks every holder
-registered under the key for its capacity and returns the least loaded of
+A key holds a *set* of holders, not one. `acquire/5` reads the load of
+every holder registered under the key and returns the least loaded of
 those still usable; a holder is skipped when it is draining, and it counts
 as full at the tenant's `http2_busy_threshold` (default 0.8) of the
-upstream's advertised `MAX_CONCURRENT_STREAMS`. An upstream that advertises
+upstream's advertised `MAX_CONCURRENT_STREAMS`. The load is not asked of
+the holder. Each holder keeps three counters (open streams, the peer's
+stream limit, draining) in an `:atomics` array registered as its value in
+`H2HolderRegistry`, and rewrites them wherever one changes: a stream
+opened or released, a `SETTINGS` frame, the start of a drain. A
+`:capacity` call to every holder on every acquire made one holder blocked
+in a send hold up every caller for that upstream. A registrant that is
+dead, or that published no load, is skipped. `capacity/1` remains for the
+pool inventory the UI and API show. An upstream that advertises
 zero has holders that are full with nothing open: they are neither reused
 nor headroom, and they count against the cap below like any other. When nothing is usable a
 new holder is spawned for the same key, and if the reason was saturation
@@ -591,7 +599,10 @@ H1 forwarder a 503. A holder starts draining when the upstream sends
 `GOAWAY`: it keeps serving streams at or below the peer's
 `last_stream_id`, answers the rest with `RST_STREAM(REFUSED_STREAM)`, and
 drops out of selection so replacement traffic lands on a fresh
-connection. A holder with no open stream closes itself with
+connection. The `GOAWAY` itself stays on the upstream connection: the
+inbound codec does not relay it, because a client connection can carry
+streams for other upstreams (a relay's carries other clients' streams) and
+is not going away. A holder with no open stream closes itself with
 `GOAWAY(NO_ERROR)` after the tenant's `http2_idle_timeout_ms` (default
 30 s), a value fixed when the holder is spawned.
 
@@ -619,7 +630,15 @@ deadline of its own a block fed one `CONTINUATION` inside each idle
 timeout stayed open for 256 of them. The deadline is checked when a frame
 of the block arrives (`:header_block_timeout`, answered with
 `GOAWAY(PROTOCOL_ERROR)` like the other router errors); a peer that sends
-nothing more is the idle timeout's to close. `H2HpackCodecPair` preserves header
+nothing more is the idle timeout's to close. In the other direction both
+sides split: the holder sends a request header block larger than the
+upstream's `SETTINGS_MAX_FRAME_SIZE` as `HEADERS` plus `CONTINUATION`
+frames, and the inbound codec does the same with every header block it
+sends a client (response heads, interim responses, trailers, mock and
+synthetic responses), in one write so no other frame lands between them.
+One oversized frame is a connection error on the receiving side, which
+would let an upstream end a client's connection, and every other stream
+on it, by answering with large headers. `H2HpackCodecPair` preserves header
 order and wire byte forms at the field layer; the HPACK layer itself may
 choose Huffman and table encodings freely. `H2FlowControl` keeps
 connection-level and per-stream windows per side, with receive-side
@@ -974,7 +993,13 @@ fixed 4 MiB per-stream window to the client, followed by a stream-0
 
 `InspectionBuffer` is the bounded body buffer behind body conditions
 (capped at `body_match_max_bytes`) and body assertions (capped at
-`body_inspect_max_bytes`). Its cap applies to the *decoded*
+`body_inspect_max_bytes`). An HTTP/2 stream held for its body claims its
+`StreamBudget` slot when it is held, not when it is forwarded: the forward
+carries the slot over, a mock answer returns it, and a tenant at its
+budget has the stream refused with `RST_STREAM(REFUSED_STREAM)` instead of
+buffered. A client therefore cannot keep streams, and up to a cap of
+buffered bytes each, outside its tenant's budget by leaving their bodies
+unfinished. Its cap applies to the *decoded*
 size, so a compressed body that inflates past the cap exceeds it even when
 its wire bytes fit; the decompressor runs incrementally and stops the
 moment the cap is crossed. `gzip`, `deflate`, `br` and `zstd` are

@@ -24,7 +24,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   """
 
   require Logger
-  import Bitwise, only: [|||: 2]
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.SSL.ClientIdentityStore
@@ -1736,7 +1735,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     hold_stream(state, sid, decoded, inspection_buffer, body_match)
   end
 
+  # A held stream is a stream in flight: it takes its `StreamBudget` slot
+  # here, not when it is forwarded, so a client cannot keep streams (and up
+  # to a cap of buffered bytes each) outside the tenant's budget by never
+  # finishing their bodies. The entry carries `claimed?: true`, so every
+  # release path gives the slot back; a forward keeps it
+  # (`open_held_upstream_stream/3`) and a mock answer returns it.
   defp hold_stream(state, sid, decoded, inspection_buffer, body_match) do
+    case StreamBudget.claim_stream(state.tenant_id) do
+      :ok ->
+        hold_claimed_stream(state, sid, decoded, inspection_buffer, body_match)
+
+      {:error, :budget_exhausted} ->
+        Logger.debug(
+          "[H2HolderCodec] StreamBudget exhausted for tenant=#{inspect(state.tenant_id)}"
+        )
+
+        :ok = InspectionBuffer.release(inspection_buffer)
+        state = count_refusal(state, "budget")
+        state = send_inbound_rst(state, sid, @h2_refused_stream)
+        drop_pending_meta(state, sid)
+    end
+  end
+
+  defp hold_claimed_stream(state, sid, decoded, inspection_buffer, body_match) do
     %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
 
     # A stream is deferred precisely because its body is still to come, so
@@ -1748,7 +1770,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         %{
           handle: nil,
           ref: nil,
-          claimed?: false,
+          claimed?: true,
           mock_served?: false,
           deferred?: true,
           deferred_headers: decoded,
@@ -1802,7 +1824,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           {:mock, mock_response} ->
             test_response = TestExecutor.create_response(mock_response)
             payload = response_to_mock_payload(test_response)
-            # Drop the deferred entry; serve_mock_stream rebuilds it.
+            # Drop the deferred entry; serve_mock_stream rebuilds it, and a
+            # mock-served stream holds no budget slot.
+            :ok = StreamBudget.release_stream(state.tenant_id)
             state = %{state | streams: Map.delete(state.streams, sid)}
             state = %{state | streams_total: state.streams_total - 1}
 
@@ -1901,7 +1925,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # the buffered DATA. END_STREAM rides on the final DATA frame, or — when
     # the request ended in trailing HEADERS — on the forwarded trailers
     # (normal H2 trailer semantics; the body must be fully dispatched first).
-    state = open_upstream_stream(state, sid, headers, false)
+    state = open_held_upstream_stream(state, sid, headers)
 
     case Map.fetch(state.streams, sid) do
       {:ok, %{handle: handle}} when not is_nil(handle) ->
@@ -2391,8 +2415,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     else
       case H2HpackCodecPair.encode(state.hpack, decoded_with_spy) do
         {:ok, header_block, hpack} ->
-          flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
-          frame = encode_frame(0x1, flags, sid, header_block)
+          frame = headers_frames(state, sid, header_block, end_stream?)
           state = %{state | hpack: hpack}
           state = send_inbound(state, frame)
           if end_stream?, do: release_stream(state, sid), else: state
@@ -2425,7 +2448,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if Map.has_key?(state.streams, sid) do
       case H2HpackCodecPair.encode(state.hpack, decoded) do
         {:ok, header_block, hpack} ->
-          frame = encode_frame(0x1, end_headers_flag(), sid, header_block)
+          frame = headers_frames(state, sid, header_block, false)
           send_inbound(%{state | hpack: hpack}, frame)
       end
     else
@@ -2566,7 +2589,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # Always send HEADERS without end_stream; end_stream travels
         # on the final DATA frame (or on the empty DATA frame when
         # the buffer happened to be empty and end_stream is true).
-        state = send_inbound(state, encode_frame(0x1, end_headers_flag(), sid, header_block))
+        state = send_inbound(state, headers_frames(state, sid, header_block, false))
 
         # Mark the stream as no longer buffering BEFORE sending DATA
         # so downstream DATA arriving while we flush isn't redirected
@@ -3020,8 +3043,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = %{state | hpack: hpack}
 
         end_stream_on_headers? = body_bin == <<>>
-        flags = end_headers_flag() ||| if(end_stream_on_headers?, do: end_stream_flag(), else: 0)
-        state = send_inbound(state, encode_frame(0x1, flags, sid, header_block))
+
+        state =
+          send_inbound(state, headers_frames(state, sid, header_block, end_stream_on_headers?))
 
         state =
           if end_stream_on_headers? do
@@ -4284,7 +4308,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
         state = %{state | streams: Map.delete(state.streams, sid)}
         state = %{state | streams_total: state.streams_total - 1}
-        state = open_upstream_stream(state, sid, headers, false)
+        state = open_held_upstream_stream(state, sid, headers)
         flush_overcap_body(state, sid, buffered, end_stream?)
 
       _ ->
@@ -4442,6 +4466,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = send_inbound_rst(state, inbound_sid, @h2_refused_stream)
         drop_pending_meta(state, inbound_sid)
     end
+  end
+
+  # Opens the upstream stream of a stream that was held for its body. The
+  # slot was claimed when the stream was held (`hold_stream/5`) and is
+  # carried over, not claimed a second time. HEADERS only: the buffered body
+  # follows.
+  defp open_held_upstream_stream(state, inbound_sid, decoded_headers) do
+    do_open_upstream_stream(state, inbound_sid, decoded_headers, false, _claimed? = true)
   end
 
   defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
@@ -5664,8 +5696,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, header_block, hpack} ->
         state = %{state | hpack: hpack}
 
-        state =
-          send_inbound(state, encode_frame(0x1, end_headers_flag(), inbound_sid, header_block))
+        state = send_inbound(state, headers_frames(state, inbound_sid, header_block, false))
 
         state
         |> debit_synthetic_send(byte_size(body))
@@ -6416,9 +6447,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp monitor_holder(state, _), do: state
 
-  defp handle_holder_event(state, _holder_pid, {:goaway, _last_upstream_id, code}) do
-    do_handle_goaway(state, code)
-  end
+  # An upstream's GOAWAY stays on the upstream connection. The holder sends
+  # this event once per stream it carries, and it has already settled each of
+  # them: a stream above the upstream's last id is reset with REFUSED_STREAM
+  # (it arrives here as that stream's `{:rst_stream, _}`), the others finish,
+  # and the holder takes no new stream. Relaying the frame would tell the
+  # client that its connection to the proxy is going away, which it is not: a
+  # client connection can carry streams for other upstreams (a relay's carries
+  # other clients' streams), and the next stream for this upstream gets a
+  # fresh holder.
+  defp handle_holder_event(state, _holder_pid, {:goaway, _last_upstream_id, _code}), do: state
 
   defp handle_holder_event(state, holder_pid, {:closed, reason}) do
     # ONE upstream holder closed (idle reap, upstream GOAWAY, TLS error). An
@@ -6447,16 +6485,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_holder_event(state, _holder_pid, {:settings_changed, _diff}), do: state
-
-  defp do_handle_goaway(state, code) do
-    # Forward GOAWAY to inbound peer. last_stream_id is the highest inbound sid
-    # we may have acted on — see `last_processed_inbound_sid/1`.
-    last_inbound_id = last_processed_inbound_sid(state)
-
-    frame = encode_frame(0x7, 0, 0, <<0::1, last_inbound_id::31, code::32>>)
-    send_inbound(state, frame)
-    state
-  end
 
   # RFC 9113 §6.8: GOAWAY's last_stream_id must be the highest-numbered inbound
   # stream the receiver might have taken action on — so a compliant client
@@ -6987,6 +7015,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     )
   end
 
+  # A header block for the client: one HEADERS frame, or HEADERS followed by
+  # CONTINUATION frames when the block is larger than the client's
+  # SETTINGS_MAX_FRAME_SIZE (RFC 9113 §4.2, §6.10). One oversized frame is a
+  # connection error on the client's side, which ends every other stream of
+  # the connection, and how large a response head is is the upstream's
+  # choice. The frames are handed to `send_inbound/2` as one write, so no
+  # other frame can land between them.
+  defp headers_frames(state, sid, header_block, end_stream?) do
+    H2FrameRouter.encode_headers_with_continuation(
+      sid,
+      header_block,
+      end_stream?,
+      max_data_frame_size(state)
+    )
+  end
+
   defp max_data_frame_size(%{peer_max_frame_size: n}) when is_integer(n),
     do: clamp_max_frame_size(n)
 
@@ -7156,8 +7200,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp emit_end_stream_headers_now(state, sid, decoded) do
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
-        flags = end_headers_flag() ||| end_stream_flag()
-        frame = encode_frame(0x1, flags, sid, header_block)
+        frame = headers_frames(state, sid, header_block, true)
         state = %{state | hpack: hpack}
         state = send_inbound(state, frame)
         release_stream(state, sid)
@@ -7878,7 +7921,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp end_stream_flag, do: 0x1
-  defp end_headers_flag, do: 0x4
 
   defp h2_cancel, do: 0x8
 
