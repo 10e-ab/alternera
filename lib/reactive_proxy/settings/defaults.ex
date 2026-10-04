@@ -40,6 +40,27 @@ defmodule ReactiveProxy.Settings.Defaults do
   alias ReactiveProxy.Proxy.Streaming.H1ConnectionPool
 
   @doc """
+  Largest value a tenant may set for `body_inspect_max_bytes`: 2 MiB.
+
+  The inspection buffer has to stay below the HTTP/2 per-stream window of
+  about 4 MiB, or an upstream stalls before the buffer can fill. Enforced
+  as a constraint on the attribute and clamped again when the setting is
+  read, so a row stored before the maximum existed is bounded too.
+  """
+  @spec body_inspect_max_bytes_ceiling() :: pos_integer()
+  def body_inspect_max_bytes_ceiling, do: 2_097_152
+
+  @doc """
+  Largest value a tenant may set for `body_match_max_bytes`: 1 MiB.
+
+  The request body is held in memory, up to this size, before the request
+  is forwarded. Enforced as a constraint on the attribute and clamped when
+  the setting is read.
+  """
+  @spec body_match_max_bytes_ceiling() :: pos_integer()
+  def body_match_max_bytes_ceiling, do: 1_048_576
+
+  @doc """
   Get all default settings as a map.
   Returns an empty map if no defaults are configured.
   """

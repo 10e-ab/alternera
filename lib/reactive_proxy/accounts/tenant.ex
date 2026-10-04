@@ -841,9 +841,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? false
       default 1_048_576
       public? true
-      constraints min: 0
+      constraints min: 0, max: Defaults.body_inspect_max_bytes_ceiling()
 
-      description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds."
+      description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds. Maximum 2097152 (2 MiB): the buffer has to stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream stalls before the buffer can fill."
     end
 
     attribute :body_matching_enabled, :boolean do
@@ -866,9 +866,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? false
       default 65_536
       public? true
-      constraints min: 1
+      constraints min: 1, max: Defaults.body_match_max_bytes_ceiling()
 
-      description "Largest request body, in bytes, the proxy buffers before applying a routing rule or matching a test with a body condition. A larger body is forwarded without being matched on its content."
+      description "Largest request body, in bytes, the proxy buffers before applying a routing rule or matching a test with a body condition. A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
     end
 
     # T109: Bridge operator controls (FR-013).

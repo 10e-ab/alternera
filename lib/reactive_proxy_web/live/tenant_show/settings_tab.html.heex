@@ -974,11 +974,17 @@
                   name="form[body_match_max_bytes]"
                   value={@form_data["body_match_max_bytes"]}
                   min="1"
+                  max={Defaults.body_match_max_bytes_ceiling()}
                   step="1"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
-                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  The largest request body the proxy reads before matching, in order to evaluate a body condition. It limits nothing else, and it is only used while Allow body matching is on. A larger body (a Content-Length over the cap, or a chunked or compressed body that grows past it) is not matched on its content: body conditions do not match for that request, which is matched on the rest of its head and forwarded. Nothing is truncated or refused, and recording is not affected. Over HTTP/2, a body without a Content-Length header is not read for matching either. Default 65,536 (64&nbsp;KiB), minimum 1; an empty box writes the default back.
+                <p
+                  id="tenant-settings-body-match-max-bytes-help"
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+                >
+                  The largest request body the proxy reads before matching, in order to evaluate a body condition. It limits nothing else, and it is only used while Allow body matching is on. A larger body (a Content-Length over the cap, or a chunked or compressed body that grows past it) is not matched on its content: body conditions do not match for that request, which is matched on the rest of its head and forwarded. Nothing is truncated or refused, and recording is not affected. Over HTTP/2, a body without a Content-Length header is not read for matching either. Default 65,536 (64&nbsp;KiB), minimum 1, maximum {format_integer(
+                    Defaults.body_match_max_bytes_ceiling()
+                  )} ({div(Defaults.body_match_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), because the body is held in memory before the request is forwarded; an empty box writes the default back.
                 </p>
               </div>
 
@@ -995,10 +1001,14 @@
                   name="form[body_inspect_max_bytes]"
                   value={@form_data["body_inspect_max_bytes"]}
                   min="0"
+                  max={Defaults.body_inspect_max_bytes_ceiling()}
                   step="1024"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
-                <div class="text-xs text-gray-500 dark:text-gray-300 mt-1 space-y-1">
+                <div
+                  id="tenant-settings-body-inspect-max-bytes-help"
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1 space-y-1"
+                >
                   <p>
                     Does not affect body conditions; those use the body matching cap above. This cap limits four things, and it is also the cap for body transformations:
                   </p>
@@ -1015,7 +1025,9 @@
                     </li>
                   </ul>
                   <p>
-                    Default 1,048,576 (1&nbsp;MiB); an empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
+                    Default 1,048,576 (1&nbsp;MiB), maximum {format_integer(
+                      Defaults.body_inspect_max_bytes_ceiling()
+                    )} ({div(Defaults.body_inspect_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), which keeps the buffer below the HTTP/2 per-stream window; an empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
                   </p>
                 </div>
               </div>

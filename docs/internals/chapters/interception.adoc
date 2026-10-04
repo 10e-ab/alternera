@@ -198,7 +198,7 @@ When they differ, the first pass found a test whose body condition
 decides, and `decide/3` answers `:read_body`.
 
 On `:read_body` the codec buffers the body through `InspectionBuffer`, up
-to the tenant's `body_match_max_bytes` (default 64 KiB), and runs
+to the tenant's `body_match_max_bytes` (default 64 KiB, at most 1 MiB), and runs
 `TestExecutor` with the decoded body in place of the placeholder. A body
 that cannot be read is not matched on its content: the request is matched
 on its head with body conditions failing, a
@@ -251,8 +251,15 @@ test is being enabled.
 
 Body *assertions* are separate. An assertion runs after its test has
 matched, so the codec reads the body of that one exchange on demand, up to
-`body_inspect_max_bytes` (default 1 MiB), whatever `body_matching_enabled`
-says. The match was made on the head and stays made: the request keeps
+`body_inspect_max_bytes` (default 1 MiB, at most 2 MiB), whatever
+`body_matching_enabled` says. Both caps have a ceiling
+(`Defaults.body_match_max_bytes_ceiling/0`,
+`body_inspect_max_bytes_ceiling/0`) that the tenant resource enforces on
+a save and the `Settings` getters apply on a read, so a value stored
+before the ceiling existed is bounded as well. The match buffer is held
+in memory before the request is forwarded; the inspection buffer has to
+stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream
+stalls before the buffer can fill. The match was made on the head and stays made: the request keeps
 its `:unavailable` marker while the assertion reads the body.
 
 === Routing rules

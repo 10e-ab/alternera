@@ -296,8 +296,8 @@ moments, and changing one does not change the other.
 |---------|---------|----------------|
 | **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [routing rule](writing-rules.md#body-conditions), is evaluated at all |
 | **Allow body transformations** | off | Whether a routing rule's [body transformations](writing-rules.md#body-transformations) are applied |
-| **Body matching cap (bytes)** | 65,536 (64 KiB), minimum 1 | The request body read *before* rules are applied and a test is chosen, to evaluate a body condition. Nothing else |
-| **Body inspection cap (bytes)** | 1,048,576 (1 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a rule transforms. Not body conditions |
+| **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* rules are applied and a test is chosen, to evaluate a body condition. Nothing else |
+| **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a rule transforms. Not body conditions |
 
 **Allow body matching** is off by default. While it is off no request
 body is held back for matching: a body condition never holds, so a rule
@@ -338,7 +338,11 @@ body conditions do not match for that request, which is matched on the
 rest of its head and forwarded. Nothing is truncated or refused, and
 recording is not affected. Over HTTP/2 a body without a `Content-Length`
 header is not read for matching either. Emptying the box writes the
-default back.
+default back. The cap cannot exceed 1,048,576 bytes (1 MiB), because
+the body is held in memory before the request is forwarded; a larger
+value is refused when you save. A value stored before this maximum
+existed is treated as 1 MiB; the box still shows the stored number, and
+the card cannot be saved until it is lowered.
 
 **Body inspection cap (bytes)** has nothing to do with body conditions.
 It limits four things:
@@ -355,6 +359,12 @@ It limits four things:
 
 Emptying the box writes the default back. A value of 0 or less does not
 turn the cap off: the inline storage threshold is used in its place.
+The cap cannot exceed 2,097,152 bytes (2 MiB): the buffer has to stay
+below the HTTP/2 per-stream window of about 4 MiB, or the upstream
+stalls before the buffer can fill. A larger value is refused when you
+save. A value stored before this maximum existed is treated as 2 MiB;
+the box still shows the stored number, and the card cannot be saved
+until it is lowered.
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All
