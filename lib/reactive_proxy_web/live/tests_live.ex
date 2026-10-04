@@ -2328,6 +2328,38 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # Handle a manual scenario run started by ScenariosTab. The run's Task sends
+  # these after `ScenarioExecutor.execute/3` returns, which yields one
+  # execution per environment the scenario runs in.
+  def handle_info({:scenario_complete, _scenario_id, executions}, socket)
+      when is_list(executions) do
+    results = executions |> Enum.map(& &1.execution_result) |> Enum.uniq() |> Enum.join(", ")
+    {:noreply, notify_success(socket, "Scenario completed: #{results}")}
+  end
+
+  def handle_info({:scenario_error, scenario_id, :not_found}, socket) do
+    Logger.error("Scenario #{scenario_id} could not be run: not found")
+    {:noreply, notify_error(socket, "Scenario not found")}
+  end
+
+  def handle_info({:scenario_error, scenario_id, error}, socket) do
+    Logger.error("Scenario #{scenario_id} failed: #{inspect(error)}")
+    {:noreply, notify_error(socket, "Scenario failed")}
+  end
+
+  # ScenarioExecutor broadcasts every finished run (manual, scheduled, webhook)
+  # on the topic ScenariosTab subscribes this process to. Refresh the tab's row
+  # and executions. For a manual run the broadcast comes from the run's own
+  # Task before its `{:scenario_complete, ...}`, so the row is current by the
+  # time the notification shows.
+  def handle_info({:scenario_execution, scenario_id, _execution_result}, socket) do
+    if socket.assigns.active_tab == "scenarios" do
+      send_update(ScenariosTab, id: "scenarios-tab", execution_finished: scenario_id)
+    end
+
+    {:noreply, socket}
+  end
+
   # Handle TestsListTab staleness check completion
   def handle_info({:tests_list_staleness_check_complete, component_id, test_id, result}, socket) do
     # Just forward to component - the old {:staleness_check_complete, ...} handler
