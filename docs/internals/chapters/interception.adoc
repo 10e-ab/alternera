@@ -276,10 +276,9 @@ logged as a warning and the request is still forwarded. On HTTP/2
 request then goes through `HeaderTranslator.validate_request/1`, on the
 direct path and before the bridge builds an HTTP/1.1 head from it. That
 refuses a method that is not a token, a path with CR, LF, NUL or a space,
-`transfer-encoding`, and a header name or value with CR, LF or NUL or a
-name with a colon, and it resets the stream rather than dropping the
-change. It does not hold a header name to the token grammar, so a name
-with a space in it still reaches an HTTP/1.1 upstream through the bridge.
+`transfer-encoding`, a header name or value with CR, LF or NUL, and a
+header name that is not a lower-case token, and it resets the stream
+rather than dropping the change.
 `RoutingRules.Changes.ValidateTransformations` checks header names and
 paths when a rule is saved, so all of this is for rules stored before it
 did.

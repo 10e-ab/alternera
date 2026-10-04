@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   "Header translation rules (detail)".
   """
 
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
   @type h2_header_pair :: {String.t(), String.t()}
   @type h1_header_pair :: {String.t(), String.t()}
   @type request_line :: {method :: String.t(), path :: String.t(), version :: String.t()}
@@ -89,6 +91,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
              | :unknown_pseudo_header
              | :missing_scheme
              | :uppercase_field_name
+             | :invalid_field_name
              | :connection_specific_field
              | :invalid_te
              | :invalid_method
@@ -136,13 +139,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   block — a trailer section carrying one makes the request malformed. Trailers
   reach an H1 upstream as chunked trailers and an H2 upstream re-encoded on a
   shared holder, so this is checked before either forwards them.
+
+  A trailer name is held to the same grammar as a header name: a lowercase
+  token (`field_name?/1`).
   """
-  @spec validate_trailers([h2_header_pair()]) :: :ok | {:error, :pseudo_in_trailers}
+  @spec validate_trailers([h2_header_pair()]) ::
+          :ok | {:error, :pseudo_in_trailers | :invalid_field_name}
   def validate_trailers(decoded) do
-    if Enum.any?(decoded, fn {k, _v} -> String.starts_with?(k, ":") end) do
-      {:error, :pseudo_in_trailers}
-    else
-      :ok
+    cond do
+      Enum.any?(decoded, fn {k, _v} -> String.starts_with?(k, ":") end) ->
+        {:error, :pseudo_in_trailers}
+
+      not Enum.all?(decoded, fn {k, _v} -> field_name?(k) end) ->
+        {:error, :invalid_field_name}
+
+      true ->
+        :ok
     end
   end
 
@@ -181,13 +193,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # RFC 9113 §8.2.1: field names MUST be lowercase. An uppercase name is not
   # merely cosmetic — it is a field two hops may read differently, and on the
   # H2→H1 bridge it changes what the upstream matches on.
+  #
+  # A field name is also a token (RFC 9110 §5.6.2, which §8.2.1 points at).
+  # HPACK carries any octets as a name, and `serialize/1` writes it to an
+  # HTTP/1.1 upstream as `name: value`: a name with a space or another
+  # delimiter in it is a field line the upstream may read as another field.
   defp validate_field_names(regular) do
-    if Enum.all?(regular, fn {k, _v} -> is_binary(k) and k != "" and String.downcase(k) == k end) do
-      :ok
-    else
-      {:error, :uppercase_field_name}
+    cond do
+      not Enum.all?(regular, fn {k, _v} -> H1Grammar.token?(k) end) ->
+        {:error, :invalid_field_name}
+
+      not Enum.all?(regular, fn {k, _v} -> String.downcase(k) == k end) ->
+        {:error, :uppercase_field_name}
+
+      true ->
+        :ok
     end
   end
+
+  @doc """
+  True when `name` can be an HTTP/2 field name: a token, in lowercase
+  (RFC 9113 §8.2.1). Pseudo-header names are not field names.
+  """
+  @spec field_name?(term()) :: boolean()
+  def field_name?(name), do: H1Grammar.token?(name) and String.downcase(name) == name
 
   # RFC 9113 §8.2.2: connection-specific fields are forbidden, and `te` may
   # carry only the value "trailers".
@@ -551,7 +580,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       # connection. A misbehaving H1 upstream can emit obs-folded / non-RFC 7230
       # values; RFC 9113 §8.2.1 forbids these octets and a strict H2 client
       # answers with a connection-level PROTOCOL_ERROR. Mirrors response_h2_to_h1.
-      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+      |> Enum.reject(fn {k, v} ->
+        forbidden_octet?(k) or forbidden_octet?(v) or not H1Grammar.token?(k)
+      end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
       |> canonicalize_content_length()
 
@@ -641,7 +672,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       # `\r\n` in a value would inject additional header lines (response
       # splitting) into the H1 head delivered to the inbound client. Mirrors the
       # request-direction `validate_request_pseudo/1` guard.
-      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+      # A name that is not a token would be written as a field line the
+      # client may read as another field: dropped with the rest.
+      |> Enum.reject(fn {k, v} ->
+        forbidden_octet?(k) or forbidden_octet?(v) or not H1Grammar.token?(k)
+      end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     {status, h1}
