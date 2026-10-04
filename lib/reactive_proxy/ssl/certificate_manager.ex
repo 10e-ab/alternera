@@ -753,8 +753,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
                tenant_id
              ) do
           {:ok, decrypted_key} ->
-            File.write!(ca_key_path, decrypted_key)
-            File.chmod!(ca_key_path, 0o600)
+            CertificateHelper.write_private_key_file!(ca_key_path, decrypted_key)
 
             CaNotifications.clear_undecryptable_key(tenant_id)
 
@@ -1044,8 +1043,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
                tenant_id
              ) do
           {:ok, decrypted_key} ->
-            File.write!(ca_key_path, decrypted_key)
-            File.chmod!(ca_key_path, 0o600)
+            CertificateHelper.write_private_key_file!(ca_key_path, decrypted_key)
 
             CaNotifications.clear_undecryptable_key(tenant_id)
 

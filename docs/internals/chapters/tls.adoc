@@ -64,7 +64,14 @@ endif::[]
 All private keys are stored encrypted in the database, though the
 interception path materialises the tenant CA key and the leaves it signs
 as plaintext files under the SSL storage path, where `openssl` and the
-listener read them (the CA key is written `0600`). Reverse-site, endpoint
+listener read them. The CA key goes through
+`CertificateHelper.write_private_key_file!/2`, which closes the directory
+to others (`0700`) and creates the file empty and `0600` before the key
+is written into it, so it is at no point readable under the default mode.
+Generating a CA checks the key size (2048 to 4096 bits) and the validity
+(1 to 7300 days) before `openssl` is run; the same limits on the
+`TenantCertificate` attributes apply only when the row is saved, after the
+key exists. Reverse-site, endpoint
 and upstream client keys are encrypted directly with the Cloak vault
 (AES-GCM, key from `CLOAK_KEY`), and so are tenant CA keys.
 `SSL.CertificateHelper.decrypt_private_key/2` still reads the older

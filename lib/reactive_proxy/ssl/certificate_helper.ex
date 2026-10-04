@@ -12,6 +12,11 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   # `OpenSSL.cmd/2`'s default.
   @ca_generation_timeout_ms 60_000
 
+  # What a generated CA may be asked for; the limits `TenantCertificate` puts
+  # on `key_size` and `validity_days`.
+  @ca_key_sizes 2048..4096
+  @ca_validity_days 1..7300
+
   # Generate a unique temporary directory path using UUID to prevent TOCTOU race conditions
   defp unique_temp_dir(prefix) do
     temp_dir = System.tmp_dir!()
@@ -24,6 +29,45 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   Returns {:ok, %{cert_pem: String.t(), key_pem: String.t(), metadata: map()}} or {:error, reason}
   """
   def generate_ca_certificate(params) do
+    key_size = params[:key_size] || 2048
+    validity_days = params[:validity_days] || 3650
+
+    # Checked before `openssl` is run: the same limits are on the
+    # `TenantCertificate` attributes, but those apply when the row is saved,
+    # after the key has been generated, and the cost of generating an RSA key
+    # grows steeply with its size.
+    cond do
+      not (is_integer(key_size) and key_size in @ca_key_sizes) ->
+        {:error,
+         "CA key size must be a whole number of bits from #{@ca_key_sizes.first} to " <>
+           "#{@ca_key_sizes.last}"}
+
+      not (is_integer(validity_days) and validity_days in @ca_validity_days) ->
+        {:error,
+         "CA validity must be a whole number of days from #{@ca_validity_days.first} to " <>
+           "#{@ca_validity_days.last}"}
+
+      true ->
+        do_generate_ca_certificate(params, key_size, validity_days)
+    end
+  end
+
+  @doc """
+  Writes a private key to `path` so that it is never readable by anyone but
+  its owner: the directory is closed to others first, and the file is created
+  empty and restricted before the key goes into it. Writing the key and
+  restricting the file afterwards left it readable, under the default mode,
+  for the time in between.
+  """
+  @spec write_private_key_file!(Path.t(), iodata()) :: :ok
+  def write_private_key_file!(path, key_pem) do
+    File.chmod!(Path.dirname(path), 0o700)
+    File.write!(path, "")
+    File.chmod!(path, 0o600)
+    File.write!(path, key_pem)
+  end
+
+  defp do_generate_ca_certificate(params, key_size, validity_days) do
     # Create temporary directory for certificate generation
     # Using UUID instead of timestamp to prevent TOCTOU race conditions
     work_dir = unique_temp_dir("cert_gen")
@@ -35,8 +79,6 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
     try do
       # Extract parameters
-      validity_days = params[:validity_days] || 3650
-      key_size = params[:key_size] || 2048
       country = params[:country] || "US"
       state = params[:state] || "CA"
       city = params[:city] || "San Francisco"
