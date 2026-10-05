@@ -1080,7 +1080,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             route_tls_leg_data(ssl_socket, more, inbound, client_ip, nil)
 
           {:error, :head_too_large} ->
-            ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
+            refuse_oversized_head(ssl_socket, data)
             ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
 
           {:error, _reason} ->
@@ -1269,6 +1269,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       auth_info,
       %{proxy_leg_tls: true}
     )
+  end
+
+  # The answer to a head that passed `@max_request_head_bytes` before it was
+  # complete, on either leg. `431` is only honest once there are header
+  # fields; when the request line itself never ended inside the cap, the
+  # method or the target is what is oversized, and that is a `400`
+  # (`Http1Head.head_too_large_kind/1`, the split `H1PoolForwarder` and the
+  # reverse door make). The head is read to its end before authentication,
+  # so this loop is where an oversized head now stops, for a client the
+  # address would have authenticated as well.
+  defp refuse_oversized_head(socket, buffer) do
+    case Http1Head.head_too_large_kind(buffer) do
+      :header_fields ->
+        ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
+
+      :request_line ->
+        ProxyHelpers.send_error_response(socket, 400, "Bad Request")
+    end
   end
 
   # ssl-flavored twin of read_more_request_head/2 (the :inet variant).
@@ -1726,7 +1744,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       {:error, :head_too_large} ->
-        ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
+        refuse_oversized_head(socket, initial_data)
         ProxyHelpers.close_socket(socket)
         :handled
 

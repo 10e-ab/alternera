@@ -270,7 +270,11 @@ If the head is incomplete, nothing is authenticated yet and the dispatcher
 reads more from the socket and retries. That holds for a client on a
 registered address too: whether it presents a credential is known only
 once the head is complete, and a presented credential is evaluated before
-the address. The head is bounded in time as well as in bytes, on both
+the address. A head that passes the 64 KiB bound in that loop is refused
+there, on both legs (`refuse_oversized_head/2`), with the split the
+forwarder and the reverse door make (`Http1Head.head_too_large_kind/1`):
+431 when the request line ended inside the bound and the header fields
+are what grew, 400 when the request line itself never ended. The head is bounded in time as well as in bytes, on both
 legs: it gets one budget, `initial_request_timeout_ms` (30 s), not a fresh
 timeout per `recv`, which a client could renew for ever by sending a little
 inside each one. On the plain leg the budget starts when the first bytes
@@ -919,7 +923,7 @@ call site passed.
 
 | Request head size (64 KiB) and header limits
 | `HttpProxyServer` head peek
-| 431
+| 431; 400 when the request line alone passes the bound
 
 | Failed authentications (10 per source, counted from the first failure
   and forgotten two minutes after it)
