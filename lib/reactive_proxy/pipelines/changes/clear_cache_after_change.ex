@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
 
     if tenant_id do
       Logger.info(
-        "Clearing pipeline cache for tenant #{tenant_id} after #{changeset.action.name} (rule: #{record.name})"
+        "Clearing pipeline cache for tenant #{tenant_id} after #{changeset.action.name} (pipeline: #{record.name})"
       )
 
       # Broadcast the change via PubSub for cache invalidation
@@ -49,10 +49,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
         {event_type, tenant_id}
       )
 
-      # The tenant's own topic carries the same event for the rules page. A
+      # The tenant's own topic carries the same event for the pipelines page. A
       # page subscribed to the global topic above received every write of every
-      # tenant only to discard it, so a 1,000-rule import in one tenant reached
-      # every open rules page in the installation 1,000 times.
+      # tenant only to discard it, so a 1,000-pipeline import in one tenant reached
+      # every open pipelines page in the installation 1,000 times.
       Phoenix.PubSub.broadcast(
         ReactiveProxy.PubSub,
         "pipelines:#{tenant_id}",

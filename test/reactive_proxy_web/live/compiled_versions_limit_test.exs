@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.Live.Shared.CompiledVersionsTest do
   @moduledoc """
   The version dropdowns offer exactly what compiled-version retention keeps.
 
-  Each dropdown used to carry its own hard cap (100 on the rules page, 25 per
+  Each dropdown used to carry its own hard cap (100 on the pipelines page, 25 per
   proxy-user row, none on the tests page) because nothing pruned compiled
   versions. Now that retention bounds them, a cap below it would hide versions
   the tenant deliberately keeps.

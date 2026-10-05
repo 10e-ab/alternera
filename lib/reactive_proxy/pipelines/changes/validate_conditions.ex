@@ -12,8 +12,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateConditions do
 
   # Validates only what this changeset WRITES. `get_attribute/2` falls back to
   # the stored value, so an update that touches nothing but `enabled` re-ran
-  # every rule's stored conditions through today's rules — and a rule holding
-  # a condition written before one of those rules existed (`case_sensitive`,
+  # every pipeline's stored conditions through today's checks — and a pipeline
+  # holding a condition written before one of those checks existed (`case_sensitive`,
   # a retired transformation) could then never be disabled, renamed or
   # re-prioritised again, because the refusal had nothing to do with the
   # change being made. What is already stored is the previous write's
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateConditions do
     end
   end
 
-  # A rule whose head can match every request reads the body of every
+  # A pipeline whose head can match every request reads the body of every
   # request with one, when the tenant matches on bodies at all
   # (`Pipelines.BodyMatch`). So a body condition needs something that
   # narrows the head: another condition, or a host pattern naming one host.

@@ -37,7 +37,7 @@ defmodule ReactiveProxy.SystemTest.TrafficBound do
   end
 
   @doc """
-  Lower `id` bound for a row written *because of* another row — a test or rule
+  Lower `id` bound for a row written *because of* another row — a test or pipeline
   execution recorded for an exchange, keyed by that exchange's id.
 
   Delegates to `TrafficQuery.id_floor_for/2` so the harness and the

@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingArrivalAnchorTest do
   @moduledoc """
   `Recording.start_stream/1` stamps `started_at`/`started_mono` at call time
   unless the codec hands over when the request actually arrived. Everything the
-  proxy does before that call — rule evaluation, spy dispatch, a mock's
+  proxy does before that call — pipeline evaluation, spy dispatch, a mock's
   configured delay, acquiring an upstream connection — then falls outside
   `response_time_us`, and `requested_at` claims the request arrived later than
   it did.

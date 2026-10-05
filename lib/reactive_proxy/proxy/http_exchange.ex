@@ -119,6 +119,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :request_is_truncated,
         :request_body_decompressed,
         :original_request,
+        :original_response,
         :client_ip,
         :user_agent,
         :requested_at,
@@ -818,6 +819,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description ~s{The request head as the client sent it, when a pipeline changed it: "method", "url" and "headers" (redacted like request_headers). Nil when no pipeline changed the head; then request_headers, url and method are the original. The request_* columns record the head as forwarded.}
     end
 
+    attribute :original_response, :map do
+      allow_nil? true
+
+      description ~s{The response headers as the upstream sent them, when a pipeline's response step changed them: "headers" (redacted like response_headers). Nil when no step changed the response head; then response_headers is the original. The response_headers column records the head as the client got it.}
+    end
+
     attribute :client_ip, :string do
       description "IP address of the client making the request"
     end
@@ -1026,7 +1033,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
                     :no_host_rules
                   ]
 
-      description "Whether rules were evaluated in compiled or interpreted mode (with optional caching), or skipped due to no matching host rules"
+      description "Whether pipelines were evaluated in compiled or interpreted mode (with optional caching), or skipped because no pipeline's host pattern matched"
     end
 
     # Mock/Test tracking

@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   @moduledoc """
   Response body transformations of pipelines on the H2 codec: with the
-  tenant's `body_transformations_enabled` on, the upstream response a rule
+  tenant's `body_transformations_enabled` on, the upstream response a pipeline
   with a response `body` transformation fired for is held, rewritten
   (`BodyRewrite`) and sent with its new length.
 

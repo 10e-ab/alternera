@@ -11,15 +11,15 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
       {:ok, tenant_id: tenant.id}
     end
 
-    test "can add conditions to an existing rule", %{tenant_id: tenant_id} do
-      # Create a rule with initial conditions
-      rule =
+    test "can add conditions to an existing pipeline", %{tenant_id: tenant_id} do
+      # Create a pipeline with initial conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant_id,
-            name: "Test Rule",
+            name: "Test Pipeline",
             host_pattern: "*.test.com",
             priority: 50,
             conditions: [
@@ -31,16 +31,16 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      assert length(rule.conditions) == 1
+      assert length(pipeline.conditions) == 1
 
       # Add more conditions
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
             conditions:
-              rule.conditions ++
+              pipeline.conditions ++
                 [
                   %{"type" => "method", "value" => "POST"},
                   %{"type" => "headers", "name" => "Authorization", "pattern" => "Bearer *"}
@@ -51,21 +51,21 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(updated_rule.conditions) == 3
-      assert Enum.at(updated_rule.conditions, 0)["type"] == "path"
-      assert Enum.at(updated_rule.conditions, 1)["type"] == "method"
-      assert Enum.at(updated_rule.conditions, 2)["type"] == "headers"
+      assert length(updated_pipeline.conditions) == 3
+      assert Enum.at(updated_pipeline.conditions, 0)["type"] == "path"
+      assert Enum.at(updated_pipeline.conditions, 1)["type"] == "method"
+      assert Enum.at(updated_pipeline.conditions, 2)["type"] == "headers"
     end
 
     test "can modify existing conditions", %{tenant_id: tenant_id} do
-      # Create a rule with conditions
-      rule =
+      # Create a pipeline with conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant_id,
-            name: "Test Rule 2",
+            name: "Test Pipeline 2",
             host_pattern: "api.example.com",
             priority: 100,
             conditions: [
@@ -79,8 +79,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Modify the conditions
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -96,20 +96,20 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(updated_rule.conditions) == 2
-      assert Enum.at(updated_rule.conditions, 0)["pattern"] == "/v2/*"
-      assert Enum.at(updated_rule.conditions, 1)["value"] == "POST"
+      assert length(updated_pipeline.conditions) == 2
+      assert Enum.at(updated_pipeline.conditions, 0)["pattern"] == "/v2/*"
+      assert Enum.at(updated_pipeline.conditions, 1)["value"] == "POST"
     end
 
-    test "can remove conditions from a rule", %{tenant_id: tenant_id} do
-      # Create a rule with multiple conditions
-      rule =
+    test "can remove conditions from a pipeline", %{tenant_id: tenant_id} do
+      # Create a pipeline with multiple conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant_id,
-            name: "Test Rule 3",
+            name: "Test Pipeline 3",
             host_pattern: "*.domain.com",
             priority: 75,
             conditions: [
@@ -123,11 +123,11 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      assert length(rule.conditions) == 3
+      assert length(pipeline.conditions) == 3
 
       # Remove one condition
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -141,19 +141,19 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(updated_rule.conditions) == 2
-      assert Enum.all?(updated_rule.conditions, fn c -> c["type"] != "port" end)
+      assert length(updated_pipeline.conditions) == 2
+      assert Enum.all?(updated_pipeline.conditions, fn c -> c["type"] != "port" end)
     end
 
     test "can clear all conditions", %{tenant_id: tenant_id} do
-      # Create a rule with conditions
-      rule =
+      # Create a pipeline with conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant_id,
-            name: "Test Rule 4",
+            name: "Test Pipeline 4",
             host_pattern: "localhost",
             priority: 50,
             conditions: [
@@ -166,11 +166,11 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      assert length(rule.conditions) == 2
+      assert length(pipeline.conditions) == 2
 
       # Clear all conditions
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -181,18 +181,18 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert updated_rule.conditions == []
+      assert updated_pipeline.conditions == []
     end
 
     test "can update conditions with complex nested structures", %{tenant_id: tenant_id} do
-      # Create a rule with complex conditions
-      rule =
+      # Create a pipeline with complex conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant_id,
-            name: "Complex Rule",
+            name: "Complex Pipeline",
             host_pattern: "*.complex.com",
             priority: 25,
             conditions: [
@@ -220,8 +220,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Update with different complex structures
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -253,25 +253,25 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(updated_rule.conditions) == 2
-      first_condition = Enum.at(updated_rule.conditions, 0)
+      assert length(updated_pipeline.conditions) == 2
+      first_condition = Enum.at(updated_pipeline.conditions, 0)
       assert first_condition["name"] == "Authorization"
       assert first_condition["options"]["case_sensitive"] == true
 
-      second_condition = Enum.at(updated_rule.conditions, 1)
+      second_condition = Enum.at(updated_pipeline.conditions, 1)
       assert second_condition["type"] == "body"
       assert second_condition["content_type"] == "application/json"
     end
 
     test "updates to conditions don't affect transformations", %{tenant_id: tenant_id} do
-      # Create a rule with conditions and transformations
-      rule =
+      # Create a pipeline with conditions and transformations
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
-            name: "Rule with both",
+            name: "Pipeline with both",
             host_pattern: "test.local",
             priority: 60,
             conditions: [
@@ -289,12 +289,15 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      original_request_transforms = ReactiveProxy.PipelineFactory.request_transformations(rule)
-      original_response_transforms = ReactiveProxy.PipelineFactory.response_transformations(rule)
+      original_request_transforms =
+        ReactiveProxy.PipelineFactory.request_transformations(pipeline)
+
+      original_response_transforms =
+        ReactiveProxy.PipelineFactory.response_transformations(pipeline)
 
       # Update only conditions
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -309,20 +312,20 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.update!(tenant: tenant_id)
 
       # Conditions should be updated
-      assert length(updated_rule.conditions) == 2
-      assert Enum.at(updated_rule.conditions, 0)["pattern"] == "/updated/*"
+      assert length(updated_pipeline.conditions) == 2
+      assert Enum.at(updated_pipeline.conditions, 0)["pattern"] == "/updated/*"
 
       # Transformations should remain unchanged
-      assert ReactiveProxy.PipelineFactory.request_transformations(updated_rule) ==
+      assert ReactiveProxy.PipelineFactory.request_transformations(updated_pipeline) ==
                original_request_transforms
 
-      assert ReactiveProxy.PipelineFactory.response_transformations(updated_rule) ==
+      assert ReactiveProxy.PipelineFactory.response_transformations(updated_pipeline) ==
                original_response_transforms
     end
 
     test "can update conditions and transformations together", %{tenant_id: tenant_id} do
-      # Create a simple rule
-      rule =
+      # Create a simple pipeline
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -341,8 +344,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Update everything at once
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           ReactiveProxy.PipelineFactory.with_steps(%{
@@ -362,24 +365,24 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(updated_rule.conditions) == 2
-      assert length(ReactiveProxy.PipelineFactory.request_transformations(updated_rule)) == 1
-      assert length(ReactiveProxy.PipelineFactory.response_transformations(updated_rule)) == 1
+      assert length(updated_pipeline.conditions) == 2
+      assert length(ReactiveProxy.PipelineFactory.request_transformations(updated_pipeline)) == 1
+      assert length(ReactiveProxy.PipelineFactory.response_transformations(updated_pipeline)) == 1
 
-      assert Enum.at(updated_rule.conditions, 0)["type"] == "protocol"
+      assert Enum.at(updated_pipeline.conditions, 0)["type"] == "protocol"
 
-      assert Enum.at(ReactiveProxy.PipelineFactory.request_transformations(updated_rule), 0)[
+      assert Enum.at(ReactiveProxy.PipelineFactory.request_transformations(updated_pipeline), 0)[
                "type"
              ] == "path"
 
-      assert Enum.at(ReactiveProxy.PipelineFactory.response_transformations(updated_rule), 0)[
+      assert Enum.at(ReactiveProxy.PipelineFactory.response_transformations(updated_pipeline), 0)[
                "add"
              ]["X-Processed"] == "true"
     end
 
     test "handles malformed conditions gracefully", %{tenant_id: tenant_id} do
-      # Create a rule
-      rule =
+      # Create a pipeline
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -396,8 +399,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Update with various data structures that should still work
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -415,8 +418,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(updated_rule.conditions) == 3
-      assert Enum.all?(updated_rule.conditions, fn c -> Map.has_key?(c, "type") end)
+      assert length(updated_pipeline.conditions) == 3
+      assert Enum.all?(updated_pipeline.conditions, fn c -> Map.has_key?(c, "type") end)
     end
 
     test "preserves condition order", %{tenant_id: tenant_id} do
@@ -427,8 +430,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         %{"type" => "fourth", "order" => 4}
       ]
 
-      # Create a rule with ordered conditions
-      rule =
+      # Create a pipeline with ordered conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -445,9 +448,9 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Verify order is preserved
-      assert length(rule.conditions) == 4
+      assert length(pipeline.conditions) == 4
 
-      Enum.with_index(rule.conditions)
+      Enum.with_index(pipeline.conditions)
       |> Enum.each(fn {condition, index} ->
         assert condition["order"] == index + 1
       end)
@@ -460,8 +463,8 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         %{"type" => "second", "order" => 2}
       ]
 
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{
@@ -473,10 +476,10 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         |> Ash.update!(tenant: tenant_id)
 
       # Verify new order is preserved
-      assert Enum.at(updated_rule.conditions, 0)["type"] == "fourth"
-      assert Enum.at(updated_rule.conditions, 1)["type"] == "first"
-      assert Enum.at(updated_rule.conditions, 2)["type"] == "third"
-      assert Enum.at(updated_rule.conditions, 3)["type"] == "second"
+      assert Enum.at(updated_pipeline.conditions, 0)["type"] == "fourth"
+      assert Enum.at(updated_pipeline.conditions, 1)["type"] == "first"
+      assert Enum.at(updated_pipeline.conditions, 2)["type"] == "third"
+      assert Enum.at(updated_pipeline.conditions, 3)["type"] == "second"
     end
   end
 
@@ -484,7 +487,7 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
     setup do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
 
-      rule =
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -501,12 +504,12 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
         )
         |> Ash.create!(tenant: tenant.id)
 
-      {:ok, tenant_id: tenant.id, rule: rule}
+      {:ok, tenant_id: tenant.id, pipeline: pipeline}
     end
 
-    test "a condition without a type is refused", %{tenant_id: tenant_id, rule: rule} do
+    test "a condition without a type is refused", %{tenant_id: tenant_id, pipeline: pipeline} do
       assert {:error, %Ash.Error.Invalid{} = error} =
-               rule
+               pipeline
                |> Ash.Changeset.for_update(
                  :update,
                  %{conditions: [%{"operator" => "equals", "value" => "GET"}]},

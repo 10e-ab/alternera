@@ -48,7 +48,7 @@ description — and a list of steps. Each step names its plugin and holds
 that plugin's settings:
 
 ```json
-{"plugin": "transform", "settings": {"request": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
+{"plugin": "request_transform", "settings": {"transformations": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
 ```
 
 The steps of a matched pipeline run in list order, and each sees the
@@ -607,14 +607,22 @@ the most recent rows and a notice names the cap and points to
 [Search](app:/search) for older history; a query that takes longer than
 five seconds is abandoned with a message.
 
-An expanded row shows the **Original URL** and **Transformed URL**, a
-collapsible **Steps** list, the match **Status** (**Conditions Matched**
-or **No Match**), **Result**, when it ran, the method, the **Evaluation
-Mode** badge, **Total Pipeline Engine Time** against **Pipeline
-Evaluation Time**, the execution, exchange and request IDs with copy
-buttons, the pipeline's priority, name and description, and any
-**Execution Error**. **View Exchange** opens the exchange in
-[search](search.md#simple-search) and **Edit Pipeline** opens the editor.
+An expanded row is laid out like the **Pipeline Executions** dialog on
+the monitor. On the left are the pipeline's **Steps** with each step's
+outcome, then the match **Status** (**Conditions Matched** or **No
+Match**), **Result**, when it ran, the method, the **Evaluation Mode**
+badge, **Total Pipeline Engine Time** against **Pipeline Evaluation
+Time**, the execution, exchange and request IDs with copy buttons, the
+pipeline's priority, name and description, and any **Execution Error**.
+On the right, **Changes on this exchange** shows the request and the
+response before and after the pipelines, as recorded and masked, for
+every pipeline that ran on the exchange
+([what the pipelines changed](recording.md#what-the-pipelines-changed));
+on narrower screens it sits below. It is read when the row opens; an
+exchange that retention has removed says so, and an execution recorded
+without an exchange shows no changes. **View Exchange** opens the
+exchange in [search](search.md#simple-search) and **Edit Pipeline** opens
+the editor.
 A pipeline that has since been deleted shows as `Pipeline 1234abcd...`.
 The same details open from the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab and from Search.

@@ -12,9 +12,9 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   pipeline matches, and the pipeline-execution row records, in the
   step's summary, which override reached the request.
 
-  Each override gets one control request that matches no rule, so the
+  Each override gets one control request that matches no pipeline, so the
   tenant setting is shown to be in force, and one request that matches the
-  rule, so the difference is the rule's doing:
+  pipeline, so the difference is the pipeline's doing:
 
     * `timeout_ms: 1000` against an upstream that answers after 3 s: the
       control (tenant timeout 10 s) gets its 200; the matched request gets
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
 
   The tenant settings this file changes (`read_timeout_ms`, `retry_policy`,
   the outbound protocol trio) are captured in `setup_all` and restored on
-  exit; rules are named `rule-override-*` and swept on entry and exit.
+  exit; pipelines are named `pipeline-override-*` and swept on entry and exit.
   """
 
   use ExUnit.Case, async: false
@@ -52,7 +52,8 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   @moduletag :streaming
   @moduletag :configuration_plugin
 
-  @rule_prefix "rule-override-"
+  @pipeline_prefix "pipeline-override-"
+  @base_url "http://localhost:#{String.to_integer(System.get_env("PHOENIX_PORT", "4000"))}"
   @tenant_timeout_ms 10_000
   @restored_settings [
     :read_timeout_ms,
@@ -77,11 +78,11 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
     original = Map.take(tenant, @restored_settings)
     compiled? = compiled_mode?(tenant.id)
 
-    sweep_rules(tenant.id, compiled?)
+    sweep_pipelines(tenant.id, compiled?)
 
     # A known tenant baseline: a 10 s read timeout the control requests stay
     # well inside, the `safe` retry policy the control relies on, and an
-    # HTTP/1.1 preference with h2c allowed so only a rule can engage the
+    # HTTP/1.1 preference with h2c allowed so only a pipeline can engage the
     # H1-to-H2 bridge.
     {:ok, _} =
       SystemTestHelper.update_tenant_via_api(tenant.id, %{
@@ -93,7 +94,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
       })
 
     on_exit(fn ->
-      sweep_rules(tenant.id, compiled?)
+      sweep_pipelines(tenant.id, compiled?)
 
       case SystemTestHelper.update_tenant_via_api(tenant.id, original) do
         {:ok, _} -> :ok
@@ -111,18 +112,18 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   end
 
   describe "timeout_ms" do
-    test "a matched rule's timeout bounds the upstream response instead of the tenant's",
+    test "a matched pipeline's timeout bounds the upstream response instead of the tenant's",
          %{tenant: tenant, compiled?: compiled?} do
-      rule =
+      pipeline =
         create_pipeline(tenant.id, compiled?, %{
-          name: @rule_prefix <> "timeout",
+          name: @pipeline_prefix <> "timeout",
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-timeout"}
           ],
           steps: [configuration_step(%{"timeout_ms" => 1_000})]
         })
 
-      on_exit(fn -> cleanup_rule(rule, compiled?) end)
+      on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
 
       # The handlers sleep inside TestServer's instance process, so kill it
       # on exit rather than let TestServer's own route verification queue
@@ -146,7 +147,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
         end
       )
 
-      # Control: no rule, the tenant's 10 s timeout lets a 1.5 s answer through.
+      # Control: no pipeline, the tenant's 10 s timeout lets a 1.5 s answer through.
       {control, _} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/override-timeout-control"))
 
@@ -161,33 +162,33 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
       elapsed = System.monotonic_time(:millisecond) - started
 
       assert response.status == 504,
-             "rule timeout_ms=1000 must produce a 504, got #{response.status}"
+             "pipeline timeout_ms=1000 must produce a 504, got #{response.status}"
 
       assert elapsed < 2_500,
-             "the 504 must come from the rule's 1 s timeout, took #{elapsed} ms"
+             "the 504 must come from the pipeline's 1 s timeout, took #{elapsed} ms"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5_000)
       assert exchange != nil, "the timed-out exchange must be recorded"
       assert exchange.status_code == 504
-      assert rule.id in (exchange.applied_pipeline_ids || [])
+      assert pipeline.id in (exchange.applied_pipeline_ids || [])
 
-      assert_override_applied(tenant.id, rule, %{"timeout_ms" => 1_000})
+      assert_override_applied(tenant.id, pipeline, %{"timeout_ms" => 1_000})
     end
   end
 
   describe "retry_policy" do
-    test "a matched rule's `disabled` stops the re-send the tenant's `safe` policy allows",
+    test "a matched pipeline's `disabled` stops the re-send the tenant's `safe` policy allows",
          %{tenant: tenant, compiled?: compiled?} do
-      rule =
+      pipeline =
         create_pipeline(tenant.id, compiled?, %{
-          name: @rule_prefix <> "retry",
+          name: @pipeline_prefix <> "retry",
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-retry"}
           ],
           steps: [configuration_step(%{"retry_policy" => "disabled"})]
         })
 
-      on_exit(fn -> cleanup_rule(rule, compiled?) end)
+      on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
 
       # Control: the upstream closes the first connection on it; under the
       # tenant's `safe` policy the GET is re-sent on a fresh one and succeeds.
@@ -201,37 +202,37 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
       assert control.status == 200,
              "control request must be re-sent under the tenant's safe policy, got #{control.status}"
 
-      # Matched: same upstream behaviour, but the rule forbids the re-send.
+      # Matched: same upstream behaviour, but the pipeline forbids the re-send.
       port = flaky_upstream()
 
       {response, test_id} =
         SystemTestHelper.make_proxy_request(to: "http://127.0.0.1:#{port}/override-retry")
 
       assert response.status == 502,
-             "rule retry_policy=disabled must surface the closed connection as 502, got #{response.status}"
+             "pipeline retry_policy=disabled must surface the closed connection as 502, got #{response.status}"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5_000)
       assert exchange != nil, "the failed exchange must be recorded"
       assert exchange.status_code == 502
-      assert rule.id in (exchange.applied_pipeline_ids || [])
+      assert pipeline.id in (exchange.applied_pipeline_ids || [])
 
-      assert_override_applied(tenant.id, rule, %{"retry_policy" => "disabled"})
+      assert_override_applied(tenant.id, pipeline, %{"retry_policy" => "disabled"})
     end
   end
 
   describe "protocol_preference" do
-    test "a matched rule's `http2` engages the H1-to-H2 bridge for a tenant that prefers HTTP/1.1",
+    test "a matched pipeline's `http2` engages the H1-to-H2 bridge for a tenant that prefers HTTP/1.1",
          %{tenant: tenant, compiled?: compiled?} do
-      rule =
+      pipeline =
         create_pipeline(tenant.id, compiled?, %{
-          name: @rule_prefix <> "protocol",
+          name: @pipeline_prefix <> "protocol",
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-protocol"}
           ],
           steps: [configuration_step(%{"protocol_preference" => "http2"})]
         })
 
-      on_exit(fn -> cleanup_rule(rule, compiled?) end)
+      on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
 
       # TestServer's Bandit speaks HTTP/1.1 and h2c on the same port, so the
       # recorded upstream protocol is what tells the two legs apart.
@@ -269,12 +270,12 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
       assert exchange != nil, "the bridged exchange must be recorded"
 
       assert exchange.upstream_protocol == "HTTP/2",
-             "rule protocol_preference=http2 must engage the bridge, got " <>
+             "pipeline protocol_preference=http2 must engage the bridge, got " <>
                inspect(exchange.upstream_protocol)
 
-      assert rule.id in (exchange.applied_pipeline_ids || [])
+      assert pipeline.id in (exchange.applied_pipeline_ids || [])
 
-      assert_override_applied(tenant.id, rule, %{"protocol_preference" => "http2"})
+      assert_override_applied(tenant.id, pipeline, %{"protocol_preference" => "http2"})
     end
   end
 
@@ -340,8 +341,8 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   # its Configuration step's summary. An `unlicensed` outcome in its place
   # means the proxy under test does not license `configuration_plugin`, which is a
   # precondition failure, not a proxy bug; say so.
-  defp assert_override_applied(tenant_id, rule, expected) do
-    execution = wait_for_rule_execution(tenant_id, rule.id)
+  defp assert_override_applied(tenant_id, pipeline, expected) do
+    execution = wait_for_pipeline_execution(tenant_id, pipeline.id)
     summary = execution["summary"] || %{}
     step = Enum.find(summary["steps"] || [], &(&1["plugin"] == "configuration"))
 
@@ -363,27 +364,27 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
              inspect(overrides) <> " in " <> inspect(summary)
   end
 
-  defp wait_for_rule_execution(tenant_id, pipeline_id, attempts \\ 50) do
+  defp wait_for_pipeline_execution(tenant_id, pipeline_id, attempts \\ 50) do
     case SystemTestHelper.list_pipeline_executions(tenant_id, pipeline_id: pipeline_id, limit: 5) do
       {:ok, [execution | _]} ->
         execution
 
       {:ok, []} when attempts > 0 ->
         Process.sleep(100)
-        wait_for_rule_execution(tenant_id, pipeline_id, attempts - 1)
+        wait_for_pipeline_execution(tenant_id, pipeline_id, attempts - 1)
 
       {:ok, []} ->
-        flunk("no rule execution recorded for rule #{pipeline_id}")
+        flunk("no pipeline execution recorded for pipeline #{pipeline_id}")
 
       {:error, reason} ->
-        flunk("failed to list rule executions: #{inspect(reason)}")
+        flunk("failed to list pipeline executions: #{inspect(reason)}")
     end
   end
 
-  # Interpreted evaluation reads the rules table through the cache; compiled
-  # evaluation reads the active module, which only knows the rules it was
+  # Interpreted evaluation reads the pipelines table through the cache; compiled
+  # evaluation reads the active module, which only knows the pipelines it was
   # built from, so a tenant in compiled mode is recompiled after every
-  # change to keep its mode and see the rule.
+  # change to keep its mode and see the pipeline.
   defp compiled_mode?(tenant_id) do
     case Pipelines.get_compilation_status_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
@@ -395,23 +396,24 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
     end
   end
 
+  # Created through the proxy's JSON:API, not with `Ash.create` in this VM:
+  # the Configuration plugin's licence gate runs where the write runs, and
+  # only the proxy under test carries the licence.
   defp create_pipeline(tenant_id, compiled?, attrs) do
-    attrs =
-      Map.merge(
-        %{enabled: true, host_pattern: "*", priority: 10, tenant_id: tenant_id},
-        attrs
-      )
+    attrs = Map.merge(%{enabled: true, host_pattern: "*", priority: 10, tenant_id: tenant_id}, attrs)
 
-    rule =
-      Pipelines.Pipeline
-      |> Ash.Changeset.for_create(:create, attrs)
-      |> Ash.create(authorize?: false, tenant: tenant_id)
-      |> case do
-        {:ok, rule} ->
-          rule
+    resp =
+      json_api(:post, "/tenants/#{tenant_id}/pipelines", %{
+        "data" => %{"type" => "pipeline", "attributes" => attrs}
+      })
 
-        {:error, error} ->
-          message = Exception.message(error)
+    pipeline =
+      case resp do
+        %{status: 201, body: %{"data" => %{"id" => id}}} ->
+          %{id: id, tenant_id: tenant_id}
+
+        %{status: status, body: body} ->
+          message = inspect(body)
 
           if message =~ "licence feature" do
             flunk(
@@ -420,24 +422,46 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
                 "this file needs a licensed proxy"
             )
           else
-            flunk("failed to create pipeline #{inspect(attrs[:name])}: #{message}")
+            flunk("failed to create pipeline #{inspect(attrs[:name])}: #{status} #{message}")
           end
       end
 
-    propagate_rules(tenant_id, compiled?)
-    rule
+    propagate_pipelines(tenant_id, compiled?)
+    pipeline
   end
 
-  defp cleanup_rule(rule, compiled?) do
-    Ash.destroy!(rule, authorize?: false, tenant: rule.tenant_id)
-    propagate_rules(rule.tenant_id, compiled?)
+  defp cleanup_pipeline(pipeline, compiled?) do
+    case json_api(:delete, "/tenants/#{pipeline.tenant_id}/pipelines/#{pipeline.id}") do
+      %{status: status} when status in [200, 204, 404] ->
+        :ok
+
+      %{status: status, body: body} ->
+        Logger.error("Failed to delete pipeline #{pipeline.id}: #{status} #{inspect(body)}")
+    end
+
+    propagate_pipelines(pipeline.tenant_id, compiled?)
   end
 
-  defp propagate_rules(tenant_id, compiled?) do
+  defp json_api(method, path, body \\ nil) do
+    [
+      method: method,
+      url: "#{@base_url}/api/json#{path}",
+      retry: false,
+      headers: [
+        {"authorization", "Bearer #{SystemTestHelper.get_system_test_api_key()}"},
+        {"accept", "application/vnd.api+json"},
+        {"content-type", "application/vnd.api+json"}
+      ]
+    ]
+    |> then(&if(body, do: Keyword.put(&1, :json, body), else: &1))
+    |> Req.request!()
+  end
+
+  defp propagate_pipelines(tenant_id, compiled?) do
     if compiled? do
       case SystemTestHelper.compile_and_activate_pipelines(tenant_id) do
         {:ok, _} -> :ok
-        {:error, reason} -> raise "failed to recompile rules: #{inspect(reason)}"
+        {:error, reason} -> raise "failed to recompile pipelines: #{inspect(reason)}"
       end
     end
 
@@ -445,18 +469,18 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
     Process.sleep(150)
   end
 
-  defp sweep_rules(tenant_id, compiled?) do
-    rules =
+  defp sweep_pipelines(tenant_id, compiled?) do
+    pipelines =
       Pipelines.Pipeline
       |> Ash.Query.filter(tenant_id: tenant_id)
       |> Ash.read!(authorize?: false, tenant: tenant_id)
-      |> Enum.filter(&String.starts_with?(&1.name || "", @rule_prefix))
+      |> Enum.filter(&String.starts_with?(&1.name || "", @pipeline_prefix))
 
-    Enum.each(rules, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
-    if rules != [], do: propagate_rules(tenant_id, compiled?)
+    Enum.each(pipelines, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
+    if pipelines != [], do: propagate_pipelines(tenant_id, compiled?)
   rescue
     e ->
-      Logger.warning("rule sweep failed: #{inspect(e)}")
+      Logger.warning("pipeline sweep failed: #{inspect(e)}")
       :ok
   end
 end

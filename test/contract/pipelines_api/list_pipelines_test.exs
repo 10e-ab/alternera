@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ListPipelinesTest do
       {:ok, tenant_id: tenant.id, conn: conn, admin_user: admin_user, api_key: api_key}
     end
 
-    test "returns empty list when no rules exist", %{conn: conn, tenant_id: tenant_id} do
+    test "returns empty list when no pipelines exist", %{conn: conn, tenant_id: tenant_id} do
       conn = get(conn, "/api/tenants/#{tenant_id}/pipelines")
 
       assert json = json_response(conn, 200)
@@ -47,9 +47,9 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ListPipelinesTest do
     end
 
     test "returns list of pipelines for tenant", %{conn: conn, tenant_id: tenant_id} do
-      # Create test rules
-      _rule1 = insert_pipeline(%{tenant_id: tenant_id, name: "Rule 1", priority: 10})
-      _rule2 = insert_pipeline(%{tenant_id: tenant_id, name: "Rule 2", priority: 20})
+      # Create test pipelines
+      _pipeline1 = insert_pipeline(%{tenant_id: tenant_id, name: "Pipeline 1", priority: 10})
+      _pipeline2 = insert_pipeline(%{tenant_id: tenant_id, name: "Pipeline 2", priority: 20})
 
       conn = get(conn, "/api/tenants/#{tenant_id}/pipelines")
 
@@ -58,13 +58,13 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ListPipelinesTest do
 
       # Should be sorted by priority
       assert [first, second] = json["data"]
-      assert first["attributes"]["name"] == "Rule 1"
+      assert first["attributes"]["name"] == "Pipeline 1"
       assert first["attributes"]["priority"] == 10
-      assert second["attributes"]["name"] == "Rule 2"
+      assert second["attributes"]["name"] == "Pipeline 2"
       assert second["attributes"]["priority"] == 20
     end
 
-    test "returns all rules regardless of enabled status", %{conn: conn, tenant_id: tenant_id} do
+    test "returns all pipelines regardless of enabled status", %{conn: conn, tenant_id: tenant_id} do
       insert_pipeline(%{tenant_id: tenant_id, name: "Enabled", enabled: true})
       insert_pipeline(%{tenant_id: tenant_id, name: "Disabled", enabled: false})
 
@@ -74,17 +74,17 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ListPipelinesTest do
       assert length(json["data"]) == 2
     end
 
-    test "does not return rules from other tenants", %{conn: conn, tenant_id: tenant_id} do
+    test "does not return pipelines from other tenants", %{conn: conn, tenant_id: tenant_id} do
       other_tenant_id = ReactiveProxy.TestHelpers.create_tenant().id
 
-      insert_pipeline(%{tenant_id: tenant_id, name: "My Rule"})
-      insert_pipeline(%{tenant_id: other_tenant_id, name: "Other Tenant Rule"})
+      insert_pipeline(%{tenant_id: tenant_id, name: "My Pipeline"})
+      insert_pipeline(%{tenant_id: other_tenant_id, name: "Other Tenant Pipeline"})
 
       conn = get(conn, "/api/tenants/#{tenant_id}/pipelines")
 
       assert json = json_response(conn, 200)
       assert length(json["data"]) == 1
-      assert hd(json["data"])["attributes"]["name"] == "My Rule"
+      assert hd(json["data"])["attributes"]["name"] == "My Pipeline"
     end
 
     test "returns 400 for invalid tenant ID", %{conn: conn} do

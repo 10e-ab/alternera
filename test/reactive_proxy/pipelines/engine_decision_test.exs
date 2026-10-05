@@ -1,14 +1,14 @@
 defmodule ReactiveProxy.Pipelines.EngineDecisionTest do
   @moduledoc """
-  `Pipelines.Engine.apply_with_decision/2` tells the forwarders whether rules
+  `Pipelines.Engine.apply_with_decision/2` tells the forwarders whether pipelines
   left a request byte-for-byte forwardable (`:unchanged`) or rewrote it
-  (`:transformed`). A matching rule that changes nothing must still read as
+  (`:transformed`). A matching pipeline that changes nothing must still read as
   `:unchanged` — the engine's bookkeeping fields on the result are not a
-  change — yet report the rule, which the recorder turns into
+  change — yet report the pipeline, which the recorder turns into
   `applied_pipeline_ids`.
 
   Interpreted evaluation throughout (no compiled version is activated).
-  `async: false`: the rule list and evaluation mode are cached in the
+  `async: false`: the pipeline list and evaluation mode are cached in the
   process-wide `:pipelines_cache` table.
   """
   use ReactiveProxy.DataCase, async: false
@@ -32,10 +32,10 @@ defmodule ReactiveProxy.Pipelines.EngineDecisionTest do
     {:ok, tenant: tenant}
   end
 
-  defp rule(tenant, path, transformations) do
+  defp pipeline(tenant, path, transformations) do
     insert_pipeline(%{
       tenant_id: tenant.id,
-      name: "rule #{path}",
+      name: "pipeline #{path}",
       host_pattern: "api.decision.test",
       enabled: true,
       priority: 100,
@@ -59,8 +59,8 @@ defmodule ReactiveProxy.Pipelines.EngineDecisionTest do
     }
   end
 
-  test "no matching rule is :unchanged with no applied rules", %{tenant: tenant} do
-    rule(tenant, "/elsewhere", [])
+  test "no matching pipeline is :unchanged with no applied pipelines", %{tenant: tenant} do
+    pipeline(tenant, "/elsewhere", [])
 
     assert {:unchanged, tracked, []} =
              Pipelines.Engine.apply_with_decision(request(tenant, "/orders"), tenant.id)
@@ -69,8 +69,8 @@ defmodule ReactiveProxy.Pipelines.EngineDecisionTest do
     assert tracked.pipeline_evaluation_mode == :interpreted
   end
 
-  test "a matching rule that transforms nothing is :unchanged but reported", %{tenant: tenant} do
-    %{id: pipeline_id} = rule(tenant, "/orders", [])
+  test "a matching pipeline that transforms nothing is :unchanged but reported", %{tenant: tenant} do
+    %{id: pipeline_id} = pipeline(tenant, "/orders", [])
 
     assert {:unchanged, tracked, [applied]} =
              Pipelines.Engine.apply_with_decision(request(tenant, "/orders"), tenant.id)
@@ -79,9 +79,9 @@ defmodule ReactiveProxy.Pipelines.EngineDecisionTest do
     assert tracked.body == "original"
   end
 
-  test "a rule that rewrites the host is :transformed", %{tenant: tenant} do
+  test "a pipeline that rewrites the host is :transformed", %{tenant: tenant} do
     %{id: pipeline_id} =
-      rule(tenant, "/orders", [
+      pipeline(tenant, "/orders", [
         %{"type" => "rewrite_host", "target_host" => "backend.decision.test"}
       ])
 

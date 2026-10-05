@@ -19,13 +19,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
         })
 
       # Create a test pipeline with conditions
-      rule =
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Test Rule",
+            name: "Test Pipeline",
             host_pattern: "*.example.com",
             priority: 50,
             conditions: [
@@ -41,19 +41,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
 
       conn = log_in_user(conn, user)
 
-      {:ok, conn: conn, tenant: tenant, user: user, rule: rule}
+      {:ok, conn: conn, tenant: tenant, user: user, pipeline: pipeline}
     end
 
-    test "opens and closes test dialog", %{conn: conn, rule: rule} do
+    test "opens and closes test dialog", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open the test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       html = render(view)
 
       # Check that the test dialog is displayed
-      assert html =~ "Test Pipeline: #{rule.name}"
+      assert html =~ "Test Pipeline: #{pipeline.name}"
       assert html =~ "test_protocol"
       assert html =~ "test_method"
       assert html =~ "test_host"
@@ -67,14 +67,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Test dialog should be closed
-      refute html =~ "Test Pipeline: #{rule.name}"
+      refute html =~ "Test Pipeline: #{pipeline.name}"
     end
 
-    test "runs test and displays results", %{conn: conn, rule: rule} do
+    test "runs test and displays results", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open the test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       # Run the test - use general button selector
       view
@@ -87,14 +87,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       assert html =~ "Test Results"
     end
 
-    test "handles escape key to close dialog", %{conn: conn, rule: rule} do
+    test "handles escape key to close dialog", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open the test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       html = render(view)
-      assert html =~ "Test Pipeline: #{rule.name}"
+      assert html =~ "Test Pipeline: #{pipeline.name}"
 
       # The escape key is handled by phx-window-keydown="close_test" on the modal div
       # We can close it with the close_test event instead
@@ -105,19 +105,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Test dialog should be closed
-      refute html =~ "Test Pipeline: #{rule.name}"
+      refute html =~ "Test Pipeline: #{pipeline.name}"
     end
 
-    test "test component renders with default values", %{conn: conn, rule: rule} do
+    test "test component renders with default values", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open the test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       html = render(view)
 
-      # Should have default values from rule
-      assert html =~ rule.host_pattern
+      # Should have default values from pipeline
+      assert html =~ pipeline.host_pattern
       # The form should contain input fields
       assert html =~ ~r/name="test_protocol"/
       assert html =~ ~r/name="test_method"/
@@ -127,15 +127,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       assert html =~ ~r/name="test_headers"/
     end
 
-    test "handles multiple rules with test dialog", %{conn: conn, tenant: tenant} do
-      # Create a second rule
-      rule2 =
+    test "handles multiple pipelines with test dialog", %{conn: conn, tenant: tenant} do
+      # Create a second pipeline
+      pipeline2 =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Second Test Rule",
+            name: "Second Test Pipeline",
             host_pattern: "api.example.com",
             priority: 60,
             conditions: []
@@ -147,20 +147,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
 
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      # Open test dialog for second rule
-      open_test_dialog(view, rule2.id)
+      # Open test dialog for second pipeline
+      open_test_dialog(view, pipeline2.id)
 
       html = render(view)
 
-      # Should show the second rule's name
-      assert html =~ "Test Pipeline: Second Test Rule"
+      # Should show the second pipeline's name
+      assert html =~ "Test Pipeline: Second Test Pipeline"
       assert html =~ "api.example.com"
     end
 
-    test "a request matching the rule renders the matched status", %{conn: conn, rule: rule} do
+    test "a request matching the pipeline renders the matched status", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       # A concrete host under the wildcard pattern and a path under /api/*.
       view
@@ -181,14 +184,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       refute html =~ "Pipeline did not match"
     end
 
-    test "a request matching none of the rule's conditions renders the did-not-match status",
-         %{conn: conn, rule: rule} do
+    test "a request matching none of the pipeline's conditions renders the did-not-match status",
+         %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
-      # The host matches the rule's host pattern, so the engine evaluates the
-      # rule (no host fast path) and its path condition rejects the request.
+      # The host matches the pipeline's host pattern, so the engine evaluates the
+      # pipeline (no host fast path) and its path condition rejects the request.
       # The evaluator still stamps tracking keys onto the request, which used
       # to make the dialog report a match for every run.
       view
@@ -211,7 +214,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
     end
 
     test "handles errors gracefully", %{conn: conn} do
-      # Create a rule with minimal config
+      # Create a pipeline with minimal config
       tenant = create_tenant()
 
       user =
@@ -222,13 +225,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
           current_tenant_id: tenant.id
         })
 
-      rule =
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Minimal Rule",
+            name: "Minimal Pipeline",
             host_pattern: "minimal.example.com",
             priority: 1,
             conditions: []
@@ -242,7 +245,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       # Run test
       view
@@ -271,13 +274,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
 
       # No conditions and a literal host pattern, so the dialog's defaults
       # (host = the pattern, path "/test") match the pipeline as they are.
-      rule =
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Override Only Rule",
+            name: "Override Only Pipeline",
             host_pattern: "override.example.com",
             priority: 10,
             conditions: [],
@@ -288,7 +291,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
         )
         |> Ash.create!()
 
-      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
     end
 
     defp configuration_step(settings), do: %{"plugin" => "configuration", "settings" => settings}
@@ -296,13 +299,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
     # A pipeline the engine evaluates before the one under test (lower
     # priority number), matching the same host with no conditions and
     # continuing the cascade, so both apply to the dialog's default request.
-    defp create_earlier_rule(tenant, settings) do
+    defp create_earlier_pipeline(tenant, settings) do
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
         %{
           tenant_id: tenant.id,
-          name: "Earlier Rule",
+          name: "Earlier Pipeline",
           host_pattern: "override.example.com",
           priority: 5,
           continue: true,
@@ -315,8 +318,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       |> Ash.create!()
     end
 
-    defp run_test_dialog(view, rule) do
-      open_test_dialog(view, rule.id)
+    defp run_test_dialog(view, pipeline) do
+      open_test_dialog(view, pipeline.id)
 
       view
       |> element("button[phx-click=\"run_test\"]")
@@ -327,13 +330,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
 
     test "licensed: the pipeline's step is listed as applied with its overrides", %{
       conn: conn,
-      rule: rule
+      pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      run_test_dialog(view, rule)
+      run_test_dialog(view, pipeline)
 
-      assert has_element?(view, "#pipeline-test-matching-1", "Override Only Rule")
+      assert has_element?(view, "#pipeline-test-matching-1", "Override Only Pipeline")
       assert has_element?(view, "#pipeline-test-matching-1", "(this pipeline)")
 
       step = "#pipeline-test-matching-1-steps-1"
@@ -346,31 +349,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
     test "licensed: every matching pipeline is listed in evaluation order", %{
       conn: conn,
       tenant: tenant,
-      rule: rule
+      pipeline: pipeline
     } do
-      create_earlier_rule(tenant, %{"retry_policy" => "safe"})
+      create_earlier_pipeline(tenant, %{"retry_policy" => "safe"})
 
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      html = run_test_dialog(view, rule)
+      html = run_test_dialog(view, pipeline)
 
       assert html =~ "Pipeline matched and applied"
-      assert has_element?(view, "#pipeline-test-matching-1", "Earlier Rule")
+      assert has_element?(view, "#pipeline-test-matching-1", "Earlier Pipeline")
       assert has_element?(view, "#pipeline-test-matching-1-steps-1", "retry_policy: safe")
-      assert has_element?(view, "#pipeline-test-matching-2", "Override Only Rule")
+      assert has_element?(view, "#pipeline-test-matching-2", "Override Only Pipeline")
       assert has_element?(view, "#pipeline-test-matching-2-steps-1", "retry_policy: disabled")
     end
 
     test "unlicensed: the step is listed as unlicensed and nothing applied", %{
       conn: conn,
-      rule: rule
+      pipeline: pipeline
     } do
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
       try do
         {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-        html = run_test_dialog(view, rule)
+        html = run_test_dialog(view, pipeline)
 
         assert html =~ "The request was not changed"
 
@@ -402,18 +405,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       {:ok, conn: conn, tenant: tenant, user: user}
     end
 
-    test "test component works with rules that have request transformations", %{
+    test "test component works with pipelines that have request transformations", %{
       conn: conn,
       tenant: tenant
     } do
-      # Create rule with request transformations
-      rule =
+      # Create pipeline with request transformations
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Transform Rule",
+            name: "Transform Pipeline",
             host_pattern: "transform.example.com",
             priority: 10,
             conditions: [
@@ -443,7 +446,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       # Run test
       view
@@ -456,18 +459,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       assert html =~ "Test Results"
     end
 
-    test "test component works with rules that have multiple conditions", %{
+    test "test component works with pipelines that have multiple conditions", %{
       conn: conn,
       tenant: tenant
     } do
-      # Create rule with multiple conditions
-      rule =
+      # Create pipeline with multiple conditions
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Multi-Condition Rule",
+            name: "Multi-Condition Pipeline",
             host_pattern: "multi.example.com",
             priority: 20,
             conditions: [
@@ -485,12 +488,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       # Open test dialog
-      open_test_dialog(view, rule.id)
+      open_test_dialog(view, pipeline.id)
 
       html = render(view)
 
-      # Should show rule with its conditions as defaults
-      assert html =~ "Multi-Condition Rule"
+      # Should show pipeline with its conditions as defaults
+      assert html =~ "Multi-Condition Pipeline"
       assert html =~ "multi.example.com"
 
       # Run test
@@ -504,18 +507,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       assert html =~ "Test Results"
     end
 
-    test "test component can be opened for newly created rules", %{
+    test "test component can be opened for newly created pipelines", %{
       conn: conn,
       tenant: tenant
     } do
-      # Create a new rule
-      rule =
+      # Create a new pipeline
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: tenant.id,
-            name: "Brand New Rule",
+            name: "Brand New Pipeline",
             host_pattern: "new.example.com",
             priority: 100,
             conditions: []
@@ -528,18 +531,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       # Navigate to pipelines page
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      # Ensure the new rule appears and open its test dialog
-      open_test_dialog(view, rule.id)
+      # Ensure the new pipeline appears and open its test dialog
+      open_test_dialog(view, pipeline.id)
 
       html = render(view)
 
-      # Should open test dialog for the new rule
-      assert html =~ "Test Pipeline: Brand New Rule"
+      # Should open test dialog for the new pipeline
+      assert html =~ "Test Pipeline: Brand New Pipeline"
       assert html =~ "new.example.com"
     end
   end
 
-  # Test Rule sits in a row's Actions menu, so the row has to be expanded first:
+  # Test Pipeline sits in a row's Actions menu, so the row has to be expanded first:
   # a collapsed row renders no details at all. Expansion is mirrored into the
   # URL, so the patch has to be consumed before the row can be read.
   defp open_test_dialog(view, pipeline_id) do

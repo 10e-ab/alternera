@@ -775,7 +775,7 @@ intercepted.
 connect as one step, so that no blind relay can exist without the check.
 It is the one correct place for this guard on the passthrough path, because
 a passthrough dials exactly the authority the client named; on the
-intercepted path rules may rewrite the host, so the codecs validate the
+intercepted path a pipeline may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection.resolve_connection/3` looks
 the host up once, refuses private, loopback, link-local and cloud-metadata
 ranges unless the host is allowlisted, and answers with the IPv4 addresses

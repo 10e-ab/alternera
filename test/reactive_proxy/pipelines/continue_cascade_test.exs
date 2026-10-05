@@ -28,14 +28,14 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
   end
 
   describe "continue parameter behavior" do
-    test "single terminal rule (continue: false) stops processing", %{tenant: tenant} do
-      # Create rules
-      {:ok, _rule1} =
+    test "single terminal pipeline (continue: false) stops processing", %{tenant: tenant} do
+      # Create pipelines
+      {:ok, _pipeline1} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
-            name: "Terminal Rule",
+            name: "Terminal Pipeline",
             host_pattern: "*.test.com",
             priority: 10,
             enabled: true,
@@ -43,14 +43,14 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
             continue: false,
             tenant_id: tenant.id,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-Rule-1" => "applied"}}
+              %{"type" => "headers", "add" => %{"X-Pipeline-1" => "applied"}}
             ]
           }),
           authorize?: false
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule2} =
+      {:ok, _pipeline2} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
             continue: false,
             tenant_id: tenant.id,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-Rule-2" => "applied"}}
+              %{"type" => "headers", "add" => %{"X-Pipeline-2" => "applied"}}
             ]
           }),
           authorize?: false
@@ -82,18 +82,18 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       {:ok, transformed, applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant.id)
 
-      # Only first rule should apply
+      # Only first pipeline should apply
       assert length(applied_pipelines) == 1
-      assert hd(applied_pipelines).name == "Terminal Rule"
+      assert hd(applied_pipelines).name == "Terminal Pipeline"
 
       # Check transformations
-      assert transformed.headers["X-Rule-1"] == "applied"
-      refute Map.has_key?(transformed.headers, "X-Rule-2")
+      assert transformed.headers["X-Pipeline-1"] == "applied"
+      refute Map.has_key?(transformed.headers, "X-Pipeline-2")
     end
 
-    test "continue rules cascade transformations", %{tenant: tenant} do
-      # Create cascading rules
-      {:ok, _rule1} =
+    test "continue pipelines cascade transformations", %{tenant: tenant} do
+      # Create cascading pipelines
+      {:ok, _pipeline1} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
             host_pattern: "*",
             priority: 10,
             enabled: true,
-            # Continue to next rule
+            # Continue to next pipeline
             continue: true,
             tenant_id: tenant.id,
             request_transformations: [
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule2} =
+      {:ok, _pipeline2} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
             host_pattern: "api.*.com",
             priority: 20,
             enabled: true,
-            # Continue to next rule
+            # Continue to next pipeline
             continue: true,
             tenant_id: tenant.id,
             request_transformations: [
@@ -133,7 +133,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule3} =
+      {:ok, _pipeline3} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -142,7 +142,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
             host_pattern: "api.test.com",
             priority: 30,
             enabled: true,
-            # Terminal rule
+            # Terminal pipeline
             continue: false,
             tenant_id: tenant.id,
             request_transformations: [
@@ -166,7 +166,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       {:ok, transformed, applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant.id)
 
-      # All three rules should apply
+      # All three pipelines should apply
       assert length(applied_pipelines) == 3
 
       assert Enum.map(applied_pipelines, & &1.name) == [
@@ -187,9 +187,9 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert transformed.url == "https://backend.internal/users"
     end
 
-    test "all continue rules apply when no terminal rule exists", %{tenant: tenant} do
-      # Create only continue rules
-      {:ok, _rule1} =
+    test "all continue pipelines apply when no terminal pipeline exists", %{tenant: tenant} do
+      # Create only continue pipelines
+      {:ok, _pipeline1} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule2} =
+      {:ok, _pipeline2} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -240,15 +240,15 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       {:ok, transformed, applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant.id)
 
-      # Both continue rules should apply
+      # Both continue pipelines should apply
       assert length(applied_pipelines) == 2
       assert transformed.headers["X-First"] == "1"
       assert transformed.headers["X-Second"] == "2"
     end
 
     test "priority order is respected with continue parameter", %{tenant: tenant} do
-      # Create rules with different priorities
-      {:ok, _rule_low} =
+      # Create pipelines with different priorities
+      {:ok, _pipeline_low} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -267,7 +267,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule_high} =
+      {:ok, _pipeline_high} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -286,7 +286,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule_medium} =
+      {:ok, _pipeline_medium} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -332,8 +332,8 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
     end
 
     test "continue parameter with path transformations", %{tenant: tenant} do
-      # Create rules that modify the path sequentially
-      {:ok, _rule1} =
+      # Create pipelines that modify the path sequentially
+      {:ok, _pipeline1} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -352,7 +352,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, _rule2} =
+      {:ok, _pipeline2} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -384,7 +384,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       {:ok, transformed, applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant.id)
 
-      # Both rules should apply
+      # Both pipelines should apply
       assert length(applied_pipelines) == 2
 
       # Check transformations applied in sequence
@@ -397,14 +397,14 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert transformed.query_string == "page=1"
     end
 
-    test "execution data tracks cascaded rules", %{tenant: tenant} do
-      # Create cascading rules
-      {:ok, rule1} =
+    test "execution data tracks cascaded pipelines", %{tenant: tenant} do
+      # Create cascading pipelines
+      {:ok, pipeline1} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
-            name: "First Rule",
+            name: "First Pipeline",
             host_pattern: "*.test.com",
             priority: 10,
             enabled: true,
@@ -418,12 +418,12 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      {:ok, rule2} =
+      {:ok, pipeline2} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
-            name: "Second Rule",
+            name: "Second Pipeline",
             host_pattern: "*.test.com",
             priority: 20,
             enabled: true,
@@ -455,12 +455,12 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert length(applied_pipelines) == 2
 
       first_execution = hd(applied_pipelines).execution_data
-      assert first_execution.pipeline_id == rule1.id
+      assert first_execution.pipeline_id == pipeline1.id
       assert first_execution.summary.cascaded == true
       assert first_execution.summary.pipeline_order == 0
 
       second_execution = List.last(applied_pipelines).execution_data
-      assert second_execution.pipeline_id == rule2.id
+      assert second_execution.pipeline_id == pipeline2.id
       assert second_execution.summary.cascaded == true
       assert second_execution.summary.pipeline_order == 1
     end
@@ -507,7 +507,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
             host_pattern: "api.myapp.com",
             priority: 100,
             enabled: true,
-            # Terminal rule
+            # Terminal pipeline
             continue: false,
             tenant_id: tenant.id,
             request_transformations: [
@@ -534,12 +534,12 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
 
       assert length(applied_pipelines) == 2
 
-      # Security headers from global rule
+      # Security headers from global pipeline
       assert transformed.headers["X-Frame-Options"] == "DENY"
       assert transformed.headers["X-Content-Type-Options"] == "nosniff"
       assert transformed.headers["X-XSS-Protection"] == "1; mode=block"
 
-      # Backend routing from specific rule
+      # Backend routing from specific pipeline
       # Note: Port in host is handled differently - host part is separated
       assert transformed.host == "api-backend.internal" ||
                transformed.host == "api-backend.internal:8080"
@@ -550,8 +550,8 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert transformed.headers["Authorization"] == "Bearer token"
     end
 
-    test "catch-all rule with continue: false acts as default", %{tenant: tenant} do
-      # Create specific rule and catch-all
+    test "catch-all pipeline with continue: false acts as default", %{tenant: tenant} do
+      # Create specific pipeline and catch-all
       {:ok, _specific} =
         Pipeline
         |> Ash.Changeset.for_create(

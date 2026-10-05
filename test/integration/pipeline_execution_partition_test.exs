@@ -30,12 +30,12 @@ defmodule ReactiveProxy.Integration.PipelineExecutionPartitionTest do
       |> Ash.create(actor: system_actor)
 
     # Create a test pipeline using Ash with system actor
-    {:ok, rule} =
+    {:ok, pipeline} =
       ReactiveProxy.Pipelines.Pipeline
       |> Ash.Changeset.for_create(
         :create,
         ReactiveProxy.PipelineFactory.with_steps(%{
-          name: "Test Rule #{System.unique_integer()}",
+          name: "Test Pipeline #{System.unique_integer()}",
           enabled: true,
           priority: 1,
           host_pattern: "example.com",
@@ -55,8 +55,8 @@ defmodule ReactiveProxy.Integration.PipelineExecutionPartitionTest do
     %{
       tenant: tenant,
       tenant_id: tenant.id,
-      rule: rule,
-      pipeline_id: rule.id,
+      pipeline: pipeline,
+      pipeline_id: pipeline.id,
       year: year,
       week: week,
       system_actor: system_actor

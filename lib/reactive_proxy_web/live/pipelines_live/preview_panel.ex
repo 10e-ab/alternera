@@ -16,7 +16,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   directives Configuration steps would set, each step's outcome and each
   body as the staleness review's line diff (`DiffComponents.colorized_diff/1`
   over `ResponseDiffer.diff_bodies/3`), the full bodies behind a toggle,
-  formatted and coloured by `ReactiveDetailsView.body_display/1`.
+  formatted and coloured by `ReactiveDetailsView.body_display/1`. The
+  diffs and the body views are `Components.BeforeAfterComponents`, shared
+  with the Pipeline Executions modal's Changes view.
   """
   use Phoenix.Component
 
@@ -24,18 +26,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
-  alias Phoenix.LiveView.JS
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Testing.ResponseDiffer
-  alias ReactiveProxyWeb.Components.DiffComponents
+  alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
-  alias ReactiveProxyWeb.Components.ReactiveDetailsView
-  alias ReactiveProxyWeb.JsonFormatter
-
-  # How much of a body the panel shows; the rest is cut with a note.
-  @body_display_max 16_384
 
   @type state :: nil | {:ok, map()} | :gone | :error
 
@@ -185,19 +180,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <div id="pipeline-preview-request" class="space-y-2">
         <h5 class={heading_class()}>Request</h5>
-        <.line_diff
+        <BeforeAfterComponents.line_diff
           id="pipeline-preview-request-method"
           label="Method"
           old={@result.request.before.method}
           new={@result.request.after.method}
         />
-        <.line_diff
+        <BeforeAfterComponents.line_diff
           id="pipeline-preview-request-url"
           label="URL"
           old={@result.request.before.url}
           new={@result.request.after.url}
         />
-        <.header_diff
+        <BeforeAfterComponents.header_diff
           id="pipeline-preview-request-headers"
           old={@result.request.before.headers}
           new={@result.request.after.headers}
@@ -231,13 +226,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <div id="pipeline-preview-response" class="space-y-2">
         <h5 class={heading_class()}>Response</h5>
         <%= if @result.response do %>
-          <.line_diff
+          <BeforeAfterComponents.line_diff
             id="pipeline-preview-response-status"
             label="Status"
             old={@result.response.before.status}
             new={@result.response.after.status}
           />
-          <.header_diff
+          <BeforeAfterComponents.header_diff
             id="pipeline-preview-response-headers"
             old={@result.response.before.headers}
             new={@result.response.after.headers}
@@ -329,76 +324,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   attr :id, :string, required: true
-  attr :label, :string, required: true
-  attr :old, :any, required: true
-  attr :new, :any, required: true
-
-  defp line_diff(assigns) do
-    assigns = assign(assigns, :changed?, assigns.old != assigns.new)
-
-    ~H"""
-    <div id={@id} data-changed={to_string(@changed?)} class="text-xs">
-      <span class="text-gray-500 dark:text-gray-400">{@label}</span>
-      <%= if @changed? do %>
-        <div class="font-mono break-all text-red-700 dark:text-red-400 line-through">
-          {format_value(@old)}
-        </div>
-        <div class="font-mono break-all text-green-700 dark:text-green-400">
-          {format_value(@new)}
-        </div>
-      <% else %>
-        <span class="ml-1 font-mono break-all text-gray-800 dark:text-gray-200">
-          {format_value(@old)}
-        </span>
-      <% end %>
-    </div>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :old, :map, required: true
-  attr :new, :map, required: true
-
-  defp header_diff(assigns) do
-    assigns = assign(assigns, :rows, header_rows(assigns.old, assigns.new))
-
-    ~H"""
-    <div id={@id} class="text-xs">
-      <span class="text-gray-500 dark:text-gray-400">Headers</span>
-      <p :if={@rows == []} class="text-gray-500 dark:text-gray-300">None</p>
-      <table :if={@rows != []} class="mt-1 w-full table-fixed">
-        <tbody>
-          <tr
-            :for={row <- @rows}
-            data-header={row.name}
-            data-status={row.status}
-            class={header_row_class(row.status)}
-          >
-            <td class="w-1/3 pr-2 py-0.5 align-top font-mono break-all">{row.name}</td>
-            <td class="py-0.5 align-top font-mono break-all">
-              <%= case row.status do %>
-                <% :changed -> %>
-                  <div class="line-through text-red-700 dark:text-red-400">{row.old}</div>
-                  <div class="text-green-700 dark:text-green-400">{row.new}</div>
-                <% :removed -> %>
-                  <span class="line-through">{row.old}</span>
-                <% :added -> %>
-                  {row.new}
-                <% :same -> %>
-                  {row.old}
-              <% end %>
-            </td>
-            <td class="w-16 py-0.5 align-top text-right">
-              <span :if={row.status != :same}>{row.status}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    """
-  end
-
-  attr :id, :string, required: true
   attr :side, :atom, required: true, values: [:request, :response]
   attr :label, :string, required: true
   attr :body, :any, required: true
@@ -415,234 +340,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   defp body_preview(%{body: %{before: _, after: _}} = assigns) do
-    changed? = assigns.body.before != assigns.body.after
-
-    {diff, cut?} =
-      if changed?,
-        do: body_diff(assigns.body),
-        else: {nil, false}
-
-    assigns =
-      assigns
-      |> assign(:before_view, body_view(assigns, assigns.body.before, "before"))
-      |> assign(:after_view, body_view(assigns, assigns.body.after, "after"))
-      |> assign(:changed?, changed?)
-      |> assign(:diff, diff)
-      |> assign(:diff_cut?, cut?)
-      # A diff with no removed or added line (a binary summary, JSON that
-      # differs only in formatting) is shown whole: the context filter would
-      # leave nothing of it.
-      |> assign(:context_lines, if(DiffComponents.changed_lines?(diff), do: 3))
-
     ~H"""
-    <div id={@id} data-changed={to_string(@changed?)} class="space-y-1 text-xs">
-      <div class="flex items-center justify-between gap-2">
-        <h5 class={heading_class()}>{@label}</h5>
-        <button
-          type="button"
-          id={"#{@id}-toggle"}
-          phx-click={
-            JS.toggle(to: "##{@id}-full")
-            |> JS.toggle(to: "##{@id}-toggle-show", display: "inline")
-            |> JS.toggle(to: "##{@id}-toggle-hide", display: "inline")
-          }
-          class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-        >
-          <span id={"#{@id}-toggle-show"}>Show full bodies</span>
-          <span id={"#{@id}-toggle-hide"} class="hidden">Hide full bodies</span>
-        </button>
-      </div>
-      <p :if={not @changed?} id={"#{@id}-unchanged"} class="text-gray-500 dark:text-gray-300">
-        Unchanged
-      </p>
-      <div :if={@changed?} class="max-h-80 overflow-y-auto bg-gray-900 rounded">
-        <DiffComponents.colorized_diff
-          id={"#{@id}-diff"}
-          diff={@diff}
-          context_lines={@context_lines}
-        />
-      </div>
-      <p :if={@diff_cut?} class="text-gray-500 dark:text-gray-300">
-        Lines longer than {body_display_max()} characters are cut.
-      </p>
-      <%!-- The full bodies through the monitor's body viewer, formatted and
-           coloured. They are already masked and never come from the
-           database, hence `:unmasked` (masking them again changes nothing)
-           and no Prettify / Raw buttons, which re-read a stored body. --%>
-      <div id={"#{@id}-full"} class="hidden">
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
-          <div
-            :for={{caption, view} <- [{"Before", @before_view}, {"After", @after_view}]}
-            class="min-w-0"
-          >
-            <ReactiveDetailsView.body_display
-              record={view.record}
-              masking_scope={:unmasked}
-              body_type={viewer_body_type(@side)}
-              id={"#{@id}-#{String.downcase(caption)}-container"}
-              body_id={"#{@id}-#{String.downcase(caption)}"}
-              label={caption}
-              format_controls={false}
-            />
-            <p :if={view.note} class="mt-1 text-gray-500 dark:text-gray-300">{view.note}</p>
-          </div>
-        </div>
-      </div>
+    <BeforeAfterComponents.body_change id={@id} side={@side} label={@label} body={@body}>
       <PipelineExecutionComponents.step_outcomes
         :if={Map.get(@body, :outcomes, []) != []}
         id={"#{@id}-steps"}
         steps={@body.outcomes}
       />
-    </div>
+    </BeforeAfterComponents.body_change>
     """
   end
 
   defp body_preview(assigns), do: ~H""
 
-  # The staleness review's diff of a body before and after the steps, with
-  # every line cut at the display cap: a one-line body (minified, not JSON)
-  # would otherwise come back whole, twice. Answers the diff and whether a
-  # line was cut.
-  # A body that is not UTF-8 is diffed with no content type, which
-  # `diff_bodies/3` answers with its hash-and-size summary rather than a line
-  # diff of the raw bytes a text content type would get.
-  defp body_diff(body) do
-    max = body_display_max()
-
-    content_type =
-      if text_body?(body.before) and text_body?(body.after),
-        do: Map.get(body, :content_type)
-
-    body.before
-    |> ResponseDiffer.diff_bodies(body.after, content_type)
-    |> String.split("\n")
-    |> Enum.map_reduce(false, fn line, cut? ->
-      if String.length(line) > max,
-        do: {String.slice(line, 0, max) <> "…", true},
-        else: {line, cut?}
-    end)
-    |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?} end)
-  end
-
-  defp body_display_max, do: @body_display_max
-
-  defp text_body?(body), do: is_nil(body) or (is_binary(body) and String.valid?(body))
-
-  # A body as the panel shows it, as a record-like map for
-  # `ReactiveDetailsView.body_display/1` (which formats and colours it) and a
-  # note: a body that is not UTF-8 goes in as binary (the viewer's hex
-  # preview), text up to the display cap with a note when cut. A JSON body
-  # longer than the cap is pretty-printed before it is cut, since the
-  # viewer cannot format the cut half itself; anything shorter the viewer
-  # formats (JSON, XML, HTML).
-  defp body_view(assigns, body, pane) do
-    content_type = Map.get(assigns.body, :content_type)
-    record_id = "#{assigns.id}-#{pane}"
-
-    {storage_type, text, binary, note} =
-      cond do
-        body in [nil, ""] ->
-          {nil, nil, nil, nil}
-
-        not is_binary(body) ->
-          {:inline_text, format_value(body), nil, nil}
-
-        not String.valid?(body) ->
-          {:inline_binary, nil, body, nil}
-
-        byte_size(body) > @body_display_max ->
-          {:inline_text, body |> pretty_json() |> String.slice(0, @body_display_max), nil,
-           "Showing the first #{@body_display_max} characters of #{byte_size(body)} bytes."}
-
-        true ->
-          {:inline_text, body, nil, nil}
-      end
-
-    %{
-      record:
-        viewer_record(assigns.side, record_id, storage_type, text, binary, content_type, body),
-      note: note
-    }
-  end
-
-  defp pretty_json(text) do
-    case JsonFormatter.prettify_json(text) do
-      {:ok, pretty} -> pretty
-      :error -> text
-    end
-  end
-
-  defp viewer_record(:request, id, storage_type, text, binary, content_type, body) do
-    %{
-      id: id,
-      request_storage_type: storage_type,
-      request_text_body: text,
-      request_binary_body: binary,
-      request_content_type: content_type,
-      request_body_size: body_size(body),
-      request_is_truncated: false,
-      request_body_decompressed: false
-    }
-  end
-
-  defp viewer_record(:response, id, storage_type, text, binary, content_type, body) do
-    %{
-      id: id,
-      response_storage_type: storage_type,
-      response_text_body: text,
-      response_binary_body: binary,
-      response_content_type: content_type,
-      response_body_size: body_size(body),
-      response_is_truncated: false,
-      response_body_decompressed: false
-    }
-  end
-
-  defp body_size(body) when is_binary(body), do: byte_size(body)
-  defp body_size(_body), do: 0
-
-  # `body_display/1`'s name for each side.
-  defp viewer_body_type(:request), do: "probe"
-  defp viewer_body_type(:response), do: "response"
-
   @doc false
   # Every header of either side, with what the steps did to it.
-  def header_rows(before, after_headers) do
-    before = if is_map(before), do: before, else: %{}
-    after_headers = if is_map(after_headers), do: after_headers, else: %{}
+  defdelegate header_rows(before, after_headers), to: BeforeAfterComponents
 
-    (Map.keys(before) ++ Map.keys(after_headers))
-    |> Enum.uniq()
-    |> Enum.sort_by(&String.downcase(to_string(&1)))
-    |> Enum.map(fn name ->
-      {old, new} = {Map.fetch(before, name), Map.fetch(after_headers, name)}
-
-      status =
-        case {old, new} do
-          {:error, {:ok, _}} -> :added
-          {{:ok, _}, :error} -> :removed
-          {{:ok, same}, {:ok, same}} -> :same
-          _ -> :changed
-        end
-
-      %{
-        name: to_string(name),
-        status: status,
-        old: fetched(old),
-        new: fetched(new)
-      }
-    end)
-  end
-
-  defp fetched({:ok, value}), do: format_value(value)
-  defp fetched(:error), do: nil
-
-  defp header_row_class(:added), do: "bg-green-50 dark:bg-green-900/20"
-  defp header_row_class(:removed), do: "bg-red-50 dark:bg-red-900/20"
-  defp header_row_class(:changed), do: "bg-amber-50 dark:bg-amber-900/20"
-  defp header_row_class(:same), do: "text-gray-700 dark:text-gray-300"
-
-  defp heading_class, do: "text-xs font-semibold text-gray-700 dark:text-gray-300"
+  defp heading_class, do: BeforeAfterComponents.heading_class()
 
   # One condition as a line: its type, operator and what it compares.
   defp condition_label(condition) when is_map(condition) do
@@ -660,9 +375,5 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp condition_label(condition), do: format_value(condition)
 
-  defp format_value(value) when is_binary(value), do: value
-  defp format_value(value) when is_list(value), do: Enum.map_join(value, ", ", &format_value/1)
-  defp format_value(nil), do: ""
-  defp format_value(value) when is_atom(value) or is_number(value), do: to_string(value)
-  defp format_value(value), do: inspect(value)
+  defp format_value(value), do: BeforeAfterComponents.format_value(value)
 end

@@ -224,7 +224,7 @@ fixed:
 Audited and judged lower risk, still open: the HTTP/2 deferred-data path
 lacks the raw-byte cap in one edge, file-backed HTTP/1.1 mocks read the
 whole file before chunking, the replay executor buffers the whole response,
-rule-execution broadcasts carry save time rather than request time, and the
+pipeline-execution broadcasts carry save time rather than request time, and the
 monitor orders by arrival rather than embedded timestamp.
 
 ## Spill to disk (not decided)

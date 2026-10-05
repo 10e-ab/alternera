@@ -8,12 +8,12 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
   @moduledoc """
-  Routing rules that match on the request body, against a live proxy, over
+  Pipelines that match on the request body, against a live proxy, over
   HTTP/1.1 and h2c.
 
-  With the tenant's `body_matching_enabled` on, the proxy applies the rules
-  to the request head first and reads the body only when a rule whose other
-  conditions hold has a body condition (`Pipelines.BodyMatch`). The rules
+  With the tenant's `body_matching_enabled` on, the proxy applies the pipelines
+  to the request head first and reads the body only when a pipeline whose other
+  conditions hold has a body condition (`Pipelines.BodyMatch`). The pipelines
   are then applied again with the body, and mocks are matched on the same
   body, read once. With the setting off a body condition never holds.
   """
@@ -29,8 +29,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
   @tenant_id ReactiveProxy.SystemTest.StreamingRawUpstreamHelper.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
-  @rule_path "/rule-body-match"
-  @mock_path "/rule-body-match-mock"
+  @pipeline_path "/pipeline-body-match"
+  @mock_path "/pipeline-body-match-mock"
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
@@ -40,7 +40,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup(@tenant_id, api_key)
 
-    {:ok, rule} =
+    {:ok, pipeline} =
       create(
         "pipelines",
         "pipeline",
@@ -50,7 +50,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
           priority: 1,
           continue: true,
           conditions: [
-            %{type: "path", operator: "starts_with", pattern: @rule_path},
+            %{type: "path", operator: "starts_with", pattern: @pipeline_path},
             %{type: "request_body_json", json_path: "$.kind", expected_value: "needle"}
           ],
           request_transformations: [%{type: "headers", add: %{"X-Needle" => "yes"}}]
@@ -77,7 +77,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
       )
 
     on_exit(fn ->
-      delete("pipelines", rule.id, api_key)
+      delete("pipelines", pipeline.id, api_key)
       delete("tests", mock.id, api_key)
       SystemTestHelper.update_tenant_via_api(@tenant_id, %{body_matching_enabled: false})
     end)
@@ -89,7 +89,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
   setup do
     {:ok, _pid} = TestServer.start(scheme: :http)
 
-    handler_id = "rule-body-match-#{:erlang.unique_integer([:positive])}"
+    handler_id = "pipeline-body-match-#{:erlang.unique_integer([:positive])}"
     RemoteTelemetry.attach(handler_id, [[:reactive_proxy, :streaming, :body_inspection, :buffered]])
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
     _ = RemoteTelemetry.drain(0)
@@ -169,9 +169,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
         :ok
       end
 
-      test "body matching off: the rule's body condition does not hold", %{protocol: protocol} do
+      test "body matching off: the pipeline's body condition does not hold", %{protocol: protocol} do
         allow_body_matching(false)
-        url = capture_upstream("#{@rule_path}/off")
+        url = capture_upstream("#{@pipeline_path}/off")
 
         assert post(protocol, url, ~s({"kind":"needle"})).status == 200
 
@@ -180,10 +180,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
         assert body == ~s({"kind":"needle"})
       end
 
-      test "a body that holds the needle makes the rule fire; the body reaches the upstream",
+      test "a body that holds the needle makes the pipeline fire; the body reaches the upstream",
            %{protocol: protocol} do
         allow_body_matching(true)
-        url = capture_upstream("#{@rule_path}/hit")
+        url = capture_upstream("#{@pipeline_path}/hit")
 
         assert post(protocol, url, ~s({"kind":"needle"})).status == 200
 
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
 
       test "a body without it does not", %{protocol: protocol} do
         allow_body_matching(true)
-        url = capture_upstream("#{@rule_path}/miss")
+        url = capture_upstream("#{@pipeline_path}/miss")
 
         assert post(protocol, url, ~s({"kind":"hay"})).status == 200
 
@@ -204,9 +204,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
         assert body == ~s({"kind":"hay"})
       end
 
-      test "a request no body rule can match is not read", %{protocol: protocol} do
+      test "a request no body pipeline can match is not read", %{protocol: protocol} do
         allow_body_matching(true)
-        url = capture_upstream("/rule-body-elsewhere")
+        url = capture_upstream("/pipeline-body-elsewhere")
 
         assert post(protocol, url, ~s({"kind":"needle"})).status == 200
 
@@ -215,10 +215,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
         assert buffered_events() == []
       end
 
-      test "the body read for the rules decides the mock too, read once", %{protocol: protocol} do
+      test "the body read for the pipelines decides the mock too, read once", %{protocol: protocol} do
         allow_body_matching(true)
         # No upstream route: the mock answers. The mock's path also starts
-        # with the rule's prefix, so the rule reads the body first.
+        # with the pipeline's prefix, so the pipeline reads the body first.
         response = post(protocol, TestServer.url(@mock_path), ~s({"kind":"needle"}))
 
         assert response.status == 200

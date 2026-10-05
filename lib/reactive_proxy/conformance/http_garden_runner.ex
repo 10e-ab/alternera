@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   own namespace rather than on the host's, so the suite still runs on a
   host whose port 80 is taken.
 
-  NOT a `rewrite_host` rule: a transforming rule makes the
+  NOT a pipeline with a `rewrite_host` step: a transforming step makes the
   forwarder REBUILD the header block from its parsed view, which erases
   exactly the lenient-parse findings this door exists to measure. The
   preflight sends one real request through the relay before any

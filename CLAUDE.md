@@ -316,9 +316,9 @@ them. The guide has no screenshots: prose links to the screen it
 describes with `[**HTTP**](app:/monitor?monitor_tab=http)` (`{tenant}`
 for the current tenant's id), and
 `test/reactive_proxy_web/user_docs_app_links_test.exs` fails on a link to
-a route or tab that does not exist. The four `reference-*` pages are generated from the code: never
-edit their output, fix the attribute description, tool description or
-feature description at the source. Prose says "gate" or "licensing"; only
+a route or tab that does not exist. The five `reference-*` pages are generated from the code: never
+edit their output, fix the attribute description, tool description,
+feature description or plugin description at the source. Prose says "gate" or "licensing"; only
 the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front
 matter). Never run `.specify/scripts/bash/update-agent-context.sh`.
 

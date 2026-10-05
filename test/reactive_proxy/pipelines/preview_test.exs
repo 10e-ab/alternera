@@ -231,4 +231,21 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     refute Map.has_key?(result.request.before.headers, "x-env")
     assert result.request.after.headers["X-Env"] == "staging"
   end
+
+  test "a response a step changed is previewed from the upstream's headers" do
+    returned =
+      exchange(%{
+        response_headers: %{"content-type" => "application/json", "x-env" => "staging"},
+        original_response: %{"headers" => %{"content-type" => "application/json"}}
+      })
+
+    result =
+      run(
+        pipeline(transform([], [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}])),
+        returned
+      )
+
+    refute Map.has_key?(result.response.before.headers, "x-env")
+    assert result.response.after.headers["X-Env"] == "staging"
+  end
 end

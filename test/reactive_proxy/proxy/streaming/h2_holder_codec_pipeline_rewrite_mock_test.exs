@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
   # H2 half of the `rewrite_host` matching regression (see
-  # `h1_pool_forwarder_rule_rewrite_mock_test.exs`): mock/spy matching must run
+  # `h1_pool_forwarder_pipeline_rewrite_mock_test.exs`): mock/spy matching must run
   # against the client's ORIGINAL `:scheme`/`:authority`, not the ones a
   # pipeline rewrote before forwarding.
   #
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
       {":path", "/mockme"}
     ]
 
-    # What a `rewrite_host` rule leaves behind: the upstream target.
+    # What a `rewrite_host` pipeline leaves behind: the upstream target.
     rewritten = [
       {":method", "GET"},
       {":scheme", "http"},
@@ -65,7 +65,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
     {:ok, state: state, original: original, rewritten: rewritten}
   end
 
-  test "matches on the original :authority when the rule rewrote it", ctx do
+  test "matches on the original :authority when the pipeline rewrote it", ctx do
     assert {:mock, _response} =
              H2HolderCodec.run_test_executor(ctx.state, ctx.rewritten, <<>>, ctx.original)
   end
@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
   # `rewrite_host` with a port leaves `host: "127.0.0.1:8112"` AND
   # `port: 8112` on the request. The rebuilt `:authority` appended the port a
   # second time ("127.0.0.1:8112:8112"), which `extract_upstream_target/2`
-  # cannot parse, so every stream the rule matched was refused.
+  # cannot parse, so every stream the pipeline matched was refused.
   describe "a rewrite_host target with a port" do
     test "becomes an :authority carrying the port once" do
       original = [
@@ -113,12 +113,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
     end
   end
 
-  describe "rule-authored header names" do
+  describe "pipeline-authored header names" do
     test "are lowercased before they hit the H2 wire and the validator" do
       # RFC 9113 §8.2.1: field names on the wire MUST be lowercase, and
       # `HeaderTranslator.validate_request/1` now runs on the POST-transform
-      # list. A rule spelled `X-Trace-Id` therefore reset every matching H2
-      # request (direct path and H2→H1 bridge alike) while the same rule
+      # list. A pipeline spelled `X-Trace-Id` therefore reset every matching H2
+      # request (direct path and H2→H1 bridge alike) while the same pipeline
       # worked fine over HTTP/1.1.
       mutated = %{
         method: "GET",
@@ -148,8 +148,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
     assert {:mock, _response} = H2HolderCodec.run_test_executor(ctx.state, ctx.original, <<>>)
   end
 
-  test "restores the original :path too (path-rewriting rule)", ctx do
-    # A `rewrite_url`/`path` rule rewrote BOTH the authority and the path.
+  test "restores the original :path too (path-rewriting pipeline)", ctx do
+    # A `rewrite_url`/`path` pipeline rewrote BOTH the authority and the path.
     # The mock's URL condition (`/mockme`) is keyed to the original path, which
     # H2 recording preserves — matching must revert to it as well.
     path_rewritten = [

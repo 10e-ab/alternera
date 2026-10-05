@@ -692,11 +692,11 @@ defmodule ReactiveProxy.FilterGenerators do
   # Pipeline executions tab
   # ---------------------------------------------------------------------------
 
-  @rule_hosts ~w(orders.example.test billing.example.net)
-  @rule_paths ~w(v1 v2 invoices orders)
+  @pipeline_hosts ~w(orders.example.test billing.example.net)
+  @pipeline_paths ~w(v1 v2 invoices orders)
   # Shared with the exchange_id filter so it can select a subset; nil models an
   # execution recorded without an exchange.
-  @rule_exchange_ids [
+  @pipeline_exchange_ids [
     "019ff1b3-d09b-791e-86d1-4f9145fd58b5",
     "019ff1b3-d09b-791e-86d1-4f9145fd58b6",
     nil
@@ -705,20 +705,20 @@ defmodule ReactiveProxy.FilterGenerators do
   @doc """
   Generates the attributes for one pipeline execution.
 
-  `rule_index` picks one of the test's pipelines; the pipeline-name filter
+  `pipeline_index` picks one of the test's pipelines; the pipeline-name filter
   matches the pipeline's name, so a test needs more than one.
   """
-  def pipeline_execution_gen(rule_count) do
+  def pipeline_execution_gen(pipeline_count) do
     gen all(
-          rule_index <- integer(0..(rule_count - 1)),
-          host <- member_of(@rule_hosts),
-          path <- member_of(@rule_paths),
+          pipeline_index <- integer(0..(pipeline_count - 1)),
+          host <- member_of(@pipeline_hosts),
+          path <- member_of(@pipeline_paths),
           success <- boolean(),
-          exchange_id <- member_of(@rule_exchange_ids),
+          exchange_id <- member_of(@pipeline_exchange_ids),
           method <- member_of(~w(GET POST))
         ) do
       %{
-        rule_index: rule_index,
+        pipeline_index: pipeline_index,
         attrs: %{
           original_url: "https://#{host}/#{path}/resource",
           transformed_url: "https://backend.example.test/#{path}/resource",
@@ -745,23 +745,23 @@ defmodule ReactiveProxy.FilterGenerators do
   def pipeline_execution_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(rule_filter_fields()), min_length: 0, max_length: 3),
-          values <- fixed_map(Map.new(fields, fn field -> {field, rule_value_gen(field)} end))
+            uniq_list_of(member_of(pipeline_filter_fields()), min_length: 0, max_length: 3),
+          values <- fixed_map(Map.new(fields, fn field -> {field, pipeline_value_gen(field)} end))
         ) do
       values
     end
   end
 
-  defp rule_filter_fields, do: ~w(pipeline_name host path status exchange_id)
+  defp pipeline_filter_fields, do: ~w(pipeline_name host path status exchange_id)
 
-  defp rule_value_gen("pipeline_name"), do: member_of(pipeline_execution_pipeline_names())
-  defp rule_value_gen("host"), do: member_of(@rule_hosts)
-  defp rule_value_gen("path"), do: member_of(@rule_paths)
-  defp rule_value_gen("status"), do: member_of(~w(all success failure))
+  defp pipeline_value_gen("pipeline_name"), do: member_of(pipeline_execution_pipeline_names())
+  defp pipeline_value_gen("host"), do: member_of(@pipeline_hosts)
+  defp pipeline_value_gen("path"), do: member_of(@pipeline_paths)
+  defp pipeline_value_gen("status"), do: member_of(~w(all success failure))
 
-  defp rule_value_gen("exchange_id") do
+  defp pipeline_value_gen("exchange_id") do
     one_of([
-      member_of(Enum.reject(@rule_exchange_ids, &is_nil/1)),
+      member_of(Enum.reject(@pipeline_exchange_ids, &is_nil/1)),
       constant(@unused_connection_id)
     ])
   end

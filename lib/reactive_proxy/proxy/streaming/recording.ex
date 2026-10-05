@@ -77,6 +77,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
+  alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -1168,6 +1169,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         :original_request,
         OriginalRequest.for_storage(Map.get(pipeline_meta, :original_request), fn headers ->
           headers
+          |> DataRedactor.redact_headers(ctx.tenant_id)
+          |> redact_credential_headers(ctx)
+        end)
+      )
+      # The response headers as the upstream sent them, when a pipeline's
+      # response step changed them (`Proxy.OriginalResponse`); redacted as
+      # the recorded response headers are.
+      |> maybe_put(
+        :original_response,
+        OriginalResponse.for_storage(Map.get(pipeline_meta, :original_response), fn headers ->
+          headers
+          |> Enum.reject(fn {name, _value} -> String.starts_with?(name, ":") end)
+          |> headers_to_map()
           |> DataRedactor.redact_headers(ctx.tenant_id)
           |> redact_credential_headers(ctx)
         end)

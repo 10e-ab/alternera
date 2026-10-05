@@ -21,11 +21,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
   @append %{"type" => "body", "action" => "append", "value" => "!"}
 
   setup %{conn: conn} do
-    tenant = create_tenant(%{name: "Rule Body Tx Tenant #{System.unique_integer([:positive])}"})
+    tenant =
+      create_tenant(%{name: "Pipeline Body Tx Tenant #{System.unique_integer([:positive])}"})
 
     user =
       create_user(%{
-        email: "rule_body_tx_#{System.unique_integer([:positive])}@example.com",
+        email: "pipeline_body_tx_#{System.unique_integer([:positive])}@example.com",
         password: "Password123!",
         password_confirmation: "Password123!",
         current_tenant_id: tenant.id
@@ -42,7 +43,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       :create,
       %{
         tenant_id: tenant.id,
-        name: "Body Tx Rule #{System.unique_integer([:positive])}",
+        name: "Body Tx Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
         priority: 50,
         conditions: [@method],
@@ -64,11 +65,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
   end
 
   # The stored list of one side's step.
-  defp stored(rule, tenant, side) do
+  defp stored(pipeline, tenant, side) do
     [
       %{"plugin" => "request_transform", "settings" => request},
       %{"plugin" => "response_transform", "settings" => response}
-    ] = Ash.get!(Pipeline, rule.id, authorize?: false, tenant: tenant.id).steps
+    ] = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).steps
 
     settings = if side == "request", do: request, else: response
     Map.get(settings, "transformations", [])
@@ -117,12 +118,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     |> render_change(%{"_target" => [name], name => value})
   end
 
-  defp save(view, rule) do
+  defp save(view, pipeline) do
     view
     |> form("#pipeline-editor-form", %{
       "pipeline" => %{
-        "name" => rule.name,
-        "host_pattern" => rule.host_pattern,
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
         "priority" => "50"
       }
     })
@@ -131,8 +132,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
   describe "adding and saving" do
     test "both pickers offer Body and say it holds the body", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       for side <- ~w(request response) do
         option =
@@ -152,34 +153,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     end
 
     test "a request body append saves its action and value", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_body_transformation(view, "request")
       choose_action(view, "request", key, "append")
       type_into(view, "request", key, "value", "!")
 
-      save(view, rule)
+      save(view, pipeline)
 
-      assert stored(rule, tenant, "request") == [@append]
-      assert stored(rule, tenant, "response") == []
+      assert stored(pipeline, tenant, "request") == [@append]
+      assert stored(pipeline, tenant, "response") == []
     end
 
     test "a response regex replace saves its pattern and replacement", %{
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_body_transformation(view, "response")
       choose_action(view, "response", key, "regex_replace")
       type_into(view, "response", key, "pattern", "a+")
       type_into(view, "response", key, "replacement", "b")
 
-      save(view, rule)
+      save(view, pipeline)
 
-      assert stored(rule, tenant, "response") == [
+      assert stored(pipeline, tenant, "response") == [
                %{
                  "type" => "body",
                  "action" => "regex_replace",
@@ -188,15 +189,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
                }
              ]
 
-      assert stored(rule, tenant, "request") == []
+      assert stored(pipeline, tenant, "request") == []
     end
 
     test "JSON set, remove and merge save the fields their action reads", %{
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       set = add_body_transformation(view, "request")
       choose_action(view, "request", set, "json_set")
@@ -211,9 +212,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       choose_action(view, "response", merge, "json_merge")
       type_into(view, "response", merge, "value", ~s({"debug": true}))
 
-      save(view, rule)
+      save(view, pipeline)
 
-      assert stored(rule, tenant, "request") == [
+      assert stored(pipeline, tenant, "request") == [
                %{
                  "type" => "body",
                  "action" => "json_set",
@@ -223,7 +224,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
              ]
 
       # Rows keep the order they were added in.
-      assert stored(rule, tenant, "response") == [
+      assert stored(pipeline, tenant, "response") == [
                %{"type" => "body", "action" => "json_remove", "field" => "user.password"},
                %{"type" => "body", "action" => "json_merge", "value" => ~s({"debug": true})}
              ]
@@ -233,8 +234,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_body_transformation(view, "request")
       prefix = "#pipeline-step-0-request-#{key}"
@@ -262,10 +263,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       assert has_element?(view, "#{prefix}-value")
 
       type_into(view, "request", key, "field", "a")
-      save(view, rule)
+      save(view, pipeline)
 
       # The pattern of the earlier action is not carried into the stored row.
-      assert stored(rule, tenant, "request") == [
+      assert stored(pipeline, tenant, "request") == [
                %{"type" => "body", "action" => "json_set", "field" => "a", "value" => ""}
              ]
     end
@@ -274,25 +275,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_body_transformation(view, "request")
       choose_action(view, "request", key, "regex_replace")
       type_into(view, "request", key, "pattern", "(")
 
       # The refusal is logged as an error; keep it out of the test output.
-      capture_log(fn -> save(view, rule) end)
+      capture_log(fn -> save(view, pipeline) end)
 
       assert render(view) =~ "does not compile"
-      assert stored(rule, tenant, "request") == []
+      assert stored(pipeline, tenant, "request") == []
     end
   end
 
   describe "the note under the step" do
     test "renders nothing without a body transformation", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       for index <- [0, 1] do
         refute has_element?(view, "#pipeline-step-#{index}-body-transformation-off-note")
@@ -304,8 +305,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{"response" => [@append]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{"response" => [@append]})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       # The response step has the body transformation; the request step not.
       refute has_element?(view, "#pipeline-step-0-body-transformation-off-note")
@@ -324,8 +325,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     end
 
     test "appears as soon as a body transformation is added", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       add_body_transformation(view, "request")
 
@@ -336,7 +337,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{"request" => [@append]})
+      pipeline = create_pipeline(tenant, %{"request" => [@append]})
 
       # The cache entry is what the editor reads; write it last, after every
       # other write of the setup.
@@ -345,7 +346,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
         body_inspect_max_bytes: 2_097_152
       })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       note = view |> element("#pipeline-step-0-body-transformation-cost-note") |> render()
       assert note =~ "2 MB"
@@ -358,7 +359,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
   end
 
   test "the pipeline detail panel names the body transformations", %{conn: conn, tenant: tenant} do
-    rule =
+    pipeline =
       create_pipeline(tenant, %{
         "request" => [
           @append,
@@ -381,7 +382,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       })
 
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
     assert html =~ "append &quot;!&quot;"

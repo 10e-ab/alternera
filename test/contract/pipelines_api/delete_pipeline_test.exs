@@ -37,38 +37,38 @@ defmodule ReactiveProxy.Contract.PipelinesApi.DeletePipelineTest do
         conn
         |> put_req_header("authorization", "Bearer #{plaintext_key}")
 
-      rule =
+      pipeline =
         insert_pipeline(%{
           tenant_id: tenant.id,
-          name: "Rule to Delete"
+          name: "Pipeline to Delete"
         })
 
-      {:ok, tenant_id: tenant.id, rule: rule, conn: conn, admin_user: admin_user}
+      {:ok, tenant_id: tenant.id, pipeline: pipeline, conn: conn, admin_user: admin_user}
     end
 
-    test "deletes an existing pipeline", %{conn: conn, tenant_id: tenant_id, rule: rule} do
-      conn = delete(conn, "/api/tenants/#{tenant_id}/pipelines/#{rule.id}")
+    test "deletes an existing pipeline", %{conn: conn, tenant_id: tenant_id, pipeline: pipeline} do
+      conn = delete(conn, "/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}")
       assert json_response(conn, 200)
 
-      # Verify rule is deleted
-      conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{rule.id}")
+      # Verify pipeline is deleted
+      conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}")
       assert json_response(conn, 404)
     end
 
-    test "returns 404 for non-existent rule", %{conn: conn, tenant_id: tenant_id} do
+    test "returns 404 for non-existent pipeline", %{conn: conn, tenant_id: tenant_id} do
       fake_id = Ecto.UUID.generate()
       conn = delete(conn, "/api/tenants/#{tenant_id}/pipelines/#{fake_id}")
       assert json_response(conn, 404)
     end
 
-    test "returns 404 when deleting rule from different tenant", %{
+    test "returns 404 when deleting pipeline from different tenant", %{
       conn: conn,
       tenant_id: tenant_id
     } do
       other_tenant = ReactiveProxy.TestHelpers.create_tenant().id
-      other_rule = insert_pipeline(%{tenant_id: other_tenant, name: "Other Tenant Rule"})
+      other_pipeline = insert_pipeline(%{tenant_id: other_tenant, name: "Other Tenant Pipeline"})
 
-      conn = delete(conn, "/api/tenants/#{tenant_id}/pipelines/#{other_rule.id}")
+      conn = delete(conn, "/api/tenants/#{tenant_id}/pipelines/#{other_pipeline.id}")
       assert json_response(conn, 404)
     end
   end

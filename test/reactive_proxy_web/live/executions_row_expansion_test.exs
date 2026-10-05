@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
   @moduledoc """
-  The two Executions lists (Tests page and Rules page) round-trip their expanded
+  The two Executions lists (Tests page and Pipelines page) round-trip their expanded
   rows through the URL, like every other list in the app.
 
-  The Rules one additionally needed its table switched to server-driven
+  The Pipelines one additionally needed its table switched to server-driven
   expansion: rendered without `expanded_ids`, the client-side RowExpander hook
   owns the row and the server's restored state can never reach the markup, so
   expansion dies on every re-render.
@@ -29,7 +29,7 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
   end
 
-  describe "Rules → Executions" do
+  describe "Pipelines → Executions" do
     test "expanding a row patches the URL and a reload restores it", %{
       conn: conn,
       tenant: tenant,
@@ -84,10 +84,10 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
   defp short_id(id), do: id |> to_string() |> String.slice(-12, 12)
 
   defp pipeline_execution(tenant, user) do
-    rule =
+    pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "Exec Rule",
+        name: "Exec Pipeline",
         host_pattern: "exec.example.com",
         priority: 10
       })
@@ -97,7 +97,7 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
       :create,
       %{
         tenant_id: tenant.id,
-        pipeline_id: rule.id,
+        pipeline_id: pipeline.id,
         method: "GET",
         original_url: "https://exec.example.com/api",
         conditions_matched: true,

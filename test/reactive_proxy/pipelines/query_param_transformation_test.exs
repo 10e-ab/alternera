@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
 
   describe "query parameter transformations" do
     test "adds new query parameters" do
-      rule = %{
+      pipeline = %{
         request_transformations: [
           %{
             "type" => "query",
@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: "existing=value"
       }
 
-      result = Transform.Head.apply_request_transformations(request, [rule])
+      result = Transform.Head.apply_request_transformations(request, [pipeline])
 
       assert result.query_string =~ "api_key=secret123"
       assert result.query_string =~ "format=json"
@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
     end
 
     test "removes query parameters" do
-      rule = %{
+      pipeline = %{
         request_transformations: [
           %{
             "type" => "query",
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: "public=yes&secret=hidden&debug=true"
       }
 
-      result = Transform.Head.apply_request_transformations(request, [rule])
+      result = Transform.Head.apply_request_transformations(request, [pipeline])
 
       assert result.query_string == "public=yes"
       refute result.query_string =~ "secret"
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
     end
 
     test "modifies existing query parameters" do
-      rule = %{
+      pipeline = %{
         request_transformations: [
           %{
             "type" => "query",
@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: "page=1&limit=10&sort=name"
       }
 
-      result = Transform.Head.apply_request_transformations(request, [rule])
+      result = Transform.Head.apply_request_transformations(request, [pipeline])
 
       assert result.query_string =~ "page=2"
       assert result.query_string =~ "limit=50"
@@ -76,7 +76,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
     end
 
     test "handles all query operations together" do
-      rule = %{
+      pipeline = %{
         request_transformations: [
           %{
             "type" => "query",
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: "existing=old&to_remove=yes&keep=this"
       }
 
-      result = Transform.Head.apply_request_transformations(request, [rule])
+      result = Transform.Head.apply_request_transformations(request, [pipeline])
 
       assert result.query_string =~ "new_param=new_value"
       assert result.query_string =~ "existing=updated"
@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
     end
 
     test "handles empty query string" do
-      rule = %{
+      pipeline = %{
         request_transformations: [
           %{
             "type" => "query",
@@ -116,14 +116,14 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: nil
       }
 
-      result = Transform.Head.apply_request_transformations(request, [rule])
+      result = Transform.Head.apply_request_transformations(request, [pipeline])
 
       assert result.query_string == "first=param"
       assert result.url == "http://example.com/path?first=param"
     end
 
     test "clears query string when all params are removed" do
-      rule = %{
+      pipeline = %{
         request_transformations: [
           %{
             "type" => "query",
@@ -137,14 +137,14 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: "param1=a&param2=b"
       }
 
-      result = Transform.Head.apply_request_transformations(request, [rule])
+      result = Transform.Head.apply_request_transformations(request, [pipeline])
 
       assert result.query_string == ""
       assert result.url == "http://example.com/path"
     end
 
-    test "handles multiple query transformation rules" do
-      rules = [
+    test "handles multiple query transformation pipelines" do
+      pipelines = [
         %{
           request_transformations: [
             %{
@@ -169,9 +169,9 @@ defmodule ReactiveProxy.Pipelines.QueryParamTransformationTest do
         query_string: nil
       }
 
-      result = Transform.Head.apply_request_transformations(request, rules)
+      result = Transform.Head.apply_request_transformations(request, pipelines)
 
-      # Second rule should override first rule's api_key
+      # Second pipeline should override first pipeline's api_key
       assert result.query_string =~ "api_key=key2"
       assert result.query_string =~ "version=v2"
       refute result.query_string =~ "api_key=key1"

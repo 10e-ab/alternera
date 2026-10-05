@@ -46,8 +46,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
           "type" => "pipeline",
           "attributes" => %{
             "tenant_id" => tenant_id,
-            "name" => "New Rule",
-            "description" => "Test rule creation",
+            "name" => "New Pipeline",
+            "description" => "Test pipeline creation",
             "host_pattern" => "api.example.com",
             "priority" => 50,
             "enabled" => true,
@@ -72,7 +72,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
         |> post("/api/tenants/#{tenant_id}/pipelines", params)
 
       assert json = json_response(conn, 201)
-      assert json["data"]["attributes"]["name"] == "New Rule"
+      assert json["data"]["attributes"]["name"] == "New Pipeline"
       assert json["data"]["attributes"]["host_pattern"] == "api.example.com"
       assert json["data"]["attributes"]["priority"] == 50
       assert json["data"]["attributes"]["tenant_id"] == tenant_id
@@ -124,8 +124,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
         |> put_req_header("content-type", "application/vnd.api+json")
         |> post("/api/tenants/#{tenant_id}/pipelines", params)
 
-      assert json = json_response(conn, 500)
-      assert json["errors"]
+      assert json = json_response(conn, 400)
+      assert [%{"source" => %{"pointer" => "/data/attributes/name"}} | _] = json["errors"]
     end
 
     test "allows same name in different tenants", %{conn: conn, tenant_id: tenant_id} do
@@ -229,7 +229,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
           "type" => "pipeline",
           "attributes" => %{
             "tenant_id" => tenant_id,
-            "name" => "Complex Rule",
+            "name" => "Complex Pipeline",
             "host_pattern" => "*.example.com",
             "conditions" => [
               %{
@@ -285,7 +285,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
         |> post("/api/tenants/#{tenant_id}/pipelines", params)
 
       assert json = json_response(conn, 201)
-      assert json["data"]["attributes"]["name"] == "Complex Rule"
+      assert json["data"]["attributes"]["name"] == "Complex Pipeline"
       assert json["data"]["attributes"]["host_pattern"] == "*.example.com"
 
       # Check conditions array format

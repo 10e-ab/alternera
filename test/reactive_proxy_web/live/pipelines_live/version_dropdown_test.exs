@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
   @moduledoc """
-  The compiled-version dropdown is populated from the tenant's rule
+  The compiled-version dropdown is populated from the tenant's pipeline
   compilation status. CompilationStatus uses attribute-strategy multitenancy,
   so its reads REQUIRE a `tenant:` option — a read without one raises, which
   the LiveView's error branch turns into an empty version list (the dropdown
@@ -161,10 +161,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
     # {:compiled, module, N} rather than falling back to :interpreted — which
     # is what lets these tests tell a refreshed cache from a stale one.
     defp compile_and_record_version(tenant_id, version) do
-      rules = [
+      pipelines = [
         %{
           "id" => Ecto.UUID.generate(),
-          "name" => "parity rule",
+          "name" => "parity pipeline",
           "enabled" => true,
           "priority" => 100,
           "continue" => false,
@@ -174,7 +174,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
         }
       ]
 
-      {:ok, _result} = Pipelines.Compiler.compile_pipelines(tenant_id, rules, version: version)
+      {:ok, _result} =
+        Pipelines.Compiler.compile_pipelines(tenant_id, pipelines, version: version)
+
       {:ok, status} = Storage.record_successful_compilation(tenant_id, version, 1_000)
       status
     end

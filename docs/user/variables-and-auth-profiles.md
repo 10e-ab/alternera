@@ -38,7 +38,7 @@ else between double braces is not a reference and is left alone.
 | An auth profile's token URL, client ID, scope and username | Yes         |
 | Mock response status, headers and bodies | No — served as stored          |
 | Recorded traffic and replay             | No                             |
-| Pipeline steps                          | No — transform step header values take `${…}` placeholders such as `${client_ip}` instead, see [the Transform plugin](pipelines.md#the-transform-plugin) |
+| Pipeline steps                          | No — a transform step's header values take `${…}` placeholders such as `${client_ip}` instead, see [the transform plugins](pipelines.md#the-transform-plugins) |
 
 Substitution is one pass: a value that itself contains `{{X}}` is
 inserted as it is. A reference with no variable behind it is left

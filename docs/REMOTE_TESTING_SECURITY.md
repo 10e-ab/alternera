@@ -60,7 +60,7 @@ parameter):
 - **Role.** The key's effective role is the lower of its own role and its
   user's *current* enabled membership role in that tenant, so a key stops
   working when its user is demoted, disabled or removed. Changing tenant
-  settings, compiling rules and pausing rate limiting need `tenant_admin`;
+  settings, compiling pipelines and pausing rate limiting need `tenant_admin`;
   minting test identities and reading the tenant CA need `test_admin`; reads
   need any role.
 - **Test-mode allowance.** While `test_mode_enabled` is true, a tenant-bound

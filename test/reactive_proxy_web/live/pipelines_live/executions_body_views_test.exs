@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsBodyViewsTest do
   @moduledoc """
-  An execution of a rule with body transformations shows, in its expanded
+  An execution of a pipeline with body transformations shows, in its expanded
   row, what they did on each side (applied, unchanged or skipped, why, and
   the actions that were skipped) and, on demand, the exchange's body before
-  and after the rules side by side, masked like the monitor masks it. An
+  and after the pipelines side by side, masked like the monitor masks it. An
   exchange retention has removed says so.
   """
 
@@ -43,20 +43,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsBodyViewsTest do
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     admin = MaskingFixtures.member(tenant, "tenant_admin")
 
-    rule =
+    pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "Body Rule",
+        name: "Body Pipeline",
         host_pattern: "body.example.test",
         priority: 10
       })
 
-    {:ok, conn: log_in_user(conn, admin), tenant: tenant, admin: admin, rule: rule}
+    {:ok, conn: log_in_user(conn, admin), tenant: tenant, admin: admin, pipeline: pipeline}
   end
 
   defp exchange(tenant) do
     request = ~s({"note": "before-marker", "card": "#{@card}"})
-    after_rules = ~s({"note": "after-marker", "card": "#{@card}"})
+    after_pipelines = ~s({"note": "after-marker", "card": "#{@card}"})
 
     HttpExchange
     |> Ash.Changeset.for_create(:create, %{
@@ -82,10 +82,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsBodyViewsTest do
     })
     |> Ash.Changeset.force_change_attribute(:rewritten_bodies, %{
       "request" => %{
-        "size" => byte_size(after_rules),
+        "size" => byte_size(after_pipelines),
         "content_type" => "application/json",
         "storage_type" => "inline_text",
-        "text" => after_rules
+        "text" => after_pipelines
       }
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -95,7 +95,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsBodyViewsTest do
     PipelineExecution
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: ctx.tenant.id,
-      pipeline_id: ctx.rule.id,
+      pipeline_id: ctx.pipeline.id,
       exchange_id: exchange_id,
       method: "POST",
       original_url: "https://body.example.test/pay",
@@ -145,14 +145,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsBodyViewsTest do
     assert before =~ "before-marker"
     refute before =~ "after-marker"
 
-    after_rules = text_of(view, "#{base}-request-bodies-after")
-    assert after_rules =~ "after-marker"
-    refute after_rules =~ "before-marker"
+    after_pipelines = text_of(view, "#{base}-request-bodies-after")
+    assert after_pipelines =~ "after-marker"
+    refute after_pipelines =~ "before-marker"
 
     # Masked on both sides, as the monitor masks them.
     refute before =~ @card
-    refute after_rules =~ @card
-    assert after_rules =~ @mask
+    refute after_pipelines =~ @card
+    assert after_pipelines =~ @mask
 
     # The response was not rewritten (and had no body).
     response_bodies = text_of(view, "#{base}-response-bodies")

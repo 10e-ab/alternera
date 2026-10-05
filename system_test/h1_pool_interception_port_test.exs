@@ -215,37 +215,37 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     assert sentinel_result == :no_connection
   end
 
-  # ── T102: routing-rule engine fires on pool path ──────────────────────
+  # ── T102: pipeline engine fires on pool path ──────────────────────
 
-  test "T102 — routing rule injects header; upstream sees mutated headers", %{api_key: api_key} do
-    # Creates a header-injection rule that adds `x-rule-injected: phase-g-h1`
-    # for requests to path `/rule-inject-*`. The upstream (capture socket)
+  test "T102 — pipeline injects header; upstream sees mutated headers", %{api_key: api_key} do
+    # Creates a header-injection pipeline that adds `x-pipeline-injected: phase-g-h1`
+    # for requests to path `/pipeline-inject-*`. The upstream (capture socket)
     # verifies the header arrives. Mirrors "adds multiple request headers" in
-    # `protocol_features_test.exs` §"Routing rules - Request transformations"
+    # `protocol_features_test.exs` §"Pipelines - Request transformations"
     # but runs on the H1 pool path directly (T106 — no BFF fallback).
 
-    path = "/rule-inject-#{System.unique_integer([:positive])}"
-    test_id = "h1-pool-rule-#{System.unique_integer([:positive])}"
+    path = "/pipeline-inject-#{System.unique_integer([:positive])}"
+    test_id = "h1-pool-pipeline-#{System.unique_integer([:positive])}"
 
-    {:ok, rule} =
+    {:ok, pipeline} =
       create_pipeline(
         @tenant_id,
         %{
-          name: "h1-pool-add-header-rule-#{System.unique_integer([:positive])}",
+          name: "h1-pool-add-header-pipeline-#{System.unique_integer([:positive])}",
           host_pattern: "*",
           conditions: [%{"type" => "path", "operator" => "equals", "value" => path}],
           request_transformations: [
             %{
               "type" => "headers",
-              "add" => %{"x-rule-injected" => "phase-g-h1"}
+              "add" => %{"x-pipeline-injected" => "phase-g-h1"}
             }
           ]
         },
         api_key
       )
 
-    on_exit(fn -> delete_pipeline(@tenant_id, rule.id, api_key) end)
-    # Wait for the proxy to pick up the new rule.
+    on_exit(fn -> delete_pipeline(@tenant_id, pipeline.id, api_key) end)
+    # Wait for the proxy to pick up the new pipeline.
     Process.sleep(500)
 
     # Raw TCP capture upstream — inspects the exact bytes the proxy sends.
@@ -295,35 +295,35 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     upstream_bytes = Task.await(upstream_task, 6_000)
 
     assert upstream_bytes != "",
-           "Upstream received no bytes — proxy did not forward the request (rule_engine crash?)"
+           "Upstream received no bytes — proxy did not forward the request (pipeline_engine crash?)"
 
-    assert String.contains?(upstream_bytes, "x-rule-injected: phase-g-h1"),
-           "Upstream did NOT receive the rule-injected header.\n" <>
-             "Expected 'x-rule-injected: phase-g-h1' in upstream request.\n" <>
+    assert String.contains?(upstream_bytes, "x-pipeline-injected: phase-g-h1"),
+           "Upstream did NOT receive the pipeline-injected header.\n" <>
+             "Expected 'x-pipeline-injected: phase-g-h1' in upstream request.\n" <>
              "Received upstream bytes:\n#{upstream_bytes}"
   end
 
-  test "T102 — existing header mock still fires when rule runs first (ordering safety)",
+  test "T102 — existing header mock still fires when pipeline runs first (ordering safety)",
        %{api_key: api_key} do
-    # Regression guard: adding the rule engine pass before TestExecutor must NOT
+    # Regression guard: adding the pipeline engine pass before TestExecutor must NOT
     # break the T101 header-mock path. The mock matches on X-Port-Marker; a
-    # rule that adds an unrelated header must not prevent the mock from firing.
+    # pipeline that adds an unrelated header must not prevent the mock from firing.
 
-    mock_path = "/h1-pool-rule-order-#{System.unique_integer([:positive])}"
+    mock_path = "/h1-pool-pipeline-order-#{System.unique_integer([:positive])}"
     header_value = "ordering-safety-#{System.unique_integer([:positive])}"
-    mock_body = "rule-first-mock-still-fires"
+    mock_body = "pipeline-first-mock-still-fires"
     test_id = "h1-pool-order-#{System.unique_integer([:positive])}"
 
-    # Rule adds an unrelated header (does NOT touch X-Port-Marker).
-    {:ok, rule} =
+    # Pipeline adds an unrelated header (does NOT touch X-Port-Marker).
+    {:ok, pipeline} =
       create_pipeline(
         @tenant_id,
         %{
-          name: "h1-pool-order-rule-#{System.unique_integer([:positive])}",
+          name: "h1-pool-order-pipeline-#{System.unique_integer([:positive])}",
           host_pattern: "*",
           conditions: [%{"type" => "path", "operator" => "equals", "value" => mock_path}],
           request_transformations: [
-            %{"type" => "headers", "add" => %{"x-added-by-rule" => "yes"}}
+            %{"type" => "headers", "add" => %{"x-added-by-pipeline" => "yes"}}
           ]
         },
         api_key
@@ -350,7 +350,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
       )
 
     on_exit(fn ->
-      delete_pipeline(@tenant_id, rule.id, api_key)
+      delete_pipeline(@tenant_id, pipeline.id, api_key)
       delete_test(@tenant_id, mock.id, api_key)
     end)
 
@@ -394,7 +394,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     :gen_tcp.close(sock)
 
     assert response =~ "200",
-           "Mock did not fire after rule ran first. Response:\n#{response}"
+           "Mock did not fire after pipeline ran first. Response:\n#{response}"
 
     assert String.contains?(response, mock_body),
            "Mock body missing — mock may not have fired.\nResponse:\n#{response}"
@@ -471,17 +471,17 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     case Req.post(url, body: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
         pipeline_id = get_in(response_body, ["data", "id"])
-        # Invalidate the routing-rules cache on the proxy via the admin API
-        # so the new rule is picked up without waiting for a cache TTL.
+        # Invalidate the pipelines cache on the proxy via the admin API
+        # so the new pipeline is picked up without waiting for a cache TTL.
         invalidate_pipelines_cache(tenant_id, api_key)
         {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create routing rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, body}
 
       {:error, error} ->
-        Logger.error("Failed to create routing rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end

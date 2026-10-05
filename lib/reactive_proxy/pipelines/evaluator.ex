@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Pipelines.Evaluator do
   @moduledoc """
-  Evaluates pipelines using either compiled modules or interpreted rules.
+  Evaluates pipelines using either compiled modules or interpreted matching.
   Provides seamless fallback and version selection support.
   """
 
@@ -43,23 +43,23 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   @doc """
   Evaluates pipelines for a request, using compiled modules when available.
-  Returns {:ok, transformed_request, applied_pipelines} or {:ok, request, []} if no rules apply.
+  Returns {:ok, transformed_request, applied_pipelines} or {:ok, request, []} if no pipelines apply.
 
   Options:
     - `compiled_version_override` - Override the tenant's active pipeline version.
       nil = use tenant default, 0 = force interpreted, N = use specific compiled version.
   """
-  def evaluate(request, tenant_id, rules \\ nil, opts \\ []) do
+  def evaluate(request, tenant_id, pipelines \\ nil, opts \\ []) do
     start_time = System.monotonic_time(:microsecond)
     compiled_version_override = Keyword.get(opts, :compiled_version_override)
 
     # Check if we should use compiled pipelines
     case get_evaluation_mode(tenant_id, compiled_version_override) do
       {:compiled, module_name, version} ->
-        evaluate_compiled(request, tenant_id, module_name, version, rules, start_time)
+        evaluate_compiled(request, tenant_id, module_name, version, pipelines, start_time)
 
       :interpreted ->
-        evaluate_interpreted(request, tenant_id, rules, start_time)
+        evaluate_interpreted(request, tenant_id, pipelines, start_time)
     end
   end
 
@@ -264,7 +264,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   # Probe with a read first: `:pipelines_cache` is read-concurrent with no
   # write concurrency, so a failing `insert_new` on a held slot would still
   # take the table-wide write lock — on every request, for the whole refresh
-  # window, stalling the rules/regex lookups that share the table.
+  # window, stalling the pipelines/regex lookups that share the table.
   defp claim_refresh_slot(lock_key, now) do
     case :ets.lookup(:pipelines_cache, lock_key) do
       [] ->
@@ -336,10 +336,10 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   end
 
   # The one place a confirmed mode is written. If the mode CHANGED, the
-  # per-host "does any rule match this host" verdicts were computed from the
+  # per-host "does any pipeline match this host" verdicts were computed from the
   # old mode (in compiled mode they are the old module's answer) and have no
   # TTL of their own — drop them, or `Pipelines.Engine.apply_pipelines/2` keeps
-  # skipping rule evaluation for hosts the new version has rules for.
+  # skipping pipeline evaluation for hosts the new version has pipelines for.
   defp store_mode(tenant_id, cache_key, mode, now) do
     previous =
       case :ets.lookup(:pipelines_cache, cache_key) do
@@ -471,7 +471,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   defp unusable_module_reason?(_), do: false
 
   # Evaluate using compiled module
-  defp evaluate_compiled(request, tenant_id, module_name, version, rules, start_time) do
+  defp evaluate_compiled(request, tenant_id, module_name, version, pipelines, start_time) do
     # Whether to record executions is compiled into the module.
     record_execution = module_name.record_execution?()
 
@@ -485,7 +485,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
       case eval_result do
         nil ->
-          # No rule matched
+          # No pipeline matched
           evaluation_time = System.monotonic_time(:microsecond) - start_time
 
           log_evaluation_detailed(:compiled, tenant_id, start_time, 0, %{
@@ -506,11 +506,11 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
           {:ok, tracked_request, []}
 
-        {transformed_request, rule_maps} when is_list(rule_maps) ->
-          applied_pipelines = Enum.map(rule_maps, &normalize_compiled_pipeline/1)
+        {transformed_request, pipeline_maps} when is_list(pipeline_maps) ->
+          applied_pipelines = Enum.map(pipeline_maps, &normalize_compiled_pipeline/1)
           evaluation_time = System.monotonic_time(:microsecond) - start_time
 
-          log_evaluation_detailed(:compiled, tenant_id, start_time, length(rule_maps), %{
+          log_evaluation_detailed(:compiled, tenant_id, start_time, length(pipeline_maps), %{
             module_eval_us: module_eval_time,
             transform_us: 0,
             version: version
@@ -534,26 +534,26 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
         )
 
         # Fall back to interpreted evaluation
-        evaluate_interpreted(request, tenant_id, rules, start_time)
+        evaluate_interpreted(request, tenant_id, pipelines, start_time)
     end
   end
 
-  # Evaluate using interpreted rules
-  # Note: The fast path for "no rules for host" is now handled at a higher level
+  # Evaluate using interpreted pipelines
+  # Note: The fast path for "no pipelines for host" is now handled at a higher level
   # (in Pipelines.Engine.apply_pipelines/2) using has_pipelines_for_host?/2.
-  # By the time we get here, we know there ARE rules that could match this host.
-  defp evaluate_interpreted(request, tenant_id, rules, start_time) do
+  # By the time we get here, we know there ARE pipelines that could match this host.
+  defp evaluate_interpreted(request, tenant_id, pipelines, start_time) do
     # For interpreted mode, we always record metrics (no compiled options to check)
-    # Get rules if not provided (measure time)
+    # Get pipelines if not provided (measure time)
     pipelines_fetch_start = System.monotonic_time(:microsecond)
-    rules = prepare_pipelines(rules || get_tenant_pipelines(tenant_id), tenant_id)
+    pipelines = prepare_pipelines(pipelines || get_tenant_pipelines(tenant_id), tenant_id)
     pipelines_fetch_time = System.monotonic_time(:microsecond) - pipelines_fetch_start
 
-    # Evaluate rules with detailed timing
+    # Evaluate pipelines with detailed timing
     match_start = System.monotonic_time(:microsecond)
 
     {transformed_request, applied_pipelines, match_time, transform_time} =
-      apply_pipelines_with_cascade_timed(request, rules)
+      apply_pipelines_with_cascade_timed(request, pipelines)
 
     total_match_time = System.monotonic_time(:microsecond) - match_start
 
@@ -561,7 +561,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
     log_evaluation_detailed(:interpreted, tenant_id, start_time, length(applied_pipelines), %{
       pipelines_fetch_us: pipelines_fetch_time,
-      pipelines_count: length(rules),
+      pipelines_count: length(pipelines),
       match_us: match_time,
       transform_us: transform_time,
       total_match_us: total_match_time
@@ -605,43 +605,43 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     })
   end
 
-  # Apply rules with cascade support and timing information
-  defp apply_pipelines_with_cascade_timed(request, rules) do
-    # Sort rules by priority
-    sorted_rules = Enum.sort_by(rules, & &1.priority)
+  # Apply pipelines with cascade support and timing information
+  defp apply_pipelines_with_cascade_timed(request, pipelines) do
+    # Sort pipelines by priority
+    sorted_pipelines = Enum.sort_by(pipelines, & &1.priority)
 
-    # Apply rules one by one, respecting continue parameter, tracking timing
+    # Apply pipelines one by one, respecting continue parameter, tracking timing
     {result, match_time, transform_time} =
-      Enum.reduce_while(sorted_rules, {{request, []}, 0, 0}, fn rule,
-                                                                {{acc_request, acc_rules},
-                                                                 acc_match, acc_transform} ->
+      Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0}, fn pipeline, acc ->
+        {{acc_request, acc_pipelines}, acc_match, acc_transform} = acc
+
         # Measure match time
         match_start = System.monotonic_time(:microsecond)
-        matches = Pipelines.Matcher.matches?(rule, acc_request)
+        matches = Pipelines.Matcher.matches?(pipeline, acc_request)
         match_duration = System.monotonic_time(:microsecond) - match_start
 
         if matches do
           # Run the pipeline's steps (and measure them)
           transform_start = System.monotonic_time(:microsecond)
-          {transformed, directives, outcomes} = Runner.run_request(rule, acc_request)
+          {transformed, directives, outcomes} = Runner.run_request(pipeline, acc_request)
           transform_duration = System.monotonic_time(:microsecond) - transform_start
 
-          applied = Map.merge(rule, %{directives: directives, step_outcomes: outcomes})
-          applied_pipelines = acc_rules ++ [applied]
+          applied = Map.merge(pipeline, %{directives: directives, step_outcomes: outcomes})
+          applied_pipelines = acc_pipelines ++ [applied]
           new_match_time = acc_match + match_duration
           new_transform_time = acc_transform + transform_duration
 
           # Check if we should continue or stop
-          if rule.continue == false do
-            # Stop processing - this is a terminal rule
+          if pipeline.continue == false do
+            # Stop processing - this is a terminal pipeline
             {:halt, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
           else
-            # Continue to next rule with transformed request
+            # Continue to next pipeline with transformed request
             {:cont, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
           end
         else
-          # Rule doesn't match, continue to next
-          {:cont, {{acc_request, acc_rules}, acc_match + match_duration, acc_transform}}
+          # Pipeline doesn't match, continue to next
+          {:cont, {{acc_request, acc_pipelines}, acc_match + match_duration, acc_transform}}
         end
       end)
 
@@ -654,17 +654,17 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   # prepared steps, the directives and step outcomes the cascade recorded,
   # and whether the pipeline reads the request body
   # (`Pipelines.BodyMatch.body_conditions?/1`).
-  defp normalize_compiled_pipeline(rule_map) when is_map(rule_map) do
+  defp normalize_compiled_pipeline(pipeline_map) when is_map(pipeline_map) do
     %{
-      id: get_pipeline_field(rule_map, :pipeline_id),
-      name: get_pipeline_field(rule_map, :pipeline_name),
-      tenant_id: get_pipeline_field(rule_map, :tenant_id),
-      priority: get_pipeline_field(rule_map, :priority, 100),
-      continue: get_pipeline_field(rule_map, :continue, false),
-      steps: get_pipeline_field(rule_map, :steps, []),
-      directives: get_pipeline_field(rule_map, :directives, %{}),
-      step_outcomes: get_pipeline_field(rule_map, :step_outcomes, []),
-      body_conditions: get_pipeline_field(rule_map, :body_conditions, false)
+      id: get_pipeline_field(pipeline_map, :pipeline_id),
+      name: get_pipeline_field(pipeline_map, :pipeline_name),
+      tenant_id: get_pipeline_field(pipeline_map, :tenant_id),
+      priority: get_pipeline_field(pipeline_map, :priority, 100),
+      continue: get_pipeline_field(pipeline_map, :continue, false),
+      steps: get_pipeline_field(pipeline_map, :steps, []),
+      directives: get_pipeline_field(pipeline_map, :directives, %{}),
+      step_outcomes: get_pipeline_field(pipeline_map, :step_outcomes, []),
+      body_conditions: get_pipeline_field(pipeline_map, :body_conditions, false)
     }
   end
 
@@ -675,23 +675,23 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     map[atom_key] || map[Atom.to_string(atom_key)] || default
   end
 
-  # Get tenant rules from database
+  # Get tenant pipelines from database
   defp get_tenant_pipelines(tenant_id) do
     case fetch_tenant_pipelines(tenant_id) do
-      {:ok, rules} -> rules
+      {:ok, pipelines} -> pipelines
       :error -> []
     end
   end
 
-  # `{:ok, rules}` or `:error` — callers that CACHE a verdict derived from the
-  # rules need to know the difference between "no rules" and "could not read".
+  # `{:ok, pipelines}` or `:error` — callers that CACHE a verdict derived from the
+  # pipelines need to know the difference between "no pipelines" and "could not read".
   defp fetch_tenant_pipelines(tenant_id) do
     case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
-      {:ok, rules} ->
-        {:ok, rules}
+      {:ok, pipelines} ->
+        {:ok, pipelines}
 
       {:error, error} ->
         Logger.error("Failed to read pipelines for tenant #{tenant_id}: #{inspect(error)}")
@@ -743,24 +743,24 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   # Host pattern cache functions
   #
-  # These functions determine if ANY enabled rule has a host_pattern that matches
+  # These functions determine if ANY enabled pipeline has a host_pattern that matches
   # a given host. This is semantically different from the old approach which cached
-  # "this request didn't match" - now we cache "does any rule's host_pattern match?".
+  # "this request didn't match" - now we cache "does any pipeline's host_pattern match?".
   #
-  # This allows us to skip rule evaluation entirely for hosts that don't match
-  # any rule's host_pattern, regardless of other conditions (headers, path, etc.).
+  # This allows us to skip pipeline evaluation entirely for hosts that don't match
+  # any pipeline's host_pattern, regardless of other conditions (headers, path, etc.).
 
   @doc """
-  Checks if any enabled rule has a host_pattern that matches the given host.
+  Checks if any enabled pipeline has a host_pattern that matches the given host.
 
   Returns:
-  - :has_rules - at least one rule's host_pattern matches this host
-  - :no_pipelines - no rule's host_pattern matches (safe to skip evaluation)
+  - :has_pipelines - at least one pipeline's host_pattern matches this host
+  - :no_pipelines - no pipeline's host_pattern matches (safe to skip evaluation)
   - :not_cached - need to compute (will cache result)
 
-  This function caches results and is invalidated when rules change.
+  This function caches results and is invalidated when pipelines change.
   For compiled mode, it delegates to the compiled module's has_pipelines_for_host?/1.
-  For interpreted mode, it checks against cached rules' host patterns.
+  For interpreted mode, it checks against cached pipelines' host patterns.
   """
   def has_pipelines_for_host?(tenant_id, host) when is_binary(host) do
     cache_key = {tenant_id, :host_has_pipelines, host}
@@ -768,7 +768,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     # Check cache first
     case :ets.lookup(:pipelines_cache, cache_key) do
       [{^cache_key, true}] ->
-        :has_rules
+        :has_pipelines
 
       [{^cache_key, false}] ->
         :no_pipelines
@@ -781,7 +781,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   def has_pipelines_for_host?(_tenant_id, _host), do: :not_cached
 
-  # Compute whether any rule matches the host and cache the result
+  # Compute whether any pipeline matches the host and cache the result
   defp compute_and_cache_host_pipelines(tenant_id, host, cache_key) do
     result =
       case get_evaluation_mode(tenant_id) do
@@ -801,26 +801,26 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     case result do
       {:ok, true} ->
         :ets.insert(:pipelines_cache, {cache_key, true})
-        :has_rules
+        :has_pipelines
 
       {:ok, false} ->
         :ets.insert(:pipelines_cache, {cache_key, false})
         :no_pipelines
 
       :error ->
-        # The rules could not be read. This entry has no TTL — caching a
-        # `false` here would skip every rule for this host until the next
-        # rule edit. Answer for this request only; the next one retries.
+        # The pipelines could not be read. This entry has no TTL — caching a
+        # `false` here would skip every pipeline for this host until the next
+        # pipeline edit. Answer for this request only; the next one retries.
         :no_pipelines
     end
   end
 
-  # Check if any rule's host_pattern matches using interpreted rules
+  # Check if any pipeline's host_pattern matches using interpreted pipelines
   defp check_pipelines_for_host_interpreted(tenant_id, host) do
-    with {:ok, rules} <- fetch_tenant_pipelines(tenant_id) do
+    with {:ok, pipelines} <- fetch_tenant_pipelines(tenant_id) do
       {:ok,
-       Enum.any?(rules, fn rule ->
-         pattern = rule.host_pattern || rule[:host_pattern]
+       Enum.any?(pipelines, fn pipeline ->
+         pattern = pipeline.host_pattern || pipeline[:host_pattern]
          pattern && Pipelines.Matcher.host_pattern_matches?(pattern, host)
        end)}
     end

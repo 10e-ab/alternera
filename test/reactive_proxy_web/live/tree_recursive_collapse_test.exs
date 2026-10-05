@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
   event — the same payload the browser produces.
 
   The assertions are mostly about the URL, because that is where the bug lives:
-  the tests and rules trees do not prune their expansion param to what is
+  the tests and pipelines trees do not prune their expansion param to what is
   visible, so a descendant left behind stays in the link and springs back open
   the next time its parent is expanded.
   """
@@ -277,14 +277,14 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
   describe "pipelines tree" do
     setup %{tenant: tenant} do
       for env <- ["prod", "staging"], n <- 1..2 do
-        create_labeled_rule(tenant, %{"api" => "billing", "env" => env}, "#{env}-#{n}", n)
+        create_labeled_pipeline(tenant, %{"api" => "billing", "env" => env}, "#{env}-#{n}", n)
       end
 
       :ok
     end
 
     test "alt-click on a group collapses its descendants out of the URL", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
       expand(view, "#pipelines-tree-group-toggle-0")
       expand(view, "#pipelines-tree-group-toggle-0-0")
@@ -296,8 +296,8 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
              |> MapSet.equal?(MapSet.new(~w(0)))
     end
 
-    test "alt-click on a rule row closes it and its siblings", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+    test "alt-click on a pipeline row closes it and its siblings", %{conn: conn} do
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
       expand(view, "#pipelines-tree-group-toggle-0")
       expand(view, "#pipelines-tree-group-toggle-0-0")
@@ -312,7 +312,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
     end
 
     test "alt-click on a collapsed group opens it and its direct children", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
       path = alt_click(view, "#pipelines-tree-group-toggle-0")
 
@@ -323,7 +323,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       conn: conn,
       tenant: tenant
     } do
-      create_labeled_rule(
+      create_labeled_pipeline(
         tenant,
         %{"api" => "billing", "env" => "prod", "method" => "GET"},
         "deep",
@@ -339,7 +339,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
     end
 
     test "Collapse all clears the tree and drops the param", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
       expand(view, "#pipelines-tree-group-toggle-0")
       assert expand(view, "#pipelines-tree-group-toggle-0-0") =~ "pipelines_expanded"
@@ -349,7 +349,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
     end
 
     test "alt-click on a CLOSED row opens it, like a plain click", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
       expand(view, "#pipelines-tree-group-toggle-0")
       expand(view, "#pipelines-tree-group-toggle-0-0")
@@ -360,7 +360,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       assert param(path, "pipelines_expanded") |> Enum.member?(row)
     end
 
-    defp rules_tree_url, do: "/pipelines?pipelines_view=labels&pipelines_group_by=api,env"
+    defp pipelines_tree_url, do: "/pipelines?pipelines_view=labels&pipelines_group_by=api,env"
 
     defp leaf_paths(view) do
       view
@@ -371,8 +371,8 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
     end
 
     # `insert_pipeline/1` builds a fixed attribute map and drops `:labels`,
-    # so the tree would put every rule in one "(no env)" group.
-    defp create_labeled_rule(tenant, labels, suffix, priority) do
+    # so the tree would put every pipeline in one "(no env)" group.
+    defp create_labeled_pipeline(tenant, labels, suffix, priority) do
       ReactiveProxy.Pipelines.Pipeline
       |> Ash.Changeset.for_create(
         :create,

@@ -67,7 +67,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
     assert html =~ "Last compiled:"
   end
 
-  test "a rule saved after the active version was compiled is flagged", %{
+  test "a pipeline saved after the active version was compiled is flagged", %{
     conn: conn,
     tenant: tenant
   } do
@@ -90,7 +90,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
     compile_version(tenant, 2)
     {:ok, _} = Storage.set_active_version(tenant.id, 1)
 
-    # Version 2 is the latest compile and includes the rule; version 1 serves
+    # Version 2 is the latest compile and includes the pipeline; version 1 serves
     # traffic and does not.
     {:ok, _view, html} = live(conn, "/pipelines")
     assert html =~ "Pipelines changed"
@@ -104,7 +104,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
     conn: conn,
     tenant: tenant
   } do
-    # With no version active every rule is served as saved, so nothing is
+    # With no version active every pipeline is served as saved, so nothing is
     # stale; comparing against the latest compile raised a warning that
     # recompiling could not clear.
     compile_version(tenant, 1)
@@ -138,15 +138,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
   # filter, sort and page change — and still could not see a deletion, which
   # leaves no updated_at behind. It is now set by the write itself: the page's
   # own writes directly, everyone else's through the post-commit broadcast.
-  describe "rule writes set the badge without a list reload" do
+  describe "pipeline writes set the badge without a list reload" do
     setup %{tenant: tenant} do
-      rule = create_pipeline(tenant, "before v1")
+      pipeline = create_pipeline(tenant, "before v1")
       compile_version(tenant, 1)
       {:ok, _} = Storage.set_active_version(tenant.id, 1)
-      %{rule: rule}
+      %{pipeline: pipeline}
     end
 
-    test "a rule written elsewhere while the page is open", %{conn: conn, tenant: tenant} do
+    test "a pipeline written elsewhere while the page is open", %{conn: conn, tenant: tenant} do
       {:ok, view, html} = live(conn, "/pipelines")
       refute html =~ "Pipelines changed"
 
@@ -170,11 +170,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
       refute_received {:trace, _, :receive, {:pipeline_changed, _}}
     end
 
-    test "a deletion, which updated_at cannot show", %{conn: conn, rule: rule} do
+    test "a deletion, which updated_at cannot show", %{conn: conn, pipeline: pipeline} do
       {:ok, view, html} = live(conn, "/pipelines")
       refute html =~ "Pipelines changed"
 
-      assert render_click(view, "delete", %{"id" => rule.id}) =~ "Pipelines changed"
+      assert render_click(view, "delete", %{"id" => pipeline.id}) =~ "Pipelines changed"
     end
   end
 end

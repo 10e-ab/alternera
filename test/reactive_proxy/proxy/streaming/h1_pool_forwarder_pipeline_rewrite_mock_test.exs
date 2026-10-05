@@ -1,12 +1,12 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest do
   # Regression lock: mock/spy matching must run against the ORIGINAL
-  # client-facing request, not the target a `rewrite_host` rule redirected to.
+  # client-facing request, not the target a `rewrite_host` pipeline redirected to.
   #
-  # The customer setup is `erp.local:443 -> localhost:81xx` rewrite rules. Tests
+  # The customer setup is `erp.local:443 -> localhost:81xx` rewrite pipelines. Tests
   # are authored (and auto-created) from the recorded exchange, which records
   # the original client URL — commit 9a8baf10 made recording + auto-mock use
   # that identity. Matching was left on the rewritten target, so a mock/spy
-  # keyed to `https://erp.local/...` could never fire behind such a rule: the
+  # keyed to `https://erp.local/...` could never fire behind such a pipeline: the
   # matcher was comparing it against `http://localhost:81xx/...`.
   #
   # Async: the forwarder runs in a `Task`, which carries the test's
@@ -139,7 +139,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
 
   # ── test ────────────────────────────────────────────────────────────────
 
-  describe "mock behind a rewrite_host rule" do
+  describe "mock behind a rewrite_host pipeline" do
     test "matches the original client URL, not the rewritten upstream target" do
       tenant = create_tenant()
       target_port = dead_port()
@@ -200,7 +200,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
       {:ok, response} = recv_response(client_sock)
 
       assert String.starts_with?(response, "HTTP/1.1 200"),
-             "mock did not fire behind the rewrite_host rule — the matcher saw " <>
+             "mock did not fire behind the rewrite_host pipeline — the matcher saw " <>
                "the rewritten target. Got: #{inspect(response)}"
 
       assert String.contains?(response, body)
@@ -211,14 +211,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
     end
   end
 
-  describe "mock + recording behind a path-rewriting rule" do
+  describe "mock + recording behind a path-rewriting pipeline" do
     test "match and recording both use the ORIGINAL path, not the rewritten one" do
       tenant = create_tenant()
       target_port = dead_port()
       body = ~s({"served":"mock","matched_on":"original_path"})
 
       # Rewrite BOTH the host (to a dead port) and the path (prepend an
-      # upstream-routing prefix). Post-rule the request is
+      # upstream-routing prefix). Post-pipeline the request is
       # `http://127.0.0.1:<dead>/upstream/mockme`.
       insert_pipeline(%{
         tenant_id: tenant.id,
@@ -277,7 +277,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
 
       # (1) Matching reverted the path: the original-path mock fired.
       assert String.starts_with?(response, "HTTP/1.1 200"),
-             "mock did not fire behind the path-rewrite rule — the matcher saw " <>
+             "mock did not fire behind the path-rewrite pipeline — the matcher saw " <>
                "the rewritten path. Got: #{inspect(response)}"
 
       assert String.contains?(response, body)

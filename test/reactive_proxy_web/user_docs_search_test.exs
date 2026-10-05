@@ -23,17 +23,17 @@ defmodule ReactiveProxyWeb.UserDocsSearchTest do
       text: "The client opens a CONNECT tunnel. Trust the tenant CA once."
     },
     %{
-      slug: "writing-rules",
+      slug: "pipelines",
       anchor: nil,
-      title: "Writing rules",
+      title: "Pipelines",
       heading: nil,
       pro?: false,
-      text: "A rule pairs conditions with an action. Mock responses are one action."
+      text: "A pipeline pairs conditions with steps. Mock responses are one action."
     },
     %{
-      slug: "writing-rules",
+      slug: "pipelines",
       anchor: "mock-responses",
-      title: "Writing rules",
+      title: "Pipelines",
       heading: "Mock responses",
       pro?: false,
       text: "A mock answers without contacting the upstream. status_code 503 json body"
@@ -61,8 +61,8 @@ defmodule ReactiveProxyWeb.UserDocsSearchTest do
   test "a title match outranks a heading match, which outranks a body match" do
     [first, second | rest] = search("mock")
     assert {first.slug, first.anchor} == {"mocks", nil}
-    assert {second.slug, second.anchor} == {"writing-rules", "mock-responses"}
-    assert Enum.map(rest, &{&1.slug, &1.anchor}) == [{"writing-rules", nil}]
+    assert {second.slug, second.anchor} == {"pipelines", "mock-responses"}
+    assert Enum.map(rest, &{&1.slug, &1.anchor}) == [{"pipelines", nil}]
     assert first.score > second.score and second.score > hd(rest).score
   end
 
@@ -82,7 +82,7 @@ defmodule ReactiveProxyWeb.UserDocsSearchTest do
   end
 
   test "code and table text is searchable" do
-    assert [%{slug: "writing-rules", anchor: "mock-responses"}] = search("status_code")
+    assert [%{slug: "pipelines", anchor: "mock-responses"}] = search("status_code")
     assert [%{slug: "scenarios", pro?: true}] = search("cron")
   end
 

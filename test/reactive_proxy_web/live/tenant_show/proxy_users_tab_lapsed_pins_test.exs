@@ -87,7 +87,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabLapsedPinsTest do
       assert reloaded.mock_version == nil
       assert reloaded.compiled_pipelines_version == 0
 
-      # The rule pin is still held, so the row and the notice stay.
+      # The pipeline pin is still held, so the row and the notice stay.
       assert has_element?(view, "#proxy-user-lapsed-pin-pipeline-#{pinned.id}")
       assert has_element?(view, "#proxy-users-lapsed-pins-notice")
 

@@ -3,8 +3,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
   Body conditions in the pipeline editor: the picker offers the three
   types, each row writes the fields `Pipelines.Matcher` reads, the note
   under the conditions follows the tenant's body matching setting, and a
-  rule whose conditions are body conditions only on a wildcard host is
-  refused without being saved. The rule detail panel names them too.
+  pipeline whose conditions are body conditions only on a wildcard host is
+  refused without being saved. The pipeline detail panel names them too.
   """
 
   # async: false — the editor reads the body matching setting from the
@@ -21,11 +21,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
   @body %{"type" => "request_body", "operator" => "contains", "value" => "order"}
 
   setup %{conn: conn} do
-    tenant = create_tenant(%{name: "Rule Body Tenant #{System.unique_integer([:positive])}"})
+    tenant = create_tenant(%{name: "Pipeline Body Tenant #{System.unique_integer([:positive])}"})
 
     user =
       create_user(%{
-        email: "rule_body_#{System.unique_integer([:positive])}@example.com",
+        email: "pipeline_body_#{System.unique_integer([:positive])}@example.com",
         password: "Password123!",
         password_confirmation: "Password123!",
         current_tenant_id: tenant.id
@@ -41,7 +41,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       Map.merge(
         %{
           tenant_id: tenant.id,
-          name: "Body Rule #{System.unique_integer([:positive])}",
+          name: "Body Pipeline #{System.unique_integer([:positive])}",
           host_pattern: "api.example.com",
           priority: 50,
           conditions: [@method]
@@ -54,8 +54,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
-  defp stored(rule, tenant),
-    do: Ash.get!(Pipeline, rule.id, authorize?: false, tenant: tenant.id)
+  defp stored(pipeline, tenant),
+    do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
   # Adds a condition of `type` through the picker and returns the key of its
   # new row.
@@ -77,12 +77,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
     |> Enum.uniq()
   end
 
-  defp save(view, rule) do
+  defp save(view, pipeline) do
     view
     |> form("#pipeline-editor-form", %{
       "pipeline" => %{
-        "name" => rule.name,
-        "host_pattern" => rule.host_pattern,
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
         "priority" => "50"
       }
     })
@@ -91,8 +91,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
 
   describe "adding and saving" do
     test "the picker marks the three body types", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       for type <- ~w(request_body request_body_json request_body_xml) do
         option =
@@ -106,8 +106,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
     end
 
     test "a request body condition saves its operator and value", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_condition(view, "request_body")
 
@@ -119,10 +119,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       |> element("#pipeline-condition-#{key}-value")
       |> render_blur(%{"value" => "order-\\d+"})
 
-      save(view, rule)
+      save(view, pipeline)
 
       # Order is not significant: every condition must hold.
-      assert [body] = stored(rule, tenant).conditions -- [@method]
+      assert [body] = stored(pipeline, tenant).conditions -- [@method]
       assert body == %{"type" => "request_body", "operator" => "regex", "value" => "order-\\d+"}
     end
 
@@ -130,8 +130,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_condition(view, "request_body_json")
 
@@ -143,10 +143,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       |> element("#pipeline-condition-#{key}-expected_value")
       |> render_blur(%{"value" => "order"})
 
-      save(view, rule)
+      save(view, pipeline)
 
       # Order is not significant: every condition must hold.
-      assert [json] = stored(rule, tenant).conditions -- [@method]
+      assert [json] = stored(pipeline, tenant).conditions -- [@method]
 
       assert json == %{
                "type" => "request_body_json",
@@ -159,8 +159,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_condition(view, "request_body_xml")
 
@@ -170,10 +170,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       |> element("#pipeline-condition-#{key}-expected_value")
       |> render_blur(%{"value" => "order"})
 
-      save(view, rule)
+      save(view, pipeline)
 
       # Order is not significant: every condition must hold.
-      assert [xml] = stored(rule, tenant).conditions -- [@method]
+      assert [xml] = stored(pipeline, tenant).conditions -- [@method]
 
       assert xml == %{
                "type" => "request_body_xml",
@@ -186,24 +186,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{host_pattern: "*.example.com", conditions: []})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{host_pattern: "*.example.com", conditions: []})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       key = add_condition(view, "request_body")
       view |> element("#pipeline-condition-#{key}-value") |> render_blur(%{"value" => "order"})
 
       # The refusal is logged as an error; keep it out of the test output.
-      capture_log(fn -> save(view, rule) end)
+      capture_log(fn -> save(view, pipeline) end)
 
       assert render(view) =~ "a body condition needs another condition"
-      assert stored(rule, tenant).conditions == []
+      assert stored(pipeline, tenant).conditions == []
     end
   end
 
   describe "the note under the conditions" do
     test "renders nothing without a body condition", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       refute has_element?(view, "#pipeline-body-matching-off-note")
       refute has_element?(view, "#pipeline-body-matching-cost-note")
@@ -213,8 +213,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{conditions: [@method, @body]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{conditions: [@method, @body]})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       note = view |> element("#pipeline-body-matching-off-note") |> render()
       assert note =~ "Body matching is off for this tenant"
@@ -229,8 +229,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
     end
 
     test "appears as soon as a body condition is added", %{conn: conn, tenant: tenant} do
-      rule = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       add_condition(view, "request_body_json")
 
@@ -241,13 +241,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       conn: conn,
       tenant: tenant
     } do
-      rule = create_pipeline(tenant, %{conditions: [@method, @body]})
+      pipeline = create_pipeline(tenant, %{conditions: [@method, @body]})
 
       # The cache entry is what the editor reads; write it last, after every
       # other write of the setup.
       update_tenant_and_sync(tenant, %{body_matching_enabled: true, body_match_max_bytes: 131_072})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{rule.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       note = view |> element("#pipeline-body-matching-cost-note") |> render()
       assert note =~ "128 KB"
@@ -257,8 +257,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
     end
   end
 
-  test "the rule detail panel names the three body conditions", %{conn: conn, tenant: tenant} do
-    rule =
+  test "the pipeline detail panel names the three body conditions", %{conn: conn, tenant: tenant} do
+    pipeline =
       create_pipeline(tenant, %{
         conditions: [
           @method,
@@ -269,7 +269,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       })
 
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
     assert html =~ "contains order"

@@ -25,13 +25,13 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
   describe "query parameter transformations" do
     test "adds query parameters to requests", %{tenant: tenant, user: user} do
       # Create a pipeline that adds query parameters
-      {:ok, rule} =
+      {:ok, pipeline} =
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
-            name: "Add API Key Rule",
+            name: "Add API Key Pipeline",
             host_pattern: "api.example.com",
             priority: 10,
             enabled: true,
@@ -49,11 +49,11 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      # Verify the rule was created correctly
-      assert rule.name == "Add API Key Rule"
-      assert length(ReactiveProxy.PipelineFactory.request_transformations(rule)) == 1
+      # Verify the pipeline was created correctly
+      assert pipeline.name == "Add API Key Pipeline"
+      assert length(ReactiveProxy.PipelineFactory.request_transformations(pipeline)) == 1
 
-      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(rule))
+      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(pipeline))
       assert transformation["type"] == "query"
       assert transformation["add"]["api_key"] == "secret123"
       assert transformation["add"]["format"] == "json"
@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
 
     test "removes query parameters from requests", %{tenant: tenant, user: user} do
       # Create a pipeline that removes sensitive query parameters
-      {:ok, rule} =
+      {:ok, pipeline} =
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -82,8 +82,8 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      assert rule.name == "Remove Sensitive Params"
-      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(rule))
+      assert pipeline.name == "Remove Sensitive Params"
+      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(pipeline))
       assert transformation["type"] == "query"
       assert "secret" in transformation["remove"]
       assert "password" in transformation["remove"]
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
 
     test "modifies existing query parameters", %{tenant: tenant, user: user} do
       # Create a pipeline that modifies query parameters
-      {:ok, rule} =
+      {:ok, pipeline} =
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -116,15 +116,15 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      assert rule.name == "Modify Pagination"
-      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(rule))
+      assert pipeline.name == "Modify Pagination"
+      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(pipeline))
       assert transformation["modify"]["limit"] == "100"
       assert transformation["modify"]["page"] == "1"
     end
 
     test "combines all query parameter operations", %{tenant: tenant, user: user} do
       # Create a pipeline that adds, removes, and modifies query parameters
-      {:ok, rule} =
+      {:ok, pipeline} =
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -147,29 +147,29 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      assert rule.name == "Complex Query Transform"
-      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(rule))
+      assert pipeline.name == "Complex Query Transform"
+      transformation = hd(ReactiveProxy.PipelineFactory.request_transformations(pipeline))
       assert transformation["add"]["version"] == "v2"
       assert "debug" in transformation["remove"]
       assert transformation["modify"]["format"] == "xml"
     end
 
-    test "multiple rules can transform query parameters in sequence", %{
+    test "multiple pipelines can transform query parameters in sequence", %{
       tenant: tenant,
       user: user
     } do
-      # Create first rule
-      {:ok, rule1} =
+      # Create first pipeline
+      {:ok, pipeline1} =
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
-            name: "First Query Rule",
+            name: "First Query Pipeline",
             host_pattern: "multi.example.com",
             priority: 10,
             enabled: true,
-            # Continue to next rule
+            # Continue to next pipeline
             continue: true,
             request_transformations: [
               %{
@@ -182,14 +182,14 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      # Create second rule
-      {:ok, rule2} =
+      # Create second pipeline
+      {:ok, pipeline2} =
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
-            name: "Second Query Rule",
+            name: "Second Query Pipeline",
             host_pattern: "multi.example.com",
             priority: 20,
             enabled: true,
@@ -205,19 +205,19 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      assert rule1.continue == true
-      assert rule2.continue == false
+      assert pipeline1.continue == true
+      assert pipeline2.continue == false
 
-      # Verify both rules exist and have correct transformations
+      # Verify both pipelines exist and have correct transformations
       require Ash.Query
 
-      rules =
+      pipelines =
         Pipelines.Pipeline
         |> Ash.Query.filter(tenant_id == ^tenant.id)
         |> Ash.read!(authorize?: false, tenant: tenant.id)
 
-      # We created 2 rules in this test
-      assert length(rules) == 2
+      # We created 2 pipelines in this test
+      assert length(pipelines) == 2
     end
   end
 end

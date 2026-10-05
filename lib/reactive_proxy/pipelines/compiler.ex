@@ -5,9 +5,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   ## Matching strategy (semantic parity with interpreted matching)
 
   The generated module dispatches through a multi-clause `do_match` function
-  whose clauses follow rule priority order — the BEAM's pattern-match
+  whose clauses follow pipeline priority order — the BEAM's pattern-match
   compiler turns the clause heads into a decision tree instead of testing
-  every rule in a loop. A head only encodes facts that are provably
+  every pipeline in a loop. A head only encodes facts that are provably
   equivalent to what `ReactiveProxy.Pipelines.Matcher` computes:
 
     * exact host patterns (no `*`, not a `^`-anchored regex, ASCII) match a
@@ -30,15 +30,15 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   ## Fallthrough and cascade
 
-  A clause whose body checks fail must continue the scan, and a matched rule
-  with `continue: true` must re-evaluate later rules against the
+  A clause whose body checks fail must continue the scan, and a matched pipeline
+  with `continue: true` must re-evaluate later pipelines against the
   *transformed* request. Both use `resume/N` + `try_pipeline/N`, generated only
-  when needed: rules with identical heads share one clause (`cond`), and a
-  clause falls through only to the first later rule whose head is not
-  provably disjoint from its own. Rules that pin distinct paths — the common
+  when needed: pipelines with identical heads share one clause (`cond`), and a
+  clause falls through only to the first later pipeline whose head is not
+  provably disjoint from its own. Pipelines that pin distinct paths — the common
   shape — need no fallthrough at all.
 
-  Disabled rules are filtered at compile time and rule toggles require a
+  Disabled pipelines are filtered at compile time and pipeline toggles require a
   recompile, so no runtime enabled-state check is emitted.
   """
 
@@ -48,19 +48,26 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Proxy.HttpUtils
 
-  def compile_pipelines(tenant_id, rules, opts \\ []) do
+  def compile_pipelines(tenant_id, pipelines, opts \\ []) do
     version = Keyword.fetch!(opts, :version)
     include_source = Keyword.get(opts, :include_source, true)
     compiler_options = Keyword.get(opts, :compiler_options, %{})
 
     start_time = System.monotonic_time(:microsecond)
 
-    do_compile_pipelines(tenant_id, rules, version, include_source, compiler_options, start_time)
+    do_compile_pipelines(
+      tenant_id,
+      pipelines,
+      version,
+      include_source,
+      compiler_options,
+      start_time
+    )
   end
 
   defp do_compile_pipelines(
          tenant_id,
-         rules,
+         pipelines,
          version,
          include_source,
          compiler_options,
@@ -68,11 +75,11 @@ defmodule ReactiveProxy.Pipelines.Compiler do
        ) do
     module_name = module_name_for_tenant(tenant_id, version)
     # Each pipeline literal carries its tenant for the runner's logs and telemetry.
-    rules = Enum.map(rules, &Map.put(&1, "tenant_id", tenant_string(tenant_id)))
+    pipelines = Enum.map(pipelines, &Map.put(&1, "tenant_id", tenant_string(tenant_id)))
 
     source_code =
       module_name
-      |> generate_optimized_module(rules, compiler_options)
+      |> generate_optimized_module(pipelines, compiler_options)
       |> format_generated_source(tenant_id)
 
     case Code.compile_string(source_code, "#{module_name}.ex") do
@@ -82,7 +89,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         metadata = %{
           tenant_id: tenant_id,
           version: version,
-          pipelines_count: length(rules),
+          pipelines_count: length(pipelines),
           compilation_time_us: compilation_time,
           compiled_at: DateTime.utc_now(),
           optimized: true
@@ -141,9 +148,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     Module.concat([ReactiveProxy.CompiledPipelines, :"Tenant#{clean_tenant_id}_v#{version}"])
   end
 
-  defp generate_optimized_module(module_name, rules, compiler_options) do
-    sorted_rules =
-      rules
+  defp generate_optimized_module(module_name, pipelines, compiler_options) do
+    sorted_pipelines =
+      pipelines
       |> Enum.filter(&(&1["enabled"] != false))
       |> Enum.sort_by(&(&1["priority"] || 100))
 
@@ -151,7 +158,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     record_execution = record_execution_option(compiler_options)
 
     entries =
-      sorted_rules
+      sorted_pipelines
       |> Enum.map(&build_entry/1)
       |> Enum.reject(&(&1 == :never_matches))
       |> Enum.with_index()
@@ -161,9 +168,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       @moduledoc \"\"\"
       Optimized compiled pipelines.
       Generated at: #{DateTime.utc_now() |> DateTime.to_iso8601()}
-      Rules count: #{length(rules)}
+      Pipelines count: #{length(pipelines)}
 
-      do_match clauses follow rule priority order; rules sharing an identical
+      do_match clauses follow pipeline priority order; pipelines sharing an identical
       head share one clause. Facts the heads cannot prove are delegated to
       ReactiveProxy.Pipelines.Matcher — the interpreted matcher — so
       compiled and interpreted evaluation agree by construction. The cascade
@@ -172,12 +179,12 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       interpreted cascade evaluation.
       \"\"\"
 
-      def pipelines_metadata, do: #{code_literal(extract_pipelines_metadata(rules))}
+      def pipelines_metadata, do: #{code_literal(extract_pipelines_metadata(pipelines))}
 
       @doc "Returns whether pipeline execution should be recorded for this compiled version"
       def record_execution?, do: #{code_literal(record_execution)}
 
-      #{generate_host_check_function(sorted_rules)}
+      #{generate_host_check_function(sorted_pipelines)}
 
       #{generate_evaluate_function(entries)}
     end
@@ -192,7 +199,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   rescue
     error ->
       Logger.warning(
-        "Failed to format generated rules module source for tenant #{tenant_id}: #{inspect(error)}"
+        "Failed to format generated pipelines module source for tenant #{tenant_id}: #{inspect(error)}"
       )
 
       source
@@ -228,26 +235,26 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   # The matched-pipeline payload the evaluator returns. The generated
   # cascade adds `directives` and `step_outcomes` when it runs the steps.
-  defp matched_pipeline_data(rule) do
+  defp matched_pipeline_data(pipeline) do
     %{
-      pipeline_id: rule["id"],
-      pipeline_name: rule["name"] || "",
-      tenant_id: rule["tenant_id"],
-      priority: rule["priority"] || 100,
-      continue: rule["continue"] == true,
+      pipeline_id: pipeline["id"],
+      pipeline_name: pipeline["name"] || "",
+      tenant_id: pipeline["tenant_id"],
+      priority: pipeline["priority"] || 100,
+      continue: pipeline["continue"] == true,
       # Prepared once here (`Runner.prepare/2`): plugin modules, their
       # prepared settings and each phase's context, plain data embedded as a
       # literal, so the request path builds none of it.
       steps:
-        Runner.prepare(rule["steps"], %{
-          tenant_id: rule["tenant_id"],
-          pipeline_id: rule["id"],
-          pipeline_name: rule["name"]
+        Runner.prepare(pipeline["steps"], %{
+          tenant_id: pipeline["tenant_id"],
+          pipeline_id: pipeline["id"],
+          pipeline_name: pipeline["name"]
         }),
-      # Whether the rule reads the request body, so a codec that matched
-      # with the body assumed knows from the fired rules alone whether the
+      # Whether the pipeline reads the request body, so a codec that matched
+      # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).
-      body_conditions: body_conditions?(rule["conditions"])
+      body_conditions: body_conditions?(pipeline["conditions"])
     }
   end
 
@@ -256,17 +263,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   defp body_conditions?(_conditions), do: false
 
-  defp build_entry(rule) do
-    host_pattern = rule["host_pattern"]
+  defp build_entry(pipeline) do
+    host_pattern = pipeline["host_pattern"]
 
     case host_head(host_pattern) do
       :never_matches ->
         # compile_pattern(nil) returns nil and host_matches? is then false, so
-        # a rule without a usable host pattern can never match.
+        # a pipeline without a usable host pattern can never match.
         :never_matches
 
       {host_head, port_head, host_proven?} ->
-        conditions = rule["conditions"] || []
+        conditions = pipeline["conditions"] || []
 
         {condition_head, covered} =
           if is_list(conditions),
@@ -284,13 +291,13 @@ defmodule ReactiveProxy.Pipelines.Compiler do
           end
 
         %{
-          rule: rule,
+          pipeline: pipeline,
           head: Map.merge(condition_head, %{dhost: host_head, port: port_head}),
           host_pattern: host_pattern,
           host_proven?: host_proven?,
           residual_conditions: residual,
-          continue?: rule["continue"] == true,
-          data: matched_pipeline_data(rule)
+          continue?: pipeline["continue"] == true,
+          data: matched_pipeline_data(pipeline)
         }
     end
   end
@@ -432,17 +439,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     condition["pattern"] || condition["name"]
   end
 
-  defp extract_pipelines_metadata(rules) do
+  defp extract_pipelines_metadata(pipelines) do
     # Use string keys to avoid keyword list syntax ambiguity in inspect output
-    Enum.map(rules, fn rule ->
+    Enum.map(pipelines, fn pipeline ->
       %{
-        "id" => rule["id"],
-        "name" => rule["name"],
-        "host_pattern" => rule["host_pattern"],
-        "priority" => rule["priority"] || 100,
-        "enabled" => rule["enabled"] != false,
-        "continue" => rule["continue"] == true,
-        "steps" => rule["steps"] || []
+        "id" => pipeline["id"],
+        "name" => pipeline["name"],
+        "host_pattern" => pipeline["host_pattern"],
+        "priority" => pipeline["priority"] || 100,
+        "enabled" => pipeline["enabled"] != false,
+        "continue" => pipeline["continue"] == true,
+        "steps" => pipeline["steps"] || []
       }
     end)
   end
@@ -451,12 +458,12 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   #
   #   evaluate_cascade/1 derives the match components from the request, then
   #   calls find_match/1 → do_match/N: pattern-matched clauses in priority
-  #   order plus a catch-all, returning {index, matched_rule} or nil.
+  #   order plus a catch-all, returning {index, matched_pipeline} or nil.
   #
-  #   When a matched rule has continue: true the cascade applies its request
+  #   When a matched pipeline has continue: true the cascade applies its request
   #   transformations, RE-DERIVES the components from the transformed request
-  #   (transformations such as rewrite_host mutate what later rules match on)
-  #   and resumes the scan after that rule — exactly like the interpreted
+  #   (transformations such as rewrite_host mutate what later pipelines match on)
+  #   and resumes the scan after that pipeline — exactly like the interpreted
   #   cascade.
 
   @slot_vars ~w(method tpath dhost port headers query_params request)
@@ -473,7 +480,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     api <> "\n" <> components <> "\n" <> dispatch
   end
 
-  defp generate_evaluate_api(true = _no_rules, _cascade?) do
+  defp generate_evaluate_api(true = _no_pipelines, _cascade?) do
     ~S'''
     @doc """
     Evaluates a request against compiled pipelines, interleaving request
@@ -483,8 +490,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     '''
   end
 
-  defp generate_evaluate_api(_no_rules, cascade?) do
-    # With no continue rules the first match ends the cascade, so the loop
+  defp generate_evaluate_api(_no_pipelines, cascade?) do
+    # With no continue pipelines the first match ends the cascade, so the loop
     # collapses to a single dispatch.
     cascade_body =
       if cascade? do
@@ -494,17 +501,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
             nil ->
               {request, acc}
 
-            {index, matched_rule} ->
+            {index, matched_pipeline} ->
               {next_request, directives, outcomes} =
-                ReactiveProxy.Pipelines.Runner.run_request(matched_rule, request)
+                ReactiveProxy.Pipelines.Runner.run_request(matched_pipeline, request)
 
-              matched_rule =
-                Map.merge(matched_rule, %{directives: directives, step_outcomes: outcomes})
+              matched_pipeline =
+                Map.merge(matched_pipeline, %{directives: directives, step_outcomes: outcomes})
 
-              acc = acc ++ [matched_rule]
+              acc = acc ++ [matched_pipeline]
 
-              if matched_rule.continue do
-                # Transformations can change the host/path/headers later rules
+              if matched_pipeline.continue do
+                # Transformations can change the host/path/headers later pipelines
                 # match on, so the next pass re-derives them from next_request.
                 do_cascade(next_request, index + 1, acc)
               else
@@ -515,21 +522,21 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         '''
       else
         ~S'''
-        # No rule in this version has continue: true, so the first match ends
+        # No pipeline in this version has continue: true, so the first match ends
         # the cascade and no re-dispatch is possible.
         defp do_cascade(request, 0, []) do
           case find_match(0, request) do
             nil ->
               {request, []}
 
-            {_index, matched_rule} ->
+            {_index, matched_pipeline} ->
               {next_request, directives, outcomes} =
-                ReactiveProxy.Pipelines.Runner.run_request(matched_rule, request)
+                ReactiveProxy.Pipelines.Runner.run_request(matched_pipeline, request)
 
-              matched_rule =
-                Map.merge(matched_rule, %{directives: directives, step_outcomes: outcomes})
+              matched_pipeline =
+                Map.merge(matched_pipeline, %{directives: directives, step_outcomes: outcomes})
 
-              {next_request, [matched_rule]}
+              {next_request, [matched_pipeline]}
           end
         end
         '''
@@ -548,7 +555,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     def evaluate_cascade(request) do
       case do_cascade(request, 0, []) do
         {_request, []} -> nil
-        {transformed_request, rules} -> {transformed_request, rules}
+        {transformed_request, pipelines} -> {transformed_request, pipelines}
       end
     end
 
@@ -590,7 +597,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
     """
     # Resolves the match slots for a request. Called once per cascade pass —
-    # a matched continue rule's transformations change the request, so the
+    # a matched continue pipeline's transformations change the request, so the
     # next pass re-derives them.
     defp find_match(from_index, request) do
     #{lines}
@@ -653,13 +660,13 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   # A group whose head constrains nothing matches every request at the HEAD,
   # and Elixir dispatches on heads alone — so every clause after it is
-  # unreachable and the compiler says so twice per rule ("this clause cannot
+  # unreachable and the compiler says so twice per pipeline ("this clause cannot
   # match" + "the following clause is redundant"), on every compile, for any
-  # tenant whose catch-all rule is not its lowest-priority one.
+  # tenant whose catch-all pipeline is not its lowest-priority one.
   #
   # Dropping those clauses changes nothing about what matches: they were
   # already unreachable through `do_match`, and the paths that DO reach later
-  # rules — a failed body check resuming, and cascade continuation entering at
+  # pipelines — a failed body check resuming, and cascade continuation entering at
   # `dispatch(from_index, ...)` — both go through `resume/N` + `try_pipeline/N`,
   # which are generated from the full entry list rather than from these groups.
   defp drop_groups_after_unconstrained(groups) do
@@ -748,7 +755,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         "    #{check} ->\n      {#{index}, #{code_literal(entry.data)}}"
       end)
 
-    # A group ends in an unconditional rule when one has no residual conditions
+    # A group ends in an unconditional pipeline when one has no residual conditions
     # left after the head; it renders as `true ->` and already answers every
     # request that reaches the clause. Appending the generic fallthrough after
     # it would emit a second `true ->` that can never run.
@@ -764,7 +771,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     "  cond do\n" <> clauses <> tail <> "\n  end\n"
   end
 
-  # Cold path: walks rules from a given index, used for cascade continuation
+  # Cold path: walks pipelines from a given index, used for cascade continuation
   # and for body-check fallthrough.
   defp generate_resume(entries) do
     last_index = length(entries) - 1
@@ -833,11 +840,11 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   end
 
   defp entry_comment(entry, index) do
-    rule = entry.rule
+    pipeline = entry.pipeline
 
     """
-    # Rule #{index}: #{sanitize_for_comment(rule["name"] || "Unnamed")}
-    # ID: #{sanitize_for_comment(to_string(rule["id"] || "?"))} | Priority: #{sanitize_for_comment(rule["priority"] || 100)}#{if entry.continue?, do: " | continue", else: ""}
+    # Pipeline #{index}: #{sanitize_for_comment(pipeline["name"] || "Unnamed")}
+    # ID: #{sanitize_for_comment(to_string(pipeline["id"] || "?"))} | Priority: #{sanitize_for_comment(pipeline["priority"] || 100)}#{if entry.continue?, do: " | continue", else: ""}
     """
   end
 
@@ -898,7 +905,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   # -- Clause planning + head disjointness ------------------------------------
   #
   # Same reasoning as the tests compiler: a head is a NECESSARY condition for
-  # its rule to match, so when two heads are provably disjoint the later rule
+  # its pipeline to match, so when two heads are provably disjoint the later pipeline
   # cannot match a request that matched the earlier one, and the fallthrough
   # edge can be dropped. Undecidable cases count as overlapping.
 
@@ -970,13 +977,13 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     end)
   end
 
-  # Generates the has_pipelines_for_host?/1 function that checks if ANY rule's
+  # Generates the has_pipelines_for_host?/1 function that checks if ANY pipeline's
   # host_pattern matches a given host. This is used for the fast path to
-  # skip rule evaluation entirely for hosts that don't match any pattern.
-  defp generate_host_check_function(rules) do
-    # Extract unique host patterns from enabled rules
+  # skip pipeline evaluation entirely for hosts that don't match any pattern.
+  defp generate_host_check_function(pipelines) do
+    # Extract unique host patterns from enabled pipelines
     host_patterns =
-      rules
+      pipelines
       |> Enum.map(& &1["host_pattern"])
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
@@ -985,11 +992,11 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     has_catch_all = Enum.any?(host_patterns, &catch_all_pattern?/1)
 
     if has_catch_all do
-      # If there's a catch-all pattern, all hosts have rules
+      # If there's a catch-all pattern, all hosts have pipelines
       ~s'''
       @doc """
-      Checks if any rule's host_pattern could match the given host.
-      Returns true if there are potentially matching rules, false otherwise.
+      Checks if any pipeline's host_pattern could match the given host.
+      Returns true if there are potentially matching pipelines, false otherwise.
       """
       def has_pipelines_for_host?(_host), do: true
       '''
@@ -1010,7 +1017,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   # The interpreted matcher compiles exact host patterns into anchored
   # case-INSENSITIVE regexes, so the baked exact check must also be
   # case-insensitive — a case-sensitive literal clause would report "no
-  # rules" for a host an actual rule matches, and that false negative gets
+  # pipelines" for a host an actual pipeline matches, and that false negative gets
   # cached upstream.
   defp generate_host_pattern_checks(host_patterns) do
     # Separate patterns into exact matches and wildcards/regex
@@ -1035,8 +1042,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
     doc = ~s'''
     @doc """
-    Checks if any rule's host_pattern could match the given host.
-    Returns true if there are potentially matching rules, false otherwise.
+    Checks if any pipeline's host_pattern could match the given host.
+    Returns true if there are potentially matching pipelines, false otherwise.
     """
     '''
 

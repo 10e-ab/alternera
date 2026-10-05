@@ -79,8 +79,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
   # Cross-Tenant API Key Authorization Tests
   # ============================================================================
 
-  describe "API key tenant isolation - routing rules" do
-    test "can list own tenant's routing rules", %{tenant1: tenant1, api_key: api_key} do
+  describe "API key tenant isolation - pipelines" do
+    test "can list own tenant's pipelines", %{tenant1: tenant1, api_key: api_key} do
       url = "#{@base_url}/api/tenants/#{tenant1.id}/pipelines"
 
       response = Req.get!(url, headers: auth_headers(api_key))
@@ -89,7 +89,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       assert is_map(response.body)
     end
 
-    test "cannot list other tenant's routing rules", %{tenant2: tenant2, api_key: api_key} do
+    test "cannot list other tenant's pipelines", %{tenant2: tenant2, api_key: api_key} do
       url = "#{@base_url}/api/tenants/#{tenant2.id}/pipelines"
 
       response = Req.get(url, headers: auth_headers(api_key))
@@ -97,14 +97,14 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       case response do
         {:ok, resp} ->
           assert resp.status in [403, 404],
-                 "Expected 403 or 404 when accessing other tenant's routing rules, got #{resp.status}"
+                 "Expected 403 or 404 when accessing other tenant's pipelines, got #{resp.status}"
 
         {:error, _} ->
           :ok
       end
     end
 
-    test "cannot create routing rule in other tenant", %{tenant2: tenant2, api_key: api_key} do
+    test "cannot create pipeline in other tenant", %{tenant2: tenant2, api_key: api_key} do
       url = "#{@base_url}/api/tenants/#{tenant2.id}/pipelines"
 
       response =
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
             data: %{
               type: "pipeline",
               attributes: %{
-                name: "Unauthorized Rule",
+                name: "Unauthorized Pipeline",
                 host_pattern: "^unauthorized\\.example\\.com$",
                 enabled: false,
                 tenant_id: tenant2.id
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       case response do
         {:ok, resp} ->
           assert resp.status in [403, 404],
-                 "Expected 403 or 404 when creating rule in other tenant, got #{resp.status}"
+                 "Expected 403 or 404 when creating pipeline in other tenant, got #{resp.status}"
 
         {:error, _} ->
           :ok
@@ -370,8 +370,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       tenant1: tenant1,
       api_key: api_key
     } do
-      fake_rule_id = "00000000-0000-0000-0000-000000000000"
-      url = "#{@base_url}/api/tenants/#{tenant1.id}/pipelines/#{fake_rule_id}"
+      fake_pipeline_id = "00000000-0000-0000-0000-000000000000"
+      url = "#{@base_url}/api/tenants/#{tenant1.id}/pipelines/#{fake_pipeline_id}"
 
       response = Req.get(url, headers: auth_headers(api_key))
 
@@ -404,7 +404,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
             data: %{
               type: "pipeline",
               attributes: %{
-                name: "CRUD Auth Test Rule #{:rand.uniform(10000)}",
+                name: "CRUD Auth Test Pipeline #{:rand.uniform(10000)}",
                 host_pattern: "^crud-auth-test\\.example\\.com$",
                 enabled: false,
                 priority: 999,
@@ -434,7 +434,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
               type: "pipeline",
               id: pipeline_id,
               attributes: %{
-                name: "Updated CRUD Auth Test Rule"
+                name: "Updated CRUD Auth Test Pipeline"
               }
             }
           },

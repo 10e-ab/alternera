@@ -1494,8 +1494,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Invalidate the routing rules cache on the running proxy server via HTTP API.
-  Used by system tests to ensure newly created rules are picked up immediately.
+  Invalidate the pipelines cache on the running proxy server via HTTP API.
+  Used by system tests to ensure newly created pipelines are picked up immediately.
 
   ## Parameters
     - `tenant_id` - The tenant's UUID (string)
@@ -1514,19 +1514,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
            ]
          ) do
       {:ok, %{status: 200}} ->
-        Logger.debug("Invalidated routing rules cache for tenant #{tenant_id} via HTTP API")
+        Logger.debug("Invalidated pipelines cache for tenant #{tenant_id} via HTTP API")
         :ok
 
       {:ok, %{status: status, body: body}} ->
         Logger.warning(
-          "Failed to invalidate routing rules cache: status=#{status}, body=#{inspect(body)}"
+          "Failed to invalidate pipelines cache: status=#{status}, body=#{inspect(body)}"
         )
 
         :ok
 
       {:error, error} ->
         Logger.warning(
-          "HTTP request failed for routing rules cache invalidation: #{inspect(error)}"
+          "HTTP request failed for pipelines cache invalidation: #{inspect(error)}"
         )
 
         :ok
@@ -1571,7 +1571,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Invalidate all caches (routing rules, tests, settings) on the running proxy server.
+  Invalidate all caches (pipelines, tests, settings) on the running proxy server.
   Convenience function that calls all cache invalidation endpoints.
 
   ## Parameters
@@ -2188,10 +2188,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # so they never block the delete, and dropping the tenant's partitions
   # removes their rows wholesale — see purge_partitioned_rows/1 for the one
   # case that does not cover.
-  # Memberships and routing rules are here for a second reason: the Tenant
+  # Memberships and pipelines are here for a second reason: the Tenant
   # `:destroy` action refuses a tenant that still has EITHER
   # (`ReactiveProxy.Accounts.TenantDeletion` — see docs/TENANT_DELETION.md), so
-  # a DB-level cascade is no longer enough to get rid of them. Routing rules
+  # a DB-level cascade is no longer enough to get rid of them. Pipelines
   # additionally gained a real FK (ON DELETE RESTRICT) in 20260822112354.
   @tenant_child_resources [
     ReactiveProxy.Testing.Test,
@@ -2279,7 +2279,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         strategy: [:atomic, :atomic_batches, :stream],
         # A primary read without pagination (Pipeline's) cannot be streamed
         # by keyset, so without this the stream strategy is refused too and
-        # the tenant's rules are never deleted — the tenant delete then refuses
+        # the tenant's pipelines are never deleted — the tenant delete then refuses
         # on them. A test tenant's rows fit in memory.
         allow_stream_with: :full_read,
         return_errors?: true,
@@ -2646,7 +2646,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @override_keys ["retry_policy", "timeout_ms", "protocol_preference"]
 
   @doc """
-  Turns pipeline attributes written in the old rule shape into `steps`.
+  Turns pipeline attributes written in the pre-pipelines shape into `steps`.
 
   `request_transformations`, `response_transformations` and `metadata`
   (atom or string keys) are replaced by the steps they become, with the
@@ -2886,10 +2886,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  List rule executions for a tenant via API.
+  List pipeline executions for a tenant via API.
 
   ## Options
-    - `:pipeline_id` - Filter by routing rule (optional)
+    - `:pipeline_id` - Filter by pipeline (optional)
     - `:limit` - Max results (optional, default 100)
 
   Returns `{:ok, executions_list}` or `{:error, reason}`.

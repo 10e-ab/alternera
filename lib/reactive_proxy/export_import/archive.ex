@@ -83,10 +83,10 @@ defmodule ReactiveProxy.ExportImport.Archive do
 
     # Pipelines
     {files, used} =
-      Enum.reduce(pipelines, {files, used}, fn rule, {acc_files, used} ->
-        rule_map = Exporter.export_pipeline(rule)
-        filename = unique_filename("pipelines/#{sanitize_filename(rule.name)}.yaml", used)
-        {[{filename, Exporter.to_yaml(rule_map)} | acc_files], MapSet.put(used, filename)}
+      Enum.reduce(pipelines, {files, used}, fn pipeline, {acc_files, used} ->
+        pipeline_map = Exporter.export_pipeline(pipeline)
+        filename = unique_filename("pipelines/#{sanitize_filename(pipeline.name)}.yaml", used)
+        {[{filename, Exporter.to_yaml(pipeline_map)} | acc_files], MapSet.put(used, filename)}
       end)
 
     # Tests (organized by type)

@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
   `ValidateConditions` and `ValidateTransformations` read the changeset with
   `get_attribute/2`, which falls back to the STORED value — so once they were
   added to the primary update action, every update re-validated conditions the
-  rule was already carrying. A rule holding something a later rule refuses
+  pipeline was already carrying. A pipeline holding something a later pipeline refuses
   (`case_sensitive`) could then never be disabled, renamed or re-prioritised,
   because the refusal had nothing to do with the change being made.
   """
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
   setup do
     tenant = ReactiveProxy.TestHelpers.create_tenant()
 
-    rule =
+    pipeline =
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
       |> Ash.create!(tenant: tenant.id)
 
     # Written by a build that accepted these; nothing migrates them.
-    from(r in "pipelines", where: r.id == type(^rule.id, :binary_id))
+    from(r in "pipelines", where: r.id == type(^pipeline.id, :binary_id))
     |> Repo.update_all(
       set: [
         conditions: [
@@ -37,15 +37,16 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
       ]
     )
 
-    {:ok, tenant_id: tenant.id, rule: Ash.reload!(rule, authorize?: false, tenant: tenant.id)}
+    {:ok,
+     tenant_id: tenant.id, pipeline: Ash.reload!(pipeline, authorize?: false, tenant: tenant.id)}
   end
 
-  test "a rule carrying legacy conditions can still be disabled", %{
+  test "a pipeline carrying legacy conditions can still be disabled", %{
     tenant_id: tenant_id,
-    rule: rule
+    pipeline: pipeline
   } do
     assert {:ok, updated} =
-             rule
+             pipeline
              |> Ash.Changeset.for_update(:update, %{enabled: false},
                authorize?: false,
                tenant: tenant_id
@@ -57,12 +58,12 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
     assert [%{"case_sensitive" => true}] = updated.conditions
   end
 
-  test "a rule carrying legacy conditions can still be renamed", %{
+  test "a pipeline carrying legacy conditions can still be renamed", %{
     tenant_id: tenant_id,
-    rule: rule
+    pipeline: pipeline
   } do
     assert {:ok, updated} =
-             rule
+             pipeline
              |> Ash.Changeset.for_update(:update, %{name: "Renamed"},
                authorize?: false,
                tenant: tenant_id
@@ -74,14 +75,14 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
 
   test "a method condition naming several methods can be written again", %{
     tenant_id: tenant_id,
-    rule: rule
+    pipeline: pipeline
   } do
-    # The rule editor re-sends every condition on save, so a condition the
-    # matchers accept has to validate too, or renaming the rule fails.
+    # The pipeline editor re-sends every condition on save, so a condition the
+    # matchers accept has to validate too, or renaming the pipeline fails.
     conditions = [%{"type" => "method", "operator" => "equals", "value" => ["GET", "POST"]}]
 
     assert {:ok, updated} =
-             rule
+             pipeline
              |> Ash.Changeset.for_update(:update, %{name: "Two methods", conditions: conditions},
                authorize?: false,
                tenant: tenant_id
@@ -91,9 +92,12 @@ defmodule ReactiveProxy.Pipelines.LegacyConditionsUpdateTest do
     assert updated.conditions == conditions
   end
 
-  test "writing those conditions again is still refused", %{tenant_id: tenant_id, rule: rule} do
+  test "writing those conditions again is still refused", %{
+    tenant_id: tenant_id,
+    pipeline: pipeline
+  } do
     assert {:error, %Ash.Error.Invalid{} = error} =
-             rule
+             pipeline
              |> Ash.Changeset.for_update(
                :update,
                %{conditions: [%{"type" => "path", "value" => "/y", "case_sensitive" => true}]},

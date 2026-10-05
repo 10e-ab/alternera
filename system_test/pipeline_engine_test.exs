@@ -7,11 +7,11 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
   @moduledoc """
-  System tests for the routing rules engine.
+  System tests for the pipelines engine.
 
-  These tests verify the routing rule evaluation functionality:
-  - Interpreted mode rule evaluation
-  - Compiled mode rule evaluation
+  These tests verify the pipeline evaluation functionality:
+  - Interpreted mode pipeline evaluation
+  - Compiled mode pipeline evaluation
   - Host pattern matching (regex and exact)
   - Request transformations (headers, query, path, body)
   - Response transformations
@@ -48,10 +48,10 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       raise "Phoenix server must be running on port 4000 for system tests"
     end
 
-    # Clean up ALL rules at start to ensure clean state
+    # Clean up ALL pipelines at start to ensure clean state
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(tenant.id, api_key)
+    cleanup_all_pipelines(tenant.id, api_key)
 
     # Refresh settings cache to ensure rate limiting settings are up to date
     SystemTestHelper.refresh_remote_settings_cache()
@@ -65,14 +65,14 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    # Clean up any existing test rules before each test
-    cleanup_all_test_rules(tenant.id, api_key)
+    # Clean up any existing test pipelines before each test
+    cleanup_all_test_pipelines(tenant.id, api_key)
 
     # Ensure we start in interpreted mode (not compiled from previous tests)
     SystemTestHelper.deactivate_compiled_mode(tenant.id)
 
     on_exit(fn ->
-      cleanup_all_test_rules(tenant.id, api_key)
+      cleanup_all_test_pipelines(tenant.id, api_key)
       # Reset to interpreted mode after test
       SystemTestHelper.deactivate_compiled_mode(tenant.id)
     end)
@@ -91,7 +91,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
     ]
   end
 
-  # Create a routing rule via API
+  # Create a pipeline via API
   defp create_pipeline(tenant_id, attrs, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
@@ -104,16 +104,16 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
 
     case Req.post(url, json: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: resp}} when status in [200, 201] ->
-        rule = get_in(resp, ["data", "attributes"])
-        rule = Map.put(rule, "id", get_in(resp, ["data", "id"]))
-        {:ok, Enum.into(rule, %{}, fn {k, v} -> {String.to_atom(k), v} end)}
+        pipeline = get_in(resp, ["data", "attributes"])
+        pipeline = Map.put(pipeline, "id", get_in(resp, ["data", "id"]))
+        {:ok, Enum.into(pipeline, %{}, fn {k, v} -> {String.to_atom(k), v} end)}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, {:http_error, status, body}}
 
       {:error, error} ->
-        Logger.error("HTTP error creating rule: #{inspect(error)}")
+        Logger.error("HTTP error creating pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -126,15 +126,15 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
         :ok
 
       {:ok, %{status: 404}} ->
-        # Rule already deleted
+        # Pipeline already deleted
         :ok
 
       {:ok, %{status: status, body: body}} ->
-        Logger.warning("Failed to delete rule #{pipeline_id}: status=#{status}")
+        Logger.warning("Failed to delete pipeline #{pipeline_id}: status=#{status}")
         {:error, {:http_error, status, body}}
 
       {:error, error} ->
-        Logger.warning("HTTP error deleting rule #{pipeline_id}: #{inspect(error)}")
+        Logger.warning("HTTP error deleting pipeline #{pipeline_id}: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -144,8 +144,8 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
 
     case Req.get(url, headers: auth_headers(api_key)) do
       {:ok, %{status: 200, body: body}} ->
-        rules = get_in(body, ["data"]) || []
-        {:ok, rules}
+        pipelines = get_in(body, ["data"]) || []
+        {:ok, pipelines}
 
       {:ok, %{status: status, body: body}} ->
         {:error, {:http_error, status, body}}
@@ -155,14 +155,14 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
     end
   end
 
-  defp cleanup_all_test_rules(tenant_id, api_key) do
+  defp cleanup_all_test_pipelines(tenant_id, api_key) do
     case list_pipelines(tenant_id, api_key) do
-      {:ok, rules} ->
-        Enum.each(rules, fn rule ->
-          name = get_in(rule, ["attributes", "name"]) || ""
+      {:ok, pipelines} ->
+        Enum.each(pipelines, fn pipeline ->
+          name = get_in(pipeline, ["attributes", "name"]) || ""
 
           if String.starts_with?(name, "Test:") do
-            delete_pipeline(tenant_id, rule["id"], api_key)
+            delete_pipeline(tenant_id, pipeline["id"], api_key)
           end
         end)
 
@@ -171,11 +171,11 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
     end
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
+  defp cleanup_all_pipelines(tenant_id, api_key) do
     case list_pipelines(tenant_id, api_key) do
-      {:ok, rules} ->
-        Enum.each(rules, fn rule ->
-          delete_pipeline(tenant_id, rule["id"], api_key)
+      {:ok, pipelines} ->
+        Enum.each(pipelines, fn pipeline ->
+          delete_pipeline(tenant_id, pipeline["id"], api_key)
         end)
 
       {:error, _} ->
@@ -183,7 +183,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
     end
   end
 
-  defp wait_for_rule_propagation, do: Process.sleep(200)
+  defp wait_for_pipeline_propagation, do: Process.sleep(200)
 
   defp test_server_url(path) do
     TestServer.url(path)
@@ -191,8 +191,8 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
 
   describe "interpreted mode" do
     test "applies header transformations", %{tenant: tenant, api_key: api_key} do
-      # Create a rule with header transformation
-      {:ok, rule} =
+      # Create a pipeline with header transformation
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -207,7 +207,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Set up test server to capture the header
       TestServer.add("/interpreted-mode",
@@ -225,73 +225,73 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       assert response.status == 200
       assert response.body == "interpreted-value"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
-    test "applies multiple rules with continue flag", %{tenant: tenant, api_key: api_key} do
-      # Create first rule that continues
-      {:ok, rule1} =
+    test "applies multiple pipelines with continue flag", %{tenant: tenant, api_key: api_key} do
+      # Create first pipeline that continues
+      {:ok, pipeline1} =
         create_pipeline(
           tenant.id,
           %{
-            name: "Test: First rule (continue)",
+            name: "Test: First pipeline (continue)",
             enabled: true,
             host_pattern: "^.*$",
             priority: 1,
             continue: true,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-First-Rule" => "applied"}}
+              %{"type" => "headers", "add" => %{"X-First-Pipeline" => "applied"}}
             ]
           },
           api_key
         )
 
-      # Create second rule
-      {:ok, rule2} =
+      # Create second pipeline
+      {:ok, pipeline2} =
         create_pipeline(
           tenant.id,
           %{
-            name: "Test: Second rule",
+            name: "Test: Second pipeline",
             enabled: true,
             host_pattern: "^.*$",
             priority: 2,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-Second-Rule" => "also-applied"}}
+              %{"type" => "headers", "add" => %{"X-Second-Pipeline" => "also-applied"}}
             ]
           },
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Set up test server to capture both headers
-      TestServer.add("/multi-rule",
+      TestServer.add("/multi-pipeline",
         via: :get,
         to: fn conn ->
-          first = Plug.Conn.get_req_header(conn, "x-first-rule") |> List.first()
-          second = Plug.Conn.get_req_header(conn, "x-second-rule") |> List.first()
+          first = Plug.Conn.get_req_header(conn, "x-first-pipeline") |> List.first()
+          second = Plug.Conn.get_req_header(conn, "x-second-pipeline") |> List.first()
           Plug.Conn.send_resp(conn, 200, "first=#{first || ""},second=#{second || ""}")
         end
       )
 
       # Make request
       {response, _test_id} =
-        SystemTestHelper.make_proxy_request(to: test_server_url("/multi-rule"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/multi-pipeline"))
 
       assert response.status == 200
       assert response.body == "first=applied,second=also-applied"
 
-      delete_pipeline(tenant.id, rule1.id, api_key)
-      delete_pipeline(tenant.id, rule2.id, api_key)
+      delete_pipeline(tenant.id, pipeline1.id, api_key)
+      delete_pipeline(tenant.id, pipeline2.id, api_key)
     end
 
-    # Body-mutating rule actions (append / prepend / replace / regex_replace /
+    # Body-mutating pipeline actions (append / prepend / replace / regex_replace /
     # JSON set / JSON remove) were retired in feature 024 T064 (FR-027). The
-    # rule-create API now rejects them with a 400. The corresponding test
+    # pipeline-create API now rejects them with a 400. The corresponding test
     # used to live here and was deleted alongside the retirement.
 
     test "applies query parameter transformations", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -306,7 +306,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/query-test",
         via: :get,
@@ -323,11 +323,11 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       assert response.status == 200
       assert response.body == "true"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "applies path prefix transformations", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -342,7 +342,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/api/original",
         via: :get,
@@ -356,11 +356,11 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       assert response.status == 200
       assert response.body == "/api/original"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "applies response header transformations", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -375,7 +375,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/response-test",
         via: :get,
@@ -394,18 +394,18 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       {_k, value} = header
       assert value == "injected"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "edge cases" do
-    test "handles disabled rules correctly", %{tenant: tenant, api_key: api_key} do
-      # Create a disabled rule
-      {:ok, rule} =
+    test "handles disabled pipelines correctly", %{tenant: tenant, api_key: api_key} do
+      # Create a disabled pipeline
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
-            name: "Test: Disabled rule",
+            name: "Test: Disabled pipeline",
             enabled: false,
             host_pattern: "^.*$",
             priority: 1,
@@ -416,9 +416,9 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
-      TestServer.add("/disabled-rule",
+      TestServer.add("/disabled-pipeline",
         via: :get,
         to: fn conn ->
           header = Plug.Conn.get_req_header(conn, "x-should-not-exist") |> List.first()
@@ -427,18 +427,18 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       )
 
       {response, _test_id} =
-        SystemTestHelper.make_proxy_request(to: test_server_url("/disabled-rule"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/disabled-pipeline"))
 
-      # Header should NOT be present (rule is disabled)
+      # Header should NOT be present (pipeline is disabled)
       assert response.status == 200
       assert response.body == "not-found"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
-    test "rule priority ordering works correctly", %{tenant: tenant, api_key: api_key} do
-      # Create rules with different priorities
-      {:ok, rule1} =
+    test "pipeline priority ordering works correctly", %{tenant: tenant, api_key: api_key} do
+      # Create pipelines with different priorities
+      {:ok, pipeline1} =
         create_pipeline(
           tenant.id,
           %{
@@ -453,7 +453,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      {:ok, rule2} =
+      {:ok, pipeline2} =
         create_pipeline(
           tenant.id,
           %{
@@ -468,7 +468,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/priority-test",
         via: :get,
@@ -485,13 +485,13 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       assert response.status == 200
       assert response.body == "high"
 
-      delete_pipeline(tenant.id, rule1.id, api_key)
-      delete_pipeline(tenant.id, rule2.id, api_key)
+      delete_pipeline(tenant.id, pipeline1.id, api_key)
+      delete_pipeline(tenant.id, pipeline2.id, api_key)
     end
 
-    test "no rules for host skips evaluation", %{tenant: tenant, api_key: api_key} do
-      # Create a rule that only matches a specific host
-      {:ok, rule} =
+    test "no pipelines for host skips evaluation", %{tenant: tenant, api_key: api_key} do
+      # Create a pipeline that only matches a specific host
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -506,7 +506,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/no-match",
         via: :get,
@@ -527,13 +527,13 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       # Should be "no_host_pipelines" since the host pattern doesn't match
       assert exchange == nil or exchange.pipeline_evaluation_mode in [:no_host_pipelines, nil]
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "performance tracking" do
-    test "records rule evaluation time in exchange", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+    test "records pipeline evaluation time in exchange", %{tenant: tenant, api_key: api_key} do
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -548,7 +548,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/eval-time",
         via: :get,
@@ -568,28 +568,28 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       assert is_integer(exchange.pipeline_evaluation_time_us) or
                exchange.pipeline_evaluation_time_us == nil
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
-    test "records applied rule IDs in exchange", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+    test "records applied pipeline IDs in exchange", %{tenant: tenant, api_key: api_key} do
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
-            name: "Test: Rule ID tracking",
+            name: "Test: Pipeline ID tracking",
             enabled: true,
             host_pattern: "^.*$",
             priority: 1,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-Rule-ID-Test" => "yes"}}
+              %{"type" => "headers", "add" => %{"X-Pipeline-ID-Test" => "yes"}}
             ]
           },
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
-      TestServer.add("/rule-id-track",
+      TestServer.add("/pipeline-id-track",
         via: :get,
         to: fn conn ->
           Plug.Conn.send_resp(conn, 200, "ok")
@@ -597,18 +597,18 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(to: test_server_url("/rule-id-track"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/pipeline-id-track"))
 
       assert response.status == 200
 
-      # Check exchange has applied rules
+      # Check exchange has applied pipelines
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.pipelines_applied == true
       assert is_list(exchange.applied_pipeline_ids)
       assert exchange.applied_pipeline_ids != []
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
@@ -638,9 +638,9 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       end
     end
 
-    test "compiles and activates rules", %{tenant: tenant, api_key: api_key} do
-      # Create a rule
-      {:ok, rule} =
+    test "compiles and activates pipelines", %{tenant: tenant, api_key: api_key} do
+      # Create a pipeline
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -655,7 +655,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Compile and activate
       {:ok, version} = compile_and_activate(tenant.id)
@@ -666,12 +666,12 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
 
       # Cleanup
       deactivate_compiled_mode(tenant.id)
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "applies header transformations in compiled mode", %{tenant: tenant, api_key: api_key} do
-      # Create a rule with header transformation
-      {:ok, rule} =
+      # Create a pipeline with header transformation
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -686,7 +686,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Compile and activate
       {:ok, _version} = compile_and_activate(tenant.id)
@@ -714,12 +714,12 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
 
       # Cleanup
       deactivate_compiled_mode(tenant.id)
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "regex host patterns work in compiled mode", %{tenant: tenant, api_key: api_key} do
-      # Create a rule with regex host pattern (this was the bug we fixed!)
-      {:ok, rule} =
+      # Create a pipeline with regex host pattern (this was the bug we fixed!)
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -734,7 +734,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Compile and activate
       {:ok, _version} = compile_and_activate(tenant.id)
@@ -757,12 +757,12 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
 
       # Cleanup
       deactivate_compiled_mode(tenant.id)
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "mode switching between compiled and interpreted", %{tenant: tenant, api_key: api_key} do
-      # Create a rule
-      {:ok, rule} =
+      # Create a pipeline
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -777,7 +777,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Start in interpreted mode
       mode = get_evaluation_mode(tenant.id)
@@ -834,7 +834,7 @@ defmodule ReactiveProxy.SystemTest.PipelineEngineTest do
       assert mode == "interpreted"
 
       # Cleanup
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 end

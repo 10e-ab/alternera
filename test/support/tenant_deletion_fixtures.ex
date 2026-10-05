@@ -43,7 +43,7 @@ defmodule ReactiveProxy.TenantDeletionFixtures do
     {"pipelines",
      %{
        "id" => Ecto.UUID.dump!(Ecto.UUID.generate()),
-       "name" => "rule-#{n}",
+       "name" => "pipeline-#{n}",
        "host_pattern" => "host-#{n}.example",
        "inserted_at" => now,
        "updated_at" => now

@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.RowExpansionUrlTest do
   @moduledoc """
-  Table-view row expansion on the Rules page is round-tripped through the URL
-  (`pipelines_row_expanded`), so an expanded rule survives modals, navigation away
+  Table-view row expansion on the Pipelines page is round-tripped through the URL
+  (`pipelines_row_expanded`), so an expanded pipeline survives modals, navigation away
   and back, and reloads — the same contract the tree view already had via
   `pipelines_expanded`.
 
@@ -26,20 +26,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.RowExpansionUrlTest do
         role: :tenant_admin
       })
 
-    rule =
+    pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "Expandable Rule",
+        name: "Expandable Pipeline",
         host_pattern: "expand.example.com",
         priority: 10
       })
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
   test "opening the editor keeps the table view and the expanded row", %{
     conn: conn,
-    rule: rule
+    pipeline: pipeline
   } do
     # The editor is a patch on this LiveView, and handle_params re-reads the
     # view mode / sort / tab from params on every pass. A bare
@@ -47,12 +47,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.RowExpansionUrlTest do
     # the modal fell back to the labels view and the expansion was gone.
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     assert_patch(view)
-    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded]))
+    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded]))
 
     assert view
-           |> element(~s(a[href*="/pipelines/#{rule.id}/edit"]))
+           |> element(~s(a[href*="/pipelines/#{pipeline.id}/edit"]))
            |> render_click()
 
     assert_patch(view)
@@ -60,17 +60,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.RowExpansionUrlTest do
     assert has_element?(view, "#pipelines-table"),
            "the table view should survive opening the editor"
 
-    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded])),
+    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded])),
            "the expanded row should survive opening the editor"
   end
 
   test "opening the New editor keeps the table view and the expanded row", %{
     conn: conn,
-    rule: rule
+    pipeline: pipeline
   } do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     assert_patch(view)
 
     assert view
@@ -82,61 +82,64 @@ defmodule ReactiveProxyWeb.PipelinesLive.RowExpansionUrlTest do
     assert has_element?(view, "#pipelines-table"),
            "the table view should survive opening the New editor"
 
-    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded])),
+    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded])),
            "the expanded row should survive opening the New editor"
   end
 
   test "the row stays expanded after its own URL patch comes back", %{
     conn: conn,
-    rule: rule
+    pipeline: pipeline
   } do
     # handle_params re-reads pipelines_row_expanded on every pass, including the
     # patch pushed by the toggle itself. The short ids it carries have to be
     # upgraded back to full ids or the row collapses the instant it expands.
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     assert_patch(view)
 
-    assert render(view) =~ ~s(data-row-id="#{rule.id}"),
-           "rule row should still be on the page"
+    assert render(view) =~ ~s(data-row-id="#{pipeline.id}"),
+           "pipeline row should still be on the page"
 
-    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded])),
+    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded])),
            "row collapsed after its own URL patch came back"
   end
 
   test "expanding a row writes its id to the URL and collapsing removes it", %{
     conn: conn,
-    rule: rule
+    pipeline: pipeline
   } do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
-    assert assert_patch(view) =~ "pipelines_row_expanded=#{short_id(rule.id)}"
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
+    assert assert_patch(view) =~ "pipelines_row_expanded=#{short_id(pipeline.id)}"
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     refute assert_patch(view) =~ "pipelines_row_expanded"
   end
 
-  test "a reload of the patched URL brings the row back expanded", %{conn: conn, rule: rule} do
+  test "a reload of the patched URL brings the row back expanded", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     path = assert_patch(view)
 
     {:ok, view2, _html} = live(conn, path)
 
-    assert has_element?(view2, "[data-row-id='#{rule.id}'][data-expanded]"),
-           "expected the rule row to be expanded after a reload"
+    assert has_element?(view2, "[data-row-id='#{pipeline.id}'][data-expanded]"),
+           "expected the pipeline row to be expanded after a reload"
   end
 
-  test "an id that is not in the result set is pruned", %{conn: conn, rule: rule} do
+  test "an id that is not in the result set is pruned", %{conn: conn, pipeline: pipeline} do
     stale_id = Ecto.UUID.generate()
 
     {:ok, view, _html} =
       live(conn, "/pipelines?pipelines_view=table&pipelines_row_expanded=#{stale_id}")
 
-    assert has_element?(view, "[data-row-id='#{rule.id}']")
+    assert has_element?(view, "[data-row-id='#{pipeline.id}']")
 
     refute has_element?(view, "[data-expanded]"),
            "a stale id must not leave a row rendered as expanded"

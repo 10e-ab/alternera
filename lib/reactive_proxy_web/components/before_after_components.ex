@@ -1,0 +1,414 @@
+defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
+  @moduledoc """
+  A request or response before and after pipelines: a value that changed
+  (`line_diff/1`), a header table with what happened to each header
+  (`header_diff/1`) and a body as the staleness review's line diff with the
+  full bodies behind a toggle (`body_change/1`, `body_pane/1`).
+
+  Two surfaces use it: the pipeline editor's preview
+  (`PipelinesLive.PreviewPanel`), which runs a pipeline against a recorded
+  exchange, and the Pipeline Executions modal's Changes view
+  (`ExchangeChanges`), which shows what the pipelines did to an exchange as
+  it was recorded.
+
+  Every value comes in already masked for the viewer: the bodies are shown
+  through `ReactiveDetailsView.body_display/1` with `masking_scope:
+  :unmasked` (masking them again changes nothing) and without the Prettify
+  / Raw buttons, which re-read a stored body.
+  """
+  use Phoenix.Component
+
+  alias Phoenix.LiveView.JS
+  alias ReactiveProxy.Testing.ResponseDiffer
+  alias ReactiveProxyWeb.Components.DiffComponents
+  alias ReactiveProxyWeb.Components.ReactiveDetailsView
+  alias ReactiveProxyWeb.JsonFormatter
+
+  # How much of a body is shown; the rest is cut with a note.
+  @body_display_max 16_384
+
+  @doc "The class of a section heading (Request, Response, a body)."
+  def heading_class, do: "text-xs font-semibold text-gray-700 dark:text-gray-300"
+
+  @doc """
+  One value before and after: struck through and new when it changed, the
+  value alone when it did not.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :old, :any, required: true
+  attr :new, :any, required: true
+
+  def line_diff(assigns) do
+    assigns = assign(assigns, :changed?, assigns.old != assigns.new)
+
+    ~H"""
+    <div id={@id} data-changed={to_string(@changed?)} class="text-xs">
+      <span class="text-gray-500 dark:text-gray-400">{@label}</span>
+      <%= if @changed? do %>
+        <div class="font-mono break-all text-red-700 dark:text-red-400 line-through">
+          {format_value(@old)}
+        </div>
+        <div class="font-mono break-all text-green-700 dark:text-green-400">
+          {format_value(@new)}
+        </div>
+      <% else %>
+        <span class="ml-1 font-mono break-all text-gray-800 dark:text-gray-200">
+          {format_value(@old)}
+        </span>
+      <% end %>
+    </div>
+    """
+  end
+
+  @doc """
+  A header table. Either `old` and `new` (every header of either side,
+  `header_rows/2`) or ready `rows` (`%{name, status, old, new}`, status
+  `:same`, `:added`, `:removed`, `:changed` or `:set`; a nil `old` on a
+  changed or removed row is a value that was not recorded). With
+  `only_changed`, unchanged headers are counted instead of listed.
+  """
+  attr :id, :string, required: true
+  attr :old, :map, default: nil
+  attr :new, :map, default: nil
+  attr :rows, :list, default: nil
+  attr :only_changed, :boolean, default: false
+  attr :label, :string, default: "Headers"
+
+  def header_diff(assigns) do
+    rows = assigns.rows || header_rows(assigns.old, assigns.new)
+
+    {shown, same} =
+      if assigns.only_changed,
+        do: Enum.split_with(rows, &(&1.status != :same)),
+        else: {rows, []}
+
+    assigns =
+      assigns
+      |> assign(:shown, shown)
+      |> assign(:same_count, length(same))
+      |> assign(:empty?, rows == [])
+
+    ~H"""
+    <div id={@id} class="text-xs">
+      <span class="text-gray-500 dark:text-gray-400">{@label}</span>
+      <p :if={@empty?} class="text-gray-500 dark:text-gray-300">None</p>
+      <table :if={@shown != []} class="mt-1 w-full table-fixed">
+        <tbody>
+          <tr
+            :for={row <- @shown}
+            data-header={row.name}
+            data-status={row.status}
+            class={header_row_class(row.status)}
+          >
+            <td class="w-1/3 pr-2 py-0.5 align-top font-mono break-all">{row.name}</td>
+            <td class="py-0.5 align-top font-mono break-all">
+              <%= case row.status do %>
+                <% :changed -> %>
+                  <div :if={row.old} class="line-through text-red-700 dark:text-red-400">
+                    {row.old}
+                  </div>
+                  <div class="text-green-700 dark:text-green-400">{row.new}</div>
+                <% :removed -> %>
+                  <span :if={row.old} class="line-through">{row.old}</span>
+                <% status when status in [:added, :set] -> %>
+                  {row.new}
+                <% :same -> %>
+                  {row.old}
+              <% end %>
+            </td>
+            <td class="w-16 py-0.5 align-top text-right">
+              <span :if={row.status != :same}>{row.status}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p
+        :if={@only_changed and @shown == [] and not @empty?}
+        id={"#{@id}-unchanged"}
+        class="text-gray-500 dark:text-gray-300"
+      >
+        No header changed.
+      </p>
+      <p
+        :if={@only_changed and @shown != [] and @same_count > 0}
+        class="mt-1 text-gray-500 dark:text-gray-300"
+      >
+        {@same_count} other {if @same_count == 1, do: "header", else: "headers"} unchanged.
+      </p>
+    </div>
+    """
+  end
+
+  @doc false
+  # Every header of either side, with what happened to it.
+  def header_rows(before, after_headers) do
+    before = if is_map(before), do: before, else: %{}
+    after_headers = if is_map(after_headers), do: after_headers, else: %{}
+
+    (Map.keys(before) ++ Map.keys(after_headers))
+    |> Enum.uniq()
+    |> Enum.sort_by(&String.downcase(to_string(&1)))
+    |> Enum.map(fn name ->
+      {old, new} = {Map.fetch(before, name), Map.fetch(after_headers, name)}
+
+      status =
+        case {old, new} do
+          {:error, {:ok, _}} -> :added
+          {{:ok, _}, :error} -> :removed
+          {{:ok, same}, {:ok, same}} -> :same
+          _ -> :changed
+        end
+
+      %{
+        name: to_string(name),
+        status: status,
+        old: fetched(old),
+        new: fetched(new)
+      }
+    end)
+  end
+
+  defp fetched({:ok, value}), do: format_value(value)
+  defp fetched(:error), do: nil
+
+  defp header_row_class(status) when status in [:added, :set],
+    do: "bg-green-50 dark:bg-green-900/20"
+
+  defp header_row_class(:removed), do: "bg-red-50 dark:bg-red-900/20"
+  defp header_row_class(:changed), do: "bg-amber-50 dark:bg-amber-900/20"
+  defp header_row_class(:same), do: "text-gray-700 dark:text-gray-300"
+
+  @doc """
+  A body before and after: the line diff when it changed ("Unchanged"
+  otherwise) and the two full bodies behind a Show / Hide toggle. `body`
+  is `%{before: binary, after: binary, content_type: …}`, masked. The inner
+  block renders last, inside the container.
+  """
+  attr :id, :string, required: true
+  attr :side, :atom, required: true, values: [:request, :response]
+  attr :label, :string, required: true
+  attr :body, :map, required: true
+  slot :inner_block
+
+  def body_change(assigns) do
+    changed? = assigns.body.before != assigns.body.after
+
+    {diff, cut?} =
+      if changed?,
+        do: body_diff(assigns.body),
+        else: {nil, false}
+
+    assigns =
+      assigns
+      |> assign(:content_type, Map.get(assigns.body, :content_type))
+      |> assign(:changed?, changed?)
+      |> assign(:diff, diff)
+      |> assign(:diff_cut?, cut?)
+      # A diff with no removed or added line (a binary summary, JSON that
+      # differs only in formatting) is shown whole: the context filter would
+      # leave nothing of it.
+      |> assign(:context_lines, if(DiffComponents.changed_lines?(diff), do: 3))
+
+    ~H"""
+    <div id={@id} data-changed={to_string(@changed?)} class="space-y-1 text-xs">
+      <div class="flex items-center justify-between gap-2">
+        <h5 class={heading_class()}>{@label}</h5>
+        <button
+          type="button"
+          id={"#{@id}-toggle"}
+          phx-click={
+            JS.toggle(to: "##{@id}-full")
+            |> JS.toggle(to: "##{@id}-toggle-show", display: "inline")
+            |> JS.toggle(to: "##{@id}-toggle-hide", display: "inline")
+          }
+          class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+        >
+          <span id={"#{@id}-toggle-show"}>Show full bodies</span>
+          <span id={"#{@id}-toggle-hide"} class="hidden">Hide full bodies</span>
+        </button>
+      </div>
+      <p :if={not @changed?} id={"#{@id}-unchanged"} class="text-gray-500 dark:text-gray-300">
+        Unchanged
+      </p>
+      <div :if={@changed?} class="max-h-80 overflow-y-auto bg-gray-900 rounded">
+        <DiffComponents.colorized_diff
+          id={"#{@id}-diff"}
+          diff={@diff}
+          context_lines={@context_lines}
+        />
+      </div>
+      <p :if={@diff_cut?} class="text-gray-500 dark:text-gray-300">
+        Lines longer than {body_display_max()} characters are cut.
+      </p>
+      <div id={"#{@id}-full"} class="hidden">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+          <.body_pane
+            id={"#{@id}-before"}
+            side={@side}
+            caption="Before"
+            body={@body.before}
+            content_type={@content_type}
+          />
+          <.body_pane
+            id={"#{@id}-after"}
+            side={@side}
+            caption="After"
+            body={@body.after}
+            content_type={@content_type}
+          />
+        </div>
+      </div>
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  @doc """
+  One full body, already masked, through the monitor's body viewer
+  (formatted and coloured), cut at the display cap with a note. The viewer's
+  container is `<id>-container`, the body itself `<id>`.
+  """
+  attr :id, :string, required: true
+  attr :side, :atom, required: true, values: [:request, :response]
+  attr :caption, :string, required: true
+  attr :body, :any, required: true
+  attr :content_type, :string, default: nil
+
+  def body_pane(assigns) do
+    assigns = assign(assigns, :view, body_view(assigns))
+
+    ~H"""
+    <div class="min-w-0">
+      <ReactiveDetailsView.body_display
+        record={@view.record}
+        masking_scope={:unmasked}
+        body_type={viewer_body_type(@side)}
+        id={"#{@id}-container"}
+        body_id={@id}
+        label={@caption}
+        format_controls={false}
+      />
+      <p :if={@view.note} class="mt-1 text-gray-500 dark:text-gray-300">{@view.note}</p>
+    </div>
+    """
+  end
+
+  # The staleness review's diff of a body before and after, with every line
+  # cut at the display cap: a one-line body (minified, not JSON) would
+  # otherwise come back whole, twice. Answers the diff and whether a line was
+  # cut. A body that is not UTF-8 is diffed with no content type, which
+  # `diff_bodies/3` answers with its hash-and-size summary rather than a line
+  # diff of the raw bytes a text content type would get.
+  defp body_diff(body) do
+    max = body_display_max()
+
+    content_type =
+      if text_body?(body.before) and text_body?(body.after),
+        do: Map.get(body, :content_type)
+
+    body.before
+    |> ResponseDiffer.diff_bodies(body.after, content_type)
+    |> String.split("\n")
+    |> Enum.map_reduce(false, fn line, cut? ->
+      if String.length(line) > max,
+        do: {String.slice(line, 0, max) <> "…", true},
+        else: {line, cut?}
+    end)
+    |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?} end)
+  end
+
+  defp body_display_max, do: @body_display_max
+
+  defp text_body?(body), do: is_nil(body) or (is_binary(body) and String.valid?(body))
+
+  # A body as a record-like map for `ReactiveDetailsView.body_display/1` and a
+  # note: a body that is not UTF-8 goes in as binary (the viewer's hex
+  # preview), text up to the display cap with a note when cut. A JSON body
+  # longer than the cap is pretty-printed before it is cut, since the viewer
+  # cannot format the cut half itself; anything shorter the viewer formats
+  # (JSON, XML, HTML).
+  defp body_view(assigns) do
+    body = assigns.body
+
+    {storage_type, text, binary, note} =
+      cond do
+        body in [nil, ""] ->
+          {nil, nil, nil, nil}
+
+        not is_binary(body) ->
+          {:inline_text, format_value(body), nil, nil}
+
+        not String.valid?(body) ->
+          {:inline_binary, nil, body, nil}
+
+        byte_size(body) > @body_display_max ->
+          {:inline_text, body |> pretty_json() |> String.slice(0, @body_display_max), nil,
+           "Showing the first #{@body_display_max} characters of #{byte_size(body)} bytes."}
+
+        true ->
+          {:inline_text, body, nil, nil}
+      end
+
+    %{
+      record:
+        viewer_record(
+          assigns.side,
+          assigns.id,
+          storage_type,
+          text,
+          binary,
+          assigns.content_type,
+          body
+        ),
+      note: note
+    }
+  end
+
+  defp pretty_json(text) do
+    case JsonFormatter.prettify_json(text) do
+      {:ok, pretty} -> pretty
+      :error -> text
+    end
+  end
+
+  defp viewer_record(:request, id, storage_type, text, binary, content_type, body) do
+    %{
+      id: id,
+      request_storage_type: storage_type,
+      request_text_body: text,
+      request_binary_body: binary,
+      request_content_type: content_type,
+      request_body_size: body_size(body),
+      request_is_truncated: false,
+      request_body_decompressed: false
+    }
+  end
+
+  defp viewer_record(:response, id, storage_type, text, binary, content_type, body) do
+    %{
+      id: id,
+      response_storage_type: storage_type,
+      response_text_body: text,
+      response_binary_body: binary,
+      response_content_type: content_type,
+      response_body_size: body_size(body),
+      response_is_truncated: false,
+      response_body_decompressed: false
+    }
+  end
+
+  defp body_size(body) when is_binary(body), do: byte_size(body)
+  defp body_size(_body), do: 0
+
+  # `body_display/1`'s name for each side.
+  defp viewer_body_type(:request), do: "probe"
+  defp viewer_body_type(:response), do: "response"
+
+  @doc "A value as one line of text."
+  def format_value(value) when is_binary(value), do: value
+  def format_value(value) when is_list(value), do: Enum.map_join(value, ", ", &format_value/1)
+  def format_value(nil), do: ""
+  def format_value(value) when is_atom(value) or is_number(value), do: to_string(value)
+  def format_value(value), do: inspect(value)
+end

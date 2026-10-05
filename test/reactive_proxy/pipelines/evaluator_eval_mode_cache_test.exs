@@ -165,7 +165,7 @@ defmodule ReactiveProxy.Pipelines.EvaluatorEvalModeCacheTest do
       assert cached(ctx.key) == newer
     end
 
-    test "a mode change drops the per-host rule gate derived from the old mode", ctx do
+    test "a mode change drops the per-host pipeline gate derived from the old mode", ctx do
       # host_has_pipelines verdicts are computed from the mode and have no TTL; a
       # refresh that changes the mode must invalidate them or apply_pipelines keeps
       # skipping hosts the new version has rules for.
@@ -182,7 +182,7 @@ defmodule ReactiveProxy.Pipelines.EvaluatorEvalModeCacheTest do
       assert :ets.lookup(@table, host_key) == []
     end
 
-    test "an unchanged mode leaves the per-host rule gate alone", ctx do
+    test "an unchanged mode leaves the per-host pipeline gate alone", ctx do
       attach_refresh_telemetry()
       host_key = {ctx.tenant.id, :host_has_pipelines, "api.example.com"}
       :ets.insert(@table, {host_key, false})

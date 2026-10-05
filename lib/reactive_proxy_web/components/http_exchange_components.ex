@@ -861,8 +861,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               version -> version
             end
 
-          show_rules = pipelines_applied && not Enum.empty?(applied_pipelines_info) %>
-          <%= if show_rules do %>
+          show_pipelines = pipelines_applied && not Enum.empty?(applied_pipelines_info) %>
+          <%= if show_pipelines do %>
             <div>
               <div class="flex items-center gap-4 mb-1">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -911,7 +911,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
               <div class="mt-1">
                 <ul class="space-y-2">
-                  <%= for rule_info <- applied_pipelines_info do %>
+                  <%= for pipeline_info <- applied_pipelines_info do %>
                     <li>
                       <div class="flex items-center gap-2">
                         <.icon
@@ -920,27 +920,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         />
                         <span class={[
                           "text-sm",
-                          if(rule_info.id,
+                          if(pipeline_info.id,
                             do: "text-gray-700 dark:text-gray-300",
                             else: "text-gray-600 dark:text-gray-300"
                           )
                         ]}>
-                          {rule_info.name}
+                          {pipeline_info.name}
                         </span>
                       </div>
-                      <div :if={rule_info.id} class="mt-0.5 ml-5">
+                      <div :if={pipeline_info.id} class="mt-0.5 ml-5">
                         <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
                           Pipeline ID:
                         </span>
                         <div class="mt-0.5 flex items-center gap-2">
                           <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
-                            {rule_info.id}
+                            {pipeline_info.id}
                           </code>
                           <button
                             type="button"
                             phx-hook="CopyContent"
-                            id={"copy-pipeline-id-expanded-#{rule_info.id}-#{@full_exchange.id}"}
-                            data-copy-text={rule_info.id}
+                            id={"copy-pipeline-id-expanded-#{pipeline_info.id}-#{@full_exchange.id}"}
+                            data-copy-text={pipeline_info.id}
                             class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                             title="Copy pipeline ID to clipboard"
                           >
@@ -950,7 +950,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                 frozen at insert time: data-return-to-current
                                 refreshes return_to at click time. --%>
                           <.link
-                            navigate={build_edit_link("/pipelines/#{rule_info.id}/edit", @return_to)}
+                            navigate={
+                              build_edit_link("/pipelines/#{pipeline_info.id}/edit", @return_to)
+                            }
                             data-return-to-current
                             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                           >
@@ -2049,10 +2051,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_applied_pipeline_ids(_exchange), do: []
 
   defp get_applied_pipelines_info(exchange, tenant_id) do
-    rule_ids = get_applied_pipeline_ids(exchange)
+    pipeline_ids = get_applied_pipeline_ids(exchange)
     # Get tenant_id from exchange if not provided
     tenant_id = tenant_id || Map.get(exchange, :tenant_id)
-    Enum.map(rule_ids, &fetch_pipeline_info(&1, tenant_id))
+    Enum.map(pipeline_ids, &fetch_pipeline_info(&1, tenant_id))
   end
 
   defp fetch_pipeline_info(pipeline_id, tenant_id) do
@@ -2061,8 +2063,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     cache_key = {:pipeline_info, tenant_id, pipeline_id}
 
     case RecordCache.get(cache_key) do
-      {:ok, rule_info} ->
-        rule_info
+      {:ok, pipeline_info} ->
+        pipeline_info
 
       :miss ->
         case ReactiveProxy.Pipelines.get_pipeline(pipeline_id,
@@ -2070,8 +2072,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                tenant: tenant_id
              ) do
           {:ok, pipeline} ->
-            rule_info = %{id: pipeline_id, name: pipeline.name, description: pipeline.description}
-            RecordCache.put(cache_key, rule_info, Defaults.monitor_record_cache_ttl_ms())
+            pipeline_info = %{
+              id: pipeline_id,
+              name: pipeline.name,
+              description: pipeline.description
+            }
+
+            RecordCache.put(cache_key, pipeline_info, Defaults.monitor_record_cache_ttl_ms())
 
           {:error, error} ->
             # Log warning for deleted/missing pipeline, show fallback in UI

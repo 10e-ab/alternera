@@ -92,7 +92,7 @@ defmodule ReactiveProxyWeb.ExportMaskingTest do
   end
 
   describe "GET /export/all" do
-    test "masks tests but leaves rules/settings alone for a non-permitted actor", %{
+    test "masks tests but leaves pipelines/settings alone for a non-permitted actor", %{
       conn: conn,
       member: member
     } do

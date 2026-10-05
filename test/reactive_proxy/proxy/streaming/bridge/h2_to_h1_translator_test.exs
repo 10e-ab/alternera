@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
   alias ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator
 
   setup do
-    # The request path reads settings/rules and the dial gets recorded; own
+    # The request path reads settings/pipelines and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
     ReactiveProxy.TestHelpers.checkout_proxy_repos!(shared: false)
   end

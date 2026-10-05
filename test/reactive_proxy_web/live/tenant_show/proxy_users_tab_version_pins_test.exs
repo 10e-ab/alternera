@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabVersionPinsTest do
   @moduledoc """
-  The per-row Mock / Spy / Rule version selectors were bare `<select
+  The per-row Mock / Spy / Pipeline version selectors were bare `<select
   phx-change>` elements outside any form. LiveView's client refuses a form
   event from an input that has no form ("form events require the input to be
   inside a form") and reads `phx-value-*` off the form, so a change threw in

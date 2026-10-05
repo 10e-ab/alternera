@@ -13,7 +13,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
 
   Also covers the inverse guarantee: moves BACK to the free-tier default
   (disable rate limiting, bridging policy → :any, clear a version pin, remove a
-  member, deactivate compiled rules) must stay allowed with the feature off, so
+  member, deactivate compiled pipelines) must stay allowed with the feature off, so
   a downgraded install is never locked into licensed settings.
 
   Also covers the same inverse guarantee for `:destroy` on every resource
@@ -386,9 +386,9 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
            tenant: tenant
          } do
       with_feature_disabled(:compiled_pipelines, fn ->
-        # No compiled rules exist for this tenant; the point is that the call
+        # No compiled pipelines exist for this tenant; the point is that the call
         # proceeds past the license gate instead of erroring with
-        # "Rule compilation requires a license".
+        # "Pipeline compilation requires a license".
         assert {:ok, %{status: "idle"}} =
                  run_mcp(
                    PipelinesTools,

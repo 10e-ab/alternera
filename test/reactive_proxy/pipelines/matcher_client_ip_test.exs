@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
 
   describe "client_ip condition matching" do
     test "matches exact IP address with equals operator" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "value" => "192.168.1.100", "operator" => "equals"}
@@ -23,12 +23,12 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "matches IP address prefix with starts_with operator" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "pattern" => "192.168.1.", "operator" => "starts_with"}
@@ -47,12 +47,12 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "matches IP address with contains operator" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "pattern" => ".168.", "operator" => "contains"}
@@ -71,12 +71,12 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "matches IP address with regex operator" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{
@@ -99,12 +99,12 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "matches IP address with in_list operator" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{
@@ -133,13 +133,13 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match_1)
-      assert Pipelines.Matcher.conditions_match?(rule, request_match_2)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match_1)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match_2)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "handles missing client_ip in request" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "value" => "192.168.1.100", "operator" => "equals"}
@@ -151,11 +151,11 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      refute Pipelines.Matcher.conditions_match?(rule, request)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request)
     end
 
     test "defaults to equals operator when not specified" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "value" => "192.168.1.100"}
@@ -174,12 +174,12 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "matches IPv6 address" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "value" => "::1", "operator" => "equals"}
@@ -198,12 +198,12 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_no_match)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_no_match)
     end
 
     test "combines client_ip condition with other conditions" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         conditions: [
           %{"type" => "client_ip", "value" => "192.168.1.100", "operator" => "equals"},
@@ -233,9 +233,9 @@ defmodule ReactiveProxy.Pipelines.MatcherClientIpTest do
         method: "GET"
       }
 
-      assert Pipelines.Matcher.conditions_match?(rule, request_match)
-      refute Pipelines.Matcher.conditions_match?(rule, request_wrong_ip)
-      refute Pipelines.Matcher.conditions_match?(rule, request_wrong_path)
+      assert Pipelines.Matcher.conditions_match?(pipeline, request_match)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_wrong_ip)
+      refute Pipelines.Matcher.conditions_match?(pipeline, request_wrong_path)
     end
   end
 end

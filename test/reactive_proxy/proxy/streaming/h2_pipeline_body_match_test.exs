@@ -1,10 +1,10 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
   @moduledoc """
   When the H2 codec holds a stream for its body before applying the routing
-  rules (`ReactiveProxy.Pipelines.BodyMatch`).
+  pipelines (`ReactiveProxy.Pipelines.BodyMatch`).
 
   Only for a tenant that turned `body_matching_enabled` on, and only for a
-  stream whose head already satisfies a rule with a body condition. The rules
+  stream whose head already satisfies a pipeline with a body condition. The pipelines
   are then applied at END_STREAM, the upstream is dialled after them, and the
   test match reuses the held body.
 
@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     tenant = create_tenant()
     test_pid = self()
     tenant_id = tenant.id
-    handler_id = {:h2_rule_body_match, System.unique_integer()}
+    handler_id = {:h2_pipeline_body_match, System.unique_integer()}
 
     # Telemetry is global and this module is async: only this test's tenant.
     :telemetry.attach_many(
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
 
   defp marked?(hit, header), do: {header, "yes"} in hit.headers
 
-  test "body matching off: a rule's body condition does not hold, nothing is held", ctx do
+  test "body matching off: a pipeline's body condition does not hold, nothing is held", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
 
     assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", ~s({"k":"needle"}))
@@ -148,7 +148,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     refute_receive {:buffered, _}, 100
   end
 
-  test "a rule whose body condition holds fires; the body reaches the upstream", ctx do
+  test "a pipeline whose body condition holds fires; the body reaches the upstream", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
     allow_body_matching(ctx.tenant)
 
@@ -160,7 +160,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     assert_receive {:buffered, _}, 500
   end
 
-  test "a rule whose body condition fails does not fire", ctx do
+  test "a pipeline whose body condition fails does not fire", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
     allow_body_matching(ctx.tenant)
 
@@ -171,7 +171,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     assert hit.body == ~s({"k":"hay"})
   end
 
-  test "rules without body conditions do not hold the stream", ctx do
+  test "pipelines without body conditions do not hold the stream", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], "x-orders")
     allow_body_matching(ctx.tenant)
 
@@ -181,7 +181,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     refute_receive {:buffered, _}, 100
   end
 
-  test "a body over the cap is not held, and the rule's body condition fails", ctx do
+  test "a body over the cap is not held, and the pipeline's body condition fails", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
     allow_body_matching(ctx.tenant, 16)
     body = ~s({"k":"needle","pad":"#{String.duplicate("x", 64)}"})
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     refute_receive {:skipped, _}, 50
   end
 
-  test "the body held for the rules decides the test match too, held once", ctx do
+  test "the body held for the pipelines decides the test match too, held once", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
 
     create_mock(
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
     refute_receive {:upstream_hit, _}, 10
   end
 
-  test "a head-only mock sees the header a body rule added", ctx do
+  test "a head-only mock sees the header a body pipeline added", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
     create_mock(ctx.tenant, %{"1" => %{"type" => "header", "name" => "x-needle"}}, "marked")
     allow_body_matching(ctx.tenant)

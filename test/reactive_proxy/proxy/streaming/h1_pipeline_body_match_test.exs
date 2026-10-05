@@ -2,8 +2,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
   # When the H1 codec reads a request body before applying the pipelines.
   #
   # Only for a tenant that turned `body_matching_enabled` on, and only for a
-  # request whose head already satisfies a rule that has a body condition
-  # (`ReactiveProxy.Pipelines.BodyMatch`). The body read for the rules is
+  # request whose head already satisfies a pipeline that has a body condition
+  # (`ReactiveProxy.Pipelines.BodyMatch`). The body read for the pipelines is
   # the one the test match uses too: it is never read twice.
   #
   # async: false — the forwarder runs in a process of its own and reads the
@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
 
   setup do
     test_pid = self()
-    handler_id = {:h1_rule_body_match, System.unique_integer()}
+    handler_id = {:h1_pipeline_body_match, System.unique_integer()}
 
     :telemetry.attach_many(
       handler_id,
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
   end
 
   describe "body matching off (the default)" do
-    test "a rule's body condition does not hold and the body is not read", %{tenant: tenant} do
+    test "a pipeline's body condition does not hold and the body is not read", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
 
       assert post(tenant, "/orders", ~s({"kind":"needle"})) == "upstream"
@@ -225,7 +225,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
   end
 
   describe "body matching on" do
-    test "a rule whose body condition holds fires, and the body is replayed verbatim", %{
+    test "a pipeline whose body condition holds fires, and the body is replayed verbatim", %{
       tenant: tenant
     } do
       create_pipeline(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
@@ -241,7 +241,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
       assert tenant_id == tenant.id
     end
 
-    test "a rule whose body condition fails does not fire", %{tenant: tenant} do
+    test "a pipeline whose body condition fails does not fire", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
       tenant = allow_body_matching(tenant)
       body = ~s({"kind":"hay"})
@@ -273,7 +273,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
       refute_receive {:buffered, _}, 100
     end
 
-    test "rules without body conditions do not read the body", %{tenant: tenant} do
+    test "pipelines without body conditions do not read the body", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], "x-orders")
       tenant = allow_body_matching(tenant)
 
@@ -314,7 +314,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
       refute_receive {:buffered, _}, 10
     end
 
-    test "the body read for the rules decides the test match too, read once", %{tenant: tenant} do
+    test "the body read for the pipelines decides the test match too, read once", %{
+      tenant: tenant
+    } do
       create_pipeline(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
 
       create_mock(
@@ -331,7 +333,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
       refute_receive {:upstream_request, _}, 10
     end
 
-    test "a rule that decides on the body can still be followed by a head-only mock", %{
+    test "a pipeline that decides on the body can still be followed by a head-only mock", %{
       tenant: tenant
     } do
       create_pipeline(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")

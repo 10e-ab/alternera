@@ -103,7 +103,7 @@ defmodule ReactiveProxy.PipelineFactory do
       priority: attrs[:priority] || 100,
       enabled: Map.get(attrs, :enabled, true),
       # Without this, `continue: true` passed by a caller was silently dropped
-      # and every factory rule terminated the cascade.
+      # and every factory pipeline terminated the cascade.
       continue: Map.get(attrs, :continue, false),
       conditions: attrs[:conditions] || [],
       steps: attrs[:steps] || steps_from(attrs)
@@ -119,7 +119,7 @@ defmodule ReactiveProxy.PipelineFactory do
 
     pipeline_attrs(
       Map.merge(attrs, %{
-        name: attrs[:name] || "Port redirect rule",
+        name: attrs[:name] || "Port redirect pipeline",
         host_pattern: from_host,
         request_transformations: [
           %{
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.PipelineFactory do
   def wildcard_pipeline_attrs(attrs \\ %{}) do
     pipeline_attrs(
       Map.merge(attrs, %{
-        name: attrs[:name] || "Wildcard rule",
+        name: attrs[:name] || "Wildcard pipeline",
         host_pattern: attrs[:host_pattern] || "*.example.com",
         conditions: [
           %{
@@ -155,7 +155,7 @@ defmodule ReactiveProxy.PipelineFactory do
   def header_manipulation_pipeline_attrs(attrs \\ %{}) do
     pipeline_attrs(
       Map.merge(attrs, %{
-        name: attrs[:name] || "Header manipulation rule",
+        name: attrs[:name] || "Header manipulation pipeline",
         request_transformations: [
           %{
             "type" => "headers",
@@ -173,7 +173,7 @@ defmodule ReactiveProxy.PipelineFactory do
   def path_based_pipeline_attrs(attrs \\ %{}) do
     pipeline_attrs(
       Map.merge(attrs, %{
-        name: attrs[:name] || "Path-based rule",
+        name: attrs[:name] || "Path-based pipeline",
         conditions: [
           %{
             "type" => "path",
@@ -213,11 +213,11 @@ defmodule ReactiveProxy.PipelineFactory do
   def insert_pipeline(attrs \\ %{}) do
     attrs
     |> pipeline_attrs()
-    |> then(fn rule_attrs ->
-      tenant_id = rule_attrs.tenant_id
+    |> then(fn create_attrs ->
+      tenant_id = create_attrs.tenant_id
 
       ReactiveProxy.Pipelines.Pipeline
-      |> Ash.Changeset.for_create(:create, rule_attrs, authorize?: false, tenant: tenant_id)
+      |> Ash.Changeset.for_create(:create, create_attrs, authorize?: false, tenant: tenant_id)
       |> Ash.create!(tenant: tenant_id)
     end)
   end
@@ -244,19 +244,19 @@ defmodule ReactiveProxy.PipelineFactory do
     [
       insert_pipeline(%{
         tenant_id: tenant_id,
-        name: "High priority rule",
+        name: "High priority pipeline",
         priority: 10,
         host_pattern: "priority.example.com"
       }),
       insert_pipeline(%{
         tenant_id: tenant_id,
-        name: "Medium priority rule",
+        name: "Medium priority pipeline",
         priority: 50,
         host_pattern: "priority.example.com"
       }),
       insert_pipeline(%{
         tenant_id: tenant_id,
-        name: "Low priority rule",
+        name: "Low priority pipeline",
         priority: 100,
         host_pattern: "priority.example.com"
       })

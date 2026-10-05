@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   @moduledoc """
   Request body transformations of pipelines on the H2 codec: with the
-  tenant's `body_transformations_enabled` on, a stream a rule with a `body`
+  tenant's `body_transformations_enabled` on, a stream a pipeline with a `body`
   transformation fired for is held until END_STREAM, and the rewritten body
   is sent upstream (`BodyRewrite`).
 
@@ -179,7 +179,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     assert upstream_hit().body == ""
   end
 
-  test "a body read to match a rule's body condition is rewritten too", ctx do
+  test "a body read to match a pipeline's body condition is rewritten too", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], [
       body_op("replace", %{"value" => "replaced"})
     ])

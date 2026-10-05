@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.PipelineDetailsMaskingTest do
   @moduledoc """
   Credential-looking condition values must be masked in the expanded
-  rule-details panel — for query-param conditions just like header ones.
+  pipeline-details panel — for query-param conditions just like header ones.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -21,10 +21,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PipelineDetailsMaskingTest do
         role: :tenant_admin
       })
 
-    rule =
+    pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "Masked rule",
+        name: "Masked pipeline",
         host_pattern: "mask.example.com",
         priority: 10,
         conditions: [
@@ -44,13 +44,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PipelineDetailsMaskingTest do
         ]
       })
 
-    {:ok, conn: log_in_user(conn, user), rule: rule}
+    {:ok, conn: log_in_user(conn, user), pipeline: pipeline}
   end
 
-  test "sensitive query-param and header condition values are masked", %{conn: conn, rule: rule} do
+  test "sensitive query-param and header condition values are masked", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-    render_click(view, "toggle_expand", %{"id" => rule.id})
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
     assert html =~ "api_key"

@@ -14,57 +14,57 @@ defmodule ReactiveProxy.PaperTrail.PipelineVersioningTest do
   end
 
   describe "create action" do
-    test "creates a version record on rule creation", %{tenant: tenant, user: user} do
-      {:ok, rule} = create_pipeline(tenant, user)
+    test "creates a version record on pipeline creation", %{tenant: tenant, user: user} do
+      {:ok, pipeline} = create_pipeline(tenant, user)
 
-      versions = list_versions(rule.id, tenant.id)
+      versions = list_versions(pipeline.id, tenant.id)
       assert length(versions) == 1
 
       version = hd(versions)
       assert version.version_action_type == :create
       assert version.version_action_name == :create
       assert version.user_id == user.id
-      assert version.changes["name"] == rule.name
+      assert version.changes["name"] == pipeline.name
       assert version.changes["host_pattern"] == "example\\.com"
     end
   end
 
   describe "update action" do
-    test "creates a version record on rule update with changed fields", %{
+    test "creates a version record on pipeline update with changed fields", %{
       tenant: tenant,
       user: user
     } do
-      {:ok, rule} = create_pipeline(tenant, user)
+      {:ok, pipeline} = create_pipeline(tenant, user)
 
       {:ok, _updated} =
-        rule
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
-          %{priority: 50, description: "Updated rule"},
+          %{priority: 50, description: "Updated pipeline"},
           tenant: tenant.id,
           actor: user
         )
         |> Ash.update(tenant: tenant.id)
 
-      versions = list_versions(rule.id, tenant.id)
+      versions = list_versions(pipeline.id, tenant.id)
       assert length(versions) == 2
 
       [update_version | _] = versions
       assert update_version.version_action_type == :update
       assert update_version.changes["priority"] == 50
-      assert update_version.changes["description"] == "Updated rule"
+      assert update_version.changes["description"] == "Updated pipeline"
     end
 
     test "captures JSONB field changes (conditions, transformations)", %{
       tenant: tenant,
       user: user
     } do
-      {:ok, rule} = create_pipeline(tenant, user)
+      {:ok, pipeline} = create_pipeline(tenant, user)
 
       new_conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
 
       {:ok, _updated} =
-        rule
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           %{conditions: new_conditions},
@@ -73,18 +73,18 @@ defmodule ReactiveProxy.PaperTrail.PipelineVersioningTest do
         )
         |> Ash.update(tenant: tenant.id)
 
-      versions = list_versions(rule.id, tenant.id)
+      versions = list_versions(pipeline.id, tenant.id)
       [update_version | _] = versions
       assert update_version.changes["conditions"] == new_conditions
     end
   end
 
   describe "destroy action" do
-    test "creates a version record on rule deletion", %{tenant: tenant, user: user} do
-      {:ok, rule} = create_pipeline(tenant, user)
-      pipeline_id = rule.id
+    test "creates a version record on pipeline deletion", %{tenant: tenant, user: user} do
+      {:ok, pipeline} = create_pipeline(tenant, user)
+      pipeline_id = pipeline.id
 
-      rule
+      pipeline
       |> Ash.Changeset.for_destroy(:destroy, %{}, tenant: tenant.id, actor: user)
       |> Ash.destroy!(tenant: tenant.id)
 
@@ -96,9 +96,9 @@ defmodule ReactiveProxy.PaperTrail.PipelineVersioningTest do
 
   describe "actor tracking" do
     test "version records the actor who made the change", %{tenant: tenant, user: user} do
-      {:ok, rule} = create_pipeline(tenant, user)
+      {:ok, pipeline} = create_pipeline(tenant, user)
 
-      versions = list_versions(rule.id, tenant.id)
+      versions = list_versions(pipeline.id, tenant.id)
       [version] = versions
       assert version.user_id == user.id
     end
@@ -112,7 +112,7 @@ defmodule ReactiveProxy.PaperTrail.PipelineVersioningTest do
       :create,
       %{
         tenant_id: tenant.id,
-        name: "Rule #{System.unique_integer([:positive])}",
+        name: "Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "example\\.com",
         priority: 100,
         enabled: true

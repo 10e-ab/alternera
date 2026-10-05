@@ -53,7 +53,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      # Try to access the rules endpoint (a protected API endpoint)
+      # Try to access the pipelines endpoint (a protected API endpoint)
       url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       response =
@@ -170,7 +170,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
   # ============================================================================
 
   describe "API endpoint authorization" do
-    test "can list routing rules with valid API key" do
+    test "can list pipelines with valid API key" do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
@@ -240,11 +240,11 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
   # ============================================================================
 
   describe "CRUD operations require valid API key" do
-    test "can create and delete a test rule with valid API key" do
+    test "can create and delete a test pipeline with valid API key" do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      # Create a test rule
+      # Create a test pipeline
       create_url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       create_response =
@@ -253,7 +253,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
             data: %{
               type: "pipeline",
               attributes: %{
-                name: "API Auth Test Rule #{:rand.uniform(10000)}",
+                name: "API Auth Test Pipeline #{:rand.uniform(10000)}",
                 host_pattern: "^test-api-auth\\.example\\.com$",
                 enabled: false,
                 priority: 999,
@@ -269,12 +269,12 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
         )
 
       assert create_response.status in [200, 201],
-             "Failed to create rule: #{inspect(create_response.body)}"
+             "Failed to create pipeline: #{inspect(create_response.body)}"
 
       pipeline_id = get_in(create_response.body, ["data", "id"])
       assert pipeline_id != nil
 
-      # Clean up - delete the rule
+      # Clean up - delete the pipeline
       delete_url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines/#{pipeline_id}"
 
       delete_response =
@@ -286,7 +286,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
         )
 
       assert delete_response.status in [200, 204],
-             "Failed to delete rule: #{inspect(delete_response.body)}"
+             "Failed to delete pipeline: #{inspect(delete_response.body)}"
     end
 
     test "cannot create resources without valid API key" do
@@ -299,7 +299,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
             data: %{
               type: "pipeline",
               attributes: %{
-                name: "Unauthorized Rule",
+                name: "Unauthorized Pipeline",
                 host_pattern: "^unauthorized\\.example\\.com$",
                 enabled: false,
                 tenant_id: tenant.id

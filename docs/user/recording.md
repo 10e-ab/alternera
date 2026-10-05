@@ -125,7 +125,7 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed) |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
@@ -332,7 +332,10 @@ pipelines. When a pipeline changed them, the exchange also keeps the
 request as the client sent it (`original_request`), with its headers
 redacted and masked like the recorded ones; the
 [pipeline preview](pipelines.md#previewing-against-the-recorded-exchange)
-starts from it.
+starts from it. The response headers are the ones returned to the
+client; when a pipeline changed them, the exchange also keeps the headers
+as the upstream sent them (`original_response`), redacted and masked the
+same way, and the preview starts its response from those.
 
 The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**
@@ -345,6 +348,24 @@ Pipeline** opens the pipeline editor on a pipeline that matches requests
 like this one ([starting from a recorded
 exchange](pipelines.md#starting-from-a-recorded-exchange)); it is
 offered to an Administrator only.
+
+### What the pipelines changed
+
+The **Pipelines** badge opens the exchange's pipeline executions. Beside
+each pipeline's steps and execution details, **Changes on this exchange**
+shows what the pipelines did to it:
+
+- the request method, URL and headers before and after, from
+  `original_request`;
+- the response headers before and after, from `original_response`. On an
+  exchange recorded before those were kept, the headers the steps set or
+  removed are listed with the values as returned;
+- the request and response bodies as a line diff when a pipeline rewrote
+  them, with the full bodies behind **Show full bodies**. When the body
+  before the rewrite was stored only in part, the reason is shown instead
+  of a diff.
+
+With several pipelines on one exchange this is their net effect.
 
 ### Ignoring a host or domain
 

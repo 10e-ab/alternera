@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Mcp.PipelinesTools
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TestHelpers
 
   @new ~w(
@@ -84,6 +85,99 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
              run(:create_pipeline, %{name: "bad", host_pattern: "x.test", steps: [bad]}, tenant)
 
     assert inspect(error) =~ "step 1"
+  end
+
+  test "create_pipeline and update_pipeline take labels, and get_pipeline returns them" do
+    tenant = TestHelpers.create_tenant()
+
+    assert {:ok, %{id: id, labels: %{"team" => "payments"}}} =
+             run(
+               :create_pipeline,
+               %{
+                 name: "labelled",
+                 host_pattern: "api.example.com",
+                 labels: %{"team" => "payments"}
+               },
+               tenant
+             )
+
+    assert {:ok, %{labels: %{"team" => "payments"}}} =
+             run(:get_pipeline, %{pipeline_id: id}, tenant)
+
+    assert {:ok, %{labels: %{"team" => "search", "env" => "staging"}}} =
+             run(
+               :update_pipeline,
+               %{pipeline_id: id, labels: %{"team" => "search", "env" => "staging"}},
+               tenant
+             )
+
+    # Leaving labels out of an update keeps them.
+    assert {:ok, %{labels: %{"team" => "search", "env" => "staging"}}} =
+             run(:update_pipeline, %{pipeline_id: id, priority: 50}, tenant)
+
+    {:ok, stored} =
+      Ash.get(ReactiveProxy.Pipelines.Pipeline, id, authorize?: false, tenant: tenant.id)
+
+    assert stored.labels == %{"team" => "search", "env" => "staging"}
+  end
+
+  test "compare_versions accepts the pipeline resource type" do
+    tenant = TestHelpers.create_tenant()
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
+
+    {:ok, %{id: id}} =
+      run(:create_pipeline, %{name: "versioned", host_pattern: "v.example.com"}, tenant)
+
+    {:ok, _} = run(:update_pipeline, %{pipeline_id: id, priority: 42}, tenant)
+
+    version_tool = fn action, args ->
+      ReactiveProxy.Mcp.VersionTools
+      |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)
+      |> Ash.run_action()
+    end
+
+    assert {:ok, %{versions: versions}} =
+             version_tool.(:list_pipeline_versions, %{pipeline_id: id})
+
+    assert [newer, older | _] = versions
+
+    assert {:ok, %{version_a: %{id: a}, version_b: %{id: b}}} =
+             version_tool.(:compare_versions, %{
+               version_a_id: older.id,
+               version_b_id: newer.id,
+               resource_type: "pipeline"
+             })
+
+    assert {a, b} == {older.id, newer.id}
+
+    assert {:error, error} =
+             version_tool.(:compare_versions, %{
+               version_a_id: older.id,
+               version_b_id: newer.id,
+               resource_type: "rule"
+             })
+
+    assert inspect(error) =~ "pipeline"
+  end
+
+  test "update_tenant_retention takes pipeline_executions_retention" do
+    tenant = TestHelpers.create_tenant()
+    actor = TestHelpers.member_with_key(tenant, :tenant_admin)
+    {min, _max} = Defaults.retention_bounds(:week)
+    value = if tenant.pipeline_executions_retention == min, do: min + 1, else: min
+
+    assert {:ok, _} =
+             ReactiveProxy.Mcp.SettingsTools
+             |> Ash.ActionInput.for_action(
+               :update_tenant_retention,
+               %{pipeline_executions_retention: value},
+               actor: actor,
+               tenant: tenant.id
+             )
+             |> Ash.run_action()
+
+    {:ok, stored} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+    assert stored.pipeline_executions_retention == value
   end
 
   describe "create_pipeline_from_exchange" do

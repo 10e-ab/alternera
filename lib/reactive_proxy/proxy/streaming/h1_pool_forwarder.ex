@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
+  alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.StreamBudget
@@ -1652,6 +1653,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     scheme = pipeline_request_scheme(state, parsed)
 
     %{
+      # The exchange's record id, minted when the head was read: a failing
+      # pipeline step's log line and telemetry name the exchange by it.
+      id: Map.get(parsed, :exchange_record_id),
       method: parsed.method,
       url:
         "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
@@ -2475,9 +2479,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {new_headers, outcomes} = ResponsePipelineTransforms.apply_recorded(resp_headers, applied)
     parsed = record_step_outcomes(parsed, :response, outcomes)
 
-    if new_headers == resp_headers,
-      do: {parsed, resp_headers, raw_resp_head},
-      else: {parsed, new_headers, rebuild_resp_head(raw_resp_head, new_headers)}
+    if new_headers == resp_headers do
+      {parsed, resp_headers, raw_resp_head}
+    else
+      parsed = put_original_response(parsed, resp_headers, new_headers)
+      {parsed, new_headers, rebuild_resp_head(raw_resp_head, new_headers)}
+    end
+  end
+
+  # The upstream's headers, kept for the recording when a response step
+  # changed them (`Proxy.OriginalResponse`).
+  defp put_original_response(parsed, before_headers, after_headers) do
+    case {Map.get(parsed, :pipeline_meta),
+          OriginalResponse.changed(before_headers, after_headers)} do
+      {%{} = pipeline_meta, %{} = original} ->
+        Map.put(parsed, :pipeline_meta, Map.put(pipeline_meta, :original_response, original))
+
+      _ ->
+        parsed
+    end
   end
 
   # Both lists the recorder may read carry the executions.
@@ -2708,10 +2728,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp spy_test_info_from_result(_), do: nil
 
-  defp emit_pipeline_applied_telemetry(state, parsed, outcome, rule_count) do
+  defp emit_pipeline_applied_telemetry(state, parsed, outcome, pipeline_count) do
     :telemetry.execute(
       [:reactive_proxy, :streaming, :h1_pool_forwarder, :pipeline_applied],
-      %{system_time: System.system_time(), rule_count: rule_count},
+      %{system_time: System.system_time(), pipeline_count: pipeline_count},
       %{
         tenant_id: state.tenant_id,
         host: parsed.host,
@@ -5089,6 +5109,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     parsed =
       record_step_outcomes(parsed, :response, Map.get(summary, :response_step_outcomes, %{}))
+
+    parsed =
+      case Map.get(summary, :response_original_h1_headers) do
+        nil ->
+          parsed
+
+        original ->
+          put_original_response(parsed, original, Map.get(summary, :response_h1_headers))
+      end
 
     parsed =
       case Map.get(summary, :response_rewritten_body) do

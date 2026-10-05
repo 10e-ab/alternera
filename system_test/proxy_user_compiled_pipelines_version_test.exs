@@ -7,14 +7,14 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
   @moduledoc """
-  System tests for per-proxy-user rule version selection.
+  System tests for per-proxy-user pipeline version selection.
 
-  Tests that proxy users can override the tenant's active rule version:
+  Tests that proxy users can override the tenant's active pipeline version:
   - compiled_pipelines_version: nil  -> uses tenant default (active_version from CompilationStatus)
   - compiled_pipelines_version: 0    -> forces interpreted mode
   - compiled_pipelines_version: N    -> uses specific compiled version N
 
-  Run with: ./system_test/run_system_test.sh system_test/proxy_user_rule_version_test.exs
+  Run with: ./system_test/run_system_test.sh system_test/proxy_user_compiled_pipelines_version_test.exs
   Requires: Proxy server running on port 8888, Phoenix server on port 4000
   """
 
@@ -45,10 +45,10 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       raise "Phoenix server must be running on port 4000 for system tests"
     end
 
-    # Clean up ALL rules at start to ensure clean state
+    # Clean up ALL pipelines at start to ensure clean state
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(tenant.id, api_key)
+    cleanup_all_pipelines(tenant.id, api_key)
 
     # Refresh settings cache
     SystemTestHelper.refresh_remote_settings_cache()
@@ -63,21 +63,21 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     proxy_user = SystemTestHelper.get_system_test_proxy_user()
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    # Clean up any existing test rules before each test
-    cleanup_all_test_rules(tenant.id, api_key)
+    # Clean up any existing test pipelines before each test
+    cleanup_all_test_pipelines(tenant.id, api_key)
 
     # Reset proxy user's compiled_pipelines_version to nil (tenant default)
-    update_proxy_user_rule_version(proxy_user.id, tenant.id, nil)
+    update_proxy_user_pipeline_version(proxy_user.id, tenant.id, nil)
 
     # Ensure we start in interpreted mode
     SystemTestHelper.deactivate_compiled_mode(tenant.id)
 
     on_exit(fn ->
       # Reset proxy user's compiled_pipelines_version
-      update_proxy_user_rule_version(proxy_user.id, tenant.id, nil)
+      update_proxy_user_pipeline_version(proxy_user.id, tenant.id, nil)
 
-      # Clean up test rules
-      cleanup_all_test_rules(tenant.id, api_key)
+      # Clean up test pipelines
+      cleanup_all_test_pipelines(tenant.id, api_key)
 
       # Reset to interpreted mode
       SystemTestHelper.deactivate_compiled_mode(tenant.id)
@@ -90,13 +90,13 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     }
   end
 
-  describe "per-proxy-user rule version override" do
+  describe "per-proxy-user pipeline version override" do
     test "nil compiled_pipelines_version uses tenant default (interpreted)", %{
       tenant: tenant,
       api_key: api_key
     } do
-      # Create a rule with header transformation
-      {:ok, rule} =
+      # Create a pipeline with header transformation
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -105,25 +105,25 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
             host_pattern: "^.*$",
             priority: 1,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-Rule-Version-Test" => "interpreted-default"}}
+              %{"type" => "headers", "add" => %{"X-Pipeline-Version-Test" => "interpreted-default"}}
             ]
           },
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
-      TestServer.add("/rule-version-default",
+      TestServer.add("/pipeline-version-default",
         via: :get,
         to: fn conn ->
-          header = Plug.Conn.get_req_header(conn, "x-rule-version-test") |> List.first()
+          header = Plug.Conn.get_req_header(conn, "x-pipeline-version-test") |> List.first()
           Plug.Conn.send_resp(conn, 200, header || "not-found")
         end
       )
 
       # proxy_user has compiled_pipelines_version: nil -> should use tenant default (interpreted)
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(to: test_server_url("/rule-version-default"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/pipeline-version-default"))
 
       assert response.status == 200
       assert response.body == "interpreted-default"
@@ -135,15 +135,15 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "nil compiled_pipelines_version uses tenant default (compiled)", %{
       tenant: tenant,
       api_key: api_key
     } do
-      # Create a rule
-      {:ok, rule} =
+      # Create a pipeline
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -152,28 +152,28 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
             host_pattern: "^.*$",
             priority: 1,
             request_transformations: [
-              %{"type" => "headers", "add" => %{"X-Rule-Version-Test" => "compiled-default"}}
+              %{"type" => "headers", "add" => %{"X-Pipeline-Version-Test" => "compiled-default"}}
             ]
           },
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
-      # Compile and activate rules as tenant default
+      # Compile and activate pipelines as tenant default
       {:ok, _version} = compile_and_activate(tenant.id)
 
-      TestServer.add("/rule-version-compiled-default",
+      TestServer.add("/pipeline-version-compiled-default",
         via: :get,
         to: fn conn ->
-          header = Plug.Conn.get_req_header(conn, "x-rule-version-test") |> List.first()
+          header = Plug.Conn.get_req_header(conn, "x-pipeline-version-test") |> List.first()
           Plug.Conn.send_resp(conn, 200, header || "not-found")
         end
       )
 
       # proxy_user has compiled_pipelines_version: nil -> should use tenant default (compiled)
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(to: test_server_url("/rule-version-compiled-default"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/pipeline-version-compiled-default"))
 
       assert response.status == 200
       assert response.body == "compiled-default"
@@ -186,7 +186,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       assert exchange.method == "GET"
 
       deactivate_compiled_mode(tenant.id)
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     # The subject is a per-proxy-user override on `system_test_user`, whose
@@ -201,8 +201,8 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       proxy_user: proxy_user,
       api_key: api_key
     } do
-      # Create a rule
-      {:ok, rule} =
+      # Create a pipeline
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -217,13 +217,13 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
-      # Compile and activate rules as tenant default
+      # Compile and activate pipelines as tenant default
       {:ok, _version} = compile_and_activate(tenant.id)
 
       # Set proxy user to force interpreted mode (compiled_pipelines_version: 0)
-      update_proxy_user_rule_version(proxy_user.id, tenant.id, 0)
+      update_proxy_user_pipeline_version(proxy_user.id, tenant.id, 0)
 
       TestServer.add("/force-interpreted",
         via: :get,
@@ -247,7 +247,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       assert exchange.method == "GET"
 
       deactivate_compiled_mode(tenant.id)
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     @tag :requires_ip_auth
@@ -256,8 +256,8 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       proxy_user: proxy_user,
       api_key: api_key
     } do
-      # Create a rule with v1 transformation
-      {:ok, rule} =
+      # Create a pipeline with v1 transformation
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -272,15 +272,15 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Compile version 1
       {:ok, version1} = compile_and_activate(tenant.id)
 
-      # Now update the rule to create a different v2
+      # Now update the pipeline to create a different v2
       update_pipeline(
         tenant.id,
-        rule.id,
+        pipeline.id,
         %{
           request_transformations: [
             %{"type" => "headers", "add" => %{"X-Version-Header" => "v2-value"}}
@@ -289,14 +289,14 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
         api_key
       )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Compile version 2 and set as tenant default
       {:ok, version2} = compile_and_activate(tenant.id)
       assert version2 > version1
 
       # Set proxy user to use version 1 specifically
-      update_proxy_user_rule_version(proxy_user.id, tenant.id, version1)
+      update_proxy_user_pipeline_version(proxy_user.id, tenant.id, version1)
 
       TestServer.add("/specific-version",
         via: :get,
@@ -322,7 +322,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
       assert exchange.method == "GET"
 
       deactivate_compiled_mode(tenant.id)
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
@@ -347,16 +347,16 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
 
     case Req.post(url, json: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: resp}} when status in [200, 201] ->
-        rule = get_in(resp, ["data", "attributes"])
-        rule = Map.put(rule, "id", get_in(resp, ["data", "id"]))
-        {:ok, Enum.into(rule, %{}, fn {k, v} -> {String.to_atom(k), v} end)}
+        pipeline = get_in(resp, ["data", "attributes"])
+        pipeline = Map.put(pipeline, "id", get_in(resp, ["data", "id"]))
+        {:ok, Enum.into(pipeline, %{}, fn {k, v} -> {String.to_atom(k), v} end)}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, {:http_error, status, body}}
 
       {:error, error} ->
-        Logger.error("HTTP error creating rule: #{inspect(error)}")
+        Logger.error("HTTP error creating pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -377,11 +377,11 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
         :ok
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to update rule #{pipeline_id}: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to update pipeline #{pipeline_id}: status=#{status}, body=#{inspect(body)}")
         {:error, {:http_error, status, body}}
 
       {:error, error} ->
-        Logger.error("HTTP error updating rule #{pipeline_id}: #{inspect(error)}")
+        Logger.error("HTTP error updating pipeline #{pipeline_id}: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -412,14 +412,14 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     end
   end
 
-  defp cleanup_all_test_rules(tenant_id, api_key) do
+  defp cleanup_all_test_pipelines(tenant_id, api_key) do
     case list_pipelines(tenant_id, api_key) do
-      {:ok, rules} ->
-        Enum.each(rules, fn rule ->
-          name = get_in(rule, ["attributes", "name"]) || ""
+      {:ok, pipelines} ->
+        Enum.each(pipelines, fn pipeline ->
+          name = get_in(pipeline, ["attributes", "name"]) || ""
 
           if String.starts_with?(name, "Test:") do
-            delete_pipeline(tenant_id, rule["id"], api_key)
+            delete_pipeline(tenant_id, pipeline["id"], api_key)
           end
         end)
 
@@ -428,11 +428,11 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     end
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
+  defp cleanup_all_pipelines(tenant_id, api_key) do
     case list_pipelines(tenant_id, api_key) do
-      {:ok, rules} ->
-        Enum.each(rules, fn rule ->
-          delete_pipeline(tenant_id, rule["id"], api_key)
+      {:ok, pipelines} ->
+        Enum.each(pipelines, fn pipeline ->
+          delete_pipeline(tenant_id, pipeline["id"], api_key)
         end)
 
       {:error, _} ->
@@ -459,7 +459,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     :ok
   end
 
-  defp update_proxy_user_rule_version(proxy_user_id, _tenant_id, version) do
+  defp update_proxy_user_pipeline_version(proxy_user_id, _tenant_id, version) do
     # Update via direct SQL (works from test process since both share the same DB)
     {:ok, uuid_binary} = Ecto.UUID.dump(proxy_user_id)
 
@@ -489,7 +489,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     :ok
   end
 
-  defp wait_for_rule_propagation, do: Process.sleep(200)
+  defp wait_for_pipeline_propagation, do: Process.sleep(200)
 
   defp test_server_url(path) do
     TestServer.url(path)

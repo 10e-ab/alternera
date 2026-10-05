@@ -97,8 +97,8 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
 
   describe "Pipelines.Engine.save_pipeline_executions/3" do
     setup %{tenant: tenant} do
-      rule = PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
-      %{rule: rule, exchange_id: insert_exchange!(tenant.id)}
+      pipeline = PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
+      %{pipeline: pipeline, exchange_id: insert_exchange!(tenant.id)}
     end
 
     test "records the executions and broadcasts them", ctx do
@@ -107,7 +107,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
       on_exit(fn -> ReactiveProxy.StreamBuffer.unsubscribe(self()) end)
 
       Pipelines.Engine.save_pipeline_executions(
-        [matching_rule(ctx.rule)],
+        [matching_pipeline(ctx.pipeline)],
         ctx.exchange_id,
         ctx.tenant.id
       )
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
       with_flaky_traffic_repo(2)
 
       Pipelines.Engine.save_pipeline_executions(
-        [matching_rule(ctx.rule)],
+        [matching_pipeline(ctx.pipeline)],
         ctx.exchange_id,
         ctx.tenant.id
       )
@@ -139,7 +139,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     end
 
     test "rows that can never be written are reported as lost", ctx do
-      poison = matching_rule(ctx.rule, %{summary: %{"broken\x85" => true}})
+      poison = matching_pipeline(ctx.pipeline, %{summary: %{"broken\x85" => true}})
 
       log =
         capture_log(fn ->
@@ -191,11 +191,11 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     end)
   end
 
-  defp matching_rule(rule, execution_overrides \\ %{}) do
+  defp matching_pipeline(pipeline, execution_overrides \\ %{}) do
     execution_data =
       Map.merge(
         %{
-          pipeline_id: rule.id,
+          pipeline_id: pipeline.id,
           request_id: "req-#{System.unique_integer([:positive])}",
           method: "GET",
           original_url: "https://api.example.com/x",
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
         execution_overrides
       )
 
-    %{id: rule.id, execution_data: execution_data}
+    %{id: pipeline.id, execution_data: execution_data}
   end
 
   defp execution_attrs(ctx, overrides \\ %{}) do

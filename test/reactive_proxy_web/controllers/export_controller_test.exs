@@ -31,11 +31,11 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
       )
       |> Ash.create(tenant: tenant.id)
 
-    {:ok, _rule} =
+    {:ok, _pipeline} =
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        %{tenant_id: tenant.id, name: "Exported Rule", host_pattern: "example\\.com"},
+        %{tenant_id: tenant.id, name: "Exported Pipeline", host_pattern: "example\\.com"},
         tenant: tenant.id,
         authorize?: false
       )
@@ -50,7 +50,7 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
     contents
   end
 
-  test "the full export carries tests, rules and settings", %{conn: conn, tenant: tenant} do
+  test "the full export carries tests, pipelines and settings", %{conn: conn, tenant: tenant} do
     contents = conn |> get("/api/tenants/#{tenant.id}/export") |> extract()
 
     assert length(contents.tests) == 1
@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
     assert contents.meta["resource_counts"] == %{"tests" => 1, "pipelines" => 0, "settings" => 0}
   end
 
-  test "the rules export carries no settings", %{conn: conn, tenant: tenant} do
+  test "the pipelines export carries no settings", %{conn: conn, tenant: tenant} do
     contents = conn |> get("/api/tenants/#{tenant.id}/pipelines/export") |> extract()
 
     assert contents.tests == []

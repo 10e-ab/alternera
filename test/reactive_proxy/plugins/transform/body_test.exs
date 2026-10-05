@@ -144,29 +144,6 @@ defmodule ReactiveProxy.Plugins.Transform.BodyTest do
     end
   end
 
-  describe "for_pipelines/2" do
-    test "collects body transformations per side, in rule order" do
-      rules = [
-        %{
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"x" => "1"}},
-            body("append", %{"value" => "1"})
-          ],
-          response_transformations: [body("prepend", %{"value" => "r"})]
-        },
-        %{
-          request_transformations: [body("append", %{"value" => "2"})],
-          response_transformations: nil
-        }
-      ]
-
-      assert [%{"value" => "1"}, %{"value" => "2"}] =
-               Transform.Body.for_pipelines(rules, :request)
-
-      assert [%{"value" => "r"}] = Transform.Body.for_pipelines(rules, :response)
-    end
-  end
-
   describe "validate/1" do
     test "accepts each action with what it needs" do
       assert :ok = Transform.Body.validate(body("replace", %{"value" => ""}))

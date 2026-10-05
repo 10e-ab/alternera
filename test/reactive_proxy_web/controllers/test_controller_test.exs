@@ -538,7 +538,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert allowed.status == 200, allowed.resp_body
     end
 
-    test "a tenant_admin key whose user was demoted cannot compile rules", %{
+    test "a tenant_admin key whose user was demoted cannot deactivate compiled pipelines", %{
       conn: conn,
       tenant: tenant
     } do
@@ -927,7 +927,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert info.tenant_id == tenant.id
       assert info.display_name == proxy_user.display_name
 
-      # The version pins decide which compiled mocks, spies and rules the
+      # The version pins decide which compiled mocks, spies and pipelines the
       # exchange is served against, so an entry that reloaded without them
       # authenticates and then behaves as a different proxy user.
       assert info.mock_version == 4

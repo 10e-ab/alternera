@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
   page forgets to write) fails the test.
 
   Live rows are pushed at a mounted view: the tab re-reads a live execution
-  from the database to load its rule, so a live row only renders while its
+  from the database to load its pipeline, so a live row only renders while its
   record exists (see `ExecutionsTabFilterOracleTest`).
   """
 
@@ -28,25 +28,25 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id, timezone: "UTC"})
 
-    rules = %{
+    pipelines = %{
       order: PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "order-router"}),
       billing: PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "billing-router"})
     }
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, rules: rules}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipelines: pipelines}
   end
 
   # Newest first, so the rows read back in reverse order of creation.
-  defp seed(tenant, rules) do
-    v1 = execute(tenant, rules.order, "https://orders.example.test/v1/resource")
+  defp seed(tenant, pipelines) do
+    v1 = execute(tenant, pipelines.order, "https://orders.example.test/v1/resource")
 
     v2 =
-      execute(tenant, rules.order, "https://orders.example.test/v2/items",
+      execute(tenant, pipelines.order, "https://orders.example.test/v2/items",
         success: false,
         exchange_id: @exchange_id
       )
 
-    invoices = execute(tenant, rules.billing, "https://billing.example.net/invoices/1")
+    invoices = execute(tenant, pipelines.billing, "https://billing.example.net/invoices/1")
 
     %{v1: v1, v2: v2, invoices: invoices}
   end
@@ -55,9 +55,9 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     test "each field narrows the rows and is written to the URL", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
-      e = seed(tenant, rules)
+      e = seed(tenant, pipelines)
 
       session = visit(conn, @page)
       assert rows(session) == ids(e, [:invoices, :v2, :v1])
@@ -99,9 +99,9 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     test "a deep link shows the same rows and fills the fields in", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
-      e = seed(tenant, rules)
+      e = seed(tenant, pipelines)
 
       session = visit(conn, @page <> "&pipelines_pipeline_name=order&pipelines_status=error")
       assert rows(session) == ids(e, [:v2])
@@ -116,9 +116,9 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     test "Clear brings every row back and drops the params", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
-      e = seed(tenant, rules)
+      e = seed(tenant, pipelines)
 
       session =
         conn
@@ -136,13 +136,13 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     test "page 2 keeps the filter, survives a reload, and a filter change drops it", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
       # Twenty per page: 21 order executions put exactly the oldest on page 2.
       [oldest | _] =
-        for n <- 1..21, do: execute(tenant, rules.order, "https://orders.example.test/#{n}")
+        for n <- 1..21, do: execute(tenant, pipelines.order, "https://orders.example.test/#{n}")
 
-      execute(tenant, rules.billing, "https://billing.example.net/late")
+      execute(tenant, pipelines.billing, "https://billing.example.net/late")
 
       session =
         conn
@@ -180,9 +180,13 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
       )
     end
 
-    test "a page past the end shows the last page", %{conn: conn, tenant: tenant, rules: rules} do
+    test "a page past the end shows the last page", %{
+      conn: conn,
+      tenant: tenant,
+      pipelines: pipelines
+    } do
       [oldest | _] =
-        for n <- 1..21, do: execute(tenant, rules.order, "https://orders.example.test/#{n}")
+        for n <- 1..21, do: execute(tenant, pipelines.order, "https://orders.example.test/#{n}")
 
       session = conn |> visit(@page <> "&pipelines_exec_page=9") |> settle_path()
 
@@ -199,13 +203,13 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     test "only a live execution matching the filter is added", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
       session = visit(conn, @page <> "&pipelines_pipeline_name=order")
       assert rows(session) == []
 
-      match = execute(tenant, rules.order, "https://orders.example.test/live")
-      miss = execute(tenant, rules.billing, "https://billing.example.net/live")
+      match = execute(tenant, pipelines.order, "https://orders.example.test/live")
+      miss = execute(tenant, pipelines.billing, "https://billing.example.net/live")
 
       push_live(session.view, StreamTypes.pipeline_executions(tenant.id), [
         {:pipeline_execution, miss},
@@ -221,13 +225,15 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
     test "the Error status filters live executions too", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
       session = visit(conn, @page)
       session = within(session, @form, &select(&1, "Status", option: "Error"))
 
-      failed = execute(tenant, rules.order, "https://orders.example.test/fail", success: false)
-      succeeded = execute(tenant, rules.order, "https://orders.example.test/ok")
+      failed =
+        execute(tenant, pipelines.order, "https://orders.example.test/fail", success: false)
+
+      succeeded = execute(tenant, pipelines.order, "https://orders.example.test/ok")
 
       push_live(session.view, StreamTypes.pipeline_executions(tenant.id), [
         {:pipeline_execution, failed},
@@ -242,10 +248,10 @@ defmodule ReactiveProxyWeb.Features.PipelineExecutionsTest do
 
   defp ids(executions, keys), do: Enum.map(keys, &Map.fetch!(executions, &1).id)
 
-  defp execute(tenant, rule, url, opts \\ []) do
+  defp execute(tenant, pipeline, url, opts \\ []) do
     PipelineFactory.insert_pipeline_execution(%{
       tenant_id: tenant.id,
-      pipeline_id: rule.id,
+      pipeline_id: pipeline.id,
       original_url: url,
       success: Keyword.get(opts, :success, true),
       exchange_id: Keyword.get(opts, :exchange_id),

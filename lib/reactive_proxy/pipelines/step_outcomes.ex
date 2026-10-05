@@ -1,13 +1,16 @@
 defmodule ReactiveProxy.Pipelines.StepOutcomes do
   @moduledoc """
-  Puts the outcomes of a phase that runs after the request (today the
-  response head) into the execution data the recorder writes.
+  Puts the outcomes of a phase that runs after the request (the response
+  head, and the request and response bodies through
+  `Streaming.BodyRewrite.record_outcome/3`) into the execution data the
+  recorder writes.
 
   `Pipelines.Engine` builds each applied pipeline's `execution_data` when
   the request phase has run: `summary.steps` holds one entry per step, and
   `success`/`error_message` come from the request phase. The response
-  arrives later, in the forwarder's or codec's process, so its outcomes
-  are folded in here: the step's entry gains a `response` key with the
+  and the bodies arrive later, in the forwarder's or codec's process, so
+  their outcomes are folded in here: the step's entry gains a key named
+  after the phase (`response`, `request_body`, `response_body`) with the
   outcome, the plugin's summary and the error, and a failed step marks the
   execution `success: false` with its error unless an earlier failure
   already did.

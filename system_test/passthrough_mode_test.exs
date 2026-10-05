@@ -479,23 +479,23 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
     end
   end
 
-  describe "passthrough with routing rules" do
+  describe "passthrough with pipelines" do
 
     setup %{tenant: tenant} do
       api_key = SystemTestHelper.get_system_test_api_key()
-      # Clean up any existing rules
-      cleanup_all_rules(tenant.id, api_key)
+      # Clean up any existing pipelines
+      cleanup_all_pipelines(tenant.id, api_key)
 
       on_exit(fn ->
-        cleanup_all_rules(tenant.id, api_key)
+        cleanup_all_pipelines(tenant.id, api_key)
       end)
 
       {:ok, api_key: api_key}
     end
 
-    # Removed: "routing rules still apply to passthrough requests"
-    # Passthrough hosts (ignored_hosts) intentionally skip rule evaluation for performance.
-    # This is by design — routing rules only apply to non-passthrough hosts.
+    # Removed: "pipelines still apply to passthrough requests"
+    # Passthrough hosts (ignored_hosts) intentionally skip pipeline evaluation for performance.
+    # This is by design — pipelines only apply to non-passthrough hosts.
   end
 
   describe "edge cases" do
@@ -694,15 +694,15 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
 
   # Cleanup helpers
 
-  defp cleanup_all_rules(tenant_id, api_key) do
-    # Use API to delete rules (ensures cache invalidation)
+  defp cleanup_all_pipelines(tenant_id, api_key) do
+    # Use API to delete pipelines (ensures cache invalidation)
     url = "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/tenants/#{tenant_id}/pipelines"
     headers = [{"authorization", "Bearer #{api_key}"}]
 
     case Req.get(url, headers: headers) do
-      {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        for rule <- rules do
-          pipeline_id = rule["id"]
+      {:ok, %{status: 200, body: %{"data" => pipelines}}} ->
+        for pipeline <- pipelines do
+          pipeline_id = pipeline["id"]
           Req.delete("#{url}/#{pipeline_id}", headers: headers)
         end
 

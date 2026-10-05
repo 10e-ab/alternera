@@ -7,9 +7,10 @@ defmodule ReactiveProxyWeb.UserDocs do
   HTML while `mix compile` runs, so
   the release carries the rendered HTML as literals in this module and needs
   neither the Markdown files nor the renderers at runtime. Editing a page
-  recompiles the module. Four more pages are not files at all: the
+  recompiles the module. Five more pages are not files at all: the
   generators under `ReactiveProxyWeb.UserDocs.Generated` emit Markdown from
-  the code (tenant settings, MCP tools, JSON:API routes, licensed features)
+  the code (tenant settings, MCP tools, JSON:API routes, licensed features,
+  installed plugins)
   and it goes through the same builder, so those pages cannot drift.
 
   Each file starts with a YAML front matter block:
@@ -85,13 +86,14 @@ defmodule ReactiveProxyWeb.UserDocs do
   @dark_style :one_dark_style
 
   # The generators are called here, in the module body, so a change to a
-  # settings attribute, a tool, a JSON:API route or a feature description
-  # recompiles the generator, then this module, then Help.
+  # settings attribute, a tool, a JSON:API route, a feature description or
+  # a plugin's metadata recompiles the generator, then this module, then Help.
   @generators [
     {"reference-settings", Generated.Settings},
     {"reference-mcp-tools", Generated.McpTools},
     {"reference-json-api", Generated.JsonApi},
-    {"reference-licensing", Generated.Licensing}
+    {"reference-licensing", Generated.Licensing},
+    {"reference-plugins", Generated.Plugins}
   ]
 
   @section_order Builder.section_names() |> Enum.with_index() |> Map.new()

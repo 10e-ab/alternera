@@ -127,7 +127,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   end
 
   # ============================================================================
-  # Routing Rules (existing - verify still works)
+  # Pipelines (existing - verify still works)
   # ============================================================================
 
   # ============================================================================
@@ -217,24 +217,24 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   end
 
   # ============================================================================
-  # Routing Rules (existing - verify still works)
+  # Pipelines (existing - verify still works)
   # ============================================================================
 
-  describe "Routing Rules JSON:API" do
-    test "list routing rules", %{tenant: tenant, api_key: api_key} do
+  describe "Pipelines JSON:API" do
+    test "list pipelines", %{tenant: tenant, api_key: api_key} do
       resp = json_api_get("/tenants/#{tenant.id}/pipelines", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
 
-    test "CRUD routing rule", %{tenant: tenant, api_key: api_key} do
+    test "CRUD pipeline", %{tenant: tenant, api_key: api_key} do
       # Create
       body = %{
         data: %{
           type: "pipeline",
           attributes: %{
             tenant_id: tenant.id,
-            name: "system-test-rule-#{System.unique_integer([:positive])}",
+            name: "system-test-pipeline-#{System.unique_integer([:positive])}",
             host_pattern: "^.*system-test-host\\.local.*$",
             priority: 999,
             enabled: false,
@@ -252,7 +252,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
       # Read
       get_resp = json_api_get("/tenants/#{tenant.id}/pipelines/#{pipeline_id}", api_key)
       assert get_resp.status == 200
-      assert get_resp.body["data"]["attributes"]["name"] =~ "system-test-rule"
+      assert get_resp.body["data"]["attributes"]["name"] =~ "system-test-pipeline"
 
       # Update
       update_body = %{

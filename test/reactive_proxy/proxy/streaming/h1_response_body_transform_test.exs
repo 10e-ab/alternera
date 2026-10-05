@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   # Response body transformations of pipelines on the H1 codec: with the
-  # tenant's `body_transformations_enabled` on, the upstream response a rule
+  # tenant's `body_transformations_enabled` on, the upstream response a pipeline
   # with a response `body` transformation fired for is held, rewritten
   # (`BodyRewrite`) and sent with a Content-Length.
   #
@@ -264,6 +264,51 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     assert %{"method" => "GET", "url" => url, "headers" => original_headers} = original
     assert url =~ "/orders"
     refute Enum.any?(original_headers, fn {name, _} -> String.downcase(name) == "x-added" end)
+  end
+
+  defp await_response_heads(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        "SELECT response_headers, original_response FROM http_exchanges WHERE tenant_id = $1 LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[headers, original]]}} ->
+        {headers, original}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_response_heads(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange: #{inspect(other)}")
+    end
+  end
+
+  # The exchange records the response headers as returned; a response step
+  # that changed them leaves the upstream's in `original_response`.
+  test "a response a step changed keeps the upstream's headers", %{tenant: tenant} do
+    create_pipeline(tenant, [path_condition("/orders")], [
+      %{"type" => "headers", "set" => %{"X-Env" => "staging"}, "remove" => ["X-Upstream"]}
+    ])
+
+    exchange(tenant, upstream_response(~s({"a":1}), "X-Upstream: yes\r\n"))
+
+    {headers, original} = await_response_heads(tenant.id)
+    names = headers |> Map.keys() |> Enum.map(&String.downcase/1)
+    assert "x-env" in names
+    refute "x-upstream" in names
+
+    assert %{"headers" => original_headers} = original
+    original_names = original_headers |> Map.keys() |> Enum.map(&String.downcase/1)
+    assert "x-upstream" in original_names
+    refute "x-env" in original_names
+  end
+
+  test "a response no step changed has no original headers", %{tenant: tenant} do
+    exchange(tenant, upstream_response(~s({"a":1})))
+    assert {_headers, nil} = await_response_heads(tenant.id)
   end
 
   test "a request no pipeline changed has no original head", %{tenant: tenant} do

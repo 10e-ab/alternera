@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   }
 
   alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
@@ -40,7 +41,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   import ReactiveProxyWeb.NotificationHelpers
 
   import ReactiveProxyWeb.Components.PipelineExecutionComponents,
-    only: [pipeline_execution_details: 1]
+    only: [pipeline_executions_modal_body: 1]
 
   import ReactiveProxyWeb.Components.TimelineChart
 
@@ -1258,7 +1259,14 @@ defmodule ReactiveProxyWeb.SearchLive do
           {:noreply,
            assign(socket, :pipeline_executions_modal, %{
              exchange_id: exchange_id,
-             executions: executions
+             executions: executions,
+             changes:
+               ExchangeChanges.load(
+                 exchange_id,
+                 executions,
+                 current_user,
+                 tenant_id
+               )
            })}
 
         {:error, error} ->

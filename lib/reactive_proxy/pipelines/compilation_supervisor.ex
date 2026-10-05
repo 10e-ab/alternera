@@ -297,8 +297,8 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
     Logger.info("Starting compilation for tenant #{tenant_id}")
 
     with {:ok, _status} <- Storage.set_compiling(tenant_id),
-         {:ok, rules} <- fetch_tenant_pipelines(tenant_id),
-         {:ok, version} <- compile_and_store_with_retry(tenant_id, rules, compiler_options),
+         {:ok, pipelines} <- fetch_tenant_pipelines(tenant_id),
+         {:ok, version} <- compile_and_store_with_retry(tenant_id, pipelines, compiler_options),
          :ok <- maybe_load_module(tenant_id, version, load_after_compile) do
       Logger.info("Successfully completed compilation for tenant #{tenant_id} version #{version}")
 
@@ -331,10 +331,10 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
-      {:ok, rules} ->
+      {:ok, pipelines} ->
         # Convert to maps for compilation
-        rule_maps = Enum.map(rules, &pipeline_to_map/1)
-        {:ok, rule_maps}
+        pipeline_maps = Enum.map(pipelines, &pipeline_to_map/1)
+        {:ok, pipeline_maps}
 
       {:error, error} ->
         Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
@@ -342,16 +342,16 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
     end
   end
 
-  defp pipeline_to_map(rule) do
+  defp pipeline_to_map(pipeline) do
     %{
-      "id" => rule.id,
-      "name" => rule.name,
-      "host_pattern" => rule.host_pattern,
-      "priority" => rule.priority,
-      "enabled" => rule.enabled,
-      "continue" => rule.continue,
-      "conditions" => rule.conditions || [],
-      "steps" => rule.steps || []
+      "id" => pipeline.id,
+      "name" => pipeline.name,
+      "host_pattern" => pipeline.host_pattern,
+      "priority" => pipeline.priority,
+      "enabled" => pipeline.enabled,
+      "continue" => pipeline.continue,
+      "conditions" => pipeline.conditions || [],
+      "steps" => pipeline.steps || []
     }
   end
 
@@ -360,11 +360,11 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
   # compile won the insert) is retried; get_next_version/compile failures and
   # genuine store failures (e.g. DB down) propagate unchanged. Returns
   # `{:ok, version}` for the version that was actually stored.
-  defp compile_and_store_with_retry(tenant_id, rules, compiler_options, attempt \\ 1) do
+  defp compile_and_store_with_retry(tenant_id, pipelines, compiler_options, attempt \\ 1) do
     with {:ok, version} <- get_next_version(tenant_id),
          {:ok, compiled} <-
-           compile_pipelines_with_timeout(tenant_id, rules, version, compiler_options) do
-      case store_compiled_module(tenant_id, version, compiled, rules, compiler_options) do
+           compile_pipelines_with_timeout(tenant_id, pipelines, version, compiler_options) do
+      case store_compiled_module(tenant_id, version, compiled, pipelines, compiler_options) do
         :ok ->
           {:ok, version}
 
@@ -375,7 +375,7 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
                 "(cross-node) compile — retrying (attempt #{attempt}/#{@version_conflict_max_attempts})"
             )
 
-            compile_and_store_with_retry(tenant_id, rules, compiler_options, attempt + 1)
+            compile_and_store_with_retry(tenant_id, pipelines, compiler_options, attempt + 1)
           else
             {:error, reason}
           end
@@ -404,7 +404,7 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
     end
   end
 
-  defp compile_pipelines_with_timeout(tenant_id, rules, version, compiler_options) do
+  defp compile_pipelines_with_timeout(tenant_id, pipelines, version, compiler_options) do
     task =
       Task.async(fn ->
         # Include compiler options in the compilation
@@ -412,8 +412,8 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
           [version: version, include_source: true, optimize: true]
           |> Keyword.put(:compiler_options, compiler_options)
 
-        # Use the rules compiler for optimized pattern matching
-        Pipelines.Compiler.compile_pipelines(tenant_id, rules, options)
+        # Use the pipelines compiler for optimized pattern matching
+        Pipelines.Compiler.compile_pipelines(tenant_id, pipelines, options)
       end)
 
     case Task.yield(task, @compilation_timeout) || Task.shutdown(task) do
@@ -429,7 +429,7 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
     end
   end
 
-  defp store_compiled_module(tenant_id, version, compiled, _rules, compiler_options) do
+  defp store_compiled_module(tenant_id, version, compiled, _pipelines, compiler_options) do
     # Add compiler options to metadata
     metadata_with_options = Map.put(compiled.metadata, :compiler_options, compiler_options)
 

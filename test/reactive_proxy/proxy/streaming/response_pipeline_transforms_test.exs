@@ -4,13 +4,13 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms
 
-  # Rule shape mirrors what the translators receive in `:applied_pipelines`:
+  # Pipeline shape mirrors what the translators receive in `:applied_pipelines`:
   # maps with a `:response_transformations` list, already filtered to those
   # carrying non-empty transformations (Transform.Head reads
-  # `rule.response_transformations`). The tests describe one header
+  # `pipeline.response_transformations`). The tests describe one header
   # transformation as `%{headers: %{set: …, remove: …}}`; this builds the
   # stored list form from it.
-  defp rule(%{headers: header_ops}) do
+  defp pipeline(%{headers: header_ops}) do
     transformation = Map.put(header_ops, :type, "headers")
 
     %{
@@ -25,8 +25,8 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
     }
   end
 
-  describe "apply/2 — no-rules passthrough" do
-    test "empty rule list returns the header list verbatim" do
+  describe "apply/2 — no-pipelines passthrough" do
+    test "empty pipeline list returns the header list verbatim" do
       headers = [
         {"Content-Type", "text/html"},
         {"Set-Cookie", "a=1"},
@@ -82,16 +82,16 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
   end
 
   describe "apply/2 — duplicate preservation" do
-    test "duplicate Set-Cookie headers survive a rule touching another header" do
+    test "duplicate Set-Cookie headers survive a pipeline touching another header" do
       headers = [
         {"Set-Cookie", "session=abc; Path=/"},
         {"Set-Cookie", "theme=dark; Path=/"},
         {"Content-Type", "text/html"}
       ]
 
-      rules = [rule(%{headers: %{set: %{"x-injected" => "yes"}}})]
+      pipelines = [pipeline(%{headers: %{set: %{"x-injected" => "yes"}}})]
 
-      result = ResponsePipelineTransforms.apply(headers, rules)
+      result = ResponsePipelineTransforms.apply(headers, pipelines)
 
       # Both Set-Cookie instances preserved verbatim, in order; the added
       # header is appended at the end (downcased, as the transformer map
@@ -104,15 +104,15 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
              ]
     end
 
-    test "a rule changing a duplicated header updates the FIRST occurrence only" do
+    test "a pipeline changing a duplicated header updates the FIRST occurrence only" do
       headers = [
         {"Set-Cookie", "a=1"},
         {"Set-Cookie", "b=2"}
       ]
 
-      rules = [rule(%{headers: %{modify: %{"set-cookie" => "rewritten=1"}}})]
+      pipelines = [pipeline(%{headers: %{modify: %{"set-cookie" => "rewritten=1"}}})]
 
-      result = ResponsePipelineTransforms.apply(headers, rules)
+      result = ResponsePipelineTransforms.apply(headers, pipelines)
 
       # The transformer saw the first-wins value ("a=1") and changed it; the
       # second instance must NOT be collapsed away.
@@ -130,10 +130,10 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
         {"X-Custom-CASING", "keep-me"}
       ]
 
-      # Rule names a header by a different casing than the wire form.
-      rules = [rule(%{headers: %{modify: %{"CONTENT-TYPE" => "application/json"}}})]
+      # Pipeline names a header by a different casing than the wire form.
+      pipelines = [pipeline(%{headers: %{modify: %{"CONTENT-TYPE" => "application/json"}}})]
 
-      result = ResponsePipelineTransforms.apply(headers, rules)
+      result = ResponsePipelineTransforms.apply(headers, pipelines)
 
       assert result == [
                {"Content-Type", "application/json"},
@@ -152,8 +152,8 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
         {"ETag", "\"abc\""}
       ]
 
-      rules = [
-        rule(%{
+      pipelines = [
+        pipeline(%{
           headers: %{
             set: %{"cache-control" => "max-age=60"},
             remove: ["x-remove-me"],
@@ -162,7 +162,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
         })
       ]
 
-      result = ResponsePipelineTransforms.apply(headers, rules)
+      result = ResponsePipelineTransforms.apply(headers, pipelines)
 
       assert result == [
                {"Content-Type", "text/html"},
@@ -172,18 +172,18 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
              ]
     end
 
-    test "a rule setting a header to its existing value leaves the list untouched" do
+    test "a pipeline setting a header to its existing value leaves the list untouched" do
       headers = [
         {"Content-Type", "text/html"},
         {"Set-Cookie", "a=1"},
         {"Set-Cookie", "b=2"}
       ]
 
-      rules = [rule(%{headers: %{set: %{"content-type" => "text/html"}}})]
+      pipelines = [pipeline(%{headers: %{set: %{"content-type" => "text/html"}}})]
 
       # Value unchanged → key is not "changed" → originals (duplicates and
       # casing included) pass through verbatim.
-      assert ResponsePipelineTransforms.apply(headers, rules) == headers
+      assert ResponsePipelineTransforms.apply(headers, pipelines) == headers
     end
   end
 end

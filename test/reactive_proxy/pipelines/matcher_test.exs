@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
 
   describe "matches?/2" do
     test "matches request with host pattern only" do
-      rule = %{
+      pipeline = %{
         host_pattern: "api.example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("api.example.com"),
         conditions: []
@@ -68,23 +68,23 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
         path: "/users"
       }
 
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "matches request with wildcard host pattern" do
-      rule = %{
+      pipeline = %{
         host_pattern: "*.example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("*.example.com"),
         conditions: []
       }
 
-      assert Pipelines.Matcher.matches?(rule, %{host: "api.example.com"})
-      assert Pipelines.Matcher.matches?(rule, %{host: "www.example.com"})
-      refute Pipelines.Matcher.matches?(rule, %{host: "example.com"})
+      assert Pipelines.Matcher.matches?(pipeline, %{host: "api.example.com"})
+      assert Pipelines.Matcher.matches?(pipeline, %{host: "www.example.com"})
+      refute Pipelines.Matcher.matches?(pipeline, %{host: "example.com"})
     end
 
     test "matches request with path condition" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -93,14 +93,14 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
       }
 
       request = %{host: "example.com", path: "/api/users"}
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
 
       request = %{host: "example.com", path: "/web/users"}
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "matches request with method condition" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -109,14 +109,14 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
       }
 
       request = %{host: "example.com", method: "POST"}
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
 
       request = %{host: "example.com", method: "GET"}
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "matches request with protocol condition" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -125,14 +125,14 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
       }
 
       request = %{host: "example.com", url: "https://example.com/test"}
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
 
       request = %{host: "example.com", url: "http://example.com/test"}
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "matches request with header condition" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -150,18 +150,18 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
         headers: %{"X-Custom-Header" => "test"}
       }
 
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
 
       request = %{
         host: "example.com",
         headers: %{"X-Custom-Header" => "wrong"}
       }
 
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "matches request with query parameter condition" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -178,18 +178,18 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
         query_string: "api_key=secret&user=test"
       }
 
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
 
       request = %{
         host: "example.com",
         query_string: "user=test"
       }
 
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "matches request with multiple conditions (AND logic)" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -205,7 +205,7 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
         path: "/api/users"
       }
 
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
 
       # Only one condition matches
       request = %{
@@ -214,33 +214,33 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
         path: "/api/users"
       }
 
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "does not match when host pattern doesn't match" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: []
       }
 
       request = %{host: "different.com"}
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "handles nil conditions gracefully" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: nil
       }
 
       request = %{host: "example.com"}
-      assert Pipelines.Matcher.matches?(rule, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
     end
 
     test "handles missing request fields gracefully" do
-      rule = %{
+      pipeline = %{
         host_pattern: "example.com",
         compiled_pattern: Pipelines.Matcher.compile_pattern("example.com"),
         conditions: [
@@ -250,7 +250,7 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
 
       # Request without headers field
       request = %{host: "example.com"}
-      refute Pipelines.Matcher.matches?(rule, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
     end
   end
 end

@@ -10,6 +10,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Pipelines.Changes.ValidateSteps
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
@@ -381,17 +382,19 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {test_summary, test_changes, test_errors} =
       preview_tests(parsed.tests, tenant_id, mode, scope)
 
-    {rule_summary, rule_changes, rule_errors} =
+    {pipeline_summary, pipeline_changes, pipeline_errors} =
       preview_pipelines(parsed.pipelines, tenant_id, mode)
 
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
 
-    errors = errors ++ parsed.errors ++ test_errors ++ rule_errors
-    changes = test_changes ++ rule_changes
+    errors = errors ++ parsed.errors ++ test_errors ++ pipeline_errors
+    changes = test_changes ++ pipeline_changes
 
     warnings =
-      warnings ++ probe_skip_warnings(parsed.tests) ++ unlicensed_step_warnings(parsed.pipelines)
+      warnings ++
+        probe_skip_warnings(parsed.tests) ++
+        unlicensed_step_warnings(parsed.pipelines) ++ unknown_plugin_warnings(parsed.pipelines)
 
     preview = %{
       format_version: parsed.format_version,
@@ -401,7 +404,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       mode: mode,
       summary: %{
         tests: test_summary,
-        pipelines: rule_summary,
+        pipelines: pipeline_summary,
         settings: settings_summary
       },
       changes: changes
@@ -563,12 +566,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp contains_mask_token?(list) when is_list(list), do: Enum.any?(list, &contains_mask_token?/1)
   defp contains_mask_token?(_other), do: false
 
-  defp preview_pipelines(rules, tenant_id, mode) do
+  defp preview_pipelines(pipelines, tenant_id, mode) do
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
 
-    existing_rules =
+    existing_pipelines =
       case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
         {:ok, results} ->
           results
@@ -578,15 +581,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
           []
       end
 
-    existing_by_id = Map.new(existing_rules, fn r -> {r.id, r} end)
+    existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
 
     existing_by_name =
-      Map.new(existing_rules, fn r -> {r.name, r} end)
+      Map.new(existing_pipelines, fn r -> {r.name, r} end)
 
     {summary, changes, errors} =
-      Enum.reduce(rules, {summary, changes, errors}, fn rule_data, {sum, ch, errs} ->
-        name = rule_data["name"]
-        existing = find_existing(rule_data, existing_by_id, existing_by_name)
+      Enum.reduce(pipelines, {summary, changes, errors}, fn pipeline_data, {sum, ch, errs} ->
+        name = pipeline_data["name"]
+        existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
 
         cond do
           name == nil ->
@@ -596,7 +599,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
             {%{sum | skip: sum.skip + 1}, ch, errs}
 
           existing != nil ->
-            diff = compute_pipeline_diff(rule_data, existing, mode)
+            diff = compute_pipeline_diff(pipeline_data, existing, mode)
 
             if map_size(diff) == 0 do
               {%{sum | skip: sum.skip + 1}, ch, errs}
@@ -647,7 +650,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     use_host_auth: true
   }
 
-  @rule_defaults %{
+  @pipeline_defaults %{
     host_pattern: ".*",
     priority: 100,
     enabled: true,
@@ -820,7 +823,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"labels", :labels}
     ]
 
-    unstated = unstated_for(mode, @rule_defaults)
+    unstated = unstated_for(mode, @pipeline_defaults)
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
       compare_field(
@@ -937,31 +940,31 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp import_pipelines(%{pipelines: pipelines}, tenant_id, mode, actor, results) do
-    existing_rules =
+    existing_pipelines =
       case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
-        {:ok, rules} ->
-          rules
+        {:ok, existing} ->
+          existing
 
         {:error, error} ->
           Logger.error("Failed to read existing pipelines for import: #{inspect(error)}")
           []
       end
 
-    existing_by_id = Map.new(existing_rules, fn r -> {r.id, r} end)
-    existing_by_name = Map.new(existing_rules, fn r -> {r.name, r} end)
+    existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
+    existing_by_name = Map.new(existing_pipelines, fn r -> {r.name, r} end)
 
-    Enum.reduce(pipelines, results, fn rule_data, acc ->
-      name = rule_data["name"]
-      existing = find_existing(rule_data, existing_by_id, existing_by_name)
+    Enum.reduce(pipelines, results, fn pipeline_data, acc ->
+      name = pipeline_data["name"]
+      existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
 
       case {existing, mode} do
         {nil, _} ->
-          case create_pipeline_from_import(rule_data, tenant_id, actor) do
+          case create_pipeline_from_import(pipeline_data, tenant_id, actor) do
             {:ok, _} ->
               update_in(acc, [:pipelines, :created], &(&1 + 1))
 
             {:error, error} ->
-              Logger.error("Failed to import rule '#{name}': #{inspect(error)}")
+              Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
               update_in(acc, [:pipelines, :failed], &(&1 + 1))
           end
 
@@ -970,12 +973,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
         {existing, :update_existing} ->
           existing
-          |> update_pipeline_from_import(rule_data, tenant_id, actor)
+          |> update_pipeline_from_import(pipeline_data, tenant_id, actor)
           |> count_write(acc, :pipelines, name)
 
         {existing, :overwrite_all} ->
           existing
-          |> overwrite_pipeline_from_import(rule_data, tenant_id, actor)
+          |> overwrite_pipeline_from_import(pipeline_data, tenant_id, actor)
           |> count_write(acc, :pipelines, name)
       end
     end)
@@ -1236,13 +1239,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
     params =
       data
       |> pipeline_params()
-      |> with_defaults(@rule_defaults)
+      |> with_defaults(@pipeline_defaults)
       |> Map.put(:tenant_id, tenant_id)
 
     opts = build_ash_opts(tenant_id, actor)
 
     Pipeline
-    |> Ash.Changeset.for_create(:create, params, opts)
+    |> Ash.Changeset.for_create(:create, params, pipeline_import_opts(opts))
     |> Ash.create(Keyword.take(opts, [:tenant]))
   end
 
@@ -1252,7 +1255,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp overwrite_pipeline_from_import(existing, data, tenant_id, actor) do
-    params = data |> pipeline_params() |> with_defaults(@rule_defaults)
+    params = data |> pipeline_params() |> with_defaults(@pipeline_defaults)
     write_pipeline(existing, params, tenant_id, actor)
   end
 
@@ -1260,9 +1263,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
     opts = build_ash_opts(tenant_id, actor)
 
     existing
-    |> Ash.Changeset.for_update(:update, params, opts)
+    |> Ash.Changeset.for_update(:update, params, pipeline_import_opts(opts))
     |> Ash.update(Keyword.take(opts, [:tenant]))
   end
+
+  # An imported step naming a plugin this installation does not have is
+  # kept, not refused (`ValidateSteps.import_context/0`): the pipeline lands
+  # whole, the step is shown unavailable and never runs. The preview warns
+  # about each one (`unknown_plugin_warnings/1`).
+  defp pipeline_import_opts(opts),
+    do: Keyword.put(opts, :context, ValidateSteps.import_context())
 
   # nil means "the document does not say"; a default fills it where there is
   # one, and a stated value (false and %{} included) wins over the default.
@@ -1428,7 +1438,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp licensed_step?(%{"plugin" => id}) do
     case Plugins.fetch(id) do
       {:ok, plugin} -> Plugins.licensed?(plugin)
-      # An unknown plugin is left for the resource to refuse with its message.
+      # An unknown plugin is kept (`pipeline_import_opts/1`).
       :error -> true
     end
   end
@@ -1442,6 +1452,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
         not licensed_step?(step) do
       "Pipeline #{inspect(pipeline["name"])}: its #{step["plugin"]} step will not be imported " <>
         "because this installation is not licensed for it"
+    end
+  end
+
+  defp unknown_plugin_warnings(pipelines) do
+    for %{"steps" => steps} = pipeline <- pipelines,
+        is_list(steps),
+        %{"plugin" => id} <- steps,
+        Plugins.fetch(id) == :error do
+      "Pipeline #{inspect(pipeline["name"])}: its #{id} step names a plugin that is not " <>
+        "installed here; the step will be imported but will not run"
     end
   end
 

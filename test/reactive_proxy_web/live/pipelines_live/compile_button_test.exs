@@ -20,10 +20,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileButtonTest do
         })
 
       # Create a few test pipelines
-      rule1 =
+      pipeline1 =
         insert_pipeline(%{
           tenant_id: tenant.id,
-          name: "Test Rule 1",
+          name: "Test Pipeline 1",
           host_pattern: "api.example.com",
           enabled: true,
           priority: 10,
@@ -32,10 +32,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileButtonTest do
           ]
         })
 
-      rule2 =
+      pipeline2 =
         insert_pipeline(%{
           tenant_id: tenant.id,
-          name: "Test Rule 2",
+          name: "Test Pipeline 2",
           host_pattern: "*.staging.com",
           enabled: true,
           priority: 20,
@@ -46,7 +46,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileButtonTest do
 
       conn = log_in_user(conn, admin_user)
 
-      {:ok, conn: conn, tenant: tenant, admin_user: admin_user, rule1: rule1, rule2: rule2}
+      {:ok,
+       conn: conn,
+       tenant: tenant,
+       admin_user: admin_user,
+       pipeline1: pipeline1,
+       pipeline2: pipeline2}
     end
 
     test "displays compile button for users", %{conn: conn} do
@@ -59,30 +64,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileButtonTest do
       assert html =~ "phx-click=\"show_compile_modal\""
     end
 
-    test "compile button is enabled when rules exist", %{conn: conn} do
+    test "compile button is enabled when pipelines exist", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/pipelines")
 
-      # Button should be enabled when rules exist
+      # Button should be enabled when pipelines exist
       _compile_button = element(view, "#compile-pipelines-button")
       refute has_element?(view, "#compile-pipelines-button[disabled]")
       assert has_element?(view, "#compile-pipelines-button:not([disabled])")
     end
 
-    test "compile button is disabled when no enabled rules exist", %{
+    test "compile button is disabled when no enabled pipelines exist", %{
       conn: conn,
-      rule1: rule1,
-      rule2: rule2,
+      pipeline1: pipeline1,
+      pipeline2: pipeline2,
       tenant: tenant
     } do
-      # Disable all rules
-      rule1
+      # Disable all pipelines
+      pipeline1
       |> Ash.Changeset.for_update(:update, %{enabled: false},
         authorize?: false,
         tenant: tenant.id
       )
       |> Ash.update!(tenant: tenant.id)
 
-      rule2
+      pipeline2
       |> Ash.Changeset.for_update(:update, %{enabled: false},
         authorize?: false,
         tenant: tenant.id
@@ -91,7 +96,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileButtonTest do
 
       {:ok, view, _html} = live(conn, "/pipelines")
 
-      # Button should be disabled when no enabled rules exist
+      # Button should be disabled when no enabled pipelines exist
       assert has_element?(view, "#compile-pipelines-button[disabled]")
     end
 

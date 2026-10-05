@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
   @moduledoc """
-  What the H2 codec records for an exchange a rule's body transformations
+  What the H2 codec records for an exchange a pipeline's body transformations
   rewrote: the bodies as the client and the upstream sent them in the body
   columns, and the rewritten ones in `rewritten_bodies`.
 

@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
               "Content-Type" => "application/json",
               "Content-Length" => "12",
               "Date" => "Mon, 01 Jan 2026 00:00:00 GMT",
-              "REACTIVE-PROXY-RULE-APPLIED" => "1",
+              "REACTIVE-PROXY-PIPELINE-APPLIED" => "1",
               "X-Trace-Id" => "abc"
             }
           }),

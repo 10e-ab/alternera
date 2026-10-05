@@ -11,7 +11,7 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
   Verifies that HTTP requests to hosts in ignored_hosts are correctly
   passed through without recording, even when the tenant is using
-  compiled routing rules.
+  compiled pipelines.
 
   Run with: elixir system_test/http_passthrough_compiled_test.exs
   Requires: Proxy server running on port 8888
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
     end
   end
 
-  # Compile rules and activate compiled mode for tenant
+  # Compile pipelines and activate compiled mode for tenant
   defp compile_and_activate(tenant_id) do
     case SystemTestHelper.compile_and_activate_pipelines(tenant_id) do
       {:ok, %{"version" => version}} ->

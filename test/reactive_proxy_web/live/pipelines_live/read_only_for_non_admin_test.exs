@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   @moduledoc """
   Writing a pipeline needs the tenant admin role; reading one does not.
-  A `log_viewer` and a `test_admin` see the rules list and can open a rule,
+  A `log_viewer` and a `test_admin` see the pipelines list and can open a pipeline,
   get no write controls, and have every write event refused when it is
   pushed by hand. A tenant admin is unaffected.
 
@@ -47,9 +47,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
 
-    # Two rules sharing a host, so the default grouping puts them under one
+    # Two pipelines sharing a host, so the default grouping puts them under one
     # tree group node (path "0").
-    enabled_rule =
+    enabled_pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
         name: "Readable A",
@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       )
       |> Ash.update!(tenant: tenant.id)
 
-    disabled_rule =
+    disabled_pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
         name: "Readable B",
@@ -73,14 +73,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         enabled: false
       })
 
-    {:ok, tenant: tenant, enabled_rule: enabled_rule, disabled_rule: disabled_rule}
+    {:ok,
+     tenant: tenant, enabled_pipeline: enabled_pipeline, disabled_pipeline: disabled_pipeline}
   end
 
   defp sign_in(conn, tenant, role) do
     log_in_user(conn, MaskingFixtures.member(tenant, role))
   end
 
-  defp rules(tenant) do
+  defp pipelines(tenant) do
     Pipeline
     |> Ash.read!(tenant: tenant.id, authorize?: false)
     |> Enum.sort_by(& &1.priority)
@@ -88,8 +89,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
   # Everything a write could change, for "nothing changed" assertions.
   defp snapshot(tenant) do
-    Enum.map(rules(tenant), fn rule ->
-      Map.take(rule, [
+    Enum.map(pipelines(tenant), fn pipeline ->
+      Map.take(pipeline, [
         :id,
         :name,
         :host_pattern,
@@ -108,7 +109,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     assert msg == message
   end
 
-  defp valid_rule_params(name) do
+  defp valid_pipeline_params(name) do
     %{
       "pipeline" => %{
         "name" => name,
@@ -125,31 +126,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         {:ok, conn: sign_in(conn, tenant, unquote(role))}
       end
 
-      test "sees the rules in the tree view without write controls", %{conn: conn} = ctx do
+      test "sees the pipelines in the tree view without write controls", %{conn: conn} = ctx do
         {:ok, view, _html} = live(conn, "/pipelines?pipelines_expanded=0")
 
         assert has_element?(view, "[data-tree-node='leaf']", "Readable A")
         assert has_element?(view, "[data-tree-node='leaf']", "Readable B")
-        assert has_element?(view, "#pipeline-tree-view-#{ctx.enabled_rule.id}")
-        refute has_element?(view, "#pipeline-tree-edit-#{ctx.enabled_rule.id}")
+        assert has_element?(view, "#pipeline-tree-view-#{ctx.enabled_pipeline.id}")
+        refute has_element?(view, "#pipeline-tree-edit-#{ctx.enabled_pipeline.id}")
 
         for selector <- @write_controls do
           refute has_element?(view, selector), "#{selector} is offered to a #{unquote(role)}"
         end
 
-        # Reading is untouched: the rule can still be tested and filtered.
+        # Reading is untouched: the pipeline can still be tested and filtered.
         assert has_element?(view, "[phx-click='test_pipeline']")
       end
 
-      test "sees the rules in the table view without write controls", %{conn: conn} = ctx do
-        id = ctx.enabled_rule.id
+      test "sees the pipelines in the table view without write controls", %{conn: conn} = ctx do
+        id = ctx.enabled_pipeline.id
 
         {:ok, view, _html} =
           live(conn, "/pipelines?pipelines_view=table&pipelines_row_expanded=#{id}")
 
         assert has_element?(view, "#pipelines-table", "Readable A")
         assert has_element?(view, "#pipeline-status-#{id}", "Enabled")
-        assert has_element?(view, "#pipeline-status-#{ctx.disabled_rule.id}", "Disabled")
+        assert has_element?(view, "#pipeline-status-#{ctx.disabled_pipeline.id}", "Disabled")
         assert has_element?(view, "#pipeline-menu-edit-#{id}", "View")
         refute has_element?(view, "#pipeline-menu-edit-#{id}", "Edit")
 
@@ -158,8 +159,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         end
       end
 
-      test "opens a rule read-only", %{conn: conn} = ctx do
-        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_rule.id}/edit")
+      test "opens a pipeline read-only", %{conn: conn} = ctx do
+        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
 
         assert has_element?(view, "#pipeline-editor-read-only-note")
         assert has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
@@ -187,7 +188,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
         log =
           capture_log(fn ->
-            render_click(view, "delete", %{"id" => ctx.enabled_rule.id})
+            render_click(view, "delete", %{"id" => ctx.enabled_pipeline.id})
             assert_refused(view, "You don't have permission to delete pipelines")
           end)
 
@@ -203,7 +204,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
           log =
             capture_log(fn ->
-              render_click(view, "toggle_enabled", %{"pipeline_id" => ctx.enabled_rule.id})
+              render_click(view, "toggle_enabled", %{"pipeline_id" => ctx.enabled_pipeline.id})
               assert_refused(view, "You don't have permission to enable or disable pipelines")
             end)
 
@@ -252,31 +253,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       test "has save refused in the editor", %{conn: conn, tenant: tenant} = ctx do
         before = snapshot(tenant)
-        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_rule.id}/edit")
+        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
 
         log =
           capture_log(fn ->
             view
             |> with_target("#pipeline-editor")
-            |> render_submit("save", valid_rule_params("Overwritten"))
+            |> render_submit("save", valid_pipeline_params("Overwritten"))
 
             assert_refused(view, "You don't have permission to change pipelines")
           end)
 
         assert log =~ "PipelinesLive.Editor save refused"
         assert snapshot(tenant) == before
-        # Still on the rule, still read-only.
+        # Still on the pipeline, still read-only.
         assert has_element?(view, "#pipeline_name[value='Readable A']")
         refute has_element?(view, "#pipeline-editor-save")
       end
 
       test "has the editor's editing events refused", %{conn: conn, tenant: tenant} = ctx do
         before = snapshot(tenant)
-        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_rule.id}/edit")
+        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
         editor = with_target(view, "#pipeline-editor")
 
         for {event, params} <- [
-              {"validate", valid_rule_params("Changed")},
+              {"validate", valid_pipeline_params("Changed")},
               {"add_label", %{"key" => "env", "value" => "prod"}},
               {"remove_label", %{"key" => "team"}},
               {"update_label_value", %{"key" => "team", "value" => "other"}},
@@ -304,7 +305,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       end
 
       test "can read the version history but not restore", %{conn: conn, tenant: tenant} = ctx do
-        id = ctx.enabled_rule.id
+        id = ctx.enabled_pipeline.id
         before = snapshot(tenant)
         {:ok, view, _html} = live(conn, "/pipelines/#{id}/edit")
 
@@ -340,12 +341,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         assert has_element?(view, selector), "#{selector} is missing for a tenant admin"
       end
 
-      assert has_element?(view, "#pipeline-tree-edit-#{ctx.enabled_rule.id}")
-      refute has_element?(view, "#pipeline-tree-view-#{ctx.enabled_rule.id}")
+      assert has_element?(view, "#pipeline-tree-edit-#{ctx.enabled_pipeline.id}")
+      refute has_element?(view, "#pipeline-tree-view-#{ctx.enabled_pipeline.id}")
     end
 
     test "gets every write control in the table view", %{conn: conn} = ctx do
-      id = ctx.enabled_rule.id
+      id = ctx.enabled_pipeline.id
 
       {:ok, view, _html} =
         live(conn, "/pipelines?pipelines_view=table&pipelines_row_expanded=#{id}")
@@ -359,19 +360,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       refute has_element?(view, "#pipeline-status-#{id}")
     end
 
-    test "toggles and deletes a rule", %{conn: conn, tenant: tenant} = ctx do
+    test "toggles and deletes a pipeline", %{conn: conn, tenant: tenant} = ctx do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
-      view |> element("#pipeline-status-toggle-#{ctx.enabled_rule.id}") |> render_click()
+      view |> element("#pipeline-status-toggle-#{ctx.enabled_pipeline.id}") |> render_click()
 
       assert %{enabled: false} =
-               Ash.get!(Pipeline, ctx.enabled_rule.id, tenant: tenant.id, authorize?: false)
+               Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
 
-      render_click(view, "delete", %{"id" => ctx.disabled_rule.id})
+      render_click(view, "delete", %{"id" => ctx.disabled_pipeline.id})
       assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
       assert msg == "Pipeline deleted successfully"
 
-      assert [%{name: "Readable A"}] = rules(tenant)
+      assert [%{name: "Readable A"}] = pipelines(tenant)
     end
 
     test "runs a node bulk action", %{conn: conn, tenant: tenant} do
@@ -383,11 +384,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
       assert msg == "Enabled 2 pipelines"
-      assert Enum.all?(rules(tenant), & &1.enabled)
+      assert Enum.all?(pipelines(tenant), & &1.enabled)
     end
 
-    test "edits a rule", %{conn: conn, tenant: tenant} = ctx do
-      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_rule.id}/edit")
+    test "edits a pipeline", %{conn: conn, tenant: tenant} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
 
       refute has_element?(view, "#pipeline-editor-read-only-note")
       refute has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
@@ -396,39 +397,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       view
       |> element("#pipeline-editor-form")
-      |> render_submit(valid_rule_params("Renamed"))
+      |> render_submit(valid_pipeline_params("Renamed"))
 
       assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
       assert msg == "Pipeline updated successfully"
 
       assert %{name: "Renamed", host_pattern: "written.example.com", priority: 5} =
-               Ash.get!(Pipeline, ctx.enabled_rule.id, tenant: tenant.id, authorize?: false)
+               Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
     end
 
-    test "creates a rule from /pipelines/new", %{conn: conn, tenant: tenant} do
+    test "creates a pipeline from /pipelines/new", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/pipelines/new")
 
       assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
 
       view
       |> element("#pipeline-editor-form")
-      |> render_submit(valid_rule_params("Brand New"))
+      |> render_submit(valid_pipeline_params("Brand New"))
 
       assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
       assert msg == "Pipeline created successfully"
-      assert "Brand New" in Enum.map(rules(tenant), & &1.name)
+      assert "Brand New" in Enum.map(pipelines(tenant), & &1.name)
     end
 
     test "is offered Restore in the version history", %{conn: conn, tenant: tenant} = ctx do
       # A second version, so there is something to restore to.
-      ctx.enabled_rule
+      ctx.enabled_pipeline
       |> Ash.Changeset.for_update(:update, %{name: "Readable A2"},
         authorize?: false,
         tenant: tenant.id
       )
       |> Ash.update!(tenant: tenant.id)
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_rule.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
       view |> element("button[phx-click='toggle_history']") |> render_click()
 
       [version | _] =
@@ -446,18 +447,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     test "is refused once demoted, although the controls are still shown", %{
       conn: conn,
       tenant: tenant,
-      enabled_rule: rule
+      enabled_pipeline: pipeline
     } do
       user = MaskingFixtures.member(tenant, "tenant_admin")
       {:ok, view, _html} = live(log_in_user(conn, user), "/pipelines?pipelines_view=table")
 
-      assert has_element?(view, "#pipeline-status-toggle-#{rule.id}")
+      assert has_element?(view, "#pipeline-status-toggle-#{pipeline.id}")
       MaskingFixtures.set_role(user, tenant, "log_viewer")
       before = snapshot(tenant)
 
       log =
         capture_log(fn ->
-          view |> element("#pipeline-status-toggle-#{rule.id}") |> render_click()
+          view |> element("#pipeline-status-toggle-#{pipeline.id}") |> render_click()
           assert_refused(view, "You don't have permission to enable or disable pipelines")
         end)
 

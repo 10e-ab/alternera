@@ -23,14 +23,14 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id, timezone: "UTC"})
 
-    rules = %{
+    pipelines = %{
       orders:
-        create_pipeline(tenant, "B orders rule", "orders.example.com",
+        create_pipeline(tenant, "B orders pipeline", "orders.example.com",
           priority: 10,
           labels: %{"env" => "prod", "team" => "shop"}
         ),
       billing:
-        create_pipeline(tenant, "C billing rule", "billing.example.com",
+        create_pipeline(tenant, "C billing pipeline", "billing.example.com",
           priority: 100,
           labels: %{"env" => "prod"}
         ),
@@ -47,11 +47,11 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
         )
     }
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, rules: rules}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipelines: pipelines}
   end
 
   describe "filter panel" do
-    test "each field narrows the rows and is written to the URL", %{conn: conn, rules: r} do
+    test "each field narrows the rows and is written to the URL", %{conn: conn, pipelines: r} do
       session = visit(conn, @page)
       assert rows(session) == ids(r, [:orders, :disabled, :billing, :continuing])
 
@@ -82,7 +82,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       )
     end
 
-    test "a deep link shows the same rows and fills the fields in", %{conn: conn, rules: r} do
+    test "a deep link shows the same rows and fills the fields in", %{conn: conn, pipelines: r} do
       session =
         visit(
           conn,
@@ -102,7 +102,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       |> assert_has(~s(#{@form} select[name="filters[continue]"] option[selected]), text: "No")
     end
 
-    test "Clear brings every row back and drops the params", %{conn: conn, rules: r} do
+    test "Clear brings every row back and drops the params", %{conn: conn, pipelines: r} do
       session =
         conn
         |> visit(@page <> "&pipelines_list_name=orders&pipelines_list_enabled=disabled")
@@ -114,7 +114,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       assert_has(session, ~s(#{@form} input[name="filters[name]"][value=""]))
     end
 
-    test "the filters stay in the URL behind the editor", %{conn: conn, rules: r} do
+    test "the filters stay in the URL behind the editor", %{conn: conn, pipelines: r} do
       filtered = Map.put(@base_params, "pipelines_list_name", "orders")
 
       session =
@@ -130,7 +130,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
   describe "sorting" do
     test "a header click sorts, and the sort outlives a filter change and a reload", %{
       conn: conn,
-      rules: r
+      pipelines: r
     } do
       session = conn |> visit(@page) |> click_button("Name / Description")
       assert rows(session) == ids(r, [:continuing, :orders, :billing, :disabled])
@@ -148,7 +148,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       assert rows(reloaded) == ids(r, [:continuing, :orders, :disabled])
     end
 
-    test "a second click reverses the order", %{conn: conn, rules: r} do
+    test "a second click reverses the order", %{conn: conn, pipelines: r} do
       session =
         conn
         |> visit(@page)
@@ -171,12 +171,12 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
   end
 
   describe "label filters" do
-    # A rule's labels are buttons in its expanded row. The row is opened by
+    # A pipeline's labels are buttons in its expanded row. The row is opened by
     # deep link — expansion lives in the URL — because the row toggle is a
     # click on the row itself, not a button.
     test "clicking a label narrows the list, and the filter lives in the URL", %{
       conn: conn,
-      rules: r
+      pipelines: r
     } do
       open = %{"pipelines_row_expanded" => r.orders.id}
 
@@ -197,7 +197,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       assert rows(reloaded) == ids(r, [:orders, :billing])
     end
 
-    test "a second label narrows further; removing one widens again", %{conn: conn, rules: r} do
+    test "a second label narrows further; removing one widens again", %{conn: conn, pipelines: r} do
       open = %{"pipelines_row_expanded" => r.orders.id}
 
       session =
@@ -224,9 +224,9 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       assert_url(session, "/pipelines", query_params: Map.merge(@base_params, open))
     end
 
-    # The tree groups by host by default and starts collapsed, so a rule shows
+    # The tree groups by host by default and starts collapsed, so a pipeline shows
     # as its host's group.
-    test "the tree view filters by label too", %{conn: conn, rules: r} do
+    test "the tree view filters by label too", %{conn: conn, pipelines: r} do
       session =
         conn
         |> visit("/pipelines?pipelines_list_labels=env%3Dstaging")
@@ -237,7 +237,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
 
     test "a hand-edited label param matches nothing and can be removed", %{
       conn: conn,
-      rules: r
+      pipelines: r
     } do
       session = visit(conn, @page <> "&pipelines_list_labels=%25zz")
       assert rows(session) == []
@@ -251,9 +251,9 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
     test "page 2 keeps the filter and holds the rest of the matches", %{
       conn: conn,
       tenant: tenant,
-      rules: r
+      pipelines: r
     } do
-      # Twenty per page. With the three existing "orders" rules, twenty more
+      # Twenty per page. With the three existing "orders" pipelines, twenty more
       # push exactly three onto page 2 — the three with the highest priority
       # numbers, since the default sort is priority ascending.
       extra =
@@ -305,7 +305,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       )
     end
 
-    test "a page past the end shows the last page", %{conn: conn, tenant: tenant, rules: r} do
+    test "a page past the end shows the last page", %{conn: conn, tenant: tenant, pipelines: r} do
       for n <- 1..20 do
         create_pipeline(tenant, "E orders extra #{n}", "extra.example.com", priority: 30 + n)
       end
@@ -319,7 +319,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
 
   defp rows(session), do: visible_row_ids(session, @table)
 
-  defp ids(rules, keys), do: Enum.map(keys, &Map.fetch!(rules, &1).id)
+  defp ids(pipelines, keys), do: Enum.map(keys, &Map.fetch!(pipelines, &1).id)
 
   defp create_pipeline(tenant, name, host_pattern, opts) do
     Pipeline
@@ -328,7 +328,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       %{
         tenant_id: tenant.id,
         name: name,
-        description: "Feature test rule",
+        description: "Feature test pipeline",
         host_pattern: host_pattern,
         priority: Keyword.fetch!(opts, :priority),
         enabled: Keyword.get(opts, :enabled, true),

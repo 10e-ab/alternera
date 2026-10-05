@@ -18,6 +18,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
       pipeline matches, so a pipeline still being written shows its effect;
     * **response** — the recorded response head before and after the
       response phase (`Runner.run_response/2`), when the exchange has one;
+      it starts from the headers as the upstream sent them
+      (`Proxy.OriginalResponse`) when a response step changed them;
     * **bodies** — per side, the recorded body before and after the body
       phase (`Runner.run_body/3`) when a step asks for it, under the same
       gate (`body_transformations_enabled`) and cap
@@ -37,6 +39,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.{Matcher, Runner}
   alias ReactiveProxy.Proxy.OriginalRequest
+  alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Settings
 
   @type body_result ::
@@ -264,7 +267,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
         nil
 
       status ->
-        before = %{status: status, headers: Map.get(exchange, :response_headers) || %{}}
+        # The headers as the upstream sent them when a response step changed
+        # them (`Proxy.OriginalResponse`), so the preview does not run on top
+        # of the pipelines' own effect; otherwise the recorded headers, which
+        # then are the original.
+        headers =
+          OriginalResponse.headers_of_exchange(exchange) ||
+            Map.get(exchange, :response_headers) || %{}
+
+        before = %{status: status, headers: headers}
 
         {after_response, [outcomes]} =
           Runner.run_response([prepared], Map.put(before, :body, <<>>))

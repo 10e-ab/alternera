@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Pipelines.Condition do
   # `value` as "any of these": `Pipelines.Matcher` directly, and the compiler
   # leaves a list to it rather than building a head. The schema's `value` is a
   # string and cannot cast a list, so a method list is kept out of the cast and
-  # checked here instead; refusing it made a stored rule with one impossible to
+  # checked here instead; refusing it made a stored pipeline with one impossible to
   # save again once `:update` began validating conditions.
   defp method_value_list(attrs) do
     type = Map.get(attrs, "type", Map.get(attrs, :type))

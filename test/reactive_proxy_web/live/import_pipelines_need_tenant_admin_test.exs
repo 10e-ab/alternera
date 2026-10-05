@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
   @moduledoc """
-  Importing a pipeline is a rule write, which needs the tenant admin
-  role. For any other member the import page leaves the file's rules out:
-  the Include row shows Rules unticked and disabled, ticking it by hand is
-  refused, and Apply writes no rule. A tenant admin is unaffected.
+  Importing a pipeline is a pipeline write, which needs the tenant admin
+  role. For any other member the import page leaves the file's pipelines out:
+  the Include row shows Pipelines unticked and disabled, ticking it by hand is
+  refused, and Apply writes no pipeline. A tenant admin is unaffected.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -24,11 +24,11 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
     {:ok, tenant: create_tenant()}
   end
 
-  defp rule_yaml do
+  defp pipeline_yaml do
     Exporter.to_yaml(%{
       "format_version" => 1,
       "resource_type" => "pipeline",
-      "name" => "Imported Rule",
+      "name" => "Imported Pipeline",
       "host_pattern" => "imported.example.com",
       "priority" => 100,
       "enabled" => true
@@ -41,15 +41,15 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
 
     view
     |> file_input("#import-upload-form", :import_file, [
-      %{name: "rule.yaml", content: rule_yaml(), type: "application/x-yaml"}
+      %{name: "pipeline.yaml", content: pipeline_yaml(), type: "application/x-yaml"}
     ])
-    |> render_upload("rule.yaml")
+    |> render_upload("pipeline.yaml")
 
     view |> element("#import-upload-form") |> render_submit()
     view
   end
 
-  defp rule_names(tenant) do
+  defp pipeline_names(tenant) do
     Pipeline
     |> Ash.read!(tenant: tenant.id, authorize?: false)
     |> Enum.map(& &1.name)
@@ -57,7 +57,7 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
 
   for role <- ["log_viewer", "test_admin"] do
     describe "a #{role}" do
-      test "gets the file's rules unticked and disabled", %{conn: conn, tenant: tenant} do
+      test "gets the file's pipelines unticked and disabled", %{conn: conn, tenant: tenant} do
         view = preview(conn, tenant, unquote(role))
 
         assert has_element?(view, "#import-include-pipelines[disabled]")
@@ -78,20 +78,20 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
         refute has_element?(view, "#import-include-pipelines[checked]")
       end
 
-      test "applies the import without writing a rule", %{conn: conn, tenant: tenant} do
+      test "applies the import without writing a pipeline", %{conn: conn, tenant: tenant} do
         view = preview(conn, tenant, unquote(role))
 
         capture_log(fn -> render_click(view, "toggle_include", %{"group" => "pipelines"}) end)
         html = view |> element("button[phx-click='apply_import']") |> render_click()
 
         assert html =~ "Import Complete"
-        assert rule_names(tenant) == []
+        assert pipeline_names(tenant) == []
       end
     end
   end
 
   describe "a tenant admin" do
-    test "imports the file's rules", %{conn: conn, tenant: tenant} do
+    test "imports the file's pipelines", %{conn: conn, tenant: tenant} do
       view = preview(conn, tenant, "tenant_admin")
 
       assert has_element?(view, "#import-include-pipelines[checked]")
@@ -101,7 +101,7 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
       html = view |> element("button[phx-click='apply_import']") |> render_click()
 
       assert html =~ "Import Complete"
-      assert rule_names(tenant) == ["Imported Rule"]
+      assert pipeline_names(tenant) == ["Imported Pipeline"]
     end
 
     test "is refused at Apply once demoted, and no pipeline is written", %{
@@ -113,9 +113,9 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
 
       view
       |> file_input("#import-upload-form", :import_file, [
-        %{name: "rule.yaml", content: rule_yaml(), type: "application/x-yaml"}
+        %{name: "pipeline.yaml", content: pipeline_yaml(), type: "application/x-yaml"}
       ])
-      |> render_upload("rule.yaml")
+      |> render_upload("pipeline.yaml")
 
       view |> element("#import-upload-form") |> render_submit()
       assert has_element?(view, "#import-include-pipelines[checked]")
@@ -131,7 +131,7 @@ defmodule ReactiveProxyWeb.ImportPipelinesNeedTenantAdminTest do
 
       assert log =~ "ImportLive apply_import refused"
       assert has_element?(view, "#import-include-pipelines[disabled]")
-      assert rule_names(tenant) == []
+      assert pipeline_names(tenant) == []
     end
   end
 end

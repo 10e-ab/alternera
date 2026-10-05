@@ -34,10 +34,10 @@ defmodule ReactiveProxy.Pipelines.BodyMatch do
   @type decision :: {:unchanged | :transformed, map(), [map()]}
 
   @doc """
-  Applies the rules to a request matched on its head, or says the body
+  Applies the pipelines to a request matched on its head, or says the body
   decides.
 
-  `request` is the rule request the codec built from the head, with the
+  `request` is the pipeline request the codec built from the head, with the
   empty placeholder body. `body?` says whether the request carries a body.
   `opts` are passed on to `Pipelines.Engine.apply_with_decision/3`.
 
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.Pipelines.BodyMatch do
   end
 
   @doc """
-  Applies the rules once the body has been read: `{:ok, decoded}` with the
+  Applies the pipelines once the body has been read: `{:ok, decoded}` with the
   decoded body, or `:unavailable` when it could not be (over the cap, an
   unsupported coding), in which case body conditions fail.
   """

@@ -13,6 +13,14 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
   can stay, or be removed, but not be added or changed. The runner never
   applies them while the feature is off.
 
+  A step naming a plugin this installation does not have gets the same
+  exemption, for a pipeline stored while the plugin was installed: an
+  identical stored step can stay, be moved or be removed. An import keeps
+  such a step as well (`import_context/0`), so a pipeline exported from an
+  installation with more plugins lands whole. Either way the step is
+  logged, shown unavailable and never run (`Pipelines.Runner`). A new or
+  changed step naming an unknown plugin is refused.
+
   Only a write that changes `steps` is checked, so a pipeline holding a step
   its plugin no longer accepts stays editable and can be disabled.
   """
@@ -22,6 +30,16 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
+
+  @import_key :pipeline_import
+
+  @doc """
+  The changeset context an import writes a pipeline with
+  (`Ash.Changeset.for_create/4`, `for_update/4` `:context`), so a step
+  naming a plugin that is not installed is kept rather than refused.
+  """
+  @spec import_context() :: map()
+  def import_context, do: %{@import_key => true}
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -33,12 +51,13 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
   defp validate(changeset, steps) when is_list(steps) do
     stored = stored_steps(changeset)
+    import? = Map.get(changeset.context, @import_key) == true
 
     {normalized, errors} =
       steps
       |> Enum.with_index(1)
       |> Enum.reduce({[], []}, fn {step, position}, {kept, errors} ->
-        case check(step, stored) do
+        case check(step, stored, import?) do
           {:ok, normalized} -> {[normalized | kept], errors}
           {:error, message} -> {kept, ["step #{position}: #{message}" | errors]}
         end
@@ -60,12 +79,18 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
   defp validate(changeset, _steps),
     do: Ash.Changeset.add_error(changeset, field: :steps, message: "steps must be a list")
 
-  defp check(step, stored) do
-    with {:ok, step} <- normalize(step),
-         {:ok, plugin} <- fetch_plugin(step),
-         :ok <- init(plugin, step),
-         :ok <- licensed(plugin, step, stored) do
-      {:ok, step}
+  defp check(step, stored, import?) do
+    with {:ok, step} <- normalize(step) do
+      case fetch_plugin(step) do
+        {:ok, plugin} ->
+          with :ok <- init(plugin, step),
+               :ok <- licensed(plugin, step, stored) do
+            {:ok, step}
+          end
+
+        {:error, message} ->
+          keep_unknown(step, message, stored, import?)
+      end
     end
   end
 
@@ -80,6 +105,26 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
     case Plugins.fetch(id) do
       {:ok, plugin} -> {:ok, plugin}
       :error -> {:error, "plugin #{inspect(id)} is not installed"}
+    end
+  end
+
+  # Its settings cannot be checked without the plugin; they are kept as
+  # they came.
+  defp keep_unknown(%{"plugin" => id} = step, message, stored, import?) do
+    cond do
+      import? ->
+        Logger.warning(
+          "Pipeline import keeps a step of plugin #{inspect(id)}, which is not installed; " <>
+            "it will not run"
+        )
+
+        {:ok, step}
+
+      step in stored ->
+        {:ok, step}
+
+      true ->
+        {:error, message}
     end
   end
 

@@ -87,7 +87,7 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
     Node.connect(@proxy_node)
 
     # T107: the H1 pool path is the sole H1 forward path and handles
-    # interception (rules/mocks/spies) inline — H1 bridge dispatch always
+    # interception (pipelines/mocks/spies) inline — H1 bridge dispatch always
     # runs through it.
     tenant = SystemTestHelper.get_system_test_tenant()
 

@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   # Request body transformations of pipelines on the H1 codec: with the
-  # tenant's `body_transformations_enabled` on, the body of a request a rule
+  # tenant's `body_transformations_enabled` on, the body of a request a pipeline
   # with a `body` transformation fired for is read, rewritten and forwarded
   # with a new Content-Length (`BodyRewrite`). Tests are matched on the body
   # the client sent.
@@ -241,18 +241,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   end
 
   describe "body transformations off (the default)" do
-    test "the body goes through untouched; the rule's other transformations apply", %{
+    test "the body goes through untouched; the pipeline's other transformations apply", %{
       tenant: tenant
     } do
       create_pipeline(tenant, [path_condition("/orders")], [
-        %{"type" => "headers", "add" => %{"x-ruled" => "yes"}},
+        %{"type" => "headers", "add" => %{"x-pipelined" => "yes"}},
         body_op("append", %{"value" => "!"})
       ])
 
       assert post(tenant, "/orders", "hello") == "upstream"
 
       {head, body} = split(upstream_request())
-      assert head =~ "x-ruled: yes"
+      assert head =~ "x-pipelined: yes"
       assert body == "hello"
       refute_receive {:buffered, _}, 50
     end
@@ -354,7 +354,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert {_head, "plain text"} = split(upstream_request())
     end
 
-    test "a request the rule does not match is not read", %{tenant: tenant} do
+    test "a request the pipeline does not match is not read", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant)
 

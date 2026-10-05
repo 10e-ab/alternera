@@ -89,18 +89,18 @@ defmodule ReactiveProxy.Pipelines.Engine do
   process. Returns `{:ok, request, applied_pipelines}`; `applied_pipelines` is `[]`
   when nothing matched.
 
-  Fast path: checks if any rule's host_pattern matches this host before evaluating.
-  This avoids rule evaluation for hosts that don't match any rule's host_pattern.
+  Fast path: checks if any pipeline's host_pattern matches this host before evaluating.
+  This avoids pipeline evaluation for hosts that don't match any pipeline's host_pattern.
   """
   def apply_pipelines(request, tenant_id, opts \\ []) do
     host = request[:host]
     start_time = System.monotonic_time(:microsecond)
 
-    # Fast path: check if ANY rule has a host_pattern that matches this host
+    # Fast path: check if ANY pipeline has a host_pattern that matches this host
     # This is checked directly via ETS (concurrent read)
     case Pipelines.Evaluator.has_pipelines_for_host?(tenant_id, host) do
       :no_pipelines ->
-        # Fast path: no rule's host_pattern matches - skip evaluation entirely
+        # Fast path: no pipeline's host_pattern matches - skip evaluation entirely
         evaluation_time = System.monotonic_time(:microsecond) - start_time
 
         tracked_request =
@@ -113,8 +113,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
         {:ok, tracked_request, []}
 
-      _has_rules_or_not_cached ->
-        # There are rules for this host - evaluate directly
+      _has_pipelines_or_not_cached ->
+        # There are pipelines for this host - evaluate directly
         # HTTP/2 pools have their own backpressure (queue wait, retry logic)
         # so we don't need admission control here
         do_apply_pipelines_direct(request, tenant_id, start_time, opts)
@@ -124,21 +124,21 @@ defmodule ReactiveProxy.Pipelines.Engine do
   @doc """
   Applies pipelines and returns an explicit `ForwardingDecision` per
   contract `specs/021-implement-a-byte/contracts/internal-modules.md` §
-  RuleEngine. Used by the byte-faithful forwarding path (FR-013) to detect
-  whether rules left the request untouched.
+  RuleEngine. Used by the forwarding path that keeps the request bytes as received (FR-013) to detect
+  whether pipelines left the request untouched.
 
   Returns one of:
-    - `{:unchanged, tracked_request, applied_pipelines}` — no rules matched or
-      rules were read-only. `tracked_request` carries the engine's
+    - `{:unchanged, tracked_request, applied_pipelines}` — no pipelines matched or
+      pipelines were read-only. `tracked_request` carries the engine's
       bookkeeping (`:pipeline_evaluation_mode`, `:pipeline_evaluation_time_us`,
-      `:compiled_pipelines_version`, `:record_execution`) even when no rule
+      `:compiled_pipelines_version`, `:record_execution`) even when no pipeline
       mutation happened, so the recorder can still surface "engine ran in
       mode X". `applied_pipelines` is `[]` in this case.
-    - `{:transformed, transformed_request, applied_pipelines}` — rules
-      mutated the request. `applied_pipelines` is the list of rules that
+    - `{:transformed, transformed_request, applied_pipelines}` — pipelines
+      mutated the request. `applied_pipelines` is the list of pipelines that
       fired (used by the recorder to populate `applied_pipeline_ids`).
 
-  A rule never answers a request itself — no transformation produces a
+  A pipeline never answers a request itself — no transformation produces a
   response; serving without an upstream is what mocks are for.
   """
   @spec apply_with_decision(map, term, keyword()) ::
@@ -177,7 +177,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
     Map.drop(transformed, @pipeline_meta_fields) == Map.drop(request, @pipeline_meta_fields)
   end
 
-  # Direct rule evaluation without GenServer serialization
+  # Direct pipeline evaluation without GenServer serialization
   # This is the hot path - must be fast and concurrent
   defp do_apply_pipelines_direct(request, tenant_id, start_time, opts) do
     metadata = %{
@@ -193,31 +193,31 @@ defmodule ReactiveProxy.Pipelines.Engine do
       metadata
     )
 
-    # Only the interpreted path consumes this rule list — compiled evaluation
-    # matches against rules baked into the module. Resolving the mode first
+    # Only the interpreted path consumes this pipeline list — compiled evaluation
+    # matches against pipelines baked into the module. Resolving the mode first
     # (an ETS read) lets compiled requests skip the fetch entirely, including
     # the DB read + compile_pipeline/1 pass on a cache miss.
-    rules =
+    pipelines =
       if interpreted?(tenant_id, opts) do
         cache_start = System.monotonic_time(:microsecond)
-        {rules, cache_hit?} = get_tenant_pipelines_direct(tenant_id)
+        {pipelines, cache_hit?} = get_tenant_pipelines_direct(tenant_id)
         cache_duration = System.monotonic_time(:microsecond) - cache_start
 
         # Emit cache telemetry
         :telemetry.execute(
           [:reactive_proxy, :pipelines, :cache, if(cache_hit?, do: :hit, else: :miss)],
-          %{duration: cache_duration, pipelines_count: length(rules)},
+          %{duration: cache_duration, pipelines_count: length(pipelines)},
           metadata
         )
 
         # Update cache stats via cast (non-blocking)
         GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
 
-        rules
+        pipelines
       end
 
-    # Find matching rules and apply transformations
-    case process_request_direct(request, rules, tenant_id, start_time, opts) do
+    # Find matching pipelines and apply transformations
+    case process_request_direct(request, pipelines, tenant_id, start_time, opts) do
       {:ok, transformed_request, applied_pipelines} ->
         # Calculate total duration
         total_duration = System.monotonic_time(:microsecond) - start_time
@@ -241,11 +241,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
   end
 
   # Whether this request will be evaluated by the interpreted matcher, and so
-  # actually needs the tenant's rule list. Mode resolution is a cached ETS
+  # actually needs the tenant's pipeline list. Mode resolution is a cached ETS
   # read; Pipelines.Evaluator.evaluate/4 resolves it again (another cached read) and
   # remains the authority — a mode change racing between the two calls only
   # means an unnecessary fetch or a nil list, and evaluate_interpreted/4 falls
-  # back to loading the rules itself when handed nil.
+  # back to loading the pipelines itself when handed nil.
   defp interpreted?(tenant_id, opts) do
     Pipelines.Evaluator.get_evaluation_mode(
       tenant_id,
@@ -254,50 +254,50 @@ defmodule ReactiveProxy.Pipelines.Engine do
       :interpreted
   end
 
-  # Get rules directly from ETS cache without GenServer
-  # Returns {rules, cache_hit?}
+  # Get pipelines directly from ETS cache without GenServer
+  # Returns {pipelines, cache_hit?}
   defp get_tenant_pipelines_direct(tenant_id) do
     case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
-      [{{^tenant_id, :pipelines}, rules}] ->
+      [{{^tenant_id, :pipelines}, pipelines}] ->
         # Cache hit
-        {rules, true}
+        {pipelines, true}
 
       [] ->
-        # Cache miss - fetch and cache rules
+        # Cache miss - fetch and cache pipelines
         # Use GenServer cast to avoid blocking, but do the fetch inline for this request
-        rules = fetch_pipelines_inline(tenant_id)
+        pipelines = fetch_pipelines_inline(tenant_id)
         # Cache for future requests (this is safe - duplicate inserts just overwrite)
-        prepared = Enum.map(rules, &compile_pipeline/1)
+        prepared = Enum.map(pipelines, &compile_pipeline/1)
         :ets.insert(:pipelines_cache, {{tenant_id, :pipelines}, prepared})
         {prepared, false}
     end
   end
 
-  # Fetch rules inline (called on cache miss)
+  # Fetch pipelines inline (called on cache miss)
   defp fetch_pipelines_inline(tenant_id) do
     case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
-      {:ok, rules} ->
-        rules
+      {:ok, pipelines} ->
+        pipelines
 
       {:error, error} ->
         Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
         []
 
-      rules when is_list(rules) ->
-        rules
+      pipelines when is_list(pipelines) ->
+        pipelines
     end
   end
 
   # Evaluate and attach the execution data the recorder writes.
-  defp process_request_direct(request, rules, tenant_id, start_time, opts) do
-    case Pipelines.Evaluator.evaluate(request, tenant_id, rules, opts) do
+  defp process_request_direct(request, pipelines, tenant_id, start_time, opts) do
+    case Pipelines.Evaluator.evaluate(request, tenant_id, pipelines, opts) do
       {:ok, evaluated_request, applied_pipelines} ->
         execution_time_us = System.monotonic_time(:microsecond) - start_time
 
-        {transformed_request, applied_rules_with_execution} =
+        {transformed_request, applied_with_execution} =
           with_execution_data(
             evaluated_request,
             applied_pipelines,
@@ -306,7 +306,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
             execution_time_us
           )
 
-        {:ok, transformed_request, applied_rules_with_execution}
+        {:ok, transformed_request, applied_with_execution}
     end
   end
 
@@ -318,7 +318,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
   end
 
   @doc """
-  Gets statistics about rule processing.
+  Gets statistics about pipeline processing.
   """
   def get_stats do
     GenServer.call(server_name(), :get_stats)
@@ -495,6 +495,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
           pipeline_id: pipeline.id,
           tenant_id: tenant_id,
           request_id: request[:request_id],
+          # Not a column: the row gets its exchange when it is saved
+          # (`save_pipeline_executions/3`). Later phases' failure logs name
+          # the exchange from it (`Pipelines.Runner`).
+          exchange_id: request[:id],
           method: request[:method],
           original_url: build_url(request),
           transformed_url: build_url(transformed_request),
@@ -576,7 +580,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
       # must not take its batchmates with it. The buffered writers salvage a
       # poison batch row by row (RecordingRetry.handle_failed_batch/4); a
       # direct writer owes the same guarantee, and an exchange that matched
-      # several rules routinely sends several rows.
+      # several pipelines routinely sends several rows.
       {:error, :poison, error} ->
         salvage_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id, error)
 
@@ -634,8 +638,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
     Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
   end
 
-  defp build_execution_record(rule, exchange_id, tenant_id, now) do
-    case Map.get(rule, :execution_data) do
+  defp build_execution_record(pipeline, exchange_id, tenant_id, now) do
+    case Map.get(pipeline, :execution_data) do
       nil ->
         nil
 

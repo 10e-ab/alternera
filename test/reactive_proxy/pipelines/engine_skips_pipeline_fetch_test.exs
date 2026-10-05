@@ -1,11 +1,11 @@
 defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
   @moduledoc """
-  Compiled evaluation matches against rules baked into the module, so the
-  engine must not fetch the tenant's rule list for compiled requests — that
+  Compiled evaluation matches against pipelines baked into the module, so the
+  engine must not fetch the tenant's pipeline list for compiled requests — that
   fetch is an ETS read plus, on a miss, a DB read and a compile_pipeline/1 pass
-  over every rule, all on the request path.
+  over every pipeline, all on the request path.
 
-  The rule list lives in `:pipelines_cache` under {tenant_id, :pipelines};
+  The pipeline list lives in `:pipelines_cache` under {tenant_id, :pipelines};
   these tests assert on whether the engine populates it.
   """
 
@@ -20,10 +20,10 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
   setup do
     tenant = create_tenant(%{name: "Engine Fetch #{System.unique_integer([:positive])}"})
 
-    rule =
+    pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "ping rule",
+        name: "ping pipeline",
         host_pattern: "erp.local",
         enabled: true,
         priority: 100,
@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
       Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
     end)
 
-    {:ok, tenant: tenant, rule: rule}
+    {:ok, tenant: tenant, pipeline: pipeline}
   end
 
   defp request(tenant_id) do
@@ -57,15 +57,15 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
     }
   end
 
-  defp rules_cached?(tenant_id) do
+  defp pipelines_cached?(tenant_id) do
     :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) != []
   end
 
   defp activate_compiled_version(tenant_id, pipeline_id) do
-    rules = [
+    pipelines = [
       %{
         "id" => pipeline_id,
-        "name" => "ping rule",
+        "name" => "ping pipeline",
         "enabled" => true,
         "priority" => 100,
         "continue" => false,
@@ -76,7 +76,7 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
       }
     ]
 
-    {:ok, _} = Pipelines.Compiler.compile_pipelines(tenant_id, rules, version: 1)
+    {:ok, _} = Pipelines.Compiler.compile_pipelines(tenant_id, pipelines, version: 1)
     {:ok, status} = Storage.record_successful_compilation(tenant_id, 1, 1_000)
 
     {:ok, _} =
@@ -91,8 +91,11 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
     :ok
   end
 
-  test "compiled evaluation does not fetch the tenant rule list", %{tenant: tenant, rule: rule} do
-    activate_compiled_version(tenant.id, rule.id)
+  test "compiled evaluation does not fetch the tenant pipeline list", %{
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    activate_compiled_version(tenant.id, pipeline.id)
     :ets.delete(:pipelines_cache, {tenant.id, :pipelines})
 
     {:ok, transformed, applied} = Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
@@ -100,12 +103,12 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
     assert transformed.pipeline_evaluation_mode == :compiled
     assert length(applied) == 1
 
-    refute rules_cached?(tenant.id),
-           "compiled evaluation populated the rule-list cache — it fetched rules " <>
+    refute pipelines_cached?(tenant.id),
+           "compiled evaluation populated the pipeline-list cache — it fetched pipelines " <>
              "it cannot use, on the request path"
   end
 
-  test "interpreted evaluation still fetches the tenant rule list", %{tenant: tenant} do
+  test "interpreted evaluation still fetches the tenant pipeline list", %{tenant: tenant} do
     # No active compiled version => interpreted
     assert Pipelines.Evaluator.get_evaluation_mode(tenant.id) == :interpreted
 
@@ -114,12 +117,12 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
     assert transformed.pipeline_evaluation_mode == :interpreted
     assert length(applied) == 1
 
-    assert rules_cached?(tenant.id),
-           "interpreted evaluation needs the rule list — it must still be fetched"
+    assert pipelines_cached?(tenant.id),
+           "interpreted evaluation needs the pipeline list — it must still be fetched"
   end
 
   describe "reported timings" do
-    # The monitor's Rules badge shows the exchange's pipeline_evaluation_time_us,
+    # The monitor's Pipelines badge shows the exchange's pipeline_evaluation_time_us,
     # so it must be the TOTAL engine cost — not the narrower window
     # Pipelines.Evaluator measures, which used to make the badge disagree with the
     # executions view for no visible reason.
@@ -147,11 +150,11 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
       assert applied_map.engine_time_us == transformed.pipeline_evaluation_time_us
     end
 
-    test "the evaluation mode is recorded on the execution", %{tenant: tenant, rule: rule} do
+    test "the evaluation mode is recorded on the execution", %{tenant: tenant, pipeline: pipeline} do
       {:ok, _t, [interpreted]} = Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
       assert interpreted.execution_data.summary.evaluation_mode == :interpreted
 
-      activate_compiled_version(tenant.id, rule.id)
+      activate_compiled_version(tenant.id, pipeline.id)
 
       {:ok, _t2, [compiled]} = Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
       applied = compiled.execution_data.summary
@@ -163,7 +166,7 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
     test "a cascade reports the full engine time on every row, not a fraction", %{tenant: tenant} do
       insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "second ping rule",
+        name: "second ping pipeline",
         host_pattern: "erp.local",
         enabled: true,
         priority: 50,
@@ -178,18 +181,19 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
 
       assert length(applied) == 2
 
-      # Previously each row got total/rule_count, a number matching nothing
-      for rule <- applied do
-        assert rule.execution_data.execution_time_us == transformed.pipeline_evaluation_time_us
+      # Previously each row got total/pipeline_count, a number matching nothing
+      for pipeline <- applied do
+        assert pipeline.execution_data.execution_time_us ==
+                 transformed.pipeline_evaluation_time_us
       end
     end
   end
 
-  test "compiled and interpreted match the same rule", %{tenant: tenant, rule: rule} do
+  test "compiled and interpreted match the same pipeline", %{tenant: tenant, pipeline: pipeline} do
     {:ok, _t1, interpreted_applied} =
       Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
 
-    activate_compiled_version(tenant.id, rule.id)
+    activate_compiled_version(tenant.id, pipeline.id)
 
     {:ok, _t2, compiled_applied} = Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
 

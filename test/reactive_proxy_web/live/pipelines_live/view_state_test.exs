@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.PipelinesLive.ViewStateTest do
   @moduledoc """
-  Coverage for the Rules tree-view URL persistence:
+  Coverage for the Pipelines tree-view URL persistence:
 
     * Removing the last grouping pill writes `?pipelines_group_by=none` to the URL
       so the "no grouping" choice is distinguishable from the param being absent.

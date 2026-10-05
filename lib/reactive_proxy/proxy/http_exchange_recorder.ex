@@ -281,6 +281,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             # Redacted by the caller (`Streaming.Recording`) like the
             # forwarded headers; nil unless a pipeline changed the head.
             |> Map.put(:original_request, Map.get(prepared_request, :original_request))
+            |> Map.put(:original_response, Map.get(prepared_request, :original_response))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -1712,23 +1713,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     Map.get(tenant, :enable_response_decompression, true)
   end
 
-  # Extract rule IDs from the matching rules list
+  # Extract pipeline IDs from the matching pipelines list
   defp extract_pipeline_ids(matching_pipelines) when is_list(matching_pipelines) do
-    rule_ids =
-      matching_pipelines
-      |> Enum.map(fn rule ->
-        # Log the rule structure for debugging
-        pipeline_id = Map.get(rule, :id) || Map.get(rule, "id")
+    matching_pipelines
+    |> Enum.map(fn pipeline ->
+      pipeline_id = Map.get(pipeline, :id) || Map.get(pipeline, "id")
 
-        if is_nil(pipeline_id) do
-          Logger.warning("Rule without ID found: #{inspect(Map.keys(rule))}")
-        end
+      if is_nil(pipeline_id) do
+        Logger.warning("Pipeline without ID found: #{inspect(Map.keys(pipeline))}")
+      end
 
-        pipeline_id
-      end)
-      |> Enum.reject(&is_nil/1)
-
-    rule_ids
+      pipeline_id
+    end)
+    |> Enum.reject(&is_nil/1)
   end
 
   defp extract_pipeline_ids(_other) do
@@ -1970,6 +1967,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # rewrote; every builder's row carries the key (insert_all homogeneity).
     |> Map.put_new(:rewritten_bodies, nil)
     |> Map.put_new(:original_request, nil)
+    |> Map.put_new(:original_response, nil)
   end
 
   # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,

@@ -14,7 +14,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
 
   Unlike the monitor's oracles, the rows are NOT deleted before the live view
   is pushed at: `load_execution_with_pipeline/3` re-reads the execution from the
-  database to load its rule, so a live row only renders while its row exists.
+  database to load its pipeline, so a live row only renders while its row exists.
   The live view is mounted *before* the executions are created instead, which
   leaves its table empty until the push.
   """
@@ -43,23 +43,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
         timezone: "UTC"
       })
 
-    rules =
+    pipelines =
       Enum.map(pipeline_execution_pipeline_names(), fn name ->
         PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: name})
       end)
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, rules: rules}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipelines: pipelines}
   end
 
   property "listed and live executions agree for any filter", %{
     conn: conn,
     tenant: tenant,
-    rules: rules
+    pipelines: pipelines
   } do
     stream = StreamTypes.pipeline_executions(tenant.id)
 
     check all(
-            rows <- list_of(pipeline_execution_gen(length(rules)), min_length: 6, max_length: 12),
+            rows <-
+              list_of(pipeline_execution_gen(length(pipelines)), min_length: 6, max_length: 12),
             filters <- pipeline_execution_filters_gen(),
             max_runs: oracle_max_runs(20)
           ) do
@@ -73,11 +74,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
       assert visible_row_ids(live_view, @table) == []
 
       records =
-        Enum.map(rows, fn %{rule_index: index, attrs: attrs} ->
-          rule = Enum.at(rules, index)
+        Enum.map(rows, fn %{pipeline_index: index, attrs: attrs} ->
+          pipeline = Enum.at(pipelines, index)
 
           PipelineFactory.insert_pipeline_execution(
-            Map.merge(attrs, %{tenant_id: tenant.id, pipeline_id: rule.id})
+            Map.merge(attrs, %{tenant_id: tenant.id, pipeline_id: pipeline.id})
           )
         end)
 
@@ -125,10 +126,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
       |> String.slice(0, 16)
     end
 
-    defp an_execution(tenant, rules) do
+    defp an_execution(tenant, pipelines) do
       PipelineFactory.insert_pipeline_execution(%{
         tenant_id: tenant.id,
-        pipeline_id: hd(rules).id,
+        pipeline_id: hd(pipelines).id,
         original_url: "https://orders.example.test/v1/resource"
       })
     end
@@ -136,9 +137,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
     test "excludes an execution outside it, even when the range is five minutes long", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
-      an_execution(tenant, rules)
+      an_execution(tenant, pipelines)
 
       # Yesterday, and exactly as long as the old fallback: under the duration
       # behaviour this was indistinguishable from "the last five minutes".
@@ -147,8 +148,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
       assert visible_row_ids(view, @table) == []
     end
 
-    test "includes an execution inside it", %{conn: conn, tenant: tenant, rules: rules} do
-      execution = an_execution(tenant, rules)
+    test "includes an execution inside it", %{conn: conn, tenant: tenant, pipelines: pipelines} do
+      execution = an_execution(tenant, pipelines)
 
       {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(-60, 60))
 
@@ -158,9 +159,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
     test "excludes an execution before the range starts", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
-      an_execution(tenant, rules)
+      an_execution(tenant, pipelines)
 
       {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(60, 120))
 
@@ -170,12 +171,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabFilterOracleTest do
     test "keeps a live execution out of a range that has already ended", %{
       conn: conn,
       tenant: tenant,
-      rules: rules
+      pipelines: pipelines
     } do
       stream = StreamTypes.pipeline_executions(tenant.id)
       {:ok, view, _html} = live(conn, @page <> "?" <> custom_range(-24 * 60 - 5, -24 * 60))
 
-      execution = an_execution(tenant, rules)
+      execution = an_execution(tenant, pipelines)
       push_live(view, stream, [{:pipeline_execution, execution}])
 
       assert visible_row_ids(view, @table) == []

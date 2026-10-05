@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
   @moduledoc """
   `Authenticator` caches auth decisions for `auth_cache_ttl_ms` (5 minutes by
   default). Only one of seven mutation paths used to invalidate that cache — the
-  spy/rule version update in the proxy users tab — so disabling a proxy user,
+  spy/pipeline version update in the proxy users tab — so disabling a proxy user,
   deleting one, or regenerating its password left the old decision live for up
   to five minutes. Those are exactly the operations someone reaches for when
   access has to stop immediately.

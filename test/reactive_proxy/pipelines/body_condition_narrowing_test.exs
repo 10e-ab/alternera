@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Pipelines.BodyConditionNarrowingTest do
-  # A rule with a body condition must narrow its head, with another condition
-  # or a host pattern naming one host: a rule that can match every request
-  # would have the body of every request with one read before rules run.
+  # A pipeline with a body condition must narrow its head, with another condition
+  # or a host pattern naming one host: a pipeline that can match every request
+  # would have the body of every request with one read before pipelines run.
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Pipelines.Pipeline
@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Pipelines.BodyConditionNarrowingTest do
       :create,
       %{
         tenant_id: tenant_id,
-        name: "rule #{System.unique_integer([:positive])}",
+        name: "pipeline #{System.unique_integer([:positive])}",
         host_pattern: host_pattern,
         priority: 50,
         conditions: conditions
@@ -30,8 +30,8 @@ defmodule ReactiveProxy.Pipelines.BodyConditionNarrowingTest do
     |> Ash.create(tenant: tenant_id)
   end
 
-  defp update_pipeline(rule, tenant_id, attrs) do
-    rule
+  defp update_pipeline(pipeline, tenant_id, attrs) do
+    pipeline
     |> Ash.Changeset.for_update(:update, attrs, authorize?: false, tenant: tenant_id)
     |> Ash.update(tenant: tenant_id)
   end
@@ -52,10 +52,10 @@ defmodule ReactiveProxy.Pipelines.BodyConditionNarrowingTest do
     assert {:ok, _} = create(tenant_id, "api.example.com", [@body])
   end
 
-  test "widening the host of a body-only rule is refused", %{tenant_id: tenant_id} do
-    {:ok, rule} = create(tenant_id, "api.example.com", [@body])
+  test "widening the host of a body-only pipeline is refused", %{tenant_id: tenant_id} do
+    {:ok, pipeline} = create(tenant_id, "api.example.com", [@body])
 
-    assert {:error, _} = update_pipeline(rule, tenant_id, %{host_pattern: "*"})
-    assert {:ok, _} = update_pipeline(rule, tenant_id, %{name: "renamed"})
+    assert {:error, _} = update_pipeline(pipeline, tenant_id, %{host_pattern: "*"})
+    assert {:ok, _} = update_pipeline(pipeline, tenant_id, %{name: "renamed"})
   end
 end

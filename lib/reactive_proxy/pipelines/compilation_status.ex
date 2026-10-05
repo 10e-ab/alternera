@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Pipelines.CompilationStatus do
   - Current compilation state (idle, compiling, compiled, failed)
   - Last successful compilation time and duration
   - Error messages from failed compilations
-  - Rules hash for change detection
+  - Pipelines hash for change detection
   - Module version number for compiled modules
   - Active version selection for runtime use
   - Available versions for UI display

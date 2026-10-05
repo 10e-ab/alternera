@@ -23,14 +23,14 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
     end
 
     test "can save and retrieve host rewrite transformations", %{tenant_id: tenant_id} do
-      # Create a rule with host rewrite transformation
-      rule =
+      # Create a pipeline with host rewrite transformation
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
-            name: "Host Rewrite Rule",
+            name: "Host Rewrite Pipeline",
             host_pattern: "*.source.com",
             priority: 50,
             request_transformations: [
@@ -41,22 +41,22 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      assert length(request_transformations(rule)) == 1
-      transformation = Enum.at(request_transformations(rule), 0)
+      assert length(request_transformations(pipeline)) == 1
+      transformation = Enum.at(request_transformations(pipeline), 0)
       assert transformation["type"] == "rewrite_host"
       assert transformation["target_host"] == "localhost:8089"
 
-      # Retrieve the rule and verify transformation persisted
-      retrieved_rule = Pipeline |> Ash.get!(rule.id, authorize?: false, tenant: tenant_id)
-      assert length(request_transformations(retrieved_rule)) == 1
-      transformation = Enum.at(request_transformations(retrieved_rule), 0)
+      # Retrieve the pipeline and verify transformation persisted
+      retrieved_pipeline = Pipeline |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant_id)
+      assert length(request_transformations(retrieved_pipeline)) == 1
+      transformation = Enum.at(request_transformations(retrieved_pipeline), 0)
       assert transformation["type"] == "rewrite_host"
       assert transformation["target_host"] == "localhost:8089"
     end
 
     test "can update host rewrite target", %{tenant_id: tenant_id} do
-      # Create a rule with host rewrite
-      rule =
+      # Create a pipeline with host rewrite
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -74,8 +74,8 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Update the target host
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           ReactiveProxy.PipelineFactory.with_steps(%{
@@ -88,20 +88,20 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(request_transformations(updated_rule)) == 1
-      transformation = Enum.at(request_transformations(updated_rule), 0)
+      assert length(request_transformations(updated_pipeline)) == 1
+      transformation = Enum.at(request_transformations(updated_pipeline), 0)
       assert transformation["target_host"] == "updated.local:4000"
     end
 
     test "can save header transformations with add and remove", %{tenant_id: tenant_id} do
-      # Create a rule with header transformations
-      rule =
+      # Create a pipeline with header transformations
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
-            name: "Header Transform Rule",
+            name: "Header Transform Pipeline",
             host_pattern: "api.example.com",
             priority: 70,
             request_transformations: [
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # Verify request transformations
-      req_transform = Enum.at(request_transformations(rule), 0)
+      req_transform = Enum.at(request_transformations(pipeline), 0)
       assert req_transform["type"] == "headers"
       assert req_transform["add"]["X-Custom"] == "value1"
       assert req_transform["add"]["X-Another"] == "value2"
@@ -132,7 +132,7 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
       assert "Cookie" in req_transform["remove"]
 
       # Verify response transformations
-      resp_transform = Enum.at(response_transformations(rule), 0)
+      resp_transform = Enum.at(response_transformations(pipeline), 0)
       assert resp_transform["type"] == "headers"
       assert resp_transform["add"]["Cache-Control"] == "no-cache"
       assert "Server" in resp_transform["remove"]
@@ -140,14 +140,14 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
     end
 
     test "can save path rewrite transformations", %{tenant_id: tenant_id} do
-      # Create a rule with path rewrite
-      rule =
+      # Create a pipeline with path rewrite
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
-            name: "Path Rewrite Rule",
+            name: "Path Rewrite Pipeline",
             host_pattern: "*.api.com",
             priority: 80,
             request_transformations: [
@@ -158,20 +158,20 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      transformation = Enum.at(request_transformations(rule), 0)
+      transformation = Enum.at(request_transformations(pipeline), 0)
       assert transformation["type"] == "rewrite"
       assert transformation["new_path"] == "/api/v2$1"
     end
 
     test "can have multiple transformations of different types", %{tenant_id: tenant_id} do
-      # Create a rule with multiple transformations
-      rule =
+      # Create a pipeline with multiple transformations
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
-            name: "Multi Transform Rule",
+            name: "Multi Transform Pipeline",
             host_pattern: "*.multi.com",
             priority: 90,
             request_transformations: [
@@ -188,29 +188,31 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      assert length(request_transformations(rule)) == 3
+      assert length(request_transformations(pipeline)) == 3
 
       # Verify each transformation type
-      host_transform = Enum.find(request_transformations(rule), &(&1["type"] == "rewrite_host"))
+      host_transform =
+        Enum.find(request_transformations(pipeline), &(&1["type"] == "rewrite_host"))
+
       assert host_transform["target_host"] == "backend.local:5000"
 
-      path_transform = Enum.find(request_transformations(rule), &(&1["type"] == "rewrite"))
+      path_transform = Enum.find(request_transformations(pipeline), &(&1["type"] == "rewrite"))
       assert path_transform["new_path"] == "/v2$1"
 
-      header_transform = Enum.find(request_transformations(rule), &(&1["type"] == "headers"))
+      header_transform = Enum.find(request_transformations(pipeline), &(&1["type"] == "headers"))
       assert header_transform["add"]["X-Forwarded-For"] == "proxy"
       assert "Cookie" in header_transform["remove"]
     end
 
     test "empty transformations are saved as empty lists", %{tenant_id: tenant_id} do
-      # Create a rule without transformations
-      rule =
+      # Create a pipeline without transformations
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
-            name: "No Transform Rule",
+            name: "No Transform Pipeline",
             host_pattern: "*.empty.com",
             priority: 100,
             request_transformations: [],
@@ -220,12 +222,12 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.create!(tenant: tenant_id)
 
-      assert request_transformations(rule) == []
-      assert response_transformations(rule) == []
+      assert request_transformations(pipeline) == []
+      assert response_transformations(pipeline) == []
 
       # Add transformations later
-      updated_rule =
-        rule
+      updated_pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           ReactiveProxy.PipelineFactory.with_steps(%{
@@ -238,13 +240,13 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(request_transformations(updated_rule)) == 1
-      assert response_transformations(updated_rule) == []
+      assert length(request_transformations(updated_pipeline)) == 1
+      assert response_transformations(updated_pipeline) == []
     end
 
     test "transformations persist after multiple updates", %{tenant_id: tenant_id} do
-      # Create initial rule
-      rule =
+      # Create initial pipeline
+      pipeline =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
@@ -259,8 +261,8 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         |> Ash.create!(tenant: tenant_id)
 
       # First update - add host rewrite
-      rule =
-        rule
+      pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           ReactiveProxy.PipelineFactory.with_steps(%{
@@ -273,16 +275,16 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(request_transformations(rule)) == 1
+      assert length(request_transformations(pipeline)) == 1
 
       # Second update - add headers transformation
-      rule =
-        rule
+      pipeline =
+        pipeline
         |> Ash.Changeset.for_update(
           :update,
           ReactiveProxy.PipelineFactory.with_steps(%{
             request_transformations:
-              request_transformations(rule) ++
+              request_transformations(pipeline) ++
                 [
                   %{"type" => "headers", "add" => %{"X-Test" => "yes"}, "remove" => []}
                 ]
@@ -292,19 +294,19 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
         )
         |> Ash.update!(tenant: tenant_id)
 
-      assert length(request_transformations(rule)) == 2
+      assert length(request_transformations(pipeline)) == 2
 
       # Verify both transformations are still there
-      retrieved_rule = Pipeline |> Ash.get!(rule.id, authorize?: false, tenant: tenant_id)
-      assert length(request_transformations(retrieved_rule)) == 2
+      retrieved_pipeline = Pipeline |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant_id)
+      assert length(request_transformations(retrieved_pipeline)) == 2
 
       host_transform =
-        Enum.find(request_transformations(retrieved_rule), &(&1["type"] == "rewrite_host"))
+        Enum.find(request_transformations(retrieved_pipeline), &(&1["type"] == "rewrite_host"))
 
       assert host_transform["target_host"] == "first.local"
 
       header_transform =
-        Enum.find(request_transformations(retrieved_rule), &(&1["type"] == "headers"))
+        Enum.find(request_transformations(retrieved_pipeline), &(&1["type"] == "headers"))
 
       assert header_transform["add"]["X-Test"] == "yes"
     end

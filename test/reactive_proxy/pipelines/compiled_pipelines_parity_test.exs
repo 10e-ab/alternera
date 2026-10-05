@@ -1,10 +1,10 @@
 defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   @moduledoc """
-  Semantic-parity regression net for compiled routing-rule matching.
+  Semantic-parity regression net for compiled pipeline matching.
 
   Every condition type × operator the interpreted matcher
   (`ReactiveProxy.Pipelines.Matcher`) supports is compiled via
-  `Pipelines.Compiler` and the compiled module's cascade result (matched rule ids
+  `Pipelines.Compiler` and the compiled module's cascade result (matched pipeline ids
   AND the transformed request) is asserted equal to interpreted evaluation
   (`Pipelines.Evaluator.evaluate/4` with `compiled_version_override: 0`) — in both the
   matching and the non-matching direction.
@@ -26,15 +26,15 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   # Harness
   # ---------------------------------------------------------------------------
 
-  # A pipeline as the compiler takes it. Tests state a rule's transformations
+  # A pipeline as the compiler takes it. Tests state a pipeline's transformations
   # and overrides the old way (`request_transformations`, `metadata`); the
   # steps are derived from them as the migration derives them.
-  defp rule(attrs) do
+  defp pipeline(attrs) do
     base =
       Map.merge(
         %{
           "id" => Ecto.UUID.generate(),
-          "name" => "parity rule",
+          "name" => "parity pipeline",
           "enabled" => true,
           "priority" => 100,
           "continue" => false,
@@ -57,25 +57,25 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   end
 
   # The struct-like shape interpreted evaluation consumes.
-  defp rule_struct(rule) do
+  defp pipeline_struct(pipeline) do
     %{
-      id: rule["id"],
-      name: rule["name"],
-      priority: rule["priority"] || 100,
-      continue: rule["continue"] == true,
-      host_pattern: rule["host_pattern"],
-      conditions: rule["conditions"] || [],
-      steps: rule["steps"] || []
+      id: pipeline["id"],
+      name: pipeline["name"],
+      priority: pipeline["priority"] || 100,
+      continue: pipeline["continue"] == true,
+      host_pattern: pipeline["host_pattern"],
+      conditions: pipeline["conditions"] || [],
+      steps: pipeline["steps"] || []
     }
   end
 
   @tenant "00000000-0000-0000-0000-000000000000"
 
-  defp interpreted(rules, request) do
+  defp interpreted(pipelines, request) do
     structs =
-      rules
+      pipelines
       |> Enum.filter(&(&1["enabled"] != false))
-      |> Enum.map(&rule_struct/1)
+      |> Enum.map(&pipeline_struct/1)
 
     {:ok, tracked_request, applied} =
       Pipelines.Evaluator.evaluate(request, @tenant, structs, compiled_version_override: 0)
@@ -83,9 +83,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     {tracked_request, Enum.map(applied, & &1.id)}
   end
 
-  defp compiled(rules, request) do
+  defp compiled(pipelines, request) do
     tenant = Ecto.UUID.generate()
-    {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, rules, version: 1)
+    {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, pipelines, version: 1)
 
     case result.module_name.evaluate_cascade(request) do
       nil -> {request, []}
@@ -95,13 +95,13 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
   @compared_keys [:path, :host, :port, :scheme, :url, :query_string, :headers, :method]
 
-  defp assert_parity(rules, request_expectations) do
+  defp assert_parity(pipelines, request_expectations) do
     for {request, expected_ids} <- request_expectations do
-      {i_request, i_ids} = interpreted(rules, request)
-      {c_request, c_ids} = compiled(rules, request)
+      {i_request, i_ids} = interpreted(pipelines, request)
+      {c_request, c_ids} = compiled(pipelines, request)
 
       assert c_ids == i_ids,
-             "matched rules diverged for #{inspect(request)}: " <>
+             "matched pipelines diverged for #{inspect(request)}: " <>
                "compiled=#{inspect(c_ids)} interpreted=#{inspect(i_ids)}"
 
       for key <- @compared_keys do
@@ -119,11 +119,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
-  # Single-rule convenience: matching + non-matching request.
+  # Single-pipeline convenience: matching + non-matching request.
   defp condition_parity(condition, matching_request, non_matching_request) do
-    rules = [rule(%{"conditions" => [condition]})]
+    pipelines = [pipeline(%{"conditions" => [condition]})]
 
-    assert_parity(rules, [
+    assert_parity(pipelines, [
       {matching_request, :match},
       {non_matching_request, :no_match}
     ])
@@ -152,18 +152,18 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
   describe "host_pattern parity" do
     test "exact pattern is case-insensitive" do
-      rules = [rule(%{"host_pattern" => "EXAMPLE.com"})]
+      pipelines = [pipeline(%{"host_pattern" => "EXAMPLE.com"})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(), :match},
         {base_request(%{host: "other.org", headers: %{"host" => "other.org"}}), :no_match}
       ])
     end
 
     test "wildcard subdomain pattern" do
-      rules = [rule(%{"host_pattern" => "*.example.com"})]
+      pipelines = [pipeline(%{"host_pattern" => "*.example.com"})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(%{host: "api.example.com", headers: %{"host" => "api.example.com"}}),
          :match},
         {base_request(), :no_match}
@@ -171,9 +171,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "regex pattern" do
-      rules = [rule(%{"host_pattern" => "^api\\..*"})]
+      pipelines = [pipeline(%{"host_pattern" => "^api\\..*"})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(%{host: "api.example.com", headers: %{"host" => "api.example.com"}}),
          :match},
         {base_request(), :no_match}
@@ -181,17 +181,17 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "pattern with explicit port also checks the request port" do
-      rules = [rule(%{"host_pattern" => "example.com:8443"})]
+      pipelines = [pipeline(%{"host_pattern" => "example.com:8443"})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(%{port: 8443}), :match},
         {base_request(), :no_match}
       ])
     end
 
     test "nil host_pattern never matches" do
-      rules = [rule(%{"host_pattern" => nil})]
-      assert_parity(rules, [{base_request(), :no_match}])
+      pipelines = [pipeline(%{"host_pattern" => nil})]
+      assert_parity(pipelines, [{base_request(), :no_match}])
     end
   end
 
@@ -218,7 +218,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   end
 
   describe "path condition parity" do
-    test "equals normalizes leading slashes (rules-specific behavior)" do
+    test "equals normalizes leading slashes (pipelines-specific behavior)" do
       condition_parity(
         %{"type" => "path", "operator" => "equals", "pattern" => "api/users"},
         base_request(),
@@ -259,8 +259,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "ends_with is unsupported and falls back to path equality" do
-      rules = [
-        rule(%{
+      pipelines = [
+        pipeline(%{
           "conditions" => [
             %{"type" => "path", "operator" => "ends_with", "pattern" => "/users"}
           ]
@@ -268,7 +268,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       ]
 
       # a true suffix does not equal the whole path — must not match
-      assert_parity(rules, [{base_request(), :no_match}])
+      assert_parity(pipelines, [{base_request(), :no_match}])
     end
 
     test "pattern via value key" do
@@ -298,18 +298,18 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "a name with an empty value checks presence" do
-      # The shape the rule editor saved before it wrote an explicit operator:
+      # The shape the pipeline editor saved before it wrote an explicit operator:
       # an empty value is no value, so a header with an empty value still
       # counts as present and only an absent header fails the condition.
-      rules = [
-        rule(%{
+      pipelines = [
+        pipeline(%{
           "conditions" => [
             %{"type" => "headers", "name" => "", "pattern" => "x-token", "value" => ""}
           ]
         })
       ]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(), :match},
         {base_request(%{headers: %{"host" => "example.com", "x-token" => ""}}), :match},
         {base_request(%{headers: %{"host" => "example.com"}}), :no_match}
@@ -340,9 +340,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       )
     end
 
-    test "contains operator falls back to equals (rules do not support value contains)" do
-      rules = [
-        rule(%{
+    test "contains operator falls back to equals (pipelines do not support value contains)" do
+      pipelines = [
+        pipeline(%{
           "conditions" => [
             %{
               "type" => "header",
@@ -355,10 +355,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       ]
 
       # substring must NOT match; the full value must
-      assert_parity(rules, [{base_request(), :no_match}])
+      assert_parity(pipelines, [{base_request(), :no_match}])
 
-      rules_exact = [
-        rule(%{
+      pipelines_exact = [
+        pipeline(%{
           "conditions" => [
             %{
               "type" => "header",
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         })
       ]
 
-      assert_parity(rules_exact, [{base_request(), :match}])
+      assert_parity(pipelines_exact, [{base_request(), :match}])
     end
 
     test "headers plural type behaves like header" do
@@ -400,13 +400,13 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "a name with an empty value checks presence" do
-      rules = [
-        rule(%{
+      pipelines = [
+        pipeline(%{
           "conditions" => [%{"type" => "query", "name" => "", "pattern" => "b", "value" => ""}]
         })
       ]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(), :match},
         {base_request(%{query_string: "a=1&b="}), :match},
         {base_request(%{query_string: "a=1"}), :no_match}
@@ -420,15 +420,15 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         base_request(%{query_string: "a=1"})
       )
 
-      # rules read the param name from pattern/name — a "field" key is ignored
+      # pipelines read the param name from pattern/name — a "field" key is ignored
       # and the condition can then never find a param
-      rules = [
-        rule(%{
+      pipelines = [
+        pipeline(%{
           "conditions" => [%{"type" => "query", "field" => "a", "operator" => "exists"}]
         })
       ]
 
-      assert_parity(rules, [{base_request(), :no_match}])
+      assert_parity(pipelines, [{base_request(), :no_match}])
     end
   end
 
@@ -442,14 +442,14 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "scheme derived from url when scheme is absent" do
-      rules = [rule(%{"conditions" => [%{"type" => "protocol", "value" => "https"}]})]
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "protocol", "value" => "https"}]})]
 
       request =
         base_request(%{url: "https://example.com/api/users"})
         |> Map.delete(:scheme)
         |> Map.delete(:port)
 
-      assert_parity(rules, [{request, :match}])
+      assert_parity(pipelines, [{request, :match}])
     end
   end
 
@@ -484,9 +484,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "a request with no proxy user never matches" do
-      rules = [rule(%{"conditions" => [%{"type" => "proxy_user", "value" => @user_id}]})]
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "proxy_user", "value" => @user_id}]})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(), :no_match},
         {base_request(%{auth_info: nil}), :no_match},
         {base_request(%{auth_info: %{method: :reverse_site}}), :no_match},
@@ -495,8 +495,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "a blank value matches nothing" do
-      rules = [rule(%{"conditions" => [%{"type" => "proxy_user", "value" => ""}]})]
-      assert_parity(rules, [{base_request(%{auth_info: %{proxy_user_id: @user_id}}), :no_match}])
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "proxy_user", "value" => ""}]})]
+
+      assert_parity(pipelines, [
+        {base_request(%{auth_info: %{proxy_user_id: @user_id}}), :no_match}
+      ])
     end
 
     test "negated" do
@@ -549,16 +552,16 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       )
     end
 
-    test "wildcard is unsupported for rules and falls back to equals" do
-      rules = [
-        rule(%{
+    test "wildcard is unsupported for pipelines and falls back to equals" do
+      pipelines = [
+        pipeline(%{
           "conditions" => [
             %{"type" => "client_ip", "operator" => "wildcard", "value" => "10.*"}
           ]
         })
       ]
 
-      assert_parity(rules, [{base_request(), :no_match}])
+      assert_parity(pipelines, [{base_request(), :no_match}])
     end
   end
 
@@ -580,7 +583,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "has_request_body answers from what the head declares, not the placeholder body" do
-      # Rules run before the body has arrived: `:body` is empty and
+      # Pipelines run before the body has arrived: `:body` is empty and
       # `:has_body` says whether one is on its way.
       condition_parity(
         %{"type" => "boolean", "field" => "has_request_body", "value" => true},
@@ -662,8 +665,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "url contains + client_ip together (the original over-match probe)" do
-      rules = [
-        rule(%{
+      pipelines = [
+        pipeline(%{
           "conditions" => [
             %{"type" => "url", "operator" => "contains", "pattern" => "example.com/api"},
             %{"type" => "client_ip", "operator" => "equals", "value" => "10.0.0.1"}
@@ -671,7 +674,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         })
       ]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(), :match},
         {base_request(%{client_ip: "9.9.9.9"}), :no_match},
         {base_request(%{path: "/nope", host: "other.org", headers: %{"host" => "other.org"}}),
@@ -733,14 +736,14 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   end
 
   describe "unknown condition parity" do
-    test "unknown condition type does not block rule matching (rules-specific)" do
-      rules = [rule(%{"conditions" => [%{"type" => "quantum", "value" => "?"}]})]
-      assert_parity(rules, [{base_request(), :match}])
+    test "unknown condition type does not block pipeline matching (pipelines-specific)" do
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "quantum", "value" => "?"}]})]
+      assert_parity(pipelines, [{base_request(), :match}])
     end
 
     test "condition without a type does not block matching" do
-      rules = [rule(%{"conditions" => [%{"value" => "?"}]})]
-      assert_parity(rules, [{base_request(), :match}])
+      pipelines = [pipeline(%{"conditions" => [%{"value" => "?"}]})]
+      assert_parity(pipelines, [{base_request(), :match}])
     end
   end
 
@@ -756,41 +759,41 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "the markers decide a body condition without the body" do
-      rules = [rule(%{"conditions" => [@body_contains]})]
+      pipelines = [pipeline(%{"conditions" => [@body_contains]})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(%{body: <<>>, body_match: :assumed}), :match},
         {base_request(%{body: "a needle", body_match: :unavailable}), :no_match}
       ])
     end
 
     test "a negated body condition under the markers" do
-      rules = [rule(%{"conditions" => [Map.put(@body_contains, "negate", true)]})]
+      pipelines = [pipeline(%{"conditions" => [Map.put(@body_contains, "negate", true)]})]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(%{body: <<>>, body_match: :assumed}), :match},
         {base_request(%{body: "hay", body_match: :unavailable}), :no_match}
       ])
     end
 
-    test "the compiled payload says which rules read the body" do
-      rules = [
-        rule(%{"id" => "with-body", "conditions" => [@body_contains]}),
-        rule(%{"id" => "without", "priority" => 200, "continue" => true})
+    test "the compiled payload says which pipelines read the body" do
+      pipelines = [
+        pipeline(%{"id" => "with-body", "conditions" => [@body_contains]}),
+        pipeline(%{"id" => "without", "priority" => 200, "continue" => true})
       ]
 
       {:ok, result} =
-        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), rules, version: 1)
+        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), pipelines, version: 1)
 
       {_request, matched} =
         result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
 
       assert [%{pipeline_id: "with-body", body_conditions: true}] = matched
 
-      rules = [Map.put(hd(rules), "continue", true) | tl(rules)]
+      pipelines = [Map.put(hd(pipelines), "continue", true) | tl(pipelines)]
 
       {:ok, result} =
-        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), rules, version: 1)
+        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), pipelines, version: 1)
 
       {_request, matched} =
         result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
@@ -805,9 +808,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   # ---------------------------------------------------------------------------
 
   describe "cascade parity" do
-    test "continue=true collects rules and interleaves transformations" do
+    test "continue=true collects pipelines and interleaves transformations" do
       prefixer =
-        rule(%{
+        pipeline(%{
           "name" => "prefixer",
           "priority" => 10,
           "continue" => true,
@@ -818,7 +821,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         })
 
       dependent =
-        rule(%{
+        pipeline(%{
           "name" => "dependent",
           "priority" => 20,
           "conditions" => [
@@ -826,31 +829,31 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
           ]
         })
 
-      rules = [prefixer, dependent]
+      pipelines = [prefixer, dependent]
 
-      assert_parity(rules, [
+      assert_parity(pipelines, [
         {base_request(), [prefixer["id"], dependent["id"]]},
         {base_request(%{path: "/other"}), []}
       ])
     end
 
     test "continue=false stops the cascade" do
-      first = rule(%{"name" => "first", "priority" => 10, "continue" => false})
-      second = rule(%{"name" => "second", "priority" => 20})
+      first = pipeline(%{"name" => "first", "priority" => 10, "continue" => false})
+      second = pipeline(%{"name" => "second", "priority" => 20})
 
       assert_parity([first, second], [{base_request(), [first["id"]]}])
     end
 
     test "priority order beats list order" do
-      low_prio = rule(%{"name" => "low", "priority" => 90})
-      high_prio = rule(%{"name" => "high", "priority" => 5})
+      low_prio = pipeline(%{"name" => "low", "priority" => 90})
+      high_prio = pipeline(%{"name" => "high", "priority" => 5})
 
       assert_parity([low_prio, high_prio], [{base_request(), [high_prio["id"]]}])
     end
 
-    test "disabled rules are ignored" do
-      disabled = rule(%{"name" => "disabled", "priority" => 1, "enabled" => false})
-      active = rule(%{"name" => "active", "priority" => 2})
+    test "disabled pipelines are ignored" do
+      disabled = pipeline(%{"name" => "disabled", "priority" => 1, "enabled" => false})
+      active = pipeline(%{"name" => "active", "priority" => 2})
 
       assert_parity([disabled, active], [{base_request(), [active["id"]]}])
     end
@@ -865,7 +868,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       {:ok, result} =
         Pipelines.Compiler.compile_pipelines(
           Ecto.UUID.generate(),
-          [rule(%{"host_pattern" => "API.Example.com"})],
+          [pipeline(%{"host_pattern" => "API.Example.com"})],
           version: 1
         )
 
@@ -878,7 +881,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       {:ok, result} =
         Pipelines.Compiler.compile_pipelines(
           Ecto.UUID.generate(),
-          [rule(%{"host_pattern" => "*.example.com"})],
+          [pipeline(%{"host_pattern" => "*.example.com"})],
           version: 1
         )
 
@@ -888,7 +891,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
     test "catch-all pattern returns true for everything" do
       {:ok, result} =
-        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [rule(%{})], version: 1)
+        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [pipeline(%{})], version: 1)
 
       assert result.module_name.has_pipelines_for_host?("anything.at.all")
     end
@@ -902,16 +905,16 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     # Both evaluators must hand the forwarders the same directives for the
     # same cascade: each matched pipeline's steps run, and the directives
     # merge per key, first match wins.
-    defp override_rules do
+    defp override_pipelines do
       [
-        rule(%{
+        pipeline(%{
           "name" => "first",
           "priority" => 10,
           "continue" => true,
           "conditions" => [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}],
           "metadata" => %{"timeout_ms" => "2000", "retry_policy" => "safe_methods"}
         }),
-        rule(%{
+        pipeline(%{
           "name" => "second",
           "priority" => 20,
           "continue" => false,
@@ -923,7 +926,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
     test "the compiled cascade records each pipeline's directives" do
       tenant = Ecto.UUID.generate()
-      {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, override_rules(), version: 1)
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(tenant, override_pipelines(), version: 1)
 
       {_transformed, matched} = result.module_name.evaluate_cascade(base_request())
 
@@ -937,15 +942,18 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "compiled and interpreted evaluation agree on the merged directives" do
-      rules = override_rules()
+      pipelines = override_pipelines()
       tenant = Ecto.UUID.generate()
-      {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, rules, version: 1)
+      {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, pipelines, version: 1)
 
       {_transformed, matched} = result.module_name.evaluate_cascade(base_request())
       compiled = matched |> Enum.map(& &1.directives) |> Pipelines.Runner.merge_directives()
 
       {:ok, tracked, _applied} =
-        Pipelines.Evaluator.evaluate(base_request(), @tenant, Enum.map(rules, &rule_struct/1),
+        Pipelines.Evaluator.evaluate(
+          base_request(),
+          @tenant,
+          Enum.map(pipelines, &pipeline_struct/1),
           compiled_version_override: 0
         )
 
@@ -959,7 +967,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
 
     test "a request that matches no pipeline carries no directives" do
-      structs = Enum.map(override_rules(), &rule_struct/1)
+      structs = Enum.map(override_pipelines(), &pipeline_struct/1)
 
       {:ok, tracked, []} =
         Pipelines.Evaluator.evaluate(base_request(%{path: "/other"}), @tenant, structs,

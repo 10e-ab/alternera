@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Pipelines.Runtime do
   This module handles:
   - Loading compiled BEAM bytecode into the runtime
   - Hot-code reloading for zero-downtime updates
-  - Version management and fallback to interpreted rules
+  - Version management and fallback to interpreted pipelines
   - Multi-tenant module isolation
 
   ## Module Lifecycle
@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Pipelines.Runtime do
   @doc """
   Gets the current active module for a tenant.
 
-  Returns the module name if loaded, or nil if using interpreted rules.
+  Returns the module name if loaded, or nil if using interpreted pipelines.
   """
   @spec get_active_module(binary()) :: atom() | nil
   def get_active_module(tenant_id) do
@@ -64,11 +64,11 @@ defmodule ReactiveProxy.Pipelines.Runtime do
   Unloads the compiled module for a tenant.
 
   This removes the tenant from active_modules, causing the system to
-  fall back to interpreted rule evaluation. The compiled bytecode is
+  fall back to interpreted pipeline evaluation. The compiled bytecode is
   not removed from storage, so the module can be reloaded later.
 
-  This is useful for system tests that need to test interpreted rules
-  or when rules have been modified and the compiled version is stale.
+  This is useful for system tests that need to test interpreted pipelines
+  or when pipelines have been modified and the compiled version is stale.
   """
   @spec unload_module(binary()) :: :ok
   def unload_module(tenant_id) do
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Pipelines.Runtime do
   @impl GenServer
   def handle_call({:unload_module, tenant_id}, _from, state) do
     # Remove from active modules so get_active_module returns nil
-    # This forces fallback to interpreted rules
+    # This forces fallback to interpreted pipelines
     new_active_modules = Map.delete(state.active_modules, tenant_id)
     new_loaded_modules = Map.delete(state.loaded_modules, tenant_id)
 
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Pipelines.Runtime do
     }
 
     Logger.info(
-      "Unloaded compiled module for tenant #{tenant_id}, falling back to interpreted rules"
+      "Unloaded compiled module for tenant #{tenant_id}, falling back to interpreted pipelines"
     )
 
     {:reply, :ok, new_state}

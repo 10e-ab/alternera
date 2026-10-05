@@ -122,17 +122,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
              end)
     end
 
-    test "matching rules are persisted against the recorded exchange", %{tenant: tenant} do
-      rule = ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
+    test "matching pipelines are persisted against the recorded exchange", %{tenant: tenant} do
+      pipeline = ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
 
       record_id =
         record_failure!(tenant,
           record_execution: true,
           matching_pipelines: [
             %{
-              id: rule.id,
+              id: pipeline.id,
               execution_data: %{
-                pipeline_id: rule.id,
+                pipeline_id: pipeline.id,
                 request_id: "req-#{System.unique_integer([:positive])}",
                 method: "GET",
                 original_url: "https://api.example.com:443",

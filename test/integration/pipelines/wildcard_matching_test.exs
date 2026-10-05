@@ -11,8 +11,8 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
       # so a fabricated uuid no longer inserts.
       tenant_id = create_tenant().id
 
-      # Create rules with different wildcard patterns
-      subdomain_rule =
+      # Create pipelines with different wildcard patterns
+      subdomain_pipeline =
         insert_pipeline(%{
           tenant_id: tenant_id,
           name: "Subdomain Wildcard",
@@ -22,12 +22,12 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
           request_transformations: [
             %{
               "type" => "headers",
-              "add" => %{"X-Matched-Rule" => "subdomain-wildcard"}
+              "add" => %{"X-Matched-Pipeline" => "subdomain-wildcard"}
             }
           ]
         })
 
-      multi_level_rule =
+      multi_level_pipeline =
         insert_pipeline(%{
           tenant_id: tenant_id,
           name: "Multi-level Wildcard",
@@ -37,12 +37,12 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
           request_transformations: [
             %{
               "type" => "headers",
-              "add" => %{"X-Matched-Rule" => "multi-level-wildcard"}
+              "add" => %{"X-Matched-Pipeline" => "multi-level-wildcard"}
             }
           ]
         })
 
-      prefix_rule =
+      prefix_pipeline =
         insert_pipeline(%{
           tenant_id: tenant_id,
           name: "Prefix Wildcard",
@@ -52,16 +52,16 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
           request_transformations: [
             %{
               "type" => "headers",
-              "add" => %{"X-Matched-Rule" => "prefix-wildcard"}
+              "add" => %{"X-Matched-Pipeline" => "prefix-wildcard"}
             }
           ]
         })
 
       {:ok,
        tenant_id: tenant_id,
-       subdomain_rule: subdomain_rule,
-       multi_level_rule: multi_level_rule,
-       prefix_rule: prefix_rule}
+       subdomain_pipeline: subdomain_pipeline,
+       multi_level_pipeline: multi_level_pipeline,
+       prefix_pipeline: prefix_pipeline}
     end
 
     test "matches single level subdomain wildcard", %{tenant_id: tenant_id} do
@@ -75,9 +75,10 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/users"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      assert transformed.headers["X-Matched-Rule"] == "subdomain-wildcard"
+      assert transformed.headers["X-Matched-Pipeline"] == "subdomain-wildcard"
     end
 
     test "matches multiple subdomain levels with single wildcard", %{tenant_id: tenant_id} do
@@ -91,10 +92,11 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       # Should match *.example.com pattern (more specific than *.*.internal)
-      assert transformed.headers["X-Matched-Rule"] == "subdomain-wildcard"
+      assert transformed.headers["X-Matched-Pipeline"] == "subdomain-wildcard"
     end
 
     test "matches multi-level wildcard pattern", %{tenant_id: tenant_id} do
@@ -108,9 +110,10 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/health"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      assert transformed.headers["X-Matched-Rule"] == "multi-level-wildcard"
+      assert transformed.headers["X-Matched-Pipeline"] == "multi-level-wildcard"
     end
 
     test "matches prefix wildcard", %{tenant_id: tenant_id} do
@@ -124,9 +127,10 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/endpoints"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      assert transformed.headers["X-Matched-Rule"] == "prefix-wildcard"
+      assert transformed.headers["X-Matched-Pipeline"] == "prefix-wildcard"
     end
 
     test "does not match when wildcard doesn't apply", %{tenant_id: tenant_id} do
@@ -140,15 +144,16 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      # No rules should match
-      refute transformed.headers["X-Matched-Rule"]
+      # No pipelines should match
+      refute transformed.headers["X-Matched-Pipeline"]
       assert transformed.url == request.url
     end
 
-    test "applies most specific matching rule by priority", %{tenant_id: tenant_id} do
-      # Create a more specific rule with higher priority
+    test "applies most specific matching pipeline by priority", %{tenant_id: tenant_id} do
+      # Create a more specific pipeline with higher priority
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "Specific Host",
@@ -159,7 +164,7 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         request_transformations: [
           %{
             "type" => "headers",
-            "add" => %{"X-Matched-Rule" => "specific-host"}
+            "add" => %{"X-Matched-Pipeline" => "specific-host"}
           }
         ]
       })
@@ -174,10 +179,11 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      # Should match the specific rule due to higher priority
-      assert transformed.headers["X-Matched-Rule"] == "specific-host"
+      # Should match the specific pipeline due to higher priority
+      assert transformed.headers["X-Matched-Pipeline"] == "specific-host"
     end
 
     test "handles port numbers in wildcard patterns", %{tenant_id: tenant_id} do
@@ -190,7 +196,7 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         request_transformations: [
           %{
             "type" => "headers",
-            "add" => %{"X-Matched-Rule" => "port-wildcard"}
+            "add" => %{"X-Matched-Pipeline" => "port-wildcard"}
           }
         ]
       })
@@ -205,9 +211,10 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      assert transformed.headers["X-Matched-Rule"] == "port-wildcard"
+      assert transformed.headers["X-Matched-Pipeline"] == "port-wildcard"
     end
 
     test "compiles and caches wildcard patterns", %{tenant_id: tenant_id} do
@@ -225,7 +232,7 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/first"
       }
 
-      {:ok, _, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, _, _applied_pipelines} = Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       # Check that patterns are cached
       assert [{_, prepared}] = :ets.lookup(:pipelines_cache, {tenant_id, :pipelines})
@@ -243,8 +250,10 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         path: "/second"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request2, tenant_id)
-      assert transformed.headers["X-Matched-Rule"] == "subdomain-wildcard"
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request2, tenant_id)
+
+      assert transformed.headers["X-Matched-Pipeline"] == "subdomain-wildcard"
     end
   end
 end

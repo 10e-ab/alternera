@@ -27,11 +27,11 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         ReactiveProxy.Repo.query!("DROP TABLE IF EXISTS \"#{partition_name}\" CASCADE")
       end)
 
-      # Create a rule that redirects from port 8082 to 8089
-      rule =
+      # Create a pipeline that redirects from port 8082 to 8089
+      pipeline =
         insert_pipeline(%{
           tenant_id: tenant_id,
-          name: "Port Redirect Rule",
+          name: "Port Redirect Pipeline",
           host_pattern: "localhost:8082",
           enabled: true,
           priority: 10,
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
           ]
         })
 
-      {:ok, tenant_id: tenant_id, rule: rule}
+      {:ok, tenant_id: tenant_id, pipeline: pipeline}
     end
 
     test "transforms request from port 8082 to 8089", %{tenant_id: tenant_id} do
@@ -57,8 +57,9 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         path: "/orders-sapi/v1/customers"
       }
 
-      # Process the request through the rule engine
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      # Process the request through the pipeline engine
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       assert transformed.url == "http://localhost:8089/orders-sapi/v1/customers"
       assert transformed.headers["Host"] == "localhost:8089"
@@ -77,7 +78,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         query_string: "page=1&limit=10"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       assert transformed.url == "http://localhost:8089/api/users?page=1&limit=10"
       assert transformed.headers["Host"] == "localhost:8089"
@@ -95,7 +97,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         path: "/api/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       # Should remain unchanged
       assert transformed.url == request.url
@@ -103,10 +106,10 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
     end
 
     test "applies multiple port redirects in priority order", %{tenant_id: tenant_id} do
-      # Create additional rules with different priorities
+      # Create additional pipelines with different priorities
       insert_pipeline(%{
         tenant_id: tenant_id,
-        name: "Lower Priority Rule",
+        name: "Lower Priority Pipeline",
         host_pattern: "localhost:8082",
         enabled: true,
         priority: 50,
@@ -128,15 +131,16 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         path: "/api/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      # Should apply the higher priority rule (priority 10)
+      # Should apply the higher priority pipeline (priority 10)
       assert transformed.url == "http://localhost:8089/api/test"
     end
 
-    test "respects enabled flag", %{tenant_id: tenant_id, rule: rule} do
-      # Disable the rule
-      {:ok, _} = Pipelines.update_pipeline(rule, %{enabled: false}, actor: %{system: true})
+    test "respects enabled flag", %{tenant_id: tenant_id, pipeline: pipeline} do
+      # Disable the pipeline
+      {:ok, _} = Pipelines.update_pipeline(pipeline, %{enabled: false}, actor: %{system: true})
 
       request = %{
         method: "GET",
@@ -148,9 +152,10 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         path: "/api/test"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      # Should remain unchanged since rule is disabled
+      # Should remain unchanged since pipeline is disabled
       assert transformed.url == request.url
     end
 
@@ -192,7 +197,7 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         assert execution.transformed_url == "http://localhost:8089/api/orders"
         assert execution.method == "POST"
         assert execution.success == true
-        # Integer µs from a monotonic-clock delta: a warm single-rule apply can
+        # Integer µs from a monotonic-clock delta: a warm single-pipeline apply can
         # legitimately truncate to 0, so assert the shape, not the magnitude.
         assert is_integer(execution.execution_time_us)
         assert execution.execution_time_us >= 0
@@ -200,7 +205,7 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
     end
 
     test "handles HTTPS URLs correctly", %{tenant_id: tenant_id} do
-      # Create HTTPS rule
+      # Create HTTPS pipeline
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "HTTPS Port Redirect",
@@ -226,7 +231,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         scheme: "https"
       }
 
-      {:ok, transformed, _applied_rules} = Pipelines.Engine.apply_pipelines(request, tenant_id)
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       assert transformed.url == "https://backend.internal:9443/api/secure"
       assert transformed.headers["Host"] == "backend.internal:9443"
@@ -290,7 +296,7 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
 
       insert_pipeline(%{
         tenant_id: tenant_id,
-        name: "TrafficRepo Write Rule",
+        name: "TrafficRepo Write Pipeline",
         host_pattern: "localhost:8082",
         enabled: true,
         priority: 10,

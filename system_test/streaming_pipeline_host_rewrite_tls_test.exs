@@ -6,7 +6,7 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
   @moduledoc """
-  A `rewrite_host` routing rule must, end-to-end through the real proxy:
+  A `rewrite_host` pipeline must, end-to-end through the real proxy:
 
     1. REDIRECT the upstream connection to the rewritten host:port (not just
        change the `Host` header), and
@@ -14,7 +14,7 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
        listener on a non-"x443" port (e.g. a local gateway HTTPS listener on
        8112).
 
-  Regression for a customer's `erp.local:443 -> localhost:81xx` rules. Two bugs
+  Regression for a customer's `erp.local:443 -> localhost:81xx` pipelines. Two bugs
   were in play:
     * the rewrite changed only the Host header while the proxy kept dialing the
       original host (`:econnrefused` against erp.local:443), and
@@ -23,11 +23,11 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
       connection was closed (Bad Gateway / 502).
 
   This test inbound-connects HTTPS via CONNECT-MITM to a DEAD port (nothing
-  listening) and relies solely on the rule to redirect the upstream to a live
+  listening) and relies solely on the pipeline to redirect the upstream to a live
   TLS capture server on a random non-443 port. A 200 + captured request bytes
   proves both the redirect and that the proxy spoke TLS to the rewritten target.
 
-  Run with: elixir system_test/streaming_rule_host_rewrite_tls_test.exs
+  Run with: elixir system_test/streaming_pipeline_host_rewrite_tls_test.exs
   Requires: proxy on PROXY_PORT (8888), Phoenix on PHOENIX_PORT (4000).
   """
   use ExUnit.Case, async: false
@@ -47,8 +47,8 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
     unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(@tenant_id, api_key)
-    on_exit(fn -> cleanup_all_rules(@tenant_id, api_key) end)
+    cleanup_all_pipelines(@tenant_id, api_key)
+    on_exit(fn -> cleanup_all_pipelines(@tenant_id, api_key) end)
 
     {:ok, api_key: api_key}
   end
@@ -69,7 +69,7 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
 
   test "rewrite_host redirects to a TLS upstream on a non-443 port and preserves https",
        %{api_key: api_key} do
-    test_id = "rule-host-rewrite-tls-#{System.unique_integer([:positive])}"
+    test_id = "pipeline-host-rewrite-tls-#{System.unique_integer([:positive])}"
 
     # The "local gateway" stand-in: a TLS listener on a random (non-443) port that
     # captures the request bytes and answers 200.
@@ -105,13 +105,13 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
       [
         "GET /host-rewrite-tls HTTP/1.1\r\n",
         "Host: localhost:#{dead_port}\r\n",
-        "User-Agent: RuleHostRewriteTls/1.0\r\n",
+        "User-Agent: PipelineHostRewriteTls/1.0\r\n",
         "X-Test-Request-Id: #{test_id}\r\n",
         "\r\n"
       ]
       |> IO.iodata_to_binary()
 
-    # Inbound HTTPS via CONNECT-MITM to the DEAD target; the rule rewrites the
+    # Inbound HTTPS via CONNECT-MITM to the DEAD target; the pipeline rewrites the
     # upstream to the live TLS listener.
     {:ok, ssl_sock} = BF.connect_https_proxy("localhost", dead_port)
     :ok = :ssl.send(ssl_sock, request)
@@ -158,11 +158,11 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
         {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, body}
 
       {:error, error} ->
-        Logger.error("Failed to create rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -173,12 +173,12 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineHostRewriteTlsTest do
     :ok
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
+  defp cleanup_all_pipelines(tenant_id, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
-      {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        Enum.each(rules, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
+      {:ok, %{status: 200, body: %{"data" => pipelines}}} ->
+        Enum.each(pipelines, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
 
       _ ->
         :ok

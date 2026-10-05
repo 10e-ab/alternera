@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Plugins.Transform.Body do
   @moduledoc """
-  Body transformations of pipelines: a rule's `request_transformations`
-  or `response_transformations` entries of type `body`.
+  Body transformations of pipelines: the entries of type `body` in a
+  Request Transform or Response Transform step's `transformations` list.
 
       %{"type" => "body", "action" => "replace", "value" => "new body"}
       %{"type" => "body", "action" => "append", "value" => "suffix"}
@@ -57,24 +57,6 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   def body_transformation?(%{"type" => "body"}), do: true
   def body_transformation?(%{type: "body"}), do: true
   def body_transformation?(_transformation), do: false
-
-  @doc """
-  The body transformations the given rules apply on one side, in rule order
-  and, within a rule, in the order they are stored.
-
-  Rules are the maps `Pipelines.Engine` returns in its fired list (atom
-  keys), which hold transformations as a list.
-  """
-  @spec for_pipelines([map()], :request | :response) :: [map()]
-  def for_pipelines(rules, side) when is_list(rules) do
-    key = if side == :request, do: :request_transformations, else: :response_transformations
-    Enum.flat_map(rules, fn rule -> rule |> Map.get(key) |> body_transformations() end)
-  end
-
-  defp body_transformations(list) when is_list(list),
-    do: Enum.filter(list, &body_transformation?/1)
-
-  defp body_transformations(_none), do: []
 
   @doc """
   Applies body transformations in order. Returns the new body and the

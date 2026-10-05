@@ -128,7 +128,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       - configuration: replaces tenant settings for matched requests.
         settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
                    "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
-        Needs the configuration_plugin licence feature.
+        Licence-gated (configuration_plugin): on an installation without that
+        feature a new or changed configuration step is refused, and stored ones
+        are not applied. This list is the same on every installation.
 
       ## Host Pattern
       Use regex format starting with ^: "^.*example\\.com.*$"
@@ -221,6 +223,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         default []
       end
 
+      argument :labels, :map do
+        description ~s(Key-value labels for organizing and filtering pipelines, e.g. {"team": "payments"})
+        default %{}
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -240,7 +247,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             enabled: input.arguments[:enabled],
             continue: input.arguments[:continue],
             conditions: input.arguments[:conditions] || [],
-            steps: input.arguments[:steps] || []
+            steps: input.arguments[:steps] || [],
+            labels: input.arguments[:labels] || %{}
           }
 
           # Remove nil values
@@ -369,6 +377,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Replacement steps (see create_pipeline); omit to keep the current steps"
       end
 
+      argument :labels, :map do
+        description "Replacement labels (the whole map); omit to keep the current labels"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -395,8 +407,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
               update_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.update(rule, attrs, update_opts) do
-                {:ok, updated_rule} ->
-                  {:ok, format_pipeline_full(updated_rule)}
+                {:ok, updated_pipeline} ->
+                  {:ok, format_pipeline_full(updated_pipeline)}
 
                 {:error, error} ->
                   ErrorLog.log("update pipeline", error)
@@ -897,6 +909,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       continue: rule.continue,
       conditions: rule.conditions,
       steps: rule.steps,
+      labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at

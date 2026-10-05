@@ -13,14 +13,23 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
   A body is not rewritten (`{:skip, reason}`) when its coding is one the
   proxy cannot decode (an unknown coding, or several), when it decodes to
-  more than the cap, when the transformations would make it larger than
-  the cap, when it is not a complete encoded stream, or when it
+  more than the cap, when it is not a complete encoded stream, or when it
   cannot be encoded again. The codec then forwards the original bytes, and
   the pipeline execution records the reason (`record_outcome/3`).
+
+  When the steps ran but would make the body larger than the cap, the
+  original bytes are forwarded too (`{:unchanged, outcomes}`), and the
+  steps' outcomes are kept: each step that changed the body is recorded as
+  skipped with the reason, so the execution still shows which steps ran.
   """
+
+  require Logger
 
   alias ReactiveProxy.Compression
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepOutcomes
+
+  @over_cap "rewritten body over the cap"
 
   @rewritable_codings ~w(identity gzip x-gzip deflate br zstd)
 
@@ -59,7 +68,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   Returns `{:ok, new_entity, rewritten, outcomes}` with the encoded result
   and the decoded one (what the recording shows as the body after the
   pipelines), `{:unchanged, outcomes}` when the steps leave the body as it
-  was (forward the original bytes), or `{:skip, reason}`.
+  was or would make it larger than the cap (forward the original bytes),
+  or `{:skip, reason}` when the steps did not run.
   """
   @spec rewrite(binary(), String.t() | nil, pos_integer(), [map()], side()) ::
           {:ok, binary(), binary(), step_outcomes()}
@@ -76,8 +86,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
         # The cap bounds what is held, so it bounds the result too: a
         # replace or an append can make the body larger than the one read.
-        {new_body, _outcomes} when byte_size(new_body) > cap ->
-          {:skip, "rewritten body over the cap"}
+        # The original goes on, so every change the steps made is undone.
+        {new_body, outcomes} when byte_size(new_body) > cap ->
+          Logger.info(
+            "Body transformation skipped (#{side}): the rewritten body is " <>
+              "#{byte_size(new_body)} bytes, over the #{cap}-byte cap"
+          )
+
+          {:unchanged, over_cap(outcomes)}
 
         {new_body, outcomes} ->
           case encode(new_body, coding) do
@@ -88,18 +104,38 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
+  # Applied steps had their change undone; failed ones keep their error.
+  defp over_cap(outcomes) do
+    Enum.map(outcomes, fn pipeline_outcomes ->
+      Enum.map(pipeline_outcomes, fn
+        %{outcome: :applied} = outcome ->
+          %{outcome | outcome: :skipped, summary: %{reason: @over_cap}}
+
+        outcome ->
+          outcome
+      end)
+    end)
+  end
+
   @doc """
   Records what became of one side's body in the execution data the
-  recorder writes (`summary.body`), for every pipeline in `pipelines` with a
-  step that asked for that side. `outcome` is what `rewrite/5` returned for
+  recorder writes, for every pipeline in `pipelines` with a step that
+  asked for that side. `outcome` is what `rewrite/5` returned for
   `pipelines_for(pipelines, side)`, in that order.
+
+  `summary.body.<side>` says what became of the body. Each step that ran
+  gets its outcome in its `summary.steps` entry under the body phase
+  (`request_body`, `response_body`), as the response head phase does
+  (`Pipelines.StepOutcomes`), and a failed step marks the execution failed
+  with its error.
   """
   @spec record_outcome([map()], side(), outcome()) :: [map()]
   def record_outcome(pipelines, side, outcome) when is_list(pipelines) do
     asking = pipelines_for(pipelines, side)
     per_pipeline = per_pipeline_outcome(asking, outcome)
 
-    Enum.map(pipelines, fn pipeline ->
+    pipelines
+    |> Enum.map(fn pipeline ->
       with {:ok, described} <- Map.fetch(per_pipeline, pipeline_key(pipeline)),
            %{summary: %{} = summary} = execution_data <- Map.get(pipeline, :execution_data) do
         body = summary |> Map.get(:body, %{}) |> Map.put(side, described)
@@ -112,7 +148,16 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
         _ -> pipeline
       end
     end)
+    |> StepOutcomes.record(phase(side), step_outcomes(asking, outcome))
   end
+
+  defp step_outcomes(asking, {status, outcomes}) when status in [:applied, :unchanged] do
+    asking
+    |> Enum.zip(outcomes)
+    |> Map.new(fn {pipeline, steps} -> {StepOutcomes.key(pipeline), steps} end)
+  end
+
+  defp step_outcomes(_asking, {:skipped, _reason}), do: %{}
 
   defp per_pipeline_outcome(asking, {:skipped, reason}),
     do: Map.new(asking, &{pipeline_key(&1), %{status: "skipped", reason: reason}})
@@ -126,6 +171,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   end
 
   defp describe(status, steps) do
+    if over_cap?(steps),
+      do: %{status: "skipped", reason: @over_cap},
+      else: describe_ran(status, steps)
+  end
+
+  defp over_cap?(steps),
+    do: Enum.any?(steps, &match?(%{outcome: :skipped, summary: %{reason: @over_cap}}, &1))
+
+  defp describe_ran(status, steps) do
     failed = Enum.filter(steps, &(&1.outcome == :failed))
 
     base = %{
@@ -143,7 +197,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   defp describe_skips(skipped),
     do: Enum.map(skipped, &%{action: Map.get(&1, :action), reason: Map.get(&1, :reason)})
 
-  defp pipeline_key(pipeline), do: Map.get(pipeline, :id)
+  defp pipeline_key(pipeline), do: StepOutcomes.key(pipeline)
 
   defp phase(:request), do: :request_body
   defp phase(:response), do: :response_body

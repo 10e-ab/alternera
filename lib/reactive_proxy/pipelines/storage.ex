@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   ## Version Management
 
   Each tenant can have multiple compiled versions, with one optionally marked
-  as active. Setting active_version to nil means "use interpreted rules".
+  as active. Setting active_version to nil means "use interpreted pipelines".
   """
 
   require Logger
@@ -447,7 +447,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   When the compiled module for `version` was stored, or `{:error, :not_found}`.
 
   Selects only the timestamp so the version's bytecode stays in the
-  database. The rules page compares rule `updated_at` against this to
+  database. The pipelines page compares a pipeline's `updated_at` against this to
   decide whether the ACTIVE version is stale, which `compiled_at` on the
   status cannot tell: that is the time of the latest compile, whichever
   version it produced.
@@ -482,7 +482,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   @doc """
   Sets the active version for a tenant.
 
-  Setting to nil means "use interpreted rules".
+  Setting to nil means "use interpreted pipelines".
 
   ## Returns
   - `{:ok, status}` - Updated status record

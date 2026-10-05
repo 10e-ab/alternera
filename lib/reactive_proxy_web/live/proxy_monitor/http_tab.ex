@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
@@ -55,7 +56,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
 
   import ReactiveProxyWeb.Components.PipelineExecutionComponents,
-    only: [pipeline_execution_details: 1]
+    only: [pipeline_executions_modal_body: 1]
 
   import ReactiveProxyWeb.NotificationHelpers
 
@@ -749,7 +750,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           {:noreply,
            assign(socket, :pipeline_executions_modal, %{
              exchange_id: exchange_id,
-             executions: executions
+             executions: executions,
+             changes:
+               ExchangeChanges.load(
+                 exchange_id,
+                 executions,
+                 current_user,
+                 tenant_id
+               )
            })}
 
         {:error, error} ->

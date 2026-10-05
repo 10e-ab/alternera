@@ -7,10 +7,10 @@ defmodule ReactiveProxy.Pipelines.PipelinePolicyTest do
   create, update and destroy pipelines — the `:create` policy accepted
   any `ActorTenantMembership` (no `:roles` filter) and the `:update`/
   `:destroy` policy accepted any `relates_to_actor_via([:tenant,
-  :memberships, :user])` (which does not look at role at all). Rule writes
+  :memberships, :user])` (which does not look at role at all). Pipeline writes
   are meant to require `tenant_admin`, the same floor already enforced for
-  API-key actors (`ApiKeyInsufficientRole`) and for the MCP rule tools
-  (`Mcp.PipelinesTools`) and for compiling/activating rule versions
+  API-key actors (`ApiKeyInsufficientRole`) and for the MCP pipeline tools
+  (`Mcp.PipelinesTools`) and for compiling/activating pipeline versions
   (`CompilationStatus`, `CompiledModule`). Reads stay open to every role.
   """
   use ReactiveProxy.DataCase, async: true
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Pipelines.PipelinePolicyTest do
     Map.merge(
       %{
         tenant_id: tenant.id,
-        name: "Policy Test Rule #{System.unique_integer([:positive])}",
+        name: "Policy Test Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "policy-test.example.com",
         priority: 100
       },
@@ -77,16 +77,16 @@ defmodule ReactiveProxy.Pipelines.PipelinePolicyTest do
     |> Ash.create(tenant: tenant.id, actor: actor)
   end
 
-  defp update_as(rule, actor, params \\ %{name: "Renamed by policy test"}) do
-    rule
-    |> Ash.Changeset.for_update(:update, params, tenant: rule.tenant_id, actor: actor)
-    |> Ash.update(tenant: rule.tenant_id, actor: actor)
+  defp update_as(pipeline, actor, params \\ %{name: "Renamed by policy test"}) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, params, tenant: pipeline.tenant_id, actor: actor)
+    |> Ash.update(tenant: pipeline.tenant_id, actor: actor)
   end
 
-  defp destroy_as(rule, actor) do
-    rule
-    |> Ash.Changeset.for_destroy(:destroy, %{}, tenant: rule.tenant_id, actor: actor)
-    |> Ash.destroy(tenant: rule.tenant_id, actor: actor)
+  defp destroy_as(pipeline, actor) do
+    pipeline
+    |> Ash.Changeset.for_destroy(:destroy, %{}, tenant: pipeline.tenant_id, actor: actor)
+    |> Ash.destroy(tenant: pipeline.tenant_id, actor: actor)
   end
 
   defp forbidden?({:error, %Ash.Error.Forbidden{}}), do: true
@@ -131,134 +131,137 @@ defmodule ReactiveProxy.Pipelines.PipelinePolicyTest do
 
   describe "update policy" do
     setup %{tenant: tenant} do
-      %{rule: insert_pipeline(%{tenant_id: tenant.id})}
+      %{pipeline: insert_pipeline(%{tenant_id: tenant.id})}
     end
 
-    test "log_viewer is refused", %{tenant: tenant, rule: rule} do
-      assert forbidden?(update_as(rule, member(tenant, "log_viewer")))
+    test "log_viewer is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(update_as(pipeline, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is refused", %{tenant: tenant, rule: rule} do
-      assert forbidden?(update_as(rule, member(tenant, "test_admin")))
+    test "test_admin is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(update_as(pipeline, member(tenant, "test_admin")))
     end
 
-    test "tenant_admin is allowed", %{tenant: tenant, rule: rule} do
+    test "tenant_admin is allowed", %{tenant: tenant, pipeline: pipeline} do
       assert {:ok, %Pipeline{name: "Renamed by policy test"}} =
-               update_as(rule, member(tenant, "tenant_admin"))
+               update_as(pipeline, member(tenant, "tenant_admin"))
     end
 
-    test "a disabled tenant_admin membership is refused", %{tenant: tenant, rule: rule} do
-      assert forbidden?(update_as(rule, disabled_member(tenant)))
+    test "a disabled tenant_admin membership is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(update_as(pipeline, disabled_member(tenant)))
     end
 
-    test "a licensed super admin is allowed even with no membership", %{rule: rule} do
+    test "a licensed super admin is allowed even with no membership", %{pipeline: pipeline} do
       ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
 
-      assert {:ok, %Pipeline{}} = update_as(rule, super_admin())
+      assert {:ok, %Pipeline{}} = update_as(pipeline, super_admin())
     end
 
-    test "an unlicensed super admin with no membership is refused", %{rule: rule} do
+    test "an unlicensed super admin with no membership is refused", %{pipeline: pipeline} do
       disable_super_admin_bypass!()
 
-      assert forbidden?(update_as(rule, super_admin()))
+      assert forbidden?(update_as(pipeline, super_admin()))
     end
   end
 
   describe "destroy policy" do
     setup %{tenant: tenant} do
-      %{rule: insert_pipeline(%{tenant_id: tenant.id})}
+      %{pipeline: insert_pipeline(%{tenant_id: tenant.id})}
     end
 
-    test "log_viewer is refused", %{tenant: tenant, rule: rule} do
-      assert forbidden?(destroy_as(rule, member(tenant, "log_viewer")))
+    test "log_viewer is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(destroy_as(pipeline, member(tenant, "log_viewer")))
     end
 
-    test "test_admin is refused", %{tenant: tenant, rule: rule} do
-      assert forbidden?(destroy_as(rule, member(tenant, "test_admin")))
+    test "test_admin is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(destroy_as(pipeline, member(tenant, "test_admin")))
     end
 
-    test "tenant_admin is allowed", %{tenant: tenant, rule: rule} do
-      assert :ok = destroy_as(rule, member(tenant, "tenant_admin"))
+    test "tenant_admin is allowed", %{tenant: tenant, pipeline: pipeline} do
+      assert :ok = destroy_as(pipeline, member(tenant, "tenant_admin"))
     end
 
-    test "a disabled tenant_admin membership is refused", %{tenant: tenant, rule: rule} do
-      assert forbidden?(destroy_as(rule, disabled_member(tenant)))
+    test "a disabled tenant_admin membership is refused", %{tenant: tenant, pipeline: pipeline} do
+      assert forbidden?(destroy_as(pipeline, disabled_member(tenant)))
     end
 
-    test "a licensed super admin is allowed even with no membership", %{rule: rule} do
+    test "a licensed super admin is allowed even with no membership", %{pipeline: pipeline} do
       ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
 
-      assert :ok = destroy_as(rule, super_admin())
+      assert :ok = destroy_as(pipeline, super_admin())
     end
 
-    test "an unlicensed super admin with no membership is refused", %{rule: rule} do
+    test "an unlicensed super admin with no membership is refused", %{pipeline: pipeline} do
       disable_super_admin_bypass!()
 
-      assert forbidden?(destroy_as(rule, super_admin()))
+      assert forbidden?(destroy_as(pipeline, super_admin()))
     end
   end
 
   describe "read policy is unchanged — open to every tenant role" do
     setup %{tenant: tenant} do
-      %{rule: insert_pipeline(%{tenant_id: tenant.id})}
+      %{pipeline: insert_pipeline(%{tenant_id: tenant.id})}
     end
 
-    test "log_viewer can read rules", %{tenant: tenant, rule: rule} do
+    test "log_viewer can read pipelines", %{tenant: tenant, pipeline: pipeline} do
       user = member(tenant, "log_viewer")
 
       assert {:ok, %Pipeline{}} =
-               Ash.get(Pipeline, rule.id, tenant: tenant.id, actor: user)
+               Ash.get(Pipeline, pipeline.id, tenant: tenant.id, actor: user)
     end
 
-    test "test_admin can read rules", %{tenant: tenant, rule: rule} do
+    test "test_admin can read pipelines", %{tenant: tenant, pipeline: pipeline} do
       user = member(tenant, "test_admin")
 
       assert {:ok, %Pipeline{}} =
-               Ash.get(Pipeline, rule.id, tenant: tenant.id, actor: user)
+               Ash.get(Pipeline, pipeline.id, tenant: tenant.id, actor: user)
     end
 
-    test "tenant_admin can read rules", %{tenant: tenant, rule: rule} do
+    test "tenant_admin can read pipelines", %{tenant: tenant, pipeline: pipeline} do
       user = member(tenant, "tenant_admin")
 
       assert {:ok, %Pipeline{}} =
-               Ash.get(Pipeline, rule.id, tenant: tenant.id, actor: user)
+               Ash.get(Pipeline, pipeline.id, tenant: tenant.id, actor: user)
     end
   end
 
   describe "API key actor behaviour is unchanged" do
     setup %{tenant: tenant} do
-      %{rule: insert_pipeline(%{tenant_id: tenant.id})}
+      %{pipeline: insert_pipeline(%{tenant_id: tenant.id})}
     end
 
-    test "a tenant_admin API key can create, update and destroy", %{tenant: tenant, rule: rule} do
+    test "a tenant_admin API key can create, update and destroy", %{
+      tenant: tenant,
+      pipeline: pipeline
+    } do
       creator = member_with_key(tenant, :tenant_admin)
       assert {:ok, %Pipeline{}} = create_as(tenant, creator)
 
       writer = member_with_key(tenant, :tenant_admin)
-      assert {:ok, %Pipeline{}} = update_as(rule, writer)
-      assert :ok = destroy_as(rule, writer)
+      assert {:ok, %Pipeline{}} = update_as(pipeline, writer)
+      assert :ok = destroy_as(pipeline, writer)
     end
 
     test "a log_viewer API key is refused for create, update and destroy", %{
       tenant: tenant,
-      rule: rule
+      pipeline: pipeline
     } do
       user = member_with_key(tenant, :log_viewer)
 
       assert forbidden?(create_as(tenant, user))
-      assert forbidden?(update_as(rule, user))
-      assert forbidden?(destroy_as(rule, user))
+      assert forbidden?(update_as(pipeline, user))
+      assert forbidden?(destroy_as(pipeline, user))
     end
 
     test "a test_admin API key is refused for create, update and destroy", %{
       tenant: tenant,
-      rule: rule
+      pipeline: pipeline
     } do
       user = member_with_key(tenant, :test_admin)
 
       assert forbidden?(create_as(tenant, user))
-      assert forbidden?(update_as(rule, user))
-      assert forbidden?(destroy_as(rule, user))
+      assert forbidden?(update_as(pipeline, user))
+      assert forbidden?(destroy_as(pipeline, user))
     end
   end
 end

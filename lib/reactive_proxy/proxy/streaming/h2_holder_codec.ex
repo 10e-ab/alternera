@@ -52,6 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Proxy.OriginalRequest
+  alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
   alias ReactiveProxy.Proxy.UpstreamFailure
@@ -2145,22 +2146,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case Map.get(state.streams, sid) do
       %{pipeline_meta: %{applied_pipelines: applied} = pipeline_meta} = entry
       when is_list(applied) and applied != [] ->
-        {decoded, outcomes} = apply_response_transformations_to_decoded(decoded, applied)
+        {transformed, outcomes} = apply_response_transformations_to_decoded(decoded, applied)
 
         if outcomes == %{} do
-          {state, decoded}
+          {state, transformed}
         else
           pipeline_meta =
             pipeline_meta
             |> Map.update(:applied_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
             |> Map.update(:matching_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
+            |> put_original_response(decoded, transformed)
 
           entry = %{entry | pipeline_meta: pipeline_meta}
-          {%{state | streams: Map.put(state.streams, sid, entry)}, decoded}
+          {%{state | streams: Map.put(state.streams, sid, entry)}, transformed}
         end
 
       _ ->
         {state, decoded}
+    end
+  end
+
+  # The upstream's headers, kept for the recording when a response step
+  # changed them (`Proxy.OriginalResponse`); pseudo-headers are dropped
+  # when it is stored.
+  defp put_original_response(pipeline_meta, before_headers, after_headers) do
+    case OriginalResponse.changed(before_headers, after_headers) do
+      nil -> pipeline_meta
+      original -> Map.put(pipeline_meta, :original_response, original)
     end
   end
 

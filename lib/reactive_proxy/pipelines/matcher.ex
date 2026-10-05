@@ -33,21 +33,21 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   def compile_pattern(_), do: nil
 
   @doc """
-  Checks if a rule matches the given request.
+  Checks if a pipeline matches the given request.
   Evaluates both host pattern and additional conditions.
   """
-  def matches?(rule, request) do
-    host_match = host_matches?(rule, request)
-    conditions_match = conditions_match?(rule, request)
+  def matches?(pipeline, request) do
+    host_match = host_matches?(pipeline, request)
+    conditions_match = conditions_match?(pipeline, request)
 
     host_match && conditions_match
   end
 
   @doc """
   Matching entry point for compiled pipeline modules
-  (`ReactiveProxy.Pipelines.Compiler`). Takes the rule's baked
+  (`ReactiveProxy.Pipelines.Compiler`). Takes the pipeline's baked
   `host_pattern` and `conditions` and evaluates them against the request with
-  exactly the interpreted matcher's semantics — compiled and interpreted rule
+  exactly the interpreted matcher's semantics — compiled and interpreted pipeline
   matching agree by construction because this IS the interpreted matcher.
 
   ## API stability
@@ -83,7 +83,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
   @doc """
   Checks if a host pattern matches a given host string.
-  Used for determining if any rule could potentially match a host.
+  Used for determining if any pipeline could potentially match a host.
   Does NOT check other conditions (path, headers, etc.).
   """
   def host_pattern_matches?(pattern, host) when is_binary(pattern) and is_binary(host) do
@@ -106,8 +106,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   Checks if the host pattern matches the request host.
   Handles patterns with explicit ports (e.g., "example.com:443").
   """
-  def host_matches?(rule, request) do
-    pattern = rule.host_pattern
+  def host_matches?(pipeline, request) do
+    pattern = pipeline.host_pattern
 
     # Check if the pattern includes a port
     {pattern_host, pattern_port} = split_host_port(pattern)
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
         end
       else
         # No port in pattern, can use the pre-compiled pattern
-        case rule[:compiled_pattern] || compile_pattern(pattern_host) do
+        case pipeline[:compiled_pattern] || compile_pattern(pattern_host) do
           %Regex{} = regex ->
             RegexCache.match_compiled?(regex, request_host)
 
@@ -172,10 +172,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   defp split_host_port(_), do: {nil, nil}
 
   @doc """
-  Evaluates all conditions in the rule against the request.
+  Evaluates all conditions in the pipeline against the request.
   """
-  def conditions_match?(rule, request) do
-    conditions = rule.conditions || []
+  def conditions_match?(pipeline, request) do
+    conditions = pipeline.conditions || []
 
     # Conditions are stored as an array of condition objects
     if is_list(conditions) do
@@ -213,7 +213,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   # (`Pipelines.BodyMatch`), and a body condition is then answered as a
   # whole, negation included: `:assumed` passes it and `:unavailable` fails
   # it. Answering before the negation is applied would make a negated body
-  # condition fail under `:assumed`, and a rule with a plain and a negated
+  # condition fail under `:assumed`, and a pipeline with a plain and a negated
   # body condition could never be found to need its body.
   defp condition_holds?(%{"type" => type}, %{body_match: :assumed})
        when type in @body_condition_types,
@@ -277,7 +277,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
         {Map.get(condition, "value"), nil}
       else
         # An empty value is no value: the condition then asks whether the
-        # header is present, which is what the rule editor's Headers
+        # header is present, which is what the pipeline editor's Headers
         # condition (a name only) means.
         {pattern, blank_to_nil(Map.get(condition, "value"))}
       end
@@ -685,9 +685,9 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     String.downcase(to_string(scheme)) == "https"
   end
 
-  # Rules run before the request body has arrived, with an empty placeholder
+  # Pipelines run before the request body has arrived, with an empty placeholder
   # under `:body`, so the codec states what the request head declares under
-  # `:has_body`. Same rule as `Testing.ConditionEvaluator`.
+  # `:has_body`. The same convention as `Testing.ConditionEvaluator`.
   defp get_boolean_field("has_request_body", %{has_body: has_body}) when is_boolean(has_body),
     do: has_body
 
@@ -720,7 +720,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
   @doc """
   The id of the proxy user a request authenticated as, or nil when it
-  authenticated as none. Rules and tests both read it from `auth_info`.
+  authenticated as none. Pipelines and tests both read it from `auth_info`.
   """
   def request_proxy_user_id(request) do
     case request[:auth_info] do

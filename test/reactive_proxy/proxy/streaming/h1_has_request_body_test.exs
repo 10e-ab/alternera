@@ -173,7 +173,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1HasRequestBodyTest do
 
   describe "a pipeline" do
     setup %{tenant: tenant} do
-      # A rule's condition value is stored as a string.
+      # A pipeline's condition value is stored as a string.
       create_pipeline(tenant, [has_request_body("true")], "x-with-body")
       create_pipeline(tenant, [has_request_body("false")], "x-without-body")
       :ok

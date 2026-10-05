@@ -7,12 +7,12 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
   @moduledoc """
-  Advanced system tests for routing rule transformations comparing
+  Advanced system tests for pipeline transformations comparing
   compiled and interpreted modes.
 
   Tests verify transformation parity between:
-  - Interpreted mode (rules evaluated at runtime)
-  - Compiled mode (rules compiled to BEAM bytecode)
+  - Interpreted mode (pipelines evaluated at runtime)
+  - Compiled mode (pipelines compiled to BEAM bytecode)
 
   Also covers advanced transformation types:
   - Header regex_replace, append, prepend
@@ -55,10 +55,10 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
 
     Authenticator.init_cache()
 
-    # Clean up ALL rules at start to ensure clean state
+    # Clean up ALL pipelines at start to ensure clean state
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(tenant.id, api_key)
+    cleanup_all_pipelines(tenant.id, api_key)
 
     # Ensure we're in interpreted mode to start
     ensure_interpreted_mode(tenant.id)
@@ -72,14 +72,14 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    # Clean up any existing test rules before each test
-    cleanup_all_test_rules(tenant.id, api_key)
+    # Clean up any existing test pipelines before each test
+    cleanup_all_test_pipelines(tenant.id, api_key)
 
     # Ensure interpreted mode at the start of each test
     ensure_interpreted_mode(tenant.id)
 
     on_exit(fn ->
-      cleanup_all_test_rules(tenant.id, api_key)
+      cleanup_all_test_pipelines(tenant.id, api_key)
       ensure_interpreted_mode(tenant.id)
     end)
 
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
     ]
   end
 
-  # Helper to create a rule via Phoenix JSON API
+  # Helper to create a pipeline via Phoenix JSON API
   defp create_pipeline(tenant_id, attrs, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
@@ -117,11 +117,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
         {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, body}
 
       {:error, error} ->
-        Logger.error("Failed to create rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -141,24 +141,24 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
 
     case Req.get(url, headers: auth_headers(api_key)) do
       {:ok, %{status: 200, body: body}} ->
-        rules = get_in(body, ["data"]) || []
-        {:ok, rules}
+        pipelines = get_in(body, ["data"]) || []
+        {:ok, pipelines}
 
       _ ->
         {:ok, []}
     end
   end
 
-  # defp get_rule_as_map(tenant_id, pipeline_id, api_key) do
+  # defp get_pipeline_as_map(tenant_id, pipeline_id, api_key) do
   #   url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
   #
   #   case Req.get(url, headers: auth_headers(api_key)) do
   #     {:ok, %{status: 200, body: body}} ->
-  #       rule_data = get_in(body, ["data"])
-  #       attrs = get_in(rule_data, ["attributes"]) || %{}
+  #       pipeline_data = get_in(body, ["data"])
+  #       attrs = get_in(pipeline_data, ["attributes"]) || %{}
   #
-  #       rule_map = %{
-  #         "id" => rule_data["id"],
+  #       pipeline_map = %{
+  #         "id" => pipeline_data["id"],
   #         "name" => attrs["name"],
   #         "enabled" => attrs["enabled"],
   #         "host_pattern" => attrs["host_pattern"],
@@ -168,38 +168,38 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
   #         "steps" => attrs["steps"]
   #       }
   #
-  #       {:ok, rule_map}
+  #       {:ok, pipeline_map}
   #
   #     {:ok, %{status: status, body: body}} ->
-  #       {:error, "Failed to get rule: status=#{status}, body=#{inspect(body)}"}
+  #       {:error, "Failed to get pipeline: status=#{status}, body=#{inspect(body)}"}
   #
   #     {:error, error} ->
   #       {:error, error}
   #   end
   # end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
-    {:ok, rules} = list_pipelines(tenant_id, api_key)
+  defp cleanup_all_pipelines(tenant_id, api_key) do
+    {:ok, pipelines} = list_pipelines(tenant_id, api_key)
 
-    Enum.each(rules, fn rule ->
-      delete_pipeline(tenant_id, rule["id"], api_key)
+    Enum.each(pipelines, fn pipeline ->
+      delete_pipeline(tenant_id, pipeline["id"], api_key)
     end)
   end
 
-  defp cleanup_all_test_rules(tenant_id, api_key) do
-    {:ok, rules} = list_pipelines(tenant_id, api_key)
+  defp cleanup_all_test_pipelines(tenant_id, api_key) do
+    {:ok, pipelines} = list_pipelines(tenant_id, api_key)
 
-    rules
-    |> Enum.filter(fn rule ->
-      name = get_in(rule, ["attributes", "name"]) || ""
+    pipelines
+    |> Enum.filter(fn pipeline ->
+      name = get_in(pipeline, ["attributes", "name"]) || ""
       String.starts_with?(name, "Test:")
     end)
-    |> Enum.each(fn rule ->
-      delete_pipeline(tenant_id, rule["id"], api_key)
+    |> Enum.each(fn pipeline ->
+      delete_pipeline(tenant_id, pipeline["id"], api_key)
     end)
   end
 
-  defp wait_for_rule_propagation, do: Process.sleep(200)
+  defp wait_for_pipeline_propagation, do: Process.sleep(200)
 
   defp test_server_url(path) do
     TestServer.url(path)
@@ -211,7 +211,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
     Process.sleep(100)
   end
 
-  # Compile rules and switch to compiled mode via API (server-side compilation)
+  # Compile pipelines and switch to compiled mode via API (server-side compilation)
   defp enable_compiled_mode(tenant_id, _api_key) do
     case SystemTestHelper.compile_and_activate_pipelines(tenant_id) do
       {:ok, %{"version" => version}} ->
@@ -225,14 +225,14 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
         {:ok, version}
 
       {:error, reason} ->
-        Logger.error("Failed to compile and activate rules: #{inspect(reason)}")
+        Logger.error("Failed to compile and activate pipelines: #{inspect(reason)}")
         {:error, reason}
     end
   end
 
   describe "interpreted vs compiled mode parity - header transformations" do
     test "header add transformation works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -247,7 +247,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/mode-header-add-1",
@@ -269,7 +269,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -295,11 +295,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       # Verify results are identical
       assert response_interpreted.body == response_compiled.body
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "header remove transformation works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -314,7 +314,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/mode-header-remove-1",
@@ -339,7 +339,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -365,11 +365,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "header modify transformation works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -384,7 +384,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/mode-header-modify-1",
@@ -409,7 +409,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -435,13 +435,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "interpreted vs compiled mode parity - path transformations" do
     test "path prefix transformation works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -456,7 +456,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/v2/api-endpoint",
@@ -477,7 +477,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode - need a new path since TestServer routes are consumed
@@ -499,14 +499,14 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "path strip_prefix transformation works in both modes", %{
       tenant: tenant,
       api_key: api_key
     } do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -521,7 +521,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/resource-1",
@@ -542,7 +542,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -564,13 +564,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "interpreted vs compiled mode parity - query transformations" do
     test "query add transformation works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -585,7 +585,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/mode-query-add-1",
@@ -608,7 +608,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -632,7 +632,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
@@ -641,7 +641,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       tenant: tenant,
       api_key: api_key
     } do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -656,7 +656,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/mode-resp-header-1",
@@ -688,7 +688,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -721,7 +721,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
@@ -730,7 +730,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       tenant: tenant,
       api_key: api_key
     } do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -751,7 +751,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/prefixed/chain-test-1",
@@ -795,7 +795,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -825,14 +825,14 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
-  describe "rule priority and cascade" do
-    test "rule priority is respected in both modes", %{tenant: tenant, api_key: api_key} do
-      # Create two rules - higher priority (lower number) should be processed first
-      {:ok, rule_low} =
+  describe "pipeline priority and cascade" do
+    test "pipeline priority is respected in both modes", %{tenant: tenant, api_key: api_key} do
+      # Create two pipelines - higher priority (lower number) should be processed first
+      {:ok, pipeline_low} =
         create_pipeline(
           tenant.id,
           %{
@@ -848,7 +848,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      {:ok, rule_high} =
+      {:ok, pipeline_high} =
         create_pipeline(
           tenant.id,
           %{
@@ -864,7 +864,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/priority-test-1",
@@ -887,7 +887,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -911,13 +911,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule_low.id, api_key)
-      delete_pipeline(tenant.id, rule_high.id, api_key)
+      delete_pipeline(tenant.id, pipeline_low.id, api_key)
+      delete_pipeline(tenant.id, pipeline_high.id, api_key)
     end
 
     test "continue=false stops cascade in both modes", %{tenant: tenant, api_key: api_key} do
-      # Create rules where first rule has continue=false
-      {:ok, rule_stop} =
+      # Create pipelines where first pipeline has continue=false
+      {:ok, pipeline_stop} =
         create_pipeline(
           tenant.id,
           %{
@@ -933,7 +933,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      {:ok, rule_skip} =
+      {:ok, pipeline_skip} =
         create_pipeline(
           tenant.id,
           %{
@@ -948,7 +948,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test in interpreted mode
       TestServer.add("/cascade-stop-1",
@@ -971,7 +971,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange1.status_code == 200
       assert exchange1.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test in compiled mode
@@ -995,14 +995,14 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      delete_pipeline(tenant.id, rule_stop.id, api_key)
-      delete_pipeline(tenant.id, rule_skip.id, api_key)
+      delete_pipeline(tenant.id, pipeline_stop.id, api_key)
+      delete_pipeline(tenant.id, pipeline_skip.id, api_key)
     end
   end
 
   describe "conditional transformations" do
     test "method condition works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -1020,7 +1020,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test GET in interpreted mode (should NOT match)
       TestServer.add("/method-cond-get-1",
@@ -1064,7 +1064,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "POST"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test GET in compiled mode (should NOT match)
@@ -1109,11 +1109,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange4.status_code == 200
       assert exchange4.method == "POST"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "path condition works in both modes", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -1131,7 +1131,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Test non-matching path in interpreted mode
       TestServer.add("/other/path-1",
@@ -1171,7 +1171,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange2.status_code == 200
       assert exchange2.method == "GET"
 
-      # Compile rules and switch to compiled mode
+      # Compile pipelines and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Test non-matching path in compiled mode
@@ -1212,7 +1212,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       assert exchange4.status_code == 200
       assert exchange4.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
@@ -1224,8 +1224,8 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       {:ok, mode} = SystemTestHelper.get_evaluation_mode_via_api(tenant.id)
       assert mode == "interpreted"
 
-      # Create a simple rule
-      {:ok, rule} =
+      # Create a simple pipeline
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -1240,7 +1240,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # Compile and enable
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -1255,7 +1255,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
       {:ok, mode} = SystemTestHelper.get_evaluation_mode_via_api(tenant.id)
       assert mode == "interpreted"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 end

@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.ListHelpers do
   @moduledoc """
   Helpers for testing the filterable tables in the monitor, search, tests and
-  rules pages.
+  pipelines pages.
 
   The point of these three helpers is that a filter test should assert on
   *which rows are visible*, not on whether the filter input kept the value

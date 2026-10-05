@@ -131,11 +131,11 @@ echo "✓ Proxy server is running on ${PROXY_HOST}:${PROXY_PORT}"
 if check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; then
   echo "✓ Phoenix server is running on ${PHOENIX_HOST}:${PHOENIX_PORT}"
 
-  # Check if test mode is enabled (required for compiled rules, rate limiting, and other test endpoints)
+  # Check if test mode is enabled (required for compiled pipelines, rate limiting, and other test endpoints)
   # Without auth, test endpoints return 403 (test mode off) or 401 (test mode on, auth needed)
   TEST_MODE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${API_BASE_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}/api/test/exchanges" 2>/dev/null || echo "000")
   if [ "$TEST_MODE_STATUS" = "403" ]; then
-    echo "⚠ TEST_MODE_ENABLED is not set — tests requiring test API endpoints will fail (compiled rules, rate limiting, etc.)"
+    echo "⚠ TEST_MODE_ENABLED is not set — tests requiring test API endpoints will fail (compiled pipelines, rate limiting, etc.)"
     echo "  Restart the server with: TEST_MODE_ENABLED=true iex -S mix phx.server"
   else
     echo "✓ Test mode is enabled"

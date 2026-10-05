@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
+  alias ReactiveProxy.Plugins.Transform.Body
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -55,6 +57,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: %{},
     doc:
       "Per execution id, the exchange loaded for the body before / after the pipelines (`{:ok, exchange}`, `:gone` or `:error`). Re-inserting the row in the stream is what shows a change."
+
+  attr :changes, :map,
+    default: %{},
+    doc:
+      "Per expanded execution id, what the pipelines changed on its exchange (`ExchangeChanges.t()`). Read when the row expands; a row without an entry shows its steps and details alone."
 
   attr :expanded_rows, :any,
     default: nil,
@@ -485,8 +492,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
         </:col>
         <:expanded :let={execution}>
-          <.pipeline_execution_details
+          <.pipeline_execution_row_details
             execution={execution}
+            changes={Map.get(@changes, to_string(execution.id))}
             timezone={@timezone}
             return_to={@return_to}
             tenant_id={@tenant_id}
@@ -545,8 +553,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   @doc """
   Renders the expanded detail view for a single pipeline execution.
 
-  Shared by the Executions tab on the Pipelines page (expanded table rows)
-  and the pipeline-executions modal opened from an HTTP exchange's details.
+  Shared by the Executions tab on the Pipelines page (expanded table rows,
+  through `pipeline_execution_row_details/1`) and the pipeline-executions
+  modal opened from an HTTP exchange's details.
   """
   attr :execution, :map, required: true
   attr :timezone, :string, default: "UTC"
@@ -555,7 +564,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :show_action_buttons, :boolean,
     default: true,
     doc:
-      "View Exchange / Edit Pipeline action row. Hidden in the pipeline-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Pipeline action"
+      "View Exchange / Edit Pipeline action row. Hidden in the pipeline-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Pipeline action, and in the Executions tab's expanded row, which puts the row under both of its columns"
 
   attr :tenant_id, :string,
     default: nil,
@@ -571,12 +580,49 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     doc:
       "phx-target handling `toggle_body_views`. Without one the body transformation shows its outcome only, no Show bodies button"
 
+  attr :url_transformation, :boolean,
+    default: true,
+    doc:
+      "The URL Transformation column with the steps under it. The pipeline-executions modal and the Executions tab's expanded row turn it off: their Changes view shows the URL with everything else, and the steps get a section of their own"
+
+  attr :stacked, :boolean,
+    default: false,
+    doc: "One column (the modal's), instead of two from `lg`"
+
   def pipeline_execution_details(assigns) do
+    assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
+
     ~H"""
-    <div>
-      <.details_grid>
+    <div id={"pipeline-execution-#{@execution.id}"}>
+      <.details_grid cols={if @stacked, do: 1, else: 2}>
+        <%!-- The modal: the steps, each with its outcome in every phase --%>
+        <.details_section
+          :if={not @url_transformation}
+          title={steps_title(@execution, @steps)}
+          id={"steps-#{@execution.id}"}
+        >
+          <p
+            :if={@steps == [] and execution_body(@execution) == nil}
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            No steps recorded.
+          </p>
+          <div class="divide-y divide-gray-200 dark:divide-gray-700">
+            <.step_outcomes id={"steps-#{@execution.id}-list"} steps={@steps} />
+            <div :if={execution_body(@execution)} class="pt-2">
+              <.body_transformation
+                execution={@execution}
+                details={execution_body(@execution)}
+                tenant_id={@tenant_id}
+                body_view={@body_view}
+                target={@body_view_target}
+              />
+            </div>
+          </div>
+        </.details_section>
+
         <%!-- Left Column: URL Transformation --%>
-        <.details_section title="URL Transformation">
+        <.details_section :if={@url_transformation} title="URL Transformation">
           <.details_field
             label="Original URL"
             value={@execution.original_url}
@@ -608,14 +654,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           </.details_field>
 
           <.details_collapsible
-            :if={execution_steps(@execution) != [] or execution_body(@execution) != nil}
-            title={"Steps (#{length(execution_steps(@execution))})"}
+            :if={@steps != [] or execution_body(@execution) != nil}
+            title={"Steps (#{length(@steps)})"}
             id={"steps-#{@execution.id}"}
           >
             <div class="divide-y divide-gray-200 dark:divide-gray-700">
               <.step_outcomes
                 id={"steps-#{@execution.id}-list"}
-                steps={execution_steps(@execution)}
+                steps={@steps}
               />
               <div :if={execution_body(@execution)} class="pt-2">
                 <.body_transformation
@@ -770,27 +816,132 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         </.details_section>
       </.details_grid>
 
-      <div
-        :if={@show_action_buttons && (loaded?(@execution.pipeline) || @execution.exchange_id)}
-        class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
+      <.execution_actions
+        :if={@show_action_buttons}
+        execution={@execution}
+        return_to={@return_to}
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  An expanded row of the Executions tab, laid out like the Pipeline
+  Executions modal (`pipeline_executions_modal_body/1`): the pipeline's steps
+  and the execution's details on the left, what the pipelines changed on the
+  exchange (`ExchangeChanges.changes/1`) on the right, stacked below `xl`;
+  the View Exchange / Edit Pipeline actions under both.
+  """
+  attr :execution, :map, required: true
+  attr :changes, :map, default: nil, doc: "`ExchangeChanges.t()`, nil while not read"
+  attr :timezone, :string, default: "UTC"
+  attr :return_to, :string, default: nil
+  attr :tenant_id, :string, default: nil
+  attr :body_view, :any, default: nil
+  attr :body_view_target, :any, default: nil
+
+  def pipeline_execution_row_details(assigns) do
+    ~H"""
+    <div id={"pipeline-execution-row-#{@execution.id}"}>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div class={["min-w-0", !@changes && "xl:col-span-2"]}>
+          <.pipeline_execution_details
+            execution={@execution}
+            timezone={@timezone}
+            return_to={@return_to}
+            tenant_id={@tenant_id}
+            body_view={@body_view}
+            body_view_target={@body_view_target}
+            show_action_buttons={false}
+            url_transformation={false}
+            stacked
+          />
+        </div>
+        <div :if={@changes} class="min-w-0">
+          <ExchangeChanges.changes id={"pipeline-changes-#{@execution.id}"} changes={@changes} />
+        </div>
+      </div>
+      <.execution_actions execution={@execution} return_to={@return_to} />
+    </div>
+    """
+  end
+
+  # View Exchange / Edit Pipeline. Rendered inside the Executions tab's
+  # stream rows, so the icons are literal spans rather than <.icon> (see
+  # CLAUDE.md's stream carve-out).
+  attr :execution, :map, required: true
+  attr :return_to, :string, default: nil
+
+  defp execution_actions(assigns) do
+    ~H"""
+    <div
+      :if={loaded?(@execution.pipeline) || @execution.exchange_id}
+      id={"pipeline-execution-actions-#{@execution.id}"}
+      class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
+    >
+      <.link
+        :if={@execution.exchange_id}
+        navigate={"/search?exchange_id=#{@execution.exchange_id}"}
+        data-no-expand
+        class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
       >
-        <.link
-          :if={@execution.exchange_id}
-          navigate={"/search?exchange_id=#{@execution.exchange_id}"}
-          data-no-expand
-          class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
-        >
-          <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" /> View Exchange
-        </.link>
-        <.link
-          :if={loaded?(@execution.pipeline)}
-          navigate={build_edit_link("/pipelines/#{@execution.pipeline.id}/edit", @return_to)}
-          data-return-to-current
-          data-no-expand
-          class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
-        >
-          <.icon name="hero-pencil" class="w-4 h-4 mr-2" /> Edit Pipeline
-        </.link>
+        <span class="hero-arrow-top-right-on-square w-4 h-4 mr-2" /> View Exchange
+      </.link>
+      <.link
+        :if={loaded?(@execution.pipeline)}
+        navigate={build_edit_link("/pipelines/#{@execution.pipeline.id}/edit", @return_to)}
+        data-return-to-current
+        data-no-expand
+        class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+      >
+        <span class="hero-pencil w-4 h-4 mr-2" /> Edit Pipeline
+      </.link>
+    </div>
+    """
+  end
+
+  @doc """
+  The body of the Pipeline Executions modal, opened from an exchange (the
+  monitor and the Search page): what the pipelines changed on the exchange
+  (`ExchangeChanges.changes/1`) beside each pipeline's steps and execution
+  details. Two columns from `xl`, stacked below.
+  """
+  attr :executions, :list, required: true
+  attr :changes, :map, default: nil, doc: "`ExchangeChanges.load/4`'s answer"
+  attr :timezone, :string, default: "UTC"
+  attr :return_to, :string, default: nil
+  attr :tenant_id, :string, default: nil
+
+  def pipeline_executions_modal_body(assigns) do
+    ~H"""
+    <p :if={@executions == []} class="text-sm text-gray-500 dark:text-gray-300">
+      No pipeline executions found for this exchange.
+    </p>
+    <div
+      :if={@executions != []}
+      id="pipeline-executions-modal-content"
+      class="grid grid-cols-1 xl:grid-cols-2 gap-6"
+    >
+      <div class={[
+        "min-w-0 space-y-6 divide-y divide-gray-200 dark:divide-gray-700",
+        !@changes && "xl:col-span-2"
+      ]}>
+        <div :for={execution <- @executions} class="pt-6 first:pt-0">
+          <.pipeline_execution_details
+            execution={execution}
+            timezone={@timezone}
+            return_to={@return_to}
+            tenant_id={@tenant_id}
+            show_action_buttons={false}
+            url_transformation={false}
+            stacked
+          />
+        </div>
+      </div>
+      <%!-- Steps and details on the left, what changed on the right, as in
+           the pipeline editor's preview; stacked below xl. --%>
+      <div :if={@changes} class="min-w-0">
+        <ExchangeChanges.changes id="pipeline-changes" changes={@changes} />
       </div>
     </div>
     """
@@ -1058,14 +1209,23 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         |> Enum.with_index(1)
         |> Enum.map(fn {step, position} ->
           plugin = detail(step, :plugin)
+          outcome = to_string(detail(step, :outcome) || "unknown")
+          response = phase_outcome(detail(step, :response))
+
+          bodies =
+            for side <- [:request, :response],
+                body = phase_outcome(ExchangeChanges.step_body_outcome(step, side)),
+                body != nil,
+                do: Map.put(body, :side, side)
 
           %{
             position: position,
             name: step_plugin_name(plugin),
-            outcome: to_string(detail(step, :outcome) || "unknown"),
+            outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
             summary: shown_summary(detail(step, :summary)),
             error: detail(step, :error),
-            response: phase_outcome(detail(step, :response))
+            response: response,
+            bodies: bodies
           }
         end)
       )
@@ -1111,6 +1271,23 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             {row.response.error}
           </p>
         </div>
+        <div
+          :for={body <- row.bodies}
+          id={"#{@id}-#{row.position}-#{body.side}-body"}
+          data-body-outcome={body.outcome}
+          class="mt-1 ml-4 text-xs"
+        >
+          <span class="text-gray-600 dark:text-gray-300">{body_label(body.side)}</span>
+          <span class={["ml-1 px-1.5 py-0.5 rounded font-medium", outcome_class(body.outcome)]}>
+            {body.outcome}
+          </span>
+          <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
+            ({body.reason})
+          </span>
+          <p :if={body.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
+            {body.error}
+          </p>
+        </div>
       </div>
     </div>
     """
@@ -1123,13 +1300,33 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp shown_summary(_summary), do: %{}
 
+  # A phase's outcome: a step's response head (`outcome`) or a body phase
+  # (`outcome`, or `status` as `summary.body` words it).
   defp phase_outcome(%{} = outcome),
     do: %{
-      outcome: to_string(detail(outcome, :outcome) || "unknown"),
-      error: detail(outcome, :error)
+      outcome: to_string(detail(outcome, :outcome) || detail(outcome, :status) || "unknown"),
+      error: detail(outcome, :error),
+      reason: detail(outcome, :reason)
     }
 
   defp phase_outcome(_outcome), do: nil
+
+  defp body_label(:request), do: "Request body"
+  defp body_label(:response), do: "Response body"
+
+  # A step's badge covers every phase it ran in: failed when any phase
+  # failed, applied when any applied, otherwise its request-phase outcome. A
+  # Response Transform step has no request phase (`skipped` there), so its
+  # badge comes from the response head or body it changed.
+  defp step_badge(outcome, phases) do
+    outcomes = [outcome | Enum.map(phases, & &1.outcome)]
+
+    cond do
+      "failed" in outcomes -> "failed"
+      "applied" in outcomes -> "applied"
+      true -> outcome
+    end
+  end
 
   defp step_plugin_name(nil), do: "Unknown plugin"
 
@@ -1200,6 +1397,74 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       _ -> nil
     end
   end
+
+  defp steps_title(execution, steps) do
+    count = "Steps (#{length(steps)})"
+
+    if loaded?(Map.get(execution, :pipeline)) and is_binary(execution.pipeline.name),
+      do: "#{count}: #{execution.pipeline.name}",
+      else: count
+  end
+
+  # The steps with a body outcome on each step that asked for a body. The
+  # recording keeps the body phases' outcome per pipeline
+  # (`summary.body.<side>`); a step that records its own
+  # (`ExchangeChanges.step_body_outcome/2`) is left as it is. Otherwise the
+  # pipeline's outcome goes to the side's transform steps, narrowed to those
+  # with a body transformation when the pipeline's current steps still line
+  # up with the recorded ones.
+  defp steps_with_body_outcomes(execution) do
+    steps = execution_steps(execution)
+    body = execution_body(execution) || %{}
+    definitions = step_definitions(execution, length(steps))
+
+    Enum.reduce([:request, :response], steps, fn side, steps ->
+      outcome = Map.get(body, side) || Map.get(body, Atom.to_string(side))
+
+      cond do
+        not is_map(outcome) ->
+          steps
+
+        Enum.any?(steps, &ExchangeChanges.step_body_outcome(&1, side)) ->
+          steps
+
+        true ->
+          steps
+          |> Enum.with_index()
+          |> Enum.map(fn {step, index} ->
+            if body_step?(step, side, definitions && Enum.at(definitions, index)),
+              do: Map.put(step, :"#{side}_body", outcome),
+              else: step
+          end)
+      end
+    end)
+  end
+
+  defp step_definitions(execution, count) do
+    with true <- loaded?(Map.get(execution, :pipeline)),
+         steps when is_list(steps) <- Map.get(execution.pipeline, :steps),
+         ^count <- length(steps) do
+      steps
+    else
+      _ -> nil
+    end
+  end
+
+  defp body_step?(step, side, definition) when is_map(step) do
+    to_string(detail(step, :plugin)) == "#{side}_transform" and
+      (definition == nil or body_definition?(definition))
+  end
+
+  defp body_step?(_step, _side, _definition), do: false
+
+  defp body_definition?(definition) when is_map(definition) do
+    case definition |> detail(:settings) |> then(&(is_map(&1) && detail(&1, :transformations))) do
+      list when is_list(list) -> Enum.any?(list, &(is_map(&1) and Body.body_transformation?(&1)))
+      _ -> true
+    end
+  end
+
+  defp body_definition?(_definition), do: true
 
   # The evaluation-only slice of the engine window, recorded alongside the
   # transformations. Absent on executions written before the breakdown

@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Testing.BlankConditionValueTest do
   author fill in the name alone, meaning "the header is present". The
   evaluator compared against `""`, so it asked for a header whose value is
   the empty string — which real traffic never sends, and the condition
-  matched nothing. The rules engine already read a blank as a presence check.
+  matched nothing. The pipelines engine already read a blank as a presence check.
   """
   use ExUnit.Case, async: true
 

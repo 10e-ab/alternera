@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
   @recv_slice_ms 250
 
   setup do
-    # The request path reads settings/rules and the dial gets recorded; own
+    # The request path reads settings/pipelines and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
     ReactiveProxy.TestHelpers.checkout_proxy_repos!()
 

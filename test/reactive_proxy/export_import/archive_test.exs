@@ -16,9 +16,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
   describe "create_archive/4" do
     test "produces valid ZIP with correct folder structure", %{tenant: tenant, user: user} do
       {:ok, test} = create_test_resource(tenant, user)
-      {:ok, rule} = create_rule_resource(tenant, user)
+      {:ok, pipeline} = create_pipeline_resource(tenant, user)
 
-      assert {:ok, zip_binary} = Archive.create_archive([test], [rule], tenant)
+      assert {:ok, zip_binary} = Archive.create_archive([test], [pipeline], tenant)
       assert is_binary(zip_binary)
 
       # Extract and verify structure
@@ -35,9 +35,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
     } do
       {:ok, test1} = create_test_resource(tenant, user)
       {:ok, test2} = create_test_resource(tenant, user)
-      {:ok, rule} = create_rule_resource(tenant, user)
+      {:ok, pipeline} = create_pipeline_resource(tenant, user)
 
-      {:ok, zip_binary} = Archive.create_archive([test1, test2], [rule], tenant)
+      {:ok, zip_binary} = Archive.create_archive([test1, test2], [pipeline], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
       assert contents.meta["format_version"] == 1
@@ -54,10 +54,10 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
     } do
       {:ok, test1} = create_test_resource(tenant, user, %{name: "Foo Bar"})
       {:ok, test2} = create_test_resource(tenant, user, %{name: "foo_bar"})
-      {:ok, rule1} = create_rule_resource(tenant, user, %{name: "Rule One"})
-      {:ok, rule2} = create_rule_resource(tenant, user, %{name: "rule one"})
+      {:ok, pipeline1} = create_pipeline_resource(tenant, user, %{name: "Pipeline One"})
+      {:ok, pipeline2} = create_pipeline_resource(tenant, user, %{name: "pipeline one"})
 
-      {:ok, zip_binary} = Archive.create_archive([test1, test2], [rule1, rule2], tenant)
+      {:ok, zip_binary} = Archive.create_archive([test1, test2], [pipeline1, pipeline2], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
       assert length(contents.tests) == 2
@@ -67,8 +67,8 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       names = Enum.map(entries, fn {name, _} -> to_string(name) end)
       assert "tests/mocks/foo_bar.yaml" in names
       assert "tests/mocks/foo_bar-2.yaml" in names
-      assert "pipelines/rule_one.yaml" in names
-      assert "pipelines/rule_one-2.yaml" in names
+      assert "pipelines/pipeline_one.yaml" in names
+      assert "pipelines/pipeline_one-2.yaml" in names
     end
 
     test "settings.yaml contains tenant settings", %{tenant: tenant} do
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert length(contents.tests) == 1
     end
 
-    test "handles empty tests and rules", %{tenant: tenant} do
+    test "handles empty tests and pipelines", %{tenant: tenant} do
       assert {:ok, zip_binary} = Archive.create_archive([], [], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
@@ -110,9 +110,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
   describe "extract_archive/1" do
     test "parses ZIP and returns structured contents", %{tenant: tenant, user: user} do
       {:ok, test} = create_test_resource(tenant, user)
-      {:ok, rule} = create_rule_resource(tenant, user)
+      {:ok, pipeline} = create_pipeline_resource(tenant, user)
 
-      {:ok, zip_binary} = Archive.create_archive([test], [rule], tenant)
+      {:ok, zip_binary} = Archive.create_archive([test], [pipeline], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
       assert is_map(contents.meta)
@@ -207,13 +207,13 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
           response_content_type: "application/json"
         })
 
-      {:ok, rule} =
-        create_rule_resource(tenant, user, %{
+      {:ok, pipeline} =
+        create_pipeline_resource(tenant, user, %{
           name: "API Redirect",
           conditions: [%{"type" => "path", "value" => "/api"}]
         })
 
-      {:ok, zip} = Archive.create_archive([test], [rule], tenant)
+      {:ok, zip} = Archive.create_archive([test], [pipeline], tenant)
       {:ok, contents} = Archive.extract_archive(zip)
 
       [exported_test] = contents.tests
@@ -221,9 +221,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert exported_test["response"]["status_code"] == 200
       assert exported_test["response"]["body"] == ~s({"token": "abc"})
 
-      [exported_rule] = contents.pipelines
-      assert exported_rule["name"] == "API Redirect"
-      assert exported_rule["conditions"] == [%{"type" => "path", "value" => "/api"}]
+      [exported_pipeline] = contents.pipelines
+      assert exported_pipeline["name"] == "API Redirect"
+      assert exported_pipeline["conditions"] == [%{"type" => "path", "value" => "/api"}]
     end
   end
 
@@ -263,10 +263,10 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
     |> Ash.create(tenant: tenant.id)
   end
 
-  defp create_rule_resource(tenant, user, attrs \\ %{}) do
+  defp create_pipeline_resource(tenant, user, attrs \\ %{}) do
     defaults = %{
       tenant_id: tenant.id,
-      name: "Rule #{System.unique_integer([:positive])}",
+      name: "Pipeline #{System.unique_integer([:positive])}",
       host_pattern: "example\\.com",
       priority: 100,
       enabled: true

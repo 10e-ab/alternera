@@ -6,7 +6,7 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
   @moduledoc """
-  The `has_request_body` condition, on a routing rule and on a mock.
+  The `has_request_body` condition, on a pipeline and on a mock.
 
   Both are evaluated before the request body has arrived, so the proxy
   answers from what the request head declares: a Content-Length above zero
@@ -26,7 +26,7 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
   @tenant_id BF.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
-  @rule_path "/has-body-rule"
+  @pipeline_path "/has-body-pipeline"
   @mock_path "/has-body-mock"
 
   setup_all do
@@ -35,12 +35,12 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
     unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(@tenant_id, api_key)
+    cleanup_all_pipelines(@tenant_id, api_key)
     cleanup_all_tests(@tenant_id, api_key)
 
-    rules =
+    pipelines =
       for {value, header} <- [{"true", "X-With-Body"}, {"false", "X-Without-Body"}] do
-        {:ok, rule} =
+        {:ok, pipeline} =
           create_pipeline(
             @tenant_id,
             %{
@@ -48,7 +48,7 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
               host_pattern: "*",
               continue: true,
               conditions: [
-                %{type: "path", operator: "equals", pattern: @rule_path},
+                %{type: "path", operator: "equals", pattern: @pipeline_path},
                 %{type: "boolean", field: "has_request_body", value: value}
               ],
               request_transformations: [%{type: "headers", add: %{header => "yes"}}]
@@ -56,7 +56,7 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
             api_key
           )
 
-        rule
+        pipeline
       end
 
     {:ok, mock} =
@@ -75,11 +75,11 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
       )
 
     on_exit(fn ->
-      Enum.each(rules, &delete_pipeline(@tenant_id, &1.id, api_key))
+      Enum.each(pipelines, &delete_pipeline(@tenant_id, &1.id, api_key))
       delete_test(@tenant_id, mock.id, api_key)
     end)
 
-    # Let the rule and test caches pick the fixtures up.
+    # Let the pipeline and test caches pick the fixtures up.
     Process.sleep(500)
 
     {:ok, api_key: api_key}
@@ -127,9 +127,9 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
     end
   end
 
-  describe "a routing rule" do
+  describe "a pipeline" do
     test "sees a request with a Content-Length as having a body" do
-      {_response, server_task} = send_request("POST", @rule_path, :content_length, "data")
+      {_response, server_task} = send_request("POST", @pipeline_path, :content_length, "data")
       upstream = upstream_saw(server_task)
 
       assert upstream =~ "X-With-Body: yes"
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
     end
 
     test "sees a request with a chunked body as having a body" do
-      {_response, server_task} = send_request("POST", @rule_path, :chunked, "data")
+      {_response, server_task} = send_request("POST", @pipeline_path, :chunked, "data")
       upstream = upstream_saw(server_task)
 
       assert upstream =~ "X-With-Body: yes"
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
     end
 
     test "sees a request without a body as having none" do
-      {_response, server_task} = send_request("GET", @rule_path, :none)
+      {_response, server_task} = send_request("GET", @pipeline_path, :none)
       upstream = upstream_saw(server_task)
 
       assert upstream =~ "X-Without-Body: yes"
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
     end
 
     test "sees Content-Length: 0 as having none" do
-      {_response, server_task} = send_request("POST", @rule_path, :content_length, "")
+      {_response, server_task} = send_request("POST", @pipeline_path, :content_length, "")
       upstream = upstream_saw(server_task)
 
       assert upstream =~ "X-Without-Body: yes"
@@ -195,11 +195,11 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
         {:ok, %{id: get_in(response_body, ["data", "id"])}}
 
       {:ok, %{status: status, body: resp}} ->
-        Logger.error("Failed to create routing rule: status=#{status}, body=#{inspect(resp)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(resp)}")
         {:error, resp}
 
       {:error, error} ->
-        Logger.error("Failed to create routing rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -241,12 +241,12 @@ defmodule ReactiveProxy.SystemTest.HasRequestBodyConditionTest do
     :ok
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
+  defp cleanup_all_pipelines(tenant_id, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
-      {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        Enum.each(rules, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
+      {:ok, %{status: 200, body: %{"data" => pipelines}}} ->
+        Enum.each(pipelines, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
 
       _ ->
         :ok

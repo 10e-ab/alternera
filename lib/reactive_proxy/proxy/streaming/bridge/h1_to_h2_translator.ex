@@ -329,6 +329,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # The response steps' outcomes, keyed by pipeline
               # (`Pipelines.StepOutcomes`), for the owner's executions.
               response_step_outcomes: %{},
+              # The upstream's headers when a response step changed them
+              # (`Proxy.OriginalResponse`), for the owner's recording.
+              response_original_h1_headers: nil,
               # The rewritten response body, decoded, with its content type,
               # for the owner's recording (`response_rewritten_body`).
               response_rewritten_body: nil,
@@ -1404,7 +1407,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {new_headers, outcomes} =
         ResponsePipelineTransforms.apply_recorded(h1_headers, state.applied_pipelines)
 
-      {new_headers, %{state | response_h1_headers: new_headers, response_step_outcomes: outcomes}}
+      state = %{state | response_h1_headers: new_headers, response_step_outcomes: outcomes}
+
+      # The upstream's headers ride home for the recording when a step
+      # changed them (`Proxy.OriginalResponse`).
+      state =
+        if new_headers == h1_headers,
+          do: state,
+          else: %{state | response_original_h1_headers: h1_headers}
+
+      {new_headers, state}
     else
       {h1_headers, state}
     end
@@ -2089,6 +2101,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # (`BodyRewrite.outcome()`), for the owner's pipeline executions.
       response_body_rewrite: state.response_rewrite_outcome,
       response_step_outcomes: state.response_step_outcomes,
+      response_original_h1_headers: state.response_original_h1_headers,
       response_rewritten_body: state.response_rewritten_body,
       # FR-020 bridge parity: when response-side rule transformations
       # ran, this list is the post-transformation H1 header list (what
@@ -2156,6 +2169,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         response_status: 502,
         response_h2_headers: [],
         response_h1_headers: nil,
+        response_original_h1_headers: nil,
         response_body_size: 0,
         recording_buffer: %{state.recording_buffer | bytes: [], size: 0}
     }

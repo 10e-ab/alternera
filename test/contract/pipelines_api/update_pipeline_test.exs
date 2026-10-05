@@ -37,24 +37,24 @@ defmodule ReactiveProxy.Contract.PipelinesApi.UpdatePipelineTest do
         conn
         |> put_req_header("authorization", "Bearer #{plaintext_key}")
 
-      rule =
+      pipeline =
         insert_pipeline(%{
           tenant_id: tenant.id,
-          name: "Original Rule",
+          name: "Original Pipeline",
           host_pattern: "original.com",
           priority: 50,
           enabled: true
         })
 
-      {:ok, tenant_id: tenant.id, rule: rule, conn: conn, admin_user: admin_user}
+      {:ok, tenant_id: tenant.id, pipeline: pipeline, conn: conn, admin_user: admin_user}
     end
 
-    test "updates an existing pipeline", %{conn: conn, tenant_id: tenant_id, rule: rule} do
+    test "updates an existing pipeline", %{conn: conn, tenant_id: tenant_id, pipeline: pipeline} do
       params = %{
         "data" => %{
           "type" => "pipeline",
           "attributes" => %{
-            "name" => "Updated Rule",
+            "name" => "Updated Pipeline",
             "host_pattern" => "updated.com",
             "priority" => 25,
             "enabled" => false
@@ -65,16 +65,20 @@ defmodule ReactiveProxy.Contract.PipelinesApi.UpdatePipelineTest do
       conn =
         conn
         |> put_req_header("content-type", "application/vnd.api+json")
-        |> patch("/api/tenants/#{tenant_id}/pipelines/#{rule.id}", params)
+        |> patch("/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}", params)
 
       assert json = json_response(conn, 200)
-      assert json["data"]["attributes"]["name"] == "Updated Rule"
+      assert json["data"]["attributes"]["name"] == "Updated Pipeline"
       assert json["data"]["attributes"]["host_pattern"] == "updated.com"
       assert json["data"]["attributes"]["priority"] == 25
       assert json["data"]["attributes"]["enabled"] == false
     end
 
-    test "partial update preserves other fields", %{conn: conn, tenant_id: tenant_id, rule: rule} do
+    test "partial update preserves other fields", %{
+      conn: conn,
+      tenant_id: tenant_id,
+      pipeline: pipeline
+    } do
       params = %{
         "data" => %{
           "type" => "pipeline",
@@ -87,22 +91,26 @@ defmodule ReactiveProxy.Contract.PipelinesApi.UpdatePipelineTest do
       conn =
         conn
         |> put_req_header("content-type", "application/vnd.api+json")
-        |> patch("/api/tenants/#{tenant_id}/pipelines/#{rule.id}", params)
+        |> patch("/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}", params)
 
       assert json = json_response(conn, 200)
       assert json["data"]["attributes"]["priority"] == 10
-      assert json["data"]["attributes"]["name"] == "Original Rule"
+      assert json["data"]["attributes"]["name"] == "Original Pipeline"
       assert json["data"]["attributes"]["host_pattern"] == "original.com"
     end
 
-    test "validates unique name within tenant", %{conn: conn, tenant_id: tenant_id, rule: rule} do
-      insert_pipeline(%{tenant_id: tenant_id, name: "Another Rule"})
+    test "validates unique name within tenant", %{
+      conn: conn,
+      tenant_id: tenant_id,
+      pipeline: pipeline
+    } do
+      insert_pipeline(%{tenant_id: tenant_id, name: "Another Pipeline"})
 
       params = %{
         "data" => %{
           "type" => "pipeline",
           "attributes" => %{
-            "name" => "Another Rule"
+            "name" => "Another Pipeline"
           }
         }
       }
@@ -110,13 +118,13 @@ defmodule ReactiveProxy.Contract.PipelinesApi.UpdatePipelineTest do
       conn =
         conn
         |> put_req_header("content-type", "application/vnd.api+json")
-        |> patch("/api/tenants/#{tenant_id}/pipelines/#{rule.id}", params)
+        |> patch("/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}", params)
 
-      assert json = json_response(conn, 500)
-      assert json["errors"]
+      assert json = json_response(conn, 400)
+      assert [%{"source" => %{"pointer" => "/data/attributes/name"}} | _] = json["errors"]
     end
 
-    test "returns 404 for non-existent rule", %{conn: conn, tenant_id: tenant_id} do
+    test "returns 404 for non-existent pipeline", %{conn: conn, tenant_id: tenant_id} do
       fake_id = Ecto.UUID.generate()
 
       params = %{
@@ -136,12 +144,12 @@ defmodule ReactiveProxy.Contract.PipelinesApi.UpdatePipelineTest do
       assert json_response(conn, 404)
     end
 
-    test "returns 404 when updating rule from different tenant", %{
+    test "returns 404 when updating pipeline from different tenant", %{
       conn: conn,
       tenant_id: tenant_id
     } do
       other_tenant = ReactiveProxy.TestHelpers.create_tenant().id
-      other_rule = insert_pipeline(%{tenant_id: other_tenant, name: "Other Tenant Rule"})
+      other_pipeline = insert_pipeline(%{tenant_id: other_tenant, name: "Other Tenant Pipeline"})
 
       params = %{
         "data" => %{
@@ -155,7 +163,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.UpdatePipelineTest do
       conn =
         conn
         |> put_req_header("content-type", "application/vnd.api+json")
-        |> patch("/api/tenants/#{tenant_id}/pipelines/#{other_rule.id}", params)
+        |> patch("/api/tenants/#{tenant_id}/pipelines/#{other_pipeline.id}", params)
 
       assert json_response(conn, 404)
     end

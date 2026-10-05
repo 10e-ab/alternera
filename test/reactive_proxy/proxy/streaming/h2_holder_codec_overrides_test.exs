@@ -1,12 +1,12 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   @moduledoc """
-  Routing-rule configuration overrides on the HTTP/2 codec: a matched
-  rule's `timeout_ms` bounds the idle window of the request-body floor the
+  Pipeline configuration overrides on the HTTP/2 codec: a matched
+  pipeline's `timeout_ms` bounds the idle window of the request-body floor the
   codec arms for the streams it reads itself, instead of the tenant's read
   timeout.
 
   `async: false` so the DataCase sandbox runs in SHARED mode — the codec
-  runs in another process and reads the tenant's rules through Repo.
+  runs in another process and reads the tenant's pipelines through Repo.
   """
   use ReactiveProxy.DataCase, async: false
 
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   end
 
   @tag timeout: 15_000
-  test "a matched rule's timeout_ms bounds the request-body idle window" do
+  test "a matched pipeline's timeout_ms bounds the request-body idle window" do
     tenant = create_tenant()
 
     insert_pipeline(%{

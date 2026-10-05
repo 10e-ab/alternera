@@ -53,6 +53,14 @@ defmodule ReactiveProxy.Repo.Migrations.ReplaceRoutingRulesWithPipelines do
     # foreign key, named NOT NULL constraints) under the old table name.
     execute rename_relations("routing_rules", "pipelines")
 
+    # A database built from the migrations carries two unique (tenant_id,
+    # name) indexes: `20250920104011`'s unnamed one and the identity's
+    # `unique_name_per_tenant` from `20251020165456`. Postgres reports the
+    # first one it trips, and Ash maps only the identity's name to a `name`
+    # field error; the other surfaced as an unknown error (a 500 through the
+    # JSON:API). The duplicate goes; `down/0` does not bring it back.
+    execute "DROP INDEX IF EXISTS pipelines_tenant_id_name_index"
+
     # A row inserted without `conditions` holds the column default `{}` (an
     # object), which Ash cannot load as an array of maps.
     execute "UPDATE pipelines SET conditions = '[]'::jsonb WHERE conditions = '{}'::jsonb"

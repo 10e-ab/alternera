@@ -409,8 +409,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   # `compiled_versions_to_keep`. The pruner never raises and never deletes the
   # active or a proxy-user-pinned version; see CompiledVersionPruner.
   defp prune_compiled_versions(tenant, stats) do
-    {:ok, %{rules: rules, mock: mocks, spy: spies}} = CompiledVersionPruner.prune_tenant(tenant)
-    {:ok, Map.put(stats, :compiled_versions_deleted, rules + mocks + spies)}
+    {:ok, %{pipelines: pipelines, mock: mocks, spy: spies}} =
+      CompiledVersionPruner.prune_tenant(tenant)
+
+    {:ok, Map.put(stats, :compiled_versions_deleted, pipelines + mocks + spies)}
   end
 
   defp record_cleanup_stats(tenant_id, stats, duration, status, error_details \\ nil) do

@@ -1,11 +1,11 @@
 defmodule ReactiveProxy.Pipelines.Cache do
   @moduledoc """
-  Owns the `:pipelines_cache` ETS table. The rule engine and the
+  Owns the `:pipelines_cache` ETS table. The pipeline engine and the
   evaluator keep their per-tenant entries in it under tuple keys
   (`{tenant_id, :pipelines}`, `{tenant_id, :eval_mode}`, …).
   """
 
-  # ETS table for caching rules per tenant
+  # ETS table for caching pipelines per tenant
   @pipelines_cache_table :pipelines_cache
 
   @doc """

@@ -2,8 +2,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
   @moduledoc """
   Coverage for the Executions tab on the Pipelines page:
 
-    * Tab bar renders with Rules | Executions, Rules is the default tab.
-    * `?pipelines_tab=executions` shows the executions view and hides the rules view.
+    * Tab bar renders with Pipelines | Executions, Pipelines is the default tab.
+    * `?pipelines_tab=executions` shows the executions view and hides the pipelines view.
     * Clicking the Executions tab patches `pipelines_tab=executions` into the URL.
     * `pipelines_exchange_id` deep links pre-fill the exchange filter.
     * The Refresh button (#pipeline-executions-refresh) reloads without crashing.
@@ -37,7 +37,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
-  test "default view shows the Rules tab with tab navigation", %{conn: conn} do
+  test "default view shows the Pipelines tab with tab navigation", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines")
 
     assert has_element?(view, "#pipelines-tabs")
@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
     refute has_element?(view, "#pipeline-executions-tab")
   end
 
-  test "pipelines_tab=executions shows the executions view and hides the rules view", %{
+  test "pipelines_tab=executions shows the executions view and hides the pipelines view", %{
     conn: conn
   } do
     {:ok, view, html} = live(conn, "/pipelines?pipelines_tab=executions")
@@ -69,7 +69,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
     assert has_element?(view, "#pipeline-executions-tab")
   end
 
-  test "switching back to the Rules tab drops pipelines_tab from the URL", %{conn: conn} do
+  test "switching back to the Pipelines tab drops pipelines_tab from the URL", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
 
     view
@@ -118,7 +118,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
     assert to =~ "pipelines_exchange_id=#{exchange_id}"
   end
 
-  test "the monitor no longer offers an Applied Rules tab", %{conn: conn} do
+  test "the monitor no longer offers a tab of pipeline executions", %{conn: conn} do
     {:ok, view, html} = live(conn, "/monitor")
 
     assert has_element?(view, "#monitor-tabs")

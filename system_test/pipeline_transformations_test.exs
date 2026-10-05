@@ -7,7 +7,7 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
   @moduledoc """
-  System tests for routing rule transformations.
+  System tests for pipeline transformations.
 
   Tests verify all transformation types work correctly:
   - Header transformations (add, remove, modify, regex_replace, append, prepend)
@@ -52,10 +52,10 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
 
     Authenticator.init_cache()
 
-    # Clean up ALL rules at start to ensure clean state
+    # Clean up ALL pipelines at start to ensure clean state
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(tenant.id, api_key)
+    cleanup_all_pipelines(tenant.id, api_key)
 
     :ok
   end
@@ -66,11 +66,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    # Clean up any existing test rules before each test
-    cleanup_all_test_rules(tenant.id, api_key)
+    # Clean up any existing test pipelines before each test
+    cleanup_all_test_pipelines(tenant.id, api_key)
 
     on_exit(fn ->
-      cleanup_all_test_rules(tenant.id, api_key)
+      cleanup_all_test_pipelines(tenant.id, api_key)
     end)
 
     %{
@@ -87,7 +87,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
     ]
   end
 
-  # Helper to create a rule via Phoenix JSON API
+  # Helper to create a pipeline via Phoenix JSON API
   defp create_pipeline(tenant_id, attrs, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
@@ -107,11 +107,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
         {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, body}
 
       {:error, error} ->
-        Logger.error("Failed to create rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -131,36 +131,36 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
 
     case Req.get(url, headers: auth_headers(api_key)) do
       {:ok, %{status: 200, body: body}} ->
-        rules = get_in(body, ["data"]) || []
-        {:ok, rules}
+        pipelines = get_in(body, ["data"]) || []
+        {:ok, pipelines}
 
       _ ->
         {:ok, []}
     end
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
-    {:ok, rules} = list_pipelines(tenant_id, api_key)
+  defp cleanup_all_pipelines(tenant_id, api_key) do
+    {:ok, pipelines} = list_pipelines(tenant_id, api_key)
 
-    Enum.each(rules, fn rule ->
-      delete_pipeline(tenant_id, rule["id"], api_key)
+    Enum.each(pipelines, fn pipeline ->
+      delete_pipeline(tenant_id, pipeline["id"], api_key)
     end)
   end
 
-  defp cleanup_all_test_rules(tenant_id, api_key) do
-    {:ok, rules} = list_pipelines(tenant_id, api_key)
+  defp cleanup_all_test_pipelines(tenant_id, api_key) do
+    {:ok, pipelines} = list_pipelines(tenant_id, api_key)
 
-    rules
-    |> Enum.filter(fn rule ->
-      name = get_in(rule, ["attributes", "name"]) || ""
+    pipelines
+    |> Enum.filter(fn pipeline ->
+      name = get_in(pipeline, ["attributes", "name"]) || ""
       String.starts_with?(name, "Test:")
     end)
-    |> Enum.each(fn rule ->
-      delete_pipeline(tenant_id, rule["id"], api_key)
+    |> Enum.each(fn pipeline ->
+      delete_pipeline(tenant_id, pipeline["id"], api_key)
     end)
   end
 
-  defp wait_for_rule_propagation, do: Process.sleep(200)
+  defp wait_for_pipeline_propagation, do: Process.sleep(200)
 
   defp test_server_url(path) do
     TestServer.url(path)
@@ -168,7 +168,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
 
   describe "header transformations" do
     test "adds header with add action", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -183,7 +183,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/header-add",
         via: :get,
@@ -204,11 +204,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "removes header with remove action", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -223,7 +223,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/header-remove",
         via: :get,
@@ -247,11 +247,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "modifies existing header with modify action", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -266,7 +266,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/header-modify",
         via: :get,
@@ -290,13 +290,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "query parameter transformations" do
     test "adds query parameter", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -311,7 +311,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/query-add",
         via: :get,
@@ -333,11 +333,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "removes query parameter", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -352,7 +352,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/query-remove",
         via: :get,
@@ -376,11 +376,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "modifies query parameter", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -395,7 +395,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/query-modify",
         via: :get,
@@ -419,13 +419,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "path transformations" do
     test "adds prefix to path", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -440,7 +440,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # The upstream server should receive /api/v1/original-path
       TestServer.add("/api/v1/original-path",
@@ -461,11 +461,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "strips prefix from path", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -480,7 +480,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       # The upstream server should receive /users (with /api/v1 stripped)
       TestServer.add("/users",
@@ -501,11 +501,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "rewrites path completely", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -520,7 +520,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/new-destination",
         via: :get,
@@ -540,11 +540,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "rewrites path using legacy format", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -559,7 +559,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/legacy-destination",
         via: :get,
@@ -579,13 +579,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "response transformations" do
     test "adds header to response", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -600,7 +600,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/response-header-add",
         via: :get,
@@ -632,11 +632,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "removes header from response", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -651,7 +651,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/response-header-remove",
         via: :get,
@@ -687,13 +687,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "multiple transformations" do
     test "applies multiple transformations in sequence", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -710,7 +710,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/multi-transform",
         via: :get,
@@ -736,11 +736,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
     test "applies both request and response transformations", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -758,7 +758,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/req-resp-transform",
         via: :get,
@@ -794,13 +794,13 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 
   describe "transformation recording" do
     test "records that transformations were applied", %{tenant: tenant, api_key: api_key} do
-      {:ok, rule} =
+      {:ok, pipeline} =
         create_pipeline(
           tenant.id,
           %{
@@ -815,7 +815,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           api_key
         )
 
-      wait_for_rule_propagation()
+      wait_for_pipeline_propagation()
 
       TestServer.add("/transform-record",
         via: :get,
@@ -833,11 +833,11 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       assert exchange != nil
       assert exchange.pipelines_applied == true
       assert is_list(exchange.applied_pipeline_ids)
-      assert rule.id in exchange.applied_pipeline_ids
+      assert pipeline.id in exchange.applied_pipeline_ids
       assert exchange.status_code == 200
       assert exchange.method == "GET"
 
-      delete_pipeline(tenant.id, rule.id, api_key)
+      delete_pipeline(tenant.id, pipeline.id, api_key)
     end
   end
 end

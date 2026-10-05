@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
 
   setup do
-    # The request path reads settings/rules and the dial gets recorded; own
+    # The request path reads settings/pipelines and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
     ReactiveProxy.TestHelpers.checkout_proxy_repos!()
 

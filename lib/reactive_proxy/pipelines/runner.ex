@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
         needs: [phase]}
 
   `module` is `nil` when the plugin is not installed; `error` holds the
-  reason a step cannot run (not installed, or settings its plugin refuses).
+  reason a step cannot run (not installed, settings its plugin refuses, or
+  an `init/1` that raised, threw or exited — logged, never re-raised, so
+  one plugin cannot stop a cache fill or a compile).
   Everything a request would otherwise work out per step is worked out
   here: the plugin's licence `feature`, the `context` each phase the plugin
   exports is called with, and the phases its `requirements/1` name
@@ -23,10 +25,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
     * skips it as `:unavailable` when it has an `error`;
     * skips it as `:unlicensed` when its plugin's feature is not enabled
       (asked on every run, so a licence change applies to the next request);
-    * otherwise calls the phase inside a rescue. A raise or a result outside
-      the contract (including the reserved `{:halt, …}`) is logged, emitted
-      as `[:reactive_proxy, :pipelines, :step, :error]`, recorded as
-      `:failed`, and the message continues as it was before that step.
+    * otherwise calls the phase, catching everything. A raise, a throw, an
+      exit or a result outside the contract (including the reserved
+      `{:halt, …}`) is logged with the pipeline, the step and the exchange,
+      emitted as `[:reactive_proxy, :pipelines, :step, :error]`, recorded
+      as `:failed`, and the message continues as it was before that step.
+
+  The exchange a failure names is the request's `id` in the request phase,
+  and the `exchange_id` of the execution data `Pipelines.Engine` attached
+  in later phases; where neither is known, the log line says so.
 
   Every outcome carries its step's position (`step`), so outcomes of later
   phases can be put next to the request phase's.
@@ -95,30 +102,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     case Plugins.fetch(id) do
       {:ok, module} ->
-        case module.init(settings) do
-          {:ok, opts} ->
-            exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
-
-            %{
-              plugin: id,
-              module: module,
-              feature: module.__plugin__().feature,
-              opts: opts,
-              error: nil,
-              contexts: Map.new(exported, &{&1, context(identity, index, &1)}),
-              needs: Enum.filter(module.requirements(opts), &(&1 in exported))
-            }
-
-          {:error, messages} ->
-            Logger.warning(
-              "Pipeline step #{inspect(id)} has settings it refuses: #{inspect(messages)}"
-            )
-
-            unavailable(id, module, module.__plugin__().feature, messages)
-        end
+        prepare_with(module, settings, index, identity)
 
       :error ->
-        Logger.warning("Pipeline step uses plugin #{inspect(id)}, which is not installed")
+        Logger.warning(
+          "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
+            "step #{index} uses plugin #{inspect(id)}, which is not installed; it will not run"
+        )
+
         unavailable(id, nil, nil, ["plugin #{inspect(id)} is not installed"])
     end
   end
@@ -126,6 +117,59 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp prepare_step(other, _index, _identity) do
     Logger.warning("Pipeline step is not an object: #{inspect(other)}")
     unavailable(nil, nil, nil, ["step is not an object"])
+  end
+
+  @doc """
+  Prepares one step of `module` with `settings`, at position `index` of the
+  pipeline `identity` names. `prepare/2` calls it once it has found the
+  plugin; tests call it with a plugin the registry does not list.
+
+  `init/1` and `requirements/1` are the plugin's own code, run while a cache
+  fills or a tenant compiles, so a raise, a throw or an exit there is logged
+  and makes the step unavailable rather than taking the fill or the compile
+  down with it.
+  """
+  @spec prepare_with(module(), map(), non_neg_integer(), identity()) :: prepared_step()
+  def prepare_with(module, settings, index, identity) do
+    id = module.__plugin__().id
+    feature = module.__plugin__().feature
+
+    try do
+      case module.init(settings) do
+        {:ok, opts} ->
+          exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
+
+          %{
+            plugin: id,
+            module: module,
+            feature: feature,
+            opts: opts,
+            error: nil,
+            contexts: Map.new(exported, &{&1, context(identity, index, &1)}),
+            needs: Enum.filter(module.requirements(opts), &(&1 in exported))
+          }
+
+        {:error, messages} ->
+          Logger.warning(
+            "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
+              "step #{index} (#{id}) has settings its plugin refuses: #{inspect(messages)}"
+          )
+
+          unavailable(id, module, feature, messages)
+      end
+    catch
+      kind, reason ->
+        message = caught_message(kind, reason, __STACKTRACE__)
+
+        Logger.error(
+          "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
+            "step #{index} (#{id}) could not be prepared, it will not run: #{message}"
+        )
+
+        unavailable(id, module, feature, [
+          "the plugin could not prepare its settings: #{message}"
+        ])
+    end
   end
 
   defp unavailable(id, module, feature, errors) do
@@ -194,7 +238,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             end
           end)
 
-        {resp, [Enum.reverse(pipeline_outs) | outs]}
+        {resp, [pipeline_outs | outs]}
       end)
 
     {response, Enum.reverse(outcomes)}
@@ -223,7 +267,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             run_body_step(step, phase, current, pipeline, index)
           end)
 
-        {b, [Enum.reverse(pipeline_outs) | outs]}
+        {b, [pipeline_outs | outs]}
       end)
 
     {body, Enum.reverse(outcomes)}
@@ -256,14 +300,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:skip, outcome(step, index, :unlicensed, %{}, nil)}
 
       context = step_context(step, phase, pipeline, index) ->
-        call_head(step, phase, message, context)
+        call_head(step, phase, message, context, pipeline)
 
       true ->
         {:skip, outcome(step, index, :skipped, %{}, nil)}
     end
   end
 
-  defp call_head(step, phase, message, context) do
+  defp call_head(step, phase, message, context, pipeline) do
     case apply(step.module, phase, [message, step.opts, context]) do
       {:cont, %{} = new_message} ->
         {:ok, new_message, %{}, outcome(step, context.step, :applied, %{}, nil)}
@@ -273,10 +317,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:ok, new_message, extras, outcome(step, context.step, :applied, summary, nil)}
 
       other ->
-        {:skip, failed(step, context, "invalid result #{inspect(other, limit: 5)}")}
+        failure = "invalid result #{inspect(other, limit: 5)}"
+        {:skip, failed(step, context, failure, exchange_id(phase, message, pipeline))}
     end
-  rescue
-    error -> {:skip, failed(step, context, Exception.message(error))}
+  catch
+    kind, reason ->
+      failure = caught_message(kind, reason, __STACKTRACE__)
+      {:skip, failed(step, context, failure, exchange_id(phase, message, pipeline))}
   end
 
   defp run_body_step(%{error: [_ | _] = errors} = step, _phase, body, _pipeline, index),
@@ -284,13 +331,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp run_body_step(step, phase, body, pipeline, index) do
     if licensed?(step) do
-      call_body(step, phase, body, step_context(step, phase, pipeline, index))
+      call_body(step, phase, body, step_context(step, phase, pipeline, index), pipeline)
     else
       {body, outcome(step, index, :unlicensed, %{}, nil)}
     end
   end
 
-  defp call_body(step, phase, body, context) do
+  defp call_body(step, phase, body, context, pipeline) do
     case apply(step.module, phase, [body, step.opts, context]) do
       {:ok, new_body, %{} = summary} when is_binary(new_body) ->
         {new_body, outcome(step, context.step, :applied, summary, nil)}
@@ -299,10 +346,34 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {body, outcome(step, context.step, :skipped, %{reason: reason}, nil)}
 
       other ->
-        {body, failed(step, context, "invalid result #{inspect(other, limit: 5)}")}
+        failure = "invalid result #{inspect(other, limit: 5)}"
+        {body, failed(step, context, failure, exchange_id(phase, body, pipeline))}
     end
-  rescue
-    error -> {body, failed(step, context, Exception.message(error))}
+  catch
+    kind, reason ->
+      failure = caught_message(kind, reason, __STACKTRACE__)
+      {body, failed(step, context, failure, exchange_id(phase, body, pipeline))}
+  end
+
+  # A raise reads as its message, as it always has; a throw or an exit says
+  # which it was.
+  defp caught_message(:error, reason, stacktrace),
+    do: :error |> Exception.normalize(reason, stacktrace) |> Exception.message()
+
+  defp caught_message(kind, reason, _stacktrace), do: "#{kind}: #{inspect(reason, limit: 5)}"
+
+  # The exchange a failure belongs to. The request phase sees the request,
+  # which carries it as `id` when the forwarder set one; later phases run
+  # on the applied pipelines, whose execution data the engine built from
+  # that request. Logger metadata is the last resort.
+  defp exchange_id(:request, %{} = request, _pipeline),
+    do: Map.get(request, :id) || Logger.metadata()[:exch_id]
+
+  defp exchange_id(_phase, _message, pipeline) do
+    case Map.get(pipeline, :execution_data) do
+      %{exchange_id: exchange_id} when not is_nil(exchange_id) -> exchange_id
+      _ -> Logger.metadata()[:exch_id]
+    end
   end
 
   # The context prepared for `phase`, or nil when the plugin does not
@@ -331,10 +402,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
     function_exported?(step.module, phase, 3) and phase in step.module.requirements(step.opts)
   end
 
-  defp failed(step, context, message) do
+  defp failed(step, context, message, exchange_id) do
     Logger.error(
-      "Pipeline #{inspect(context.pipeline_name)} (#{context.pipeline_id}) step #{context.step} " <>
-        "(#{step.plugin}) failed in #{context.phase}: #{message}"
+      "Pipeline #{inspect(context.pipeline_name)} (#{context.pipeline_id}) " <>
+        "step #{context.step} (#{step.plugin}) failed in #{context.phase} " <>
+        "for exchange #{exchange_id || "unknown"}: #{message}"
     )
 
     :telemetry.execute(
@@ -345,7 +417,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
         pipeline_id: context.pipeline_id,
         tenant_id: context.tenant_id,
         step: context.step,
-        phase: context.phase
+        phase: context.phase,
+        exchange_id: exchange_id
       }
     )
 

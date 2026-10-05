@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   @moduledoc """
-  Rule/mock dispatch parity for `H2HolderCodec` (feature 024, T008–T012).
+  Pipeline/mock dispatch parity for `H2HolderCodec` (feature 024, T008–T012).
 
   Two layers of coverage:
 
@@ -9,13 +9,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
     * **Integration tests** (tagged `:integration`) — drive
       `handle_connection/2` end to end over a loopback socket pair against a
-      real Bandit upstream with DB-backed mocks and rules, verifying that:
+      real Bandit upstream with DB-backed mocks and pipelines, verifying that:
 
         1. A URL/header-only mock fires before upstream is contacted.
-        2. A header-mutation rule is applied before forwarding (the upstream
+        2. A header-mutation pipeline is applied before forwarding (the upstream
            sees the mutated header).
         3. A body-matcher mock fires after the inspection buffer fills.
-        4. Rule + mock combination: the rule's mutation is the input the mock
+        4. Pipeline + mock combination: the pipeline's mutation is the input the mock
            matches against.
         5. Over-cap body: body matchers skip, URL-only mocks still fire.
 
@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
   describe "pipeline_request shape (unit)" do
-    test "build_pipeline_request/2 constructs a proxy-rule request from decoded H2 headers" do
+    test "build_pipeline_request/2 constructs a proxy-pipeline request from decoded H2 headers" do
       decoded = [
         {":method", "POST"},
         {":scheme", "https"},
@@ -100,7 +100,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
     test "run_test_executor/3 returns :no_mock when tenant_id is nil (no DB lookup)" do
       # Nil-tenant short-circuit — the codec exits without ever calling
-      # TestExecutor or the rule engine. Preserves the 'no tenant configured'
+      # TestExecutor or the pipeline engine. Preserves the 'no tenant configured'
       # plain-forwarding behavior.
       assert H2HolderCodec.run_test_executor(%{tenant_id: nil, client_ip: nil}, [], <<>>) ==
                :no_mock
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
       injected =
         conn
-        |> Plug.Conn.get_req_header("x-injected-by-rule")
+        |> Plug.Conn.get_req_header("x-injected-by-pipeline")
         |> List.first()
         |> Kernel.||("MISSING")
 
@@ -170,8 +170,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
     mock
   end
 
-  defp create_header_rule(tenant, header, value, opts \\ []) do
-    rule =
+  defp create_header_pipeline(tenant, header, value, opts \\ []) do
+    pipeline =
       insert_pipeline(%{
         tenant_id: tenant.id,
         name: "inject #{header}",
@@ -186,7 +186,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
     Pipelines.Engine.clear_cache(tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
     Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
-    rule
+    pipeline
   end
 
   # Body-condition matching is off until the tenant turns it on; the other H2
@@ -331,12 +331,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       refute_receive {:upstream_hit, _}, 300
     end
 
-    test "header-mutation rule applied before forwarding (upstream sees the mutated header)" do
+    test "header-mutation pipeline applied before forwarding (upstream sees the mutated header)" do
       port = start_upstream()
       tenant = create_tenant()
       authority = "127.0.0.1:#{port}"
 
-      create_header_rule(tenant, "x-injected-by-rule", "yes")
+      create_header_pipeline(tenant, "x-injected-by-pipeline", "yes")
 
       conn = connect(tenant.id)
       conn = send_request(conn, 1, get_headers(authority, "/forwarded"))
@@ -351,7 +351,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       # fake this.
       assert_receive {:upstream_hit, hit}, 2_000
       assert hit.path == "/forwarded"
-      assert {"x-injected-by-rule", "yes"} in hit.headers
+      assert {"x-injected-by-pipeline", "yes"} in hit.headers
     end
 
     test "body-matcher mock fires after the inspection buffer fills" do
@@ -394,44 +394,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       refute_receive {:upstream_hit, _}, 300
     end
 
-    test "rule + mock combination: the mock matches the rule-mutated headers" do
+    test "pipeline + mock combination: the mock matches the pipeline-mutated headers" do
       port = start_upstream()
       tenant = create_tenant()
       authority = "127.0.0.1:#{port}"
 
-      create_header_rule(tenant, "x-injected-by-rule", "yes")
+      create_header_pipeline(tenant, "x-injected-by-pipeline", "yes")
 
-      # Keyed to a header the CLIENT never sends — only the rule produces it.
+      # Keyed to a header the CLIENT never sends — only the pipeline produces it.
       create_mock(
         tenant,
-        "GET /rule-then-mock",
+        "GET /pipeline-then-mock",
         %{
           "1" => %{
             "type" => "path",
-            "pattern" => "/rule-then-mock",
+            "pattern" => "/pipeline-then-mock",
             "operator" => "equals",
             "enabled" => true
           },
           "2" => %{
             "type" => "header",
-            "field" => "x-injected-by-rule",
+            "field" => "x-injected-by-pipeline",
             "value" => "yes",
             "operator" => "equals",
             "enabled" => true
           }
         },
-        "served-after-rule"
+        "served-after-pipeline"
       )
 
       conn = connect(tenant.id)
-      conn = send_request(conn, 1, get_headers(authority, "/rule-then-mock"))
+      conn = send_request(conn, 1, get_headers(authority, "/pipeline-then-mock"))
       {_conn, status, body, _} = read_response(conn, 1)
 
-      # Ordering: rules run first, and their output is what mock matching sees.
+      # Ordering: pipelines run first, and their output is what mock matching sees.
       # Were it the other way round the mock would never match and the request
       # would go upstream.
       assert status == "200"
-      assert body == "served-after-rule"
+      assert body == "served-after-pipeline"
       refute_receive {:upstream_hit, _}, 300
     end
 
@@ -553,14 +553,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       assert tenant_id == tenant.id
     end
 
-    test "has_request_body on a rule answers from the HEADERS frame" do
+    test "has_request_body on a pipeline answers from the HEADERS frame" do
       port = start_upstream()
       tenant = create_tenant()
       authority = "127.0.0.1:#{port}"
 
-      # A rule's condition value is stored as a string.
+      # A pipeline's condition value is stored as a string.
       for {value, header} <- [{"true", "x-with-body"}, {"false", "x-without-body"}] do
-        create_header_rule(tenant, header, "yes",
+        create_header_pipeline(tenant, header, "yes",
           continue: true,
           conditions: [%{"type" => "boolean", "field" => "has_request_body", "value" => value}]
         )
@@ -568,7 +568,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
       conn = connect(tenant.id)
 
-      # The rule runs when HEADERS arrive, before any DATA frame.
+      # The pipeline runs when HEADERS arrive, before any DATA frame.
       conn = send_request(conn, 1, post_headers(authority, "/with"), ~s({"kind":"x"}))
       {conn, "200", _body, _} = read_response(conn, 1)
       assert_receive {:upstream_hit, %{path: "/with"} = hit}, 2_000

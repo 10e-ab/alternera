@@ -6,11 +6,11 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
   @moduledoc """
-  When a routing rule mutates the request (e.g. rewrites a header), the
+  When a pipeline mutates the request (e.g. rewrites a header), the
   proxy must apply the mutation, deliver mutated bytes to the upstream,
   and record the exchange. With feature 023's streaming substrate +
   feature 024 T081/T084 cleanup the unified `:streaming` path now
-  serves header-mutating rules end-to-end — the legacy
+  serves header-mutating pipelines end-to-end — the legacy
   `:parse_reserialize` fallback is gone (T074 retired the path; T084
   retired the enum value).
   """
@@ -35,16 +35,16 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
     unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(@tenant_id, api_key)
+    cleanup_all_pipelines(@tenant_id, api_key)
 
-    on_exit(fn -> cleanup_all_rules(@tenant_id, api_key) end)
+    on_exit(fn -> cleanup_all_pipelines(@tenant_id, api_key) end)
 
     {:ok, api_key: api_key}
   end
 
-  @tag :rule_fallback
-  test "header-mutating rule serves via streaming path", %{api_key: api_key} do
-    test_id = "bf-rule-fallback-#{System.unique_integer([:positive])}"
+  @tag :pipeline_fallback
+  test "header-mutating pipeline serves via streaming path", %{api_key: api_key} do
+    test_id = "bf-pipeline-fallback-#{System.unique_integer([:positive])}"
 
     {:ok, %{id: pipeline_id}} =
       create_pipeline(
@@ -58,13 +58,13 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
             %{"type" => "path", "operator" => "starts_with", "pattern" => "/bf-fallback"}
           ],
           request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Mutated-By-Rule" => "yes"}}
+            %{"type" => "headers", "add" => %{"X-Mutated-By-Pipeline" => "yes"}}
           ]
         },
         api_key
       )
 
-    # Wait for rule cache propagation.
+    # Wait for pipeline cache propagation.
     Process.sleep(500)
 
     on_exit(fn -> delete_pipeline(@tenant_id, pipeline_id, api_key) end)
@@ -75,7 +75,7 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
       [
         "GET /bf-fallback HTTP/1.1\r\n",
         "Host: 127.0.0.1:#{upstream_port}\r\n",
-        "User-Agent: BFRuleFallback/1.0\r\n",
+        "User-Agent: BFPipelineFallback/1.0\r\n",
         "X-Test-Request-Id: #{test_id}\r\n",
         "\r\n"
       ]
@@ -94,13 +94,13 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
       end
 
     assert response =~ "200",
-           "Expected 200 from streaming path with header-mutating rule, got:\n\n#{response}"
+           "Expected 200 from streaming path with header-mutating pipeline, got:\n\n#{response}"
 
     assert upstream_bytes != :no_upstream_data,
            "Upstream did not receive any bytes — streaming path may have refused the request."
 
-    assert String.contains?(upstream_bytes, "X-Mutated-By-Rule: yes"),
-           "Mutated header was not seen by upstream — rule may not have fired"
+    assert String.contains?(upstream_bytes, "X-Mutated-By-Pipeline: yes"),
+           "Mutated header was not seen by upstream — pipeline may not have fired"
 
     exchange = wait_for_recording(test_id, 5_000)
 
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
     # would show upstream HTTP/2). The H1 pool path is the sole H1 path after T107.
     assert exchange.client_protocol == "HTTP/1.1" and
              exchange.upstream_protocol == "HTTP/1.1",
-           "Expected H1→H1 topology after header-mutating rule, got " <>
+           "Expected H1→H1 topology after header-mutating pipeline, got " <>
              "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}"
   end
 
@@ -164,11 +164,11 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
         {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, body}
 
       {:error, error} ->
-        Logger.error("Failed to create rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -179,12 +179,12 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
     :ok
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
+  defp cleanup_all_pipelines(tenant_id, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
-      {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        Enum.each(rules, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
+      {:ok, %{status: 200, body: %{"data" => pipelines}}} ->
+        Enum.each(pipelines, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
 
       _ ->
         :ok

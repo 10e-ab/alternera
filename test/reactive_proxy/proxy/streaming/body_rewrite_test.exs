@@ -24,6 +24,22 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     if execution_data, do: [Map.put(pipeline, :execution_data, execution_data)], else: [pipeline]
   end
 
+  # Execution data as the engine builds it after the request phase: one
+  # `summary.steps` entry per step.
+  defp execution_data(step_count) do
+    %{
+      success: true,
+      error_message: nil,
+      summary: %{
+        steps:
+          List.duplicate(
+            %{plugin: "request_transform", outcome: :applied, summary: %{}},
+            step_count
+          )
+      }
+    }
+  end
+
   defp rewrite(entity, coding, cap, transformations),
     do: BodyRewrite.rewrite(entity, coding, cap, pipelines(transformations), :request)
 
@@ -61,9 +77,13 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert {:skip, "body over the cap"} = rewrite(gzipped, "gzip", 100, @append)
     end
 
-    test "is skipped when the transformations would make the body larger than the cap" do
+    test "keeps the original body, and the step outcomes as skipped, when the result is over the cap" do
       grow = [%{"type" => "body", "action" => "append", "value" => "123456"}]
-      assert {:skip, "rewritten body over the cap"} = rewrite("abc", nil, 5, grow)
+
+      assert {:unchanged, [[%{outcome: :skipped, summary: %{reason: reason}}]]} =
+               rewrite("abc", nil, 5, grow)
+
+      assert reason == "rewritten body over the cap"
     end
 
     test "is skipped for a truncated stream" do
@@ -128,6 +148,70 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
 
       assert pipeline.execution_data.summary.body.request ==
                %{status: "failed", skipped: [], error: "boom"}
+    end
+
+    test "a result over the cap is recorded as skipped, with each step's outcome" do
+      grow = [%{"type" => "body", "action" => "append", "value" => "123456"}]
+      pipelines = pipelines(grow, execution_data(1))
+      {:unchanged, outcomes} = BodyRewrite.rewrite("abc", nil, 5, pipelines, :request)
+
+      [pipeline] = BodyRewrite.record_outcome(pipelines, :request, {:unchanged, outcomes})
+      data = pipeline.execution_data
+
+      assert data.summary.body.request.status == "skipped"
+      assert data.summary.body.request.reason == "rewritten body over the cap"
+
+      assert [%{request_body: %{outcome: :skipped, summary: %{reason: _}}}] = data.summary.steps
+      assert data.success
+    end
+
+    test "records each body step's outcome in summary.steps, like the head phases" do
+      outcome =
+        {:applied,
+         [
+           [
+             %{
+               step: 0,
+               plugin: "request_transform",
+               outcome: :applied,
+               summary: %{n: 1},
+               error: nil
+             }
+           ]
+         ]}
+
+      [pipeline] =
+        BodyRewrite.record_outcome(pipelines(@append, execution_data(1)), :request, outcome)
+
+      assert [%{plugin: "request_transform", outcome: :applied, request_body: entry}] =
+               pipeline.execution_data.summary.steps
+
+      assert entry == %{outcome: :applied, summary: %{n: 1}}
+    end
+
+    test "a failed body step marks the execution failed with its error" do
+      outcome =
+        {:applied,
+         [
+           [
+             %{
+               step: 0,
+               plugin: "request_transform",
+               outcome: :failed,
+               summary: %{},
+               error: "boom"
+             }
+           ]
+         ]}
+
+      [pipeline] =
+        BodyRewrite.record_outcome(pipelines(@append, execution_data(1)), :request, outcome)
+
+      data = pipeline.execution_data
+      refute data.success
+      assert data.error_message =~ "request_transform"
+      assert data.error_message =~ "boom"
+      assert [%{request_body: %{outcome: :failed, error: "boom"}}] = data.summary.steps
     end
 
     test "leaves a pipeline without execution data alone" do

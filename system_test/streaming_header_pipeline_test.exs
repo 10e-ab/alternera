@@ -8,8 +8,8 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
   @moduledoc """
   Spec § 023-streaming-proxy Acceptance Scenario 5 (T018).
 
-  A tenant has a header-mutating routing rule (add `X-Tenant-Id`).
-  When a request matches the rule the streaming path applies the
+  A tenant has a header-mutating pipeline (add `X-Tenant-Id`).
+  When a request matches the pipeline the streaming path applies the
   mutation to the parsed header list before forwarding. The upstream
   receives the mutated header set with all other headers preserved
   verbatim. The recording shows the mutation as applied. **No fallback
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
   `:streaming`.
 
   Tests:
-    - upstream sees the rule-added header AND all client headers
+    - upstream sees the pipeline-added header AND all client headers
       verbatim (including original case)
     - the recorded http_exchange row carries `forwarding_mode:
       :streaming` (not `:parse_reserialize`)
@@ -43,18 +43,18 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
     unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
     api_key = SystemTestHelper.get_system_test_api_key()
-    cleanup_all_rules(@tenant_id, api_key)
-    on_exit(fn -> cleanup_all_rules(@tenant_id, api_key) end)
+    cleanup_all_pipelines(@tenant_id, api_key)
+    on_exit(fn -> cleanup_all_pipelines(@tenant_id, api_key) end)
     {:ok, api_key: api_key}
   end
 
-  test "header-mutating rule adds X-Tenant-Id at upstream; other headers preserved", %{
+  test "header-mutating pipeline adds X-Tenant-Id at upstream; other headers preserved", %{
     api_key: api_key
   } do
-    test_id = "streaming-header-rule-#{System.unique_integer([:positive])}"
-    rule_path = "/streaming-rule-#{System.unique_integer([:positive])}"
+    test_id = "streaming-header-pipeline-#{System.unique_integer([:positive])}"
+    pipeline_path = "/streaming-pipeline-#{System.unique_integer([:positive])}"
 
-    {:ok, rule} =
+    {:ok, pipeline} =
       create_pipeline(@tenant_id, %{
         name: "Add X-Tenant-Id on streaming path #{test_id}",
         # `host_pattern` is a glob (NOT a regex) — `.*` would match
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
         # match-anything.
         host_pattern: "*",
         conditions: [
-          %{type: "path", operator: "equals", pattern: rule_path}
+          %{type: "path", operator: "equals", pattern: pipeline_path}
         ],
         enabled: true,
         priority: 1,
@@ -71,7 +71,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
         ]
       }, api_key)
 
-    on_exit(fn -> delete_pipeline(@tenant_id, rule.id, api_key) end)
+    on_exit(fn -> delete_pipeline(@tenant_id, pipeline.id, api_key) end)
     Process.sleep(500)
 
     {upstream_port, server_task} = BF.start_capture_upstream()
@@ -79,9 +79,9 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
     # Original-case headers; the streaming path must preserve case.
     request =
       [
-        "GET #{rule_path} HTTP/1.1\r\n",
+        "GET #{pipeline_path} HTTP/1.1\r\n",
         "Host: 127.0.0.1:#{upstream_port}\r\n",
-        "User-Agent: StreamingHeaderRule/1.0\r\n",
+        "User-Agent: StreamingHeaderPipeline/1.0\r\n",
         "Accept: text/plain\r\n",
         "X-Original: kept\r\n",
         "X-Test-Request-Id: #{test_id}\r\n",
@@ -100,7 +100,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
 
     assert String.contains?(upstream_bytes, "X-Tenant-Id: tenant-42"),
            """
-           Header rule did not fire on the streaming path.
+           Header pipeline did not fire on the streaming path.
 
            Upstream view:
            #{upstream_bytes}
@@ -108,7 +108,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
 
     # Other headers preserved verbatim with original case.
     for line <- [
-          "User-Agent: StreamingHeaderRule/1.0",
+          "User-Agent: StreamingHeaderPipeline/1.0",
           "Accept: text/plain",
           "X-Original: kept"
         ] do
@@ -117,16 +117,16 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
     end
   end
 
-  test "rule-mutated exchange recorded with forwarding_mode = :streaming", %{api_key: api_key} do
+  test "pipeline-mutated exchange recorded with forwarding_mode = :streaming", %{api_key: api_key} do
     test_id = "streaming-mode-#{System.unique_integer([:positive])}"
-    rule_path = "/streaming-mode-#{System.unique_integer([:positive])}"
+    pipeline_path = "/streaming-mode-#{System.unique_integer([:positive])}"
 
-    {:ok, rule} =
+    {:ok, pipeline} =
       create_pipeline(@tenant_id, %{
-        name: "Mode check rule #{test_id}",
+        name: "Mode check pipeline #{test_id}",
         host_pattern: "*",
         conditions: [
-          %{type: "path", operator: "equals", pattern: rule_path}
+          %{type: "path", operator: "equals", pattern: pipeline_path}
         ],
         enabled: true,
         priority: 1,
@@ -135,14 +135,14 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
         ]
       }, api_key)
 
-    on_exit(fn -> delete_pipeline(@tenant_id, rule.id, api_key) end)
+    on_exit(fn -> delete_pipeline(@tenant_id, pipeline.id, api_key) end)
     Process.sleep(500)
 
     {upstream_port, server_task} = BF.start_capture_upstream()
 
     request =
       [
-        "GET #{rule_path} HTTP/1.1\r\n",
+        "GET #{pipeline_path} HTTP/1.1\r\n",
         "Host: 127.0.0.1:#{upstream_port}\r\n",
         "X-Test-Request-Id: #{test_id}\r\n",
         "\r\n"
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
     assert exchange.client_protocol == "HTTP/1.1" and
              exchange.upstream_protocol == "HTTP/1.1",
            """
-           Header-mutation rule must NOT cause a fallback to a different forwarding
+           Header-mutation pipeline must NOT cause a fallback to a different forwarding
            path (Acceptance Scenario 5). Expected H1→H1 (client/upstream HTTP/1.1),
            got client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}.
            """
@@ -190,11 +190,11 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
         {:ok, %{id: get_in(response_body, ["data", "id"])}}
 
       {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to create routing rule: status=#{status}, body=#{inspect(body)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(body)}")
         {:error, body}
 
       {:error, error} ->
-        Logger.error("Failed to create routing rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -205,12 +205,12 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderPipelineTest do
     :ok
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
+  defp cleanup_all_pipelines(tenant_id, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
-      {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        Enum.each(rules, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
+      {:ok, %{status: 200, body: %{"data" => pipelines}}} ->
+        Enum.each(pipelines, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
 
       _ ->
         :ok

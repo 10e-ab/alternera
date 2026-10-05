@@ -880,10 +880,10 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
   end
 
   describe "Pipelines.Compiler with long strings" do
-    test "rule with long condition values compiles" do
-      rule = %{
+    test "pipeline with long condition values compiles" do
+      pipeline = %{
         "id" => Ecto.UUID.generate(),
-        "name" => "long rule",
+        "name" => "long pipeline",
         "enabled" => true,
         "priority" => 100,
         "host_pattern" => "example.com",
@@ -899,7 +899,9 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
         "response_transformations" => []
       }
 
-      assert {:ok, result} = Pipelines.Compiler.compile_pipelines(@tenant_id, [rule], version: 1)
+      assert {:ok, result} =
+               Pipelines.Compiler.compile_pipelines(@tenant_id, [pipeline], version: 1)
+
       refute result.source =~ "<> ..."
     end
   end

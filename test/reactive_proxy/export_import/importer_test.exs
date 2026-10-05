@@ -306,10 +306,10 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert replaced.request_storage_type == :inline_binary
     end
 
-    test "overwrite replaces a rule, merge patches it", %{tenant: tenant, user: user} do
-      {:ok, rule} =
-        create_rule_resource(tenant, user, %{
-          name: "Replace Rule",
+    test "overwrite replaces a pipeline, merge patches it", %{tenant: tenant, user: user} do
+      {:ok, pipeline} =
+        create_pipeline_resource(tenant, user, %{
+          name: "Replace Pipeline",
           description: "old",
           continue: true,
           conditions: [%{"type" => "path", "value" => "/old"}],
@@ -320,15 +320,15 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         Exporter.to_yaml(%{
           "format_version" => 1,
           "resource_type" => "pipeline",
-          "id" => rule.id,
-          "name" => "Replace Rule",
+          "id" => pipeline.id,
+          "name" => "Replace Pipeline",
           "host_pattern" => "new\\.example\\.com"
         })
 
       assert {:ok, %{pipelines: %{updated: 1}}} =
                Importer.apply_import(yaml, tenant.id, :update_existing)
 
-      merged = Ash.get!(Pipeline, rule.id, authorize?: false, tenant: tenant.id)
+      merged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert merged.host_pattern == "new\\.example\\.com"
       assert merged.description == "old"
       assert merged.continue == true
@@ -338,7 +338,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert {:ok, %{pipelines: %{updated: 1}}} =
                Importer.apply_import(yaml, tenant.id, :overwrite_all)
 
-      replaced = Ash.get!(Pipeline, rule.id, authorize?: false, tenant: tenant.id)
+      replaced = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert replaced.description == nil
       assert replaced.continue == false
       assert replaced.conditions == []
@@ -488,13 +488,13 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     end
   end
 
-  describe "apply_import/4 - rules" do
-    test "creates a new rule from import", %{tenant: tenant} do
+  describe "apply_import/4 - pipelines" do
+    test "creates a new pipeline from import", %{tenant: tenant} do
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
           "resource_type" => "pipeline",
-          "name" => "Imported Rule",
+          "name" => "Imported Pipeline",
           "host_pattern" => "api\\.example\\.com",
           "priority" => 50,
           "conditions" => [%{"type" => "path", "value" => "/api"}]
@@ -503,8 +503,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
       assert results.pipelines.created == 1
 
-      rules = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
-      assert Enum.any?(rules, &(&1.name == "Imported Rule"))
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
+      assert Enum.any?(pipelines, &(&1.name == "Imported Pipeline"))
     end
 
     test "imports a pipeline's steps, a legacy value kept for its plugin to read",
@@ -551,14 +551,14 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert results.pipelines.failed == 1
     end
 
-    test "skips existing rule in create_only mode", %{tenant: tenant, user: user} do
-      {:ok, _rule} = create_rule_resource(tenant, user, %{name: "Existing Rule"})
+    test "skips existing pipeline in create_only mode", %{tenant: tenant, user: user} do
+      {:ok, _pipeline} = create_pipeline_resource(tenant, user, %{name: "Existing Pipeline"})
 
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
           "resource_type" => "pipeline",
-          "name" => "Existing Rule",
+          "name" => "Existing Pipeline",
           "host_pattern" => "new\\.pattern"
         })
 
@@ -566,7 +566,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert results.pipelines.skipped == 1
     end
 
-    test "refuses a new rule per-record when the importing actor lacks tenant_admin, without crashing",
+    test "refuses a new pipeline per-record when the importing actor lacks tenant_admin, without crashing",
          %{tenant: tenant} do
       log_viewer = create_user()
       create_membership(log_viewer, tenant, "log_viewer")
@@ -575,7 +575,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         Exporter.to_yaml(%{
           "format_version" => 1,
           "resource_type" => "pipeline",
-          "name" => "Refused Rule",
+          "name" => "Refused Pipeline",
           "host_pattern" => "api\\.example\\.com"
         })
 
@@ -585,13 +585,13 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert results.pipelines.created == 0
       assert results.pipelines.failed == 1
 
-      rules = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
-      refute Enum.any?(rules, &(&1.name == "Refused Rule"))
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
+      refute Enum.any?(pipelines, &(&1.name == "Refused Pipeline"))
     end
 
-    test "refuses an update to an existing rule when the importing actor lacks tenant_admin, without crashing",
+    test "refuses an update to an existing pipeline when the importing actor lacks tenant_admin, without crashing",
          %{tenant: tenant, user: user} do
-      {:ok, rule} = create_rule_resource(tenant, user, %{name: "Update Target"})
+      {:ok, pipeline} = create_pipeline_resource(tenant, user, %{name: "Update Target"})
       log_viewer = create_user()
       create_membership(log_viewer, tenant, "log_viewer")
 
@@ -609,8 +609,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert results.pipelines.updated == 0
       assert results.pipelines.failed == 1
 
-      unchanged = Ash.get!(Pipeline, rule.id, authorize?: false, tenant: tenant.id)
-      assert unchanged.host_pattern == rule.host_pattern
+      unchanged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+      assert unchanged.host_pattern == pipeline.host_pattern
     end
   end
 
@@ -680,10 +680,10 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     |> Ash.create(tenant: tenant.id)
   end
 
-  defp create_rule_resource(tenant, user, attrs) do
+  defp create_pipeline_resource(tenant, user, attrs) do
     defaults = %{
       tenant_id: tenant.id,
-      name: "Rule #{System.unique_integer([:positive])}",
+      name: "Pipeline #{System.unique_integer([:positive])}",
       host_pattern: "example\\.com",
       priority: 100,
       enabled: true

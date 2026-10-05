@@ -8,14 +8,14 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
   @moduledoc """
-  Routing-rule body transformations, request and response, against a live
+  Pipeline body transformations, request and response, against a live
   proxy, over HTTP/1.1 and h2c.
 
   With the tenant's `body_transformations_enabled` on, a request or response
-  a rule with a `body` transformation fired for is held, decoded, rewritten,
+  a pipeline with a `body` transformation fired for is held, decoded, rewritten,
   compressed again with its own coding and sent on with a new length
   (`Streaming.BodyRewrite`). With the setting off, the body streams as it
-  came and the rule's other transformations still apply.
+  came and the pipeline's other transformations still apply.
   """
   use ExUnit.Case, async: false
 
@@ -38,22 +38,22 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup(@tenant_id, api_key)
 
-    rules = [
-      rule("request append", "/xform-req-append", %{
+    pipelines = [
+      pipeline("request append", "/xform-req-append", %{
         request_transformations: [
-          %{type: "headers", add: %{"X-Ruled" => "yes"}},
+          %{type: "headers", add: %{"X-Pipelined" => "yes"}},
           %{type: "body", action: "append", value: " world"}
         ]
       }),
-      rule("request json_set", "/xform-req-json", %{
+      pipeline("request json_set", "/xform-req-json", %{
         request_transformations: [
           %{type: "body", action: "json_set", field: "kind", value: ~s("rewritten")}
         ]
       }),
-      rule("response json_remove", "/xform-resp-json", %{
+      pipeline("response json_remove", "/xform-resp-json", %{
         response_transformations: [%{type: "body", action: "json_remove", field: "secret"}]
       }),
-      rule("response regex", "/xform-resp-regex", %{
+      pipeline("response regex", "/xform-resp-regex", %{
         response_transformations: [
           %{type: "body", action: "regex_replace", pattern: "secret", replacement: "*****"}
         ]
@@ -61,7 +61,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
     ]
 
     ids =
-      for attrs <- rules do
+      for attrs <- pipelines do
         {:ok, %{id: id}} = create("pipelines", "pipeline", attrs, api_key)
         id
       end
@@ -80,7 +80,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
     :ok
   end
 
-  defp rule(name, path_prefix, attrs) do
+  defp pipeline(name, path_prefix, attrs) do
     Map.merge(
       %{
         name: name,
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
   end
 
   # The recorded exchange for `path`: the body columns hold what the client
-  # and the upstream sent, `rewritten_bodies` what the rules made of it.
+  # and the upstream sent, `rewritten_bodies` what the pipelines made of it.
   defp recorded(path) do
     DbVerifier.wait_for_exchange(
       @tenant_id,
@@ -181,7 +181,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
 
         {headers, body} = upstream_received()
         assert body == "hello"
-        assert header(headers, "x-ruled") == "yes"
+        assert header(headers, "x-pipelined") == "yes"
       end
 
       test "a request body is rewritten and sent with its new length", %{protocol: protocol} do

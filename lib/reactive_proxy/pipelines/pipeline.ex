@@ -376,6 +376,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   end
 
   identities do
-    identity :unique_name_per_tenant, [:tenant_id, :name]
+    # The error names `name`, the field a client can change, not the tenant.
+    identity :unique_name_per_tenant, [:tenant_id, :name], field_names: [:name]
   end
 end

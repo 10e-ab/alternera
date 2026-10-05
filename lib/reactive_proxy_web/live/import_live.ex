@@ -708,9 +708,9 @@ defmodule ReactiveProxyWeb.ImportLive do
       pipelines_refused? and tests_refused? ->
         # Both are unticked in one pass, and both refusals are shown.
         socket = refuse_pipeline_import(socket, "apply_import", pipeline_access)
-        rules_message = socket.assigns.error
+        pipelines_message = socket.assigns.error
         socket = refuse_test_import(socket, "apply_import", test_access)
-        messages = Enum.uniq([rules_message, socket.assigns.error])
+        messages = Enum.uniq([pipelines_message, socket.assigns.error])
         {:noreply, assign(socket, :error, Enum.join(messages, ". "))}
 
       pipelines_refused? ->

@@ -237,10 +237,10 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
   end
 
   # ============================================================================
-  # Rule Compilation Tools
+  # Pipeline Compilation Tools
   # ============================================================================
 
-  describe "MCP Rule Compilation Tools" do
+  describe "MCP Pipeline Compilation Tools" do
     test "get_pipelines_compilation_status returns status", %{api_key: api_key} do
       resp = mcp_call("get_pipelines_compilation_status", %{}, api_key)
       data = assert_mcp_success(resp)
@@ -781,12 +781,12 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
   # ============================================================================
 
   describe "MCP Existing Tools" do
-    test "list_pipelines returns rules", %{api_key: api_key} do
+    test "list_pipelines returns pipelines", %{api_key: api_key} do
       resp = mcp_call("list_pipelines", %{}, api_key)
       data = assert_mcp_success(resp)
 
       assert is_map(data)
-      assert is_list(data["rules"])
+      assert is_list(data["pipelines"])
     end
 
     test "list_tests returns tests", %{api_key: api_key} do
@@ -1062,7 +1062,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     test "list_pipelines works with string-encoded input", %{api_key: api_key} do
       resp = mcp_call_string_input("list_pipelines", %{limit: 5}, api_key)
       data = assert_mcp_success(resp)
-      assert is_list(data["rules"])
+      assert is_list(data["pipelines"])
     end
   end
 end

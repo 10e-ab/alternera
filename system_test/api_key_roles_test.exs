@@ -80,7 +80,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
 
   # Returns true if the MCP response indicates success (tool ran without error).
   # Uses the MCP `isError` flag as the primary signal — avoids false positives
-  # from content that happens to contain words like "forbidden" (e.g. rule names).
+  # from content that happens to contain words like "forbidden" (e.g. pipeline names).
   defp mcp_allowed?(response) do
     case response do
       {:ok, %{status: 200, body: body}} ->
@@ -150,12 +150,12 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     [{"authorization", "Bearer #{api_key}"} | @json_api_headers]
   end
 
-  defp api_get_rules(tenant_id, api_key) do
+  defp api_get_pipelines(tenant_id, api_key) do
     url = "#{@base_url}/api/tenants/#{tenant_id}/pipelines"
     Req.get(url, headers: api_auth_headers(api_key))
   end
 
-  defp api_create_rule(tenant_id, api_key, name_suffix) do
+  defp api_create_pipeline(tenant_id, api_key, name_suffix) do
     url = "#{@base_url}/api/tenants/#{tenant_id}/pipelines"
     unique = :rand.uniform(100_000)
 
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
         data: %{
           type: "pipeline",
           attributes: %{
-            name: "Role Test Rule #{name_suffix} #{unique}",
+            name: "Role Test Pipeline #{name_suffix} #{unique}",
             host_pattern: "^role-test-#{unique}\\.example\\.com$",
             enabled: false,
             priority: 999,
@@ -176,7 +176,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     )
   end
 
-  defp api_update_rule(tenant_id, pipeline_id, api_key) do
+  defp api_update_pipeline(tenant_id, pipeline_id, api_key) do
     url = "#{@base_url}/api/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
 
     Req.patch(url,
@@ -191,7 +191,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     )
   end
 
-  defp api_delete_rule(tenant_id, pipeline_id, api_key) do
+  defp api_delete_pipeline(tenant_id, pipeline_id, api_key) do
     url = "#{@base_url}/api/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
 
     Req.delete(url,
@@ -202,12 +202,12 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     )
   end
 
-  # Creates a rule as tenant_admin and returns its ID. Used in setup blocks
-  # that need an existing rule to test update/delete restrictions.
-  defp setup_rule(%{tenant: tenant, tenant_admin_key: ta_key}) do
-    {:ok, resp} = api_create_rule(tenant.id, ta_key, "SetupRule")
+  # Creates a pipeline as tenant_admin and returns its ID. Used in setup blocks
+  # that need an existing pipeline to test update/delete restrictions.
+  defp setup_pipeline(%{tenant: tenant, tenant_admin_key: ta_key}) do
+    {:ok, resp} = api_create_pipeline(tenant.id, ta_key, "SetupPipeline")
     pipeline_id = get_in(resp.body, ["data", "id"])
-    on_exit(fn -> api_delete_rule(tenant.id, pipeline_id, ta_key) end)
+    on_exit(fn -> api_delete_pipeline(tenant.id, pipeline_id, ta_key) end)
     {:ok, pipeline_id: pipeline_id}
   end
 
@@ -231,13 +231,13 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
       assert mcp_allowed?(resp), "tenant_admin should be able to call list_pipeline_executions"
     end
 
-    test "can create and delete a rule", %{tenant_admin_key: key} do
+    test "can create and delete a pipeline", %{tenant_admin_key: key} do
       create_resp =
         mcp_tool_call(
           "create_pipeline",
           %{
             input: %{
-              name: "TA MCP Rule #{:rand.uniform(100_000)}",
+              name: "TA MCP Pipeline #{:rand.uniform(100_000)}",
               host_pattern: "^ta-mcp-test\\.example\\.com$",
               enabled: false
             }
@@ -307,57 +307,57 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
   # ============================================================================
 
   describe "tenant_admin via JSON API" do
-    test "can read routing rules", %{tenant: tenant, tenant_admin_key: key} do
-      case api_get_rules(tenant.id, key) do
+    test "can read pipelines", %{tenant: tenant, tenant_admin_key: key} do
+      case api_get_pipelines(tenant.id, key) do
         {:ok, resp} ->
           assert resp.status == 200,
-                 "tenant_admin should be able to read routing rules, got #{resp.status}"
+                 "tenant_admin should be able to read pipelines, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "can create and delete a routing rule", %{tenant: tenant, tenant_admin_key: key} do
-      case api_create_rule(tenant.id, key, "TA") do
+    test "can create and delete a pipeline", %{tenant: tenant, tenant_admin_key: key} do
+      case api_create_pipeline(tenant.id, key, "TA") do
         {:ok, resp} ->
           assert resp.status in [200, 201],
-                 "tenant_admin should be able to create routing rule, got #{resp.status}: #{inspect(resp.body)}"
+                 "tenant_admin should be able to create pipeline, got #{resp.status}: #{inspect(resp.body)}"
 
           pipeline_id = get_in(resp.body, ["data", "id"])
-          if pipeline_id, do: api_delete_rule(tenant.id, pipeline_id, key)
+          if pipeline_id, do: api_delete_pipeline(tenant.id, pipeline_id, key)
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "can update a routing rule", %{tenant: tenant, tenant_admin_key: key} do
-      {:ok, create_resp} = api_create_rule(tenant.id, key, "TAUpdate")
+    test "can update a pipeline", %{tenant: tenant, tenant_admin_key: key} do
+      {:ok, create_resp} = api_create_pipeline(tenant.id, key, "TAUpdate")
       pipeline_id = get_in(create_resp.body, ["data", "id"])
 
       result =
-        case api_update_rule(tenant.id, pipeline_id, key) do
+        case api_update_pipeline(tenant.id, pipeline_id, key) do
           {:ok, resp} ->
             assert resp.status == 200,
-                   "tenant_admin should be able to update routing rule, got #{resp.status}"
+                   "tenant_admin should be able to update pipeline, got #{resp.status}"
 
           {:error, reason} ->
             flunk("Connection error: #{inspect(reason)}")
         end
 
-      api_delete_rule(tenant.id, pipeline_id, key)
+      api_delete_pipeline(tenant.id, pipeline_id, key)
       result
     end
 
-    test "can delete a routing rule", %{tenant: tenant, tenant_admin_key: key} do
-      {:ok, create_resp} = api_create_rule(tenant.id, key, "TADelete")
+    test "can delete a pipeline", %{tenant: tenant, tenant_admin_key: key} do
+      {:ok, create_resp} = api_create_pipeline(tenant.id, key, "TADelete")
       pipeline_id = get_in(create_resp.body, ["data", "id"])
 
-      case api_delete_rule(tenant.id, pipeline_id, key) do
+      case api_delete_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
           assert resp.status in [200, 204],
-                 "tenant_admin should be able to delete routing rule, got #{resp.status}"
+                 "tenant_admin should be able to delete pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
@@ -443,13 +443,13 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
   end
 
   describe "test_admin via MCP — denied actions" do
-    test "cannot create a rule", %{test_admin_key: key} do
+    test "cannot create a pipeline", %{test_admin_key: key} do
       resp =
         mcp_tool_call(
           "create_pipeline",
           %{
             input: %{
-              name: "TestAdmin Forbidden Rule #{:rand.uniform(100_000)}",
+              name: "TestAdmin Forbidden Pipeline #{:rand.uniform(100_000)}",
               host_pattern: "^ta-forbidden\\.example\\.com$",
               enabled: false
             }
@@ -461,7 +461,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
              "test_admin should NOT be able to call create_pipeline; got: #{inspect(resp)}"
     end
 
-    test "cannot update a rule", %{test_admin_key: key} do
+    test "cannot update a pipeline", %{test_admin_key: key} do
       resp =
         mcp_tool_call(
           "update_pipeline",
@@ -473,7 +473,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
              "test_admin should NOT be able to call update_pipeline; got: #{inspect(resp)}"
     end
 
-    test "cannot delete a rule", %{test_admin_key: key} do
+    test "cannot delete a pipeline", %{test_admin_key: key} do
       resp =
         mcp_tool_call(
           "delete_pipeline",
@@ -498,50 +498,50 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
   # ============================================================================
 
   describe "test_admin via JSON API" do
-    test "can read routing rules", %{tenant: tenant, test_admin_key: key} do
-      case api_get_rules(tenant.id, key) do
+    test "can read pipelines", %{tenant: tenant, test_admin_key: key} do
+      case api_get_pipelines(tenant.id, key) do
         {:ok, resp} ->
           assert resp.status == 200,
-                 "test_admin should be able to read routing rules, got #{resp.status}"
+                 "test_admin should be able to read pipelines, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot create a routing rule", %{tenant: tenant, test_admin_key: key} do
-      case api_create_rule(tenant.id, key, "TestAdmin-Forbidden") do
+    test "cannot create a pipeline", %{tenant: tenant, test_admin_key: key} do
+      case api_create_pipeline(tenant.id, key, "TestAdmin-Forbidden") do
         {:ok, resp} ->
           assert resp.status == 403,
-                 "test_admin should NOT be able to create routing rule, got #{resp.status}"
+                 "test_admin should NOT be able to create pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot update a routing rule", context do
-      {:ok, pipeline_id: pipeline_id} = setup_rule(context)
+    test "cannot update a pipeline", context do
+      {:ok, pipeline_id: pipeline_id} = setup_pipeline(context)
       %{tenant: tenant, test_admin_key: key} = context
 
-      case api_update_rule(tenant.id, pipeline_id, key) do
+      case api_update_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
           assert resp.status == 403,
-                 "test_admin should NOT be able to update routing rule, got #{resp.status}"
+                 "test_admin should NOT be able to update pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot delete a routing rule", context do
-      {:ok, pipeline_id: pipeline_id} = setup_rule(context)
+    test "cannot delete a pipeline", context do
+      {:ok, pipeline_id: pipeline_id} = setup_pipeline(context)
       %{tenant: tenant, test_admin_key: key} = context
 
-      case api_delete_rule(tenant.id, pipeline_id, key) do
+      case api_delete_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
           assert resp.status == 403,
-                 "test_admin should NOT be able to delete routing rule, got #{resp.status}"
+                 "test_admin should NOT be able to delete pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
@@ -596,13 +596,13 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
   end
 
   describe "log_viewer via MCP — denied actions" do
-    test "cannot create a rule", %{log_viewer_key: key} do
+    test "cannot create a pipeline", %{log_viewer_key: key} do
       resp =
         mcp_tool_call(
           "create_pipeline",
           %{
             input: %{
-              name: "LV Forbidden Rule #{:rand.uniform(100_000)}",
+              name: "LV Forbidden Pipeline #{:rand.uniform(100_000)}",
               host_pattern: "^lv-forbidden\\.example\\.com$",
               enabled: false
             }
@@ -614,7 +614,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
              "log_viewer should NOT be able to call create_pipeline; got: #{inspect(resp)}"
     end
 
-    test "cannot update a rule", %{log_viewer_key: key} do
+    test "cannot update a pipeline", %{log_viewer_key: key} do
       resp =
         mcp_tool_call(
           "update_pipeline",
@@ -626,7 +626,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
              "log_viewer should NOT be able to call update_pipeline; got: #{inspect(resp)}"
     end
 
-    test "cannot delete a rule", %{log_viewer_key: key} do
+    test "cannot delete a pipeline", %{log_viewer_key: key} do
       resp =
         mcp_tool_call(
           "delete_pipeline",
@@ -694,50 +694,50 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
   # ============================================================================
 
   describe "log_viewer via JSON API" do
-    test "can read routing rules", %{tenant: tenant, log_viewer_key: key} do
-      case api_get_rules(tenant.id, key) do
+    test "can read pipelines", %{tenant: tenant, log_viewer_key: key} do
+      case api_get_pipelines(tenant.id, key) do
         {:ok, resp} ->
           assert resp.status == 200,
-                 "log_viewer should be able to read routing rules, got #{resp.status}"
+                 "log_viewer should be able to read pipelines, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot create a routing rule", %{tenant: tenant, log_viewer_key: key} do
-      case api_create_rule(tenant.id, key, "LogViewer-Forbidden") do
+    test "cannot create a pipeline", %{tenant: tenant, log_viewer_key: key} do
+      case api_create_pipeline(tenant.id, key, "LogViewer-Forbidden") do
         {:ok, resp} ->
           assert resp.status == 403,
-                 "log_viewer should NOT be able to create routing rule, got #{resp.status}"
+                 "log_viewer should NOT be able to create pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot update a routing rule", context do
-      {:ok, pipeline_id: pipeline_id} = setup_rule(context)
+    test "cannot update a pipeline", context do
+      {:ok, pipeline_id: pipeline_id} = setup_pipeline(context)
       %{tenant: tenant, log_viewer_key: key} = context
 
-      case api_update_rule(tenant.id, pipeline_id, key) do
+      case api_update_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
           assert resp.status == 403,
-                 "log_viewer should NOT be able to update routing rule, got #{resp.status}"
+                 "log_viewer should NOT be able to update pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")
       end
     end
 
-    test "cannot delete a routing rule", context do
-      {:ok, pipeline_id: pipeline_id} = setup_rule(context)
+    test "cannot delete a pipeline", context do
+      {:ok, pipeline_id: pipeline_id} = setup_pipeline(context)
       %{tenant: tenant, log_viewer_key: key} = context
 
-      case api_delete_rule(tenant.id, pipeline_id, key) do
+      case api_delete_pipeline(tenant.id, pipeline_id, key) do
         {:ok, resp} ->
           assert resp.status == 403,
-                 "log_viewer should NOT be able to delete routing rule, got #{resp.status}"
+                 "log_viewer should NOT be able to delete pipeline, got #{resp.status}"
 
         {:error, reason} ->
           flunk("Connection error: #{inspect(reason)}")

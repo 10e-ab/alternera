@@ -72,11 +72,11 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
   end
 
   # ============================================================================
-  # MCP Tool Authorization - Rules
+  # MCP Tool Authorization - Pipelines
   # ============================================================================
 
   describe "MCP list_pipelines authorization" do
-    test "list_pipelines returns only own tenant's rules", %{api_key: api_key} do
+    test "list_pipelines returns only own tenant's pipelines", %{api_key: api_key} do
       case mcp_request("tools/call", %{name: "list_pipelines", arguments: %{}}, api_key) do
         {:ok, resp} ->
           if resp.status == 200 and is_map(resp.body) do
@@ -150,13 +150,13 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
       tenant2: tenant2,
       api_key: api_key
     } do
-      # Try to get a rule from tenant 2 (should fail or return empty)
+      # Try to get a pipeline from tenant 2 (should fail or return empty)
       # The API key is for tenant 1, so tenant 2's resources should not be accessible
-      fake_rule_id = "00000000-0000-0000-0000-000000000001"
+      fake_pipeline_id = "00000000-0000-0000-0000-000000000001"
 
       case mcp_request(
              "tools/call",
-             %{name: "get_pipeline", arguments: %{input: %{pipeline_id: fake_rule_id}}},
+             %{name: "get_pipeline", arguments: %{input: %{pipeline_id: fake_pipeline_id}}},
              api_key
            ) do
         {:ok, resp} ->
@@ -190,14 +190,14 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
     end
 
     test "cannot create resources in other tenant via MCP", %{api_key: api_key} do
-      # Try to create a rule - should only create in the authenticated tenant
+      # Try to create a pipeline - should only create in the authenticated tenant
       case mcp_request(
              "tools/call",
              %{
                name: "create_pipeline",
                arguments: %{
                  input: %{
-                   name: "MCP Auth Test Rule",
+                   name: "MCP Auth Test Pipeline",
                    host_pattern: "^mcp-auth-test\\.example\\.com$",
                    enabled: false
                  }
@@ -216,9 +216,9 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
                 first_content = List.first(content)
                 text = first_content["text"] || ""
 
-                # If rule was created, verify it's in the correct tenant
+                # If pipeline was created, verify it's in the correct tenant
                 if String.contains?(text, "id") and not String.contains?(text, "error") do
-                  Logger.info("Rule created in authenticated tenant (correct behavior)")
+                  Logger.info("Pipeline created in authenticated tenant (correct behavior)")
                 end
               end
             end

@@ -12,9 +12,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -62,6 +65,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
      # pipelines: `{:ok, exchange}`, `:gone` or `:error`. Read when the user asks
      # (`toggle_body_views`), pruned to the page on every load.
      |> assign(:body_views, %{})
+     # Per expanded execution id, what the pipelines changed on its exchange
+     # (`ExchangeChanges.t()`): read when the row expands, dropped when it
+     # collapses or leaves the page. Collapsed rows read nothing.
+     |> assign(:changes, %{})
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:scan_capped_from, nil)
@@ -208,23 +215,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   @impl true
   # Server-driven row expansion. Stream rows do not re-render when an assign
   # changes, so the row has to be re-inserted on both expand and collapse for
-  # the details panel to appear or disappear.
+  # the details panel to appear or disappear. Expanding reads what the
+  # pipelines changed on the exchange; collapsing drops it.
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
+    expanding? = not MapSet.member?(socket.assigns.expanded_rows, row_id)
 
     expanded_rows =
-      if MapSet.member?(expanded_rows, row_id) do
-        MapSet.delete(expanded_rows, row_id)
-      else
-        MapSet.put(expanded_rows, row_id)
-      end
+      if expanding?,
+        do: MapSet.put(socket.assigns.expanded_rows, row_id),
+        else: MapSet.delete(socket.assigns.expanded_rows, row_id)
 
     notify_row_expansion(expanded_rows)
 
     socket =
       case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
-        nil -> socket
-        row -> stream_insert(socket, :pipeline_executions, row)
+        nil ->
+          socket
+
+        row ->
+          socket
+          |> then(fn socket ->
+            if expanding?,
+              do: put_changes(socket, row),
+              else: update(socket, :changes, &Map.delete(&1, row_id))
+          end)
+          |> stream_insert(:pipeline_executions, row)
       end
 
     {:noreply, assign(socket, :expanded_rows, expanded_rows)}
@@ -639,12 +654,91 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
        }}
     )
 
-    socket
-    |> assign(:expanded_rows, expanded)
-    # Toggling has to re-insert the row into the stream, which is cheaper from
-    # the page already in memory than from a fresh single-row query.
-    |> assign(:loaded_rows, executions)
-    |> update(:body_views, &Map.take(&1, MapSet.to_list(loaded)))
+    socket =
+      socket
+      |> assign(:expanded_rows, expanded)
+      # Toggling has to re-insert the row into the stream, which is cheaper from
+      # the page already in memory than from a fresh single-row query.
+      |> assign(:loaded_rows, executions)
+      |> update(:body_views, &Map.take(&1, MapSet.to_list(loaded)))
+      |> update(:changes, &Map.take(&1, MapSet.to_list(expanded)))
+
+    # A row expanded from the URL (a reload, a shared link) reads its changes
+    # here, before the stream reset renders it.
+    executions
+    |> Enum.filter(&MapSet.member?(expanded, to_string(&1.id)))
+    |> Enum.reject(&Map.has_key?(socket.assigns.changes, to_string(&1.id)))
+    |> Enum.reduce(socket, &put_changes(&2, &1))
+  end
+
+  # An execution recorded without an exchange has nothing to show there; its
+  # row keeps the steps and details at full width.
+  defp put_changes(socket, %{exchange_id: nil}), do: socket
+
+  defp put_changes(socket, execution) do
+    update(
+      socket,
+      :changes,
+      &Map.put(&1, to_string(execution.id), load_changes(socket, execution))
+    )
+  end
+
+  # What the pipelines changed on the execution's exchange, as the Pipeline
+  # Executions modal shows it: the exchange is read the way the body views
+  # read it (`load_body_exchange/2`), then `ExchangeChanges.build/3` over
+  # every execution recorded for it, so the view is the net effect of all the
+  # pipelines that ran, not just this row's.
+  defp load_changes(socket, execution) do
+    case load_body_exchange(socket, execution.exchange_id) do
+      {:ok, exchange} ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+        ExchangeChanges.build(
+          exchange,
+          exchange_executions(socket, execution),
+          MaskingAccess.scope(user, tenant_id)
+        )
+
+      state ->
+        %{state: state, pipeline_count: 1}
+    end
+  end
+
+  # Every execution recorded for the execution's exchange, with the fields
+  # `ExchangeChanges.build/3` reads. `pipeline_executions` is partitioned and
+  # refuses a read by `exchange_id` alone; an execution is written at or
+  # after its exchange, so the exchange's own id is the floor (as the
+  # monitor's Pipeline Executions modal reads them).
+  defp exchange_executions(socket, execution) do
+    exchange_id = execution.exchange_id
+
+    PipelineExecution
+    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+    |> Ash.Query.filter(exchange_id == ^exchange_id)
+    |> Ash.Query.select([
+      :id,
+      :tenant_id,
+      :exchange_id,
+      :original_url,
+      :transformed_url,
+      :summary
+    ])
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.read(actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id)
+    |> case do
+      {:ok, [_ | _] = executions} ->
+        executions
+
+      {:ok, []} ->
+        [execution]
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the pipeline executions of exchange #{exchange_id}: #{inspect(error)}"
+        )
+
+        [execution]
+    end
   end
 
   # An execution on the page: from the last load, or (one inserted live)
@@ -691,7 +785,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
           Logger.info("Exchange #{exchange_id} of a pipeline execution is no longer stored")
           :gone
         else
-          Logger.error("Failed to read exchange #{exchange_id} for its bodies: #{inspect(error)}")
+          Logger.error(
+            "Failed to read exchange #{exchange_id} of a pipeline execution: #{inspect(error)}"
+          )
+
           :error
         end
     end

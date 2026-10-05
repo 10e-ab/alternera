@@ -42,8 +42,11 @@ defmodule ReactiveProxy.Plugin do
   tenant's caps.
 
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
-  rescues around each call, so a plugin may raise; the step is then recorded
-  as failed and the exchange continues.
+  catches around each call, so a plugin may raise, throw or exit; the
+  failure is logged with the pipeline, the step and the exchange, the step
+  is recorded as failed and the exchange continues. An `init/1` that
+  raises, throws or exits makes its step unavailable: logged, never run,
+  and the pipeline's other steps still run and compile.
 
   ## Reserved
 

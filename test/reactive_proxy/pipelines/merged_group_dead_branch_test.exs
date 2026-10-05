@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
   @moduledoc """
-  Rules sharing an identical head are merged into one `do_match` clause whose
-  body is a `cond`. When the group ends in a rule with no residual condition,
-  that rule renders as `true ->` and already answers every request reaching the
+  Pipelines sharing an identical head are merged into one `do_match` clause whose
+  body is a `cond`. When the group ends in a pipeline with no residual condition,
+  that pipeline renders as `true ->` and already answers every request reaching the
   clause — so the generic `true -> nil` fallthrough appended after it could
   never run.
 
@@ -15,15 +15,15 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
 
   alias ReactiveProxy.Pipelines
 
-  defp rule(attrs) do
+  defp pipeline(attrs) do
     Map.merge(
       %{
         "id" => Ecto.UUID.generate(),
-        "name" => "rule",
+        "name" => "pipeline",
         "enabled" => true,
         "priority" => 100,
         "continue" => false,
-        # Exact host, so the head proves it and the rule with no residual
+        # Exact host, so the head proves it and the pipeline with no residual
         # condition really does compile to a bare `true ->` branch. A `*`
         # pattern is delegated to the matcher and would leave a body check.
         "host_pattern" => "example.com",
@@ -38,9 +38,9 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
   # Identical heads: same method + path. The first carries a residual condition
   # the head cannot prove (client_ip is not a head slot), so it renders as a
   # real check; the second has none and renders as `true ->`.
-  defp merged_group_rules do
+  defp merged_group_pipelines do
     [
-      rule(%{
+      pipeline(%{
         "name" => "conditional",
         "priority" => 10,
         "conditions" => [
@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
           %{"type" => "client_ip", "operator" => "equals", "value" => "10.0.0.1"}
         ]
       }),
-      rule(%{
+      pipeline(%{
         "name" => "unconditional",
         "priority" => 20,
         "conditions" => [
@@ -60,9 +60,9 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
     ]
   end
 
-  defp compile(rules) do
+  defp compile(pipelines) do
     {:ok, result} =
-      Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), rules,
+      Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), pipelines,
         version: 1,
         include_source: true
       )
@@ -77,8 +77,8 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
     |> Enum.map(fn block -> block |> String.split("\n    end") |> hd() end)
   end
 
-  test "a merged group ending in an unconditional rule emits no unreachable branch" do
-    %{source: source} = compile(merged_group_rules())
+  test "a merged group ending in an unconditional pipeline emits no unreachable branch" do
+    %{source: source} = compile(merged_group_pipelines())
 
     blocks = cond_blocks(source)
     assert blocks != [], "expected the identical heads to merge into a cond"
@@ -91,19 +91,19 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
     end
   end
 
-  # A catch-all rule that isn't the lowest-priority one. Its head constrains
+  # A catch-all pipeline that isn't the lowest-priority one. Its head constrains
   # nothing, so it matches every request at the head — and Elixir dispatches on
   # heads alone, making every later clause unreachable. `Code.compile_string`
-  # said so twice per rule, on every compile, for a perfectly ordinary config.
-  defp catch_all_first_rules do
+  # said so twice per pipeline, on every compile, for a perfectly ordinary config.
+  defp catch_all_first_pipelines do
     [
-      rule(%{
+      pipeline(%{
         "name" => "catchall",
         "priority" => 10,
         "host_pattern" => "*",
         "conditions" => []
       }),
-      rule(%{
+      pipeline(%{
         "name" => "specific",
         "priority" => 20,
         "host_pattern" => "*",
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
   end
 
   test "a non-final catch-all emits no unreachable clause" do
-    %{source: source} = compile(catch_all_first_rules())
+    %{source: source} = compile(catch_all_first_pipelines())
 
     heads =
       source
@@ -123,17 +123,17 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
     assert length(heads) == 1,
            "expected the catch-all to be the last emitted clause, got:\n#{Enum.join(heads, "\n")}"
 
-    # The later rule is still reachable — through the resume walk, which is
+    # The later pipeline is still reachable — through the resume walk, which is
     # generated from every entry rather than from the emitted clauses.
     assert source =~ "defp try_pipeline(1,"
     assert source =~ "resume(1,"
   end
 
-  test "the later rule still matches when the catch-all's body check fails" do
-    %{module_name: module} = compile(catch_all_first_rules())
+  test "the later pipeline still matches when the catch-all's body check fails" do
+    %{module_name: module} = compile(catch_all_first_pipelines())
 
     # `host_pattern: "*"` always passes, so the catch-all wins on priority —
-    # exactly what the interpreted matcher does with the same two rules.
+    # exactly what the interpreted matcher does with the same two pipelines.
     assert matched_names(module, %{
              method: "GET",
              path: "/x",
@@ -151,8 +151,8 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
     end
   end
 
-  test "dropping the fallthrough does not change which rule matches" do
-    %{module_name: module} = compile(merged_group_rules())
+  test "dropping the fallthrough does not change which pipeline matches" do
+    %{module_name: module} = compile(merged_group_pipelines())
 
     matching = %{
       method: "GET",

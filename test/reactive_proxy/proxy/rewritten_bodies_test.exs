@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesTest do
     assert RewrittenBodies.read(ex, :response) == :none
   end
 
-  test "an exchange no rule rewrote" do
+  test "an exchange no pipeline rewrote" do
     refute RewrittenBodies.rewritten?(exchange(nil), :response)
     assert RewrittenBodies.read(exchange(nil), :response) == :none
   end
